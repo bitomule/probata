@@ -19,8 +19,17 @@ rust_test(
     name = "probata_test",
     size = "small",
     crate = ":probata",
-    data = glob(["examples/**/*.probata"]),
+    data = glob(["examples/**/*.probata"], allow_empty = True) + ["//examples/shop:specs"],
     edition = "2024",
+)
+
+# Two branches verifying in parallel merge through `probata merge-ledger` with no conflict.
+sh_test(
+    name = "ledger_merge_test",
+    size = "small",
+    srcs = ["tools/ledger_merge_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
 )
 
 # The specs of the examples must pass `probata check` and be canonical.
@@ -29,5 +38,5 @@ sh_test(
     size = "small",
     srcs = ["tools/examples_test.sh"],
     args = ["$(rootpath :probata)"],
-    data = [":probata"] + glob(["examples/**/*.probata", "extensions/*.probata"]),
+    data = [":probata", "//examples/shop:specs"] + glob(["examples/**/*.probata", "extensions/*.probata"], allow_empty = True),
 )

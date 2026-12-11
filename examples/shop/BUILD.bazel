@@ -1,0 +1,24 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# The shop's specs, for the repository's own tests (check, fmt) in the root package.
+filegroup(
+    name = "specs",
+    srcs = glob(["specs/*.probata"]),
+    visibility = ["//:__pkg__"],
+)
+
+# The shop's shipping code and its test, so `probata verify` has a real suite to run.
+rust_library(
+    name = "shop",
+    srcs = ["src/checkout/shipping.rs"],
+    crate_root = "src/checkout/shipping.rs",
+    edition = "2024",
+)
+
+rust_test(
+    name = "shipping_test",
+    size = "small",
+    srcs = ["tests/shipping_test.rs"],
+    edition = "2024",
+    deps = [":shop"],
+)

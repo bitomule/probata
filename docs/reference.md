@@ -19,7 +19,7 @@ Contents:
 11. [`spec:` marks](#11-spec-marks)
 12. [Coverage](#12-coverage)
 13. [Views JSON (`probata.views/0`)](#13-views-json-probataviews0)
-14. [Results](#14-results)
+14. [Ledger](#14-ledger)
 15. [Diagnostics](#15-diagnostics)
 
 ## 1. Files and components
@@ -87,7 +87,7 @@ Quoted text has one of two roles, decided by where it appears:
   `otherwise charge "4.99 €"`), a `Text` value, and the prose of an example. It is part of the
   contract: changing it changes the spec's meaning.
 
-The model keeps exact outcome text separately from the verb (`exact` in the views). A verdict's
+The model keeps exact outcome text separately from the verb (`exact` in the views). A rule's
 fingerprint (§14) covers every text of the rule, explanation and exact alike.
 
 ### References inside texts
@@ -124,7 +124,7 @@ References:
 
 Inside its own component, a reference may leave out the component: `shipping-price/heavy`,
 `Order/pay`. That short form is accepted in `[[…]]` (§2) and wherever a kind or shape is named; a
-`spec:` mark (§11), `view --ref` and `record` always take the full form.
+`spec:` mark (§11), `view --ref` and `judge` always take the full form.
 
 `spec:` marks accept `component/rule`, `component/rule/part` and `component/Machine/event`.
 `view --ref` (§10) accepts any of the references above.
@@ -132,7 +132,7 @@ Inside its own component, a reference may leave out the component: `shipping-pri
 ## 4. Top-level declarations
 
 After `component`, a file holds any number of the declarations below, in any order: `depends on`,
-`uses`, `extension`, `owns`, `exempt`, `term`, `kind`, `shape`, `rule` and `machine`. Any other
+`uses`, `extension`, `owns`, `exempt`, `suite`, `term`, `kind`, `shape`, `rule` and `machine`. Any other
 keyword is `P016`.
 
 ### `component`
@@ -231,6 +231,33 @@ reason, or in any other shape, it is `P017`. Exempt files are left out of the de
 listed with their reason (§12). `exempt` is declared in a component, but it applies to files
 regardless of who owns them.
 
+### `suite`
+
+```probata
+suite unit {
+  run "bazelisk" "test" "//examples/shop:shipping_test";
+  tests "tests/shipping_test.rs";
+  inputs "tests/fixtures/";
+  timeout 10min;
+}
+```
+
+`suite <id> { … }` declares a command that runs some of the component's tests. `probata verify`
+(§10) runs it and writes a pass to the ledger (§14) only when it exits 0 within its time. The ID
+is kebab-case (`P011`) and unique among the component's suites. Its facts:
+
+| Fact | Meaning |
+|---|---|
+| `run "program" "arg"…;` | Required, once. The program and its arguments, each a quoted string. It runs from the root, without a shell, with no standard input. |
+| `tests "path";` | Required, at least once. A path or glob of the test files the suite runs, matched like `owns` against the files git tracks under the root. A test file that cites a rule ties the rule to the suite (§14). |
+| `inputs "path";` | Optional, repeatable. More versioned files whose change invalidates a pass. |
+| `timeout <duration>;` | Optional. A whole number with `s`, `min` or `h` (`90s`, `10min`, `2h`), more than zero. Default `30min`. |
+
+`tests` and `inputs` take one path each, a word or a quoted string, relative to the root: not
+absolute, and without a `..` segment. A suite without `run` or `tests`, a second `run`, a `run`
+with an unquoted word, a malformed path or duration, any other fact, or two suites with the same
+ID in one component is `P110`. A name that is missing or followed by extra words is `P012`.
+
 ### `term`
 
 ```probata
@@ -273,7 +300,7 @@ See §5 and §6.
 
 ### The `<id> { … }` shape
 
-`term`, `kind`, `shape`, `rule`, `machine`, `case` and `example` all take exactly one name and a
+`term`, `kind`, `shape`, `rule`, `machine`, `suite`, `case` and `example` all take exactly one name and a
 block. Missing the name, adding extra words, or ending with `;` instead of a block is `P012`.
 
 ## 5. Rules
@@ -378,8 +405,9 @@ A rule states a fact of an extension its component uses (§4) as the fact's name
 ### Judgement
 
 `judged by capture`, `judged by video`, `judged by agent` or `judged by person` marks a rule that
-is proven by inspection rather than by an automated assertion. These four judges are native; an
-agent's verdict must say what it read (§14).
+is proven by inspection rather than by an automated assertion. These four judges are native. A
+judgement is recorded with `probata judge` and rests on the versioned files `evidence` matches
+(§10, §14).
 
 - `criteria { … }` is required (`P054`).
 - At least one `evidence` is required for `capture`, `video` and `agent` (`P055`); it is optional
@@ -529,8 +557,11 @@ probata check [paths…]
 probata fmt [--check] [paths…]
 probata view [paths…] [--ref reference]
 probata coverage [specs…] [--root dir] [--json]
-probata record <component/rule> <pass|fail|review> [--by judge] [--read file]… [--who name] [--note text] [--root dir] [specs…]
+probata verify [specs…] [--root dir] [--suite id] [--all]
+probata judge <component/rule> <met|unmet> [--root dir] [specs…]
 probata status [specs…] [--root dir] [--json] [--strict]
+probata merge-ledger <base> <ours> <theirs> [path]
+probata register-merge-driver [program] [--root dir]
 probata lsp
 ```
 
@@ -607,59 +638,147 @@ Reads the specs (default: the root), then measures the files git tracks under `-
 Spec paths are relative to the current directory; `owns`, `owns not` and `exempt` paths are
 relative to `--root`.
 
-### `record`
+### `verify`
 
-Keeps a verdict for one rule in the results ledger (§14). The first argument is the rule as
-`component/rule` (cases, examples and machines take no verdict of their own); the second is the
-outcome:
-
-| Outcome | Meaning |
-|---|---|
-| `pass` | The rule holds. |
-| `fail` | The rule does not hold. Needs `--note`. |
-| `review` | A human has to look. Needs `--note`. |
+Runs the suites (§4) whose current fingerprint has no pass in the ledger (§14), one at a time, and
+writes a pass for each one that exits 0 within its `timeout`. Reads the specs (default: the root)
+and measures the files git tracks under `--root` (default `.`), like `coverage`.
 
 | Option | Meaning |
 |---|---|
-| `--by <judge>` | `test`, `capture`, `video`, `agent` or `person`. Default: the rule's `judged by`, or `test` when it has none. |
-| `--read <file>` | A file the judge read, relative to the root. Repeatable. Required for `agent`. Each must be a versioned file. |
-| `--who <name>` | Who signs. Required for `person`. |
-| `--note <text>` | Why. Required for `fail` and `review`. |
-| `--root <dir>` | The repository root to measure and write under (default `.`). |
+| `--suite <id>` | Run only the suites it names: a suite ID (`unit`), `component/suite` (`checkout/unit`), or a component (`checkout`, all of its suites). |
+| `--all` | Run every selected suite, even one that already passed at its current fingerprint. |
+| `--root <dir>` | The repository root to measure, run from and write under (default `.`). |
 
-Positional arguments after the outcome are spec paths (default: the root). The verdict rests on
-the files that cite the rule (marks and extension evidence, as `coverage` finds them), the files
-its `evidence` matches when it is judged, and every `--read` file. With none of these, a verdict
-by anyone but a person is refused. A new verdict replaces the previous one of the same judge.
+Before a suite runs, it prints `▶ component/suite: <command>`. Afterwards it prints one line per
+suite:
+
+```text
+✓ checkout/unit  passed in 2s
+= checkout/unit  already passed at this fingerprint
+✗ checkout/unit  failed (exit status: 3) after 1s; log examples/shop/.probata/runs/checkout-unit.log
+```
+
+A failed line is followed by the last 15 lines of the log. A suite fails, and writes nothing, when
+its command cannot start, exits with a status other than 0, or runs out of time (`killed at its
+<n>s limit`: its whole process group is sent `TERM`, then `KILL` two seconds later); when its
+`tests` match no versioned file; or when its fingerprint changed while it ran (`its files changed
+while it ran; run it again`).
+
+The command runs with the root as its working directory, without a shell, with standard input
+closed, and with its standard output and error written to `<root>/.probata/runs/<component>-<suite>.log`,
+replaced on every run. `verify` creates `<root>/.probata/.gitignore` with `runs/` when it does not
+exist, so logs are never committed. When no suite is declared, or none matches `--suite`, it says
+so and exits `0`.
+
+The fingerprint of a suite covers its `run`, `tests` and `inputs`; the bytes of every versioned
+file its `tests` or `inputs` match or its component owns (`owns` minus `owns not`); and the meaning
+of every rule a test file of the suite cites (§14).
 
 | Exit | When |
 |---|---|
-| 0 | The verdict was written; the ledger path is printed. |
-| 1 | A spec has an error, or the verdict was refused (the reason goes to stderr). |
+| 0 | Every selected suite passed or had already passed (also when there is none). |
+| 1 | A spec has an error (nothing runs), a suite did not pass, or a ledger file cannot be read or written. |
+| 2 | `git` cannot be run, or the root is not inside a git repository. |
+
+### `judge`
+
+```text
+probata judge <component/rule> <met|unmet> [--root dir] [specs…]
+```
+
+Records a judgement of a judged rule (§5) in the ledger. The rule takes the full form
+`component/rule`; the verdict is `met` or `unmet`. Positional arguments after the verdict are spec
+paths (default: the root).
+
+The judgement rests on the files git tracks under the root that the rule's `evidence` globs match
+now, and stores the fingerprint of each. It is refused when:
+
+- the reference is not a rule, or the rule has no `judged by` (its tests verify it: `verify`);
+- the verdict is neither `met` nor `unmet`;
+- the rule is judged by `capture`, `video` or `agent` and its `evidence` matches no versioned file
+  (`evidence_required`);
+- a `capture` has no image among its evidence (`png`, `jpg`, `jpeg`, `webp`), or a `video` no video
+  (`mov`, `mp4`, `webm`) (`evidence_required`).
+
+A rule judged by `person` may be judged with no evidence. A new judgement at the same fingerprint
+replaces the previous one.
+
+```text
+judged checkout/summary-shows-total met: examples/shop/.probata/ledger/checkout/judged/summary-shows-total.json
+```
+
+| Exit | When |
+|---|---|
+| 0 | The judgement was written; the ledger path is printed. |
+| 1 | A spec has an error, the judgement was refused (`not judged: <reason>` on stderr), or the ledger file cannot be read or written. |
 | 2 | Missing arguments (usage on stderr), or `git` cannot be run. |
 
 ### `status`
 
-Checks every verdict of every rule against the present (§14) and prints one line per rule, worst
-first, then a count per state:
+Computes the state of every rule from the ledger against the present (§14) and prints one line per
+rule, worst first, then a count per state:
 
 ```text
-⟳ checkout/shipping-price            stale (test) — test verdict: `src/checkout/shipping.rs` changed
-👁 checkout/summary-shows-total       needs review (capture) — the Italian total wraps
-✓ checkout/buyer-completes-purchase  passed (agent)
-✓ checkout/refund-window             passed (person)
+⟳ checkout/shipping-price            stale (checkout/unit) — suite checkout/unit passed before its tests, code or rules changed: probata verify
+· checkout/buyer-completes-purchase  not verified (no suite) — tests/maestro/buyer_completes_purchase.yaml cites it, but no suite runs it
+· checkout/refund-window             not verified — no test cites it and it is not judged
+✓ checkout/summary-shows-total       passed (judged by capture)
 
-4 rules: 2 passed, 0 failed, 1 stale, 1 need review, 0 not verified
+4 rules: 1 passed, 0 failed, 1 stale, 2 not verified
 ```
 
-With `--json`, prints the rows as `[{ "ref", "state", "by": [judges], "why": text or null }]`,
-where `state` is `failed`, `stale`, `needs-review`, `not-verified` or `passed`.
+In brackets, what verifies the rule: its suites as `component/suite`, `judged by <judge>`, or `no
+suite`. After the dash, the reason it has not passed.
+
+With `--json`, prints the rows as `[{ "ref", "state", "by": [what verifies it], "why": text or null }]`,
+in model order, where `state` is `failed`, `stale`, `not-verified` or `passed`.
 
 | Exit | When |
 |---|---|
 | 0 | No rule failed (with `--strict`: every rule passed). |
-| 1 | A spec has an error, a rule failed, or, with `--strict`, a rule did not pass. |
+| 1 | A spec has an error, a rule failed, a ledger file cannot be read, or, with `--strict`, a rule did not pass. |
 | 2 | `git` cannot be run, or the root is not inside a git repository. |
+
+### `merge-ledger`
+
+```text
+probata merge-ledger <base> <ours> <theirs> [path]
+```
+
+The git merge driver for ledger files, called by git as `probata merge-ledger %O %A %B %P`. It
+joins the two versions (§14) and writes the result into `<ours>`. The base is not read: the join of
+two ledger files does not depend on it.
+
+| Exit | When |
+|---|---|
+| 0 | The join was written. |
+| 1 | Fewer than three arguments, a file cannot be read or written, or one side is not a ledger file Probata can read (`invalid_ledger`). `<ours>` is left untouched, and git reports a conflict. |
+
+### `register-merge-driver`
+
+```text
+probata register-merge-driver [program] [--root dir]
+```
+
+Routes the ledger of the repository at `--root` (default `.`) through `merge-ledger`. `program` is
+the path of the `probata` binary git should call (default: the running binary); it is refused
+unless `program --version` answers `probata …`. It sets, in that repository's git configuration:
+
+```text
+merge.probata-ledger.name    Probata ledger join
+merge.probata-ledger.driver  <program> merge-ledger %O %A %B %P
+```
+
+and adds the line `.probata/ledger/** merge=probata-ledger` to `<root>/.gitattributes` when it is
+not there; commit that file. The git configuration is not versioned: run the command once in every
+clone. A merge done on GitHub does not run git merge drivers; update a pull request branch locally
+so the ledger is joined.
+
+| Exit | When |
+|---|---|
+| 0 | Registered (the message says whether `.gitattributes` changed). |
+| 1 | The program does not answer as Probata, or the root is not a git repository. |
 
 ### `lsp`
 
@@ -905,57 +1024,99 @@ Emitted after the rule view of a rule that has cases.
 | `otherwise` | `{ "verb", "exact" }` or `null` |
 | `source` | the rule's |
 
-## 14. Results
+## 14. Ledger
 
-`probata record` (§10) keeps verdicts in the repository, one JSON file per rule:
-`<root>/.probata/results/<component>/<rule>.json`. Commit the folder; there is no database.
+`probata verify` and `probata judge` (§10) write what verified each suite and each judged rule in
+the repository, one small JSON file each, under `<root>/.probata/ledger/`. Commit the folder;
+there is no database. `<root>/.probata/runs/` holds run logs and is ignored by git.
 
 ```text
+.probata/ledger/<component>/suites/<suite>.json
+.probata/ledger/<component>/judged/<rule>.json
+```
+
+```json
+{ "format": 1, "passes": ["e081d66ac7a3a3bd03653cb6fdf03dee"] }
+```
+
+```json
 {
-  "rule": "checkout/buyer-completes-purchase",
-  "verdicts": [                              // the latest verdict of each judge, sorted by judge
+  "format": 1,
+  "entries": [
     {
-      "by": "agent",                         // test, capture, video, agent or person
-      "outcome": "pass",                     // pass, fail or review
-      "rule_hash": "53ccc5b0e7a71945",       // fingerprint of the rule's meaning
-      "artifacts": { "tests/maestro/buyer_completes_purchase.yaml": "0f2178bfc79b649b" },
-      "read": ["tests/maestro/buyer_completes_purchase.yaml"],
-      "who": null,                           // required for person
-      "note": null,                          // required for fail and review
-      "at": 1796987540                       // seconds since the epoch
+      "fingerprint": "de93cafe5a25b0162fb2c8cf17a158b9",
+      "verdict": "met",
+      "evidence": ["blake3:9fafd6fe91f750989258917441e63e7c"]
     }
   ]
 }
 ```
 
-Fingerprints are the first 16 hex digits of a BLAKE3 hash. A rule's fingerprint is taken over its
+- `format` is `1`. A file with any other field, or that is not JSON, is not a ledger file: the
+  commands that read it fail.
+- `passes` holds the fingerprints at which the suite passed; `entries` the judgements, each with
+  its fingerprint, `met` or `unmet`, and the fingerprint of every evidence file it rested on.
+- Only fingerprints: no dates, no names, no free text. Who ran what, and when, is in the commit.
+- Each file keeps the last 8 fingerprints, newest first. A new pass or judgement at a fingerprint
+  already listed moves it to the front (a judgement replaces the earlier one).
+
+Fingerprints are the first 32 hex digits of a BLAKE3 hash. A rule's meaning is hashed over its
 model without source locations, so moving a rule or reformatting the file keeps it, and changing
-any of its texts, cases, examples, judgement or extension facts changes it. A file's fingerprint
-is taken over its bytes.
+any of its texts, cases, examples, judgement or extension facts changes it. A file is hashed over
+its bytes. Only files git tracks count.
 
-`probata status` reads every ledger and gives each verdict a state:
+- A **suite's fingerprint** covers its `run`, `tests` and `inputs`; every versioned file its
+  `tests` or `inputs` match or its component owns, with its hash; and the meaning of every rule its
+  test files cite (marks and extension evidence, as `coverage` finds them).
+- A **judgement's fingerprint** covers the rule's meaning and every versioned file its `evidence`
+  matches, with its hash.
 
-| State | Mark | When |
+### States
+
+`probata status` gives every rule one state from its parts:
+
+- Every suite, of any component, holding a test file that cites the rule: **passed** when its
+  current fingerprint is in `passes`; **not verified** when `passes` is empty (`suite c/s has not
+  passed yet`); **stale** otherwise (`suite c/s passed before its tests, code or rules changed`).
+- A rule that is not judged, when files cite it but no suite holds any of them: **not verified**,
+  `no suite` (`f cites it, but no suite runs it`).
+- A judged rule: the entry at its current fingerprint gives **passed** for `met` and **failed** for
+  `unmet` (`judged unmet`); with no entry at that fingerprint it is **not verified** when the file
+  is empty (`waiting for a <judge> judgement`), **stale** otherwise (`judged before the rule or its
+  evidence changed`).
+
+| State | Mark | JSON |
 |---|---|---|
-| stale | `⟳` | The rule's fingerprint changed, a file of `artifacts` changed or is gone, or a file that now cites the rule (or matches its `evidence`) is not in `artifacts`. |
-| failed | `✗` | Not stale, outcome `fail`. |
-| needs review | `👁` | Not stale, outcome `review`. |
-| passed | `✓` | Not stale, outcome `pass`. |
+| failed | `✗` | `failed` |
+| stale | `⟳` | `stale` |
+| not verified | `·` | `not-verified` |
+| passed | `✓` | `passed` |
 
-A rule takes the worst state of its verdicts, in the order failed, stale, needs review, not
-verified, passed. A rule with no verdict is **not verified** (`·`), and `why` says what it waits
-for: `waiting for a <judge> verdict` when it is judged, otherwise how many artifacts cite it, or
-`no artifact cites it`. A rule `judged by person` that
-would pass without a person's verdict needs review: whatever else passed, a person must sign it.
+A rule takes the worst state of its parts, in the order of the table. A rule with no part (nothing
+cites it and it is not judged) is not verified: `no test cites it and it is not judged`. So a rule
+passes when every suite holding a test that cites it has a pass at its current fingerprint and,
+when it is judged, it is judged `met` at its current fingerprint.
 
-`why` holds the note of a failed or reviewed verdict, or the reason a verdict went stale
-(`test verdict: \`src/checkout/shipping.rs\` changed`, `the rule changed since it was verified`,
-`` `f` is gone``, `` `f` now cites the rule and was not part of the verdict``).
+### Joining two versions
+
+`probata merge-ledger`, registered with `probata register-merge-driver` (§10), joins two versions
+of a ledger file when git merges branches:
+
+- The result takes the newest fingerprint of each side in turn, ours first, then the next of each,
+  and so on; each fingerprint once; at most 8.
+- For judgements, when the same fingerprint was judged on both sides, `unmet` wins, and the
+  evidence of both is kept.
+- Joining a file with itself changes nothing, and the base version is not used.
+- When either side is not a ledger file Probata can read, nothing is joined and git reports a
+  conflict.
+
+A merge done on GitHub does not run git merge drivers. Update pull request branches locally, or
+re-run the join, so the ledger is joined rather than conflicted.
 
 ## 15. Diagnostics
 
 Codes are stable, and each appears once below. `P` codes are errors from `check` (and block `view`,
-`coverage`, `record` and `status`), `W` codes are warnings, and `C` codes are problems found by
+`coverage`, `verify`, `judge` and `status`), `W` codes are warnings, and `C` codes are problems found by
 `coverage`.
 
 ### Errors (`P`)
@@ -968,12 +1129,12 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P003` | fact without its closing `;` | A fact is not ended by `;` before the end of the file or before `}`. |
 | `P004` | block `{` is never closed with `}` | A block runs to the end of the file. |
 | `P010` | `kw` takes one quoted text / `owns` takes one path / paths are relative… | A text fact without exactly one quoted string; an `owns` or `owns not` without exactly one path; an `owns`, `owns not` or `exempt` path that is absolute or has a `.` or `..` segment. |
-| `P011` | `x` is not a valid … name / `v` is not a valid value of kind `K` / `v` cannot be a value of kind `K` | A component, term, rule, case, example, state, event, extension or extension fact that is not kebab-case; a kind, shape or machine that is not a type name; a kind value that is not kebab-case or is `none`, `true` or `false`. |
-| `P012` | expected `kw <id> { … }` | A `term`, `kind`, `shape`, `rule`, `machine`, `extension`, `fact`, `case` or `example` without exactly one name and a block. |
+| `P011` | `x` is not a valid … name / `v` is not a valid value of kind `K` / `v` cannot be a value of kind `K` | A component, term, rule, case, example, state, event, suite, extension or extension fact that is not kebab-case; a kind, shape or machine that is not a type name; a kind value that is not kebab-case or is `none`, `true` or `false`. |
+| `P012` | expected `kw <id> { … }` | A `term`, `kind`, `shape`, `rule`, `machine`, `suite`, `extension`, `fact`, `case` or `example` without exactly one name and a block. |
 | `P013` | a `term` only holds… / a `kind` lists one value per fact / a `shape` field is… / a case holds a trigger and one outcome / an example holds `given`, `on` and `expect` / `x` is not a rule fact / a rule fact starts with a keyword | A fact that does not belong in its block. In a rule, a fact with an unknown keyword that is not written like an extension fact. |
 | `P014` | term `x` needs `says "…";` | A term without `says`. |
 | `P015` | `v` is listed twice in kind `K` | A duplicate kind value (the repeat is ignored). |
-| `P016` | unknown declaration `x` / a declaration starts with a keyword | A top-level statement that is not `depends on`, `uses`, `extension`, `owns`, `exempt`, `term`, `kind`, `shape`, `rule` or `machine`. |
+| `P016` | unknown declaration `x` / a declaration starts with a keyword | A top-level statement that is not `depends on`, `uses`, `extension`, `owns`, `exempt`, `suite`, `term`, `kind`, `shape`, `rule` or `machine`. |
 | `P017` | expected `exempt <path> because "…";` | An exemption without a reason or in another shape. |
 | `P020` | a file starts with `component <id>;` / empty file | The first statement is not `component <id>;`, or the file has no statements. |
 | `P021` | one `component` per file, on its first line | A second `component` statement. |
@@ -1018,6 +1179,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P101` | `x` is not a rule fact here: … / `x` is declared by several extensions used here | A rule states a fact no used extension declares, or one several declare. |
 | `P102` | `x` has no field `f` / `f` is given twice / `x` needs `f: T` | An extension fact with an unknown, repeated or missing field. |
 | `P103` | expected `uses <extension>;` or `uses <component>/<extension>;` / `uses e` is already declared / there is no extension `e` (known: …) | A malformed, repeated or unknown `uses`. |
+| `P110` | suite `s` needs `run "…";` and at least one `tests "…";` / `run` is the program and its arguments, each quoted, once / `tests` (or `inputs`) takes one path or glob relative to the root / `timeout` is a duration / a suite holds `run`, `tests`, `inputs` and `timeout` / suite `s` is declared twice | A malformed suite (§4). |
 
 ### Warnings (`W`)
 

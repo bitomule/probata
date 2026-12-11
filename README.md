@@ -1,7 +1,7 @@
 # Probata
 
-An open spec language. Rules with their reason, linked to the tests that prove them, and a verdict
-that knows when it no longer holds.
+An open spec language. Rules with their reason, linked to the tests that prove them, and a ledger
+of what verified them that knows when it no longer holds.
 
 ```
 rule shipping-price {
@@ -21,8 +21,8 @@ rule shipping-price {
 ```
 
 Probata is an engine: it parses and type-checks specs, formats them, measures which code no spec
-answers for, keeps verdicts that go stale when the rule or its evidence changes, and hands views
-out as data. It never draws; editors and other clients do.
+answers for, runs your test suites and keeps passes that go stale when the rule, its tests or its
+code change, and hands views out as data. It never draws; editors and other clients do.
 
 > **v0, a prototype.** It works end to end and is meant to be tried, not relied on yet.
 
@@ -43,15 +43,18 @@ Probata reports):
 ```sh
 probata check examples/shop                 # parse, lint and type-check every spec
 probata coverage --root examples/shop       # which tests cite which rule, and the deletion test
-probata status --root examples/shop         # what passed, failed, went stale or waits for a human
-probata record checkout/shipping-price pass --root examples/shop   # keep a verdict
-probata status --root examples/shop
+probata verify --root examples/shop         # run the suites; a pass is written only when they exit 0
+probata status --root examples/shop         # what passed, failed, went stale or is not verified
 ```
+
+`verify` runs the shop's one suite, a Bazel test of its shipping code, and `status` then shows
+`checkout/shipping-price` passed.
 
 Now break something and watch:
 
-- change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs` and run `status`: the verdict
-  is stale, because what it rested on changed;
+- change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs` and run `status`:
+  `shipping-price` is stale, because the code its suite passed on changed. Run `verify`: the test
+  fails and no pass is written;
 - in VS Code, open `examples/shop/specs/checkout.probata` and type `charges` instead of `charge`:
   it is underlined, and completion offers the verbs `charge` and `free`;
 - hover a kind, Cmd+click a `[[reference]]`, save a messy file and see it formatted.
@@ -62,11 +65,11 @@ Now break something and watch:
 
 | | |
 |---|---|
-| **The language** | Rules (`when`/`while`/`if`, `does`, `says`, `because`, `law`), terms, kinds and shapes, decisions with typed verbs (`decides`), examples, state machines, judgement by capture, video, agent or person, `[[references]]` in prose, `depends on`. |
+| **The language** | Rules (`when`/`while`/`if`, `does`, `says`, `because`, `law`), terms, kinds and shapes, decisions with typed verbs (`decides`), examples, state machines, judgement by capture, video, agent or person, test suites (`suite`), `[[references]]` in prose, `depends on`. |
 | **`check`** | Errors and warnings with stable codes and positions, across files and components. |
 | **`fmt`** | One canonical layout, no options; `--check` for CI. |
 | **`coverage`** | Links from `spec:` marks in any comment, transitions cited by event, evidence found by extensions; the deletion test over the files git tracks; `owns`, `owns not` and `exempt … because`. |
-| **`record` / `status`** | Verdicts per rule in `.probata/results/`, fingerprinted against the rule's meaning and every artifact. Failed ✗, stale ⟳, needs review 👁, not verified ·. |
+| **`verify` / `judge` / `status`** | Suites declared in the spec, run by `verify`, which writes a pass only when the command exits 0 in time; judgements of judged rules resting on versioned evidence. A ledger of fingerprints in `.probata/ledger/`, joined across branches by a git merge driver. Passed ✓, failed ✗, stale ⟳, not verified ·. |
 | **Extensions** | A project declares typed facts and where their evidence lives (snapshot images, golden files, UI flows): see `extensions/`. |
 | **`view`** | The model's views as JSON (`probata.views/0`); a demo web renderer in `renderers/web/`. |
 | **`lsp`** | Diagnostics, completion, hover, go to definition, formatting. VS Code extension in `editors/vscode/`. |

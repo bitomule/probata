@@ -37,6 +37,8 @@ pub struct Component {
     pub extensions: Vec<Extension>,
     /// Extensions this component's rules may use: `name` or `component/name`.
     pub uses: Vec<Dependency>,
+    /// Commands that verify this component's rules: `probata verify` runs them.
+    pub suites: Vec<Suite>,
     pub terms: Vec<Term>,
     pub kinds: Vec<Kind>,
     pub shapes: Vec<Shape>,
@@ -108,6 +110,34 @@ pub fn parse_args(h: &[Token]) -> Option<Vec<Arg>> {
         }
     }
     Some(out)
+}
+
+/// A command that runs tests. It passes when it exits 0 within its time limit; a rule passes when
+/// every suite that holds a test citing it has passed at the current fingerprint.
+#[derive(Debug, Serialize)]
+pub struct Suite {
+    pub id: String,
+    /// Program and arguments, run without a shell from the root.
+    pub run: Vec<String>,
+    /// The tests this suite runs (paths or globs). A test file citing a rule ties the rule to it.
+    pub tests: Vec<String>,
+    /// More files whose change makes a pass stale, besides the tests and the component's code.
+    pub inputs: Vec<String>,
+    pub timeout_secs: u64,
+    pub loc: Loc,
+}
+
+/// `15s`, `20min`, `2h` → seconds.
+pub fn duration_secs(w: &str) -> Option<u64> {
+    let end = w.find(|c: char| !c.is_ascii_digit())?;
+    let (n, unit) = w.split_at(end);
+    let n: u64 = n.parse().ok()?;
+    match unit {
+        "s" => Some(n),
+        "min" => Some(n * 60),
+        "h" => Some(n * 3600),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -423,6 +453,48 @@ impl<'a> Builder<'a> {
                 let o = Owns { path: p, loc: self.loc(s) };
                 if negated { comp.owns_not.push(o) } else { comp.owns.push(o) }
             }
+            Some("suite") => {
+                let Some(id) = self.block_id(s, false) else { return };
+                if comp.suites.iter().any(|x| x.id == id) {
+                    return self.err(s.pos, "P110", format!("suite `{id}` is declared twice"));
+                }
+                let mut suite = Suite { id: id.clone(), run: vec![], tests: vec![], inputs: vec![], timeout_secs: 1800, loc: self.loc(s) };
+                for c in s.body.iter().flatten() {
+                    let args: Vec<Option<String>> = c.head[1..]
+                        .iter()
+                        .map(|t| match &t.tok {
+                            Tok::Str(x) | Tok::Word(x) => Some(x.clone()),
+                            Tok::Punct(_) => None,
+                        })
+                        .collect();
+                    let one = || if args.len() == 1 { args[0].clone() } else { None };
+                    match c.keyword() {
+                        Some("run") => {
+                            let strings: Option<Vec<String>> =
+                                c.head[1..].iter().map(|t| if let Tok::Str(x) = &t.tok { Some(x.clone()) } else { None }).collect();
+                            match strings {
+                                Some(v) if !v.is_empty() && suite.run.is_empty() => suite.run = v,
+                                _ => self.err(c.pos, "P110", "`run` is the program and its arguments, each quoted, once: `run \"bazelisk\" \"test\" \"//app:tests\";`"),
+                            }
+                        }
+                        Some(k @ ("tests" | "inputs")) => match one() {
+                            Some(p) if !p.starts_with('/') && !p.split('/').any(|x| x == "..") => {
+                                if k == "tests" { suite.tests.push(p) } else { suite.inputs.push(p) }
+                            }
+                            _ => self.err(c.pos, "P110", format!("`{k}` takes one path or glob relative to the root")),
+                        },
+                        Some("timeout") => match one().as_deref().and_then(duration_secs) {
+                            Some(n) if n > 0 => suite.timeout_secs = n,
+                            _ => self.err(c.pos, "P110", "`timeout` is a duration: `timeout 30min;`"),
+                        },
+                        _ => self.err(c.pos, "P110", "a suite holds `run`, `tests`, `inputs` and `timeout`"),
+                    }
+                }
+                if suite.run.is_empty() || suite.tests.is_empty() {
+                    self.err(s.pos, "P110", format!("suite `{id}` needs `run \"…\";` and at least one `tests \"…\";`"));
+                }
+                comp.suites.push(suite);
+            }
             Some("uses") => match (s.head.get(1).map(|t| &t.tok), s.head.len(), &s.body) {
                 (Some(Tok::Word(e)), 2, None) => {
                     if comp.uses.iter().any(|u| &u.component == e) {
@@ -580,7 +652,7 @@ impl<'a> Builder<'a> {
             Some(k) => self.err(
                 s.pos,
                 "P016",
-                format!("unknown declaration `{k}`: expected term, kind, shape, rule, machine, extension, uses, owns, exempt or depends on"),
+                format!("unknown declaration `{k}`: expected term, kind, shape, rule, machine, suite, extension, uses, owns, exempt or depends on"),
             ),
             None => self.err(s.pos, "P016", "a declaration starts with a keyword"),
         }

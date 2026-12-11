@@ -5,9 +5,10 @@ mod lexer;
 mod lsp;
 mod model;
 mod render;
-mod results;
+mod ledger;
 mod syntax;
 mod types;
+mod verify;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -27,10 +28,15 @@ usage:
   probata coverage [specs…] [--root dir] [--json]
                                 which artifacts cite which rules, and the deletion test over the files
                                 git tracks under --root (default: .)
-  probata record <c/rule> <pass|fail|review> [--by judge] [--read file]… [--who name] [--note text] [--root dir]
-                                keep a verdict in .probata/results, fingerprinted against the rule and its artifacts
+  probata verify [specs…] [--root dir] [--suite id] [--all]
+                                run every suite with no pass at its current fingerprint; write a pass
+                                to the ledger for each that exits 0 in time
+  probata judge <c/rule> <met|unmet> [--root dir]
+                                record a judgement of a judged rule, resting on its evidence files
   probata status [specs…] [--root dir] [--json] [--strict]
-                                what passed, failed, went stale, needs a human, or was never verified
+                                every rule as passed, failed, stale or not verified, from the ledger
+  probata register-merge-driver [program] [--root dir]
+                                route .probata/ledger through `probata merge-ledger` in this repo
   probata lsp                   language server over stdio (diagnostics, formatting, completion, hover,
                                 go to definition), for VS Code or any LSP editor
 ";
@@ -279,38 +285,74 @@ fn load_checked(specs: &[PathBuf]) -> Option<Workspace> {
     None
 }
 
-fn cmd_record(args: &[String]) -> ExitCode {
-    let (opts, _, pos) = options(args, &["--by", "--read", "--who", "--note", "--root"], &[]);
-    let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
-    let [reference, outcome, specs @ ..] = pos.as_slice() else {
-        eprintln!("usage: probata record <component/rule> <pass|fail|review> [--by judge] [--read file]… [--who name] [--note text] [--root dir] [specs…]");
-        return ExitCode::from(2);
-    };
-    let root = PathBuf::from(get("--root").unwrap_or_else(|| ".".into()));
-    let specs: Vec<PathBuf> = if specs.is_empty() { vec![root.clone()] } else { specs.iter().map(PathBuf::from).collect() };
+/// The model, root and verification context shared by verify, judge and status.
+fn verification<'a>(ws: &'a Workspace, root: &Path) -> Result<verify::Context<'a>, ExitCode> {
+    verify::context(&ws.model, root).map_err(|e| {
+        eprintln!("{e}");
+        ExitCode::from(2)
+    })
+}
+
+fn root_and_specs(opts: &[(String, String)], pos: &[String]) -> (PathBuf, Vec<PathBuf>) {
+    let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
+    let specs = if pos.is_empty() { vec![root.clone()] } else { pos.iter().map(PathBuf::from).collect() };
+    (root, specs)
+}
+
+fn cmd_verify(args: &[String]) -> ExitCode {
+    let (opts, on, pos) = options(args, &["--root", "--suite"], &["--all"]);
+    let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs) else { return ExitCode::FAILURE };
-    let cx = match results::context(&ws.model, &root) {
+    let cx = match verification(&ws, &root) {
         Ok(c) => c,
+        Err(code) => return code,
+    };
+    let o = verify::VerifyOptions {
+        suite: opts.iter().find(|(f, _)| f == "--suite").map(|(_, v)| v.clone()),
+        all: on.iter().any(|x| x == "--all"),
+    };
+    let runs = match verify::verify(&cx, &o) {
+        Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
-            return ExitCode::from(2);
+            return ExitCode::FAILURE;
         }
     };
-    let a = results::RecordArgs {
-        reference: reference.clone(),
-        outcome: outcome.clone(),
-        by: get("--by"),
-        read: opts.iter().filter(|(f, _)| f == "--read").map(|(_, v)| v.clone()).collect(),
-        who: get("--who"),
-        note: get("--note"),
+    if runs.is_empty() {
+        if let Some(wanted) = &o.suite {
+            let known: Vec<String> = ws.model.components.values().flat_map(|c| c.suites.iter().map(move |s| format!("{}/{}", c.id, s.id))).collect();
+            eprintln!("no suite `{wanted}` (suites: {})", if known.is_empty() { "none".into() } else { known.join(", ") });
+            return ExitCode::FAILURE;
+        }
+        println!("no suites declared: add `suite <id> {{ run \"…\"; tests \"…\"; }}` to a component");
+        return ExitCode::SUCCESS;
+    }
+    for r in &runs {
+        let mark = if r.skipped { "=" } else if r.passed { "✓" } else { "✗" };
+        println!("{mark} {}  {}", r.reference, r.detail);
+    }
+    if runs.iter().any(|r| !r.passed) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn cmd_judge(args: &[String]) -> ExitCode {
+    let (opts, _, pos) = options(args, &["--root"], &[]);
+    let [reference, verdict, specs @ ..] = pos.as_slice() else {
+        eprintln!("usage: probata judge <component/rule> <met|unmet> [--root dir] [specs…]");
+        return ExitCode::from(2);
     };
-    match results::record(&ws.model, &cx, a) {
+    let (root, specs) = root_and_specs(&opts, specs);
+    let Some(ws) = load_checked(&specs) else { return ExitCode::FAILURE };
+    let cx = match verification(&ws, &root) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+    match verify::judge(&cx, reference, verdict) {
         Ok(p) => {
-            println!("recorded {outcome} for {reference} in {}", p.display());
+            println!("judged {reference} {verdict}: {}", p.display());
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("not recorded: {e}");
+            eprintln!("not judged: {e}");
             ExitCode::FAILURE
         }
     }
@@ -318,25 +360,53 @@ fn cmd_record(args: &[String]) -> ExitCode {
 
 fn cmd_status(args: &[String]) -> ExitCode {
     let (opts, on, pos) = options(args, &["--root"], &["--json", "--strict"]);
-    let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
-    let specs: Vec<PathBuf> = if pos.is_empty() { vec![root.clone()] } else { pos.iter().map(PathBuf::from).collect() };
+    let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs) else { return ExitCode::FAILURE };
-    let cx = match results::context(&ws.model, &root) {
+    let cx = match verification(&ws, &root) {
         Ok(c) => c,
+        Err(code) => return code,
+    };
+    let rows = match verify::status(&cx) {
+        Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
-            return ExitCode::from(2);
+            return ExitCode::FAILURE;
         }
     };
-    let rows = results::status(&ws.model, &cx);
     if on.iter().any(|o| o == "--json") {
         println!("{}", serde_json::to_string_pretty(&rows).unwrap());
     } else {
-        results::print(&rows);
+        verify::print_status(&rows);
     }
-    let failed = rows.iter().any(|r| r.state == results::State::Failed);
-    let incomplete = rows.iter().any(|r| r.state != results::State::Passed);
+    let failed = rows.iter().any(|r| r.state == verify::State::Failed);
+    let incomplete = rows.iter().any(|r| r.state != verify::State::Passed);
     if failed || (on.iter().any(|o| o == "--strict") && incomplete) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn cmd_merge_ledger(args: &[String]) -> ExitCode {
+    match ledger::merge_driver(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("probata merge-ledger: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_register(args: &[String]) -> ExitCode {
+    let (opts, _, pos) = options(args, &["--root"], &[]);
+    let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
+    let program = pos.first().cloned().or_else(|| std::env::current_exe().ok().map(|p| p.display().to_string())).unwrap_or_default();
+    match ledger::register(&root, &program) {
+        Ok(msg) => {
+            println!("{msg}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("not registered: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -357,8 +427,11 @@ fn main() -> ExitCode {
         Some("fmt") => cmd_fmt(&args[1..]),
         Some("view") => cmd_view(&args[1..]),
         Some("coverage") => cmd_coverage(&args[1..]),
-        Some("record") => cmd_record(&args[1..]),
+        Some("verify") => cmd_verify(&args[1..]),
+        Some("judge") => cmd_judge(&args[1..]),
         Some("status") => cmd_status(&args[1..]),
+        Some("merge-ledger") => cmd_merge_ledger(&args[1..]),
+        Some("register-merge-driver") => cmd_register(&args[1..]),
         Some("lsp") => match lsp::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
