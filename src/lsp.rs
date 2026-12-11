@@ -15,9 +15,9 @@ use crate::diag::Severity;
 use crate::model::{Component, JUDGES, Loc, Model};
 use crate::types::BUILTINS;
 
-const TOP: &[&str] = &["component", "depends", "uses", "term", "kind", "shape", "rule", "machine", "extension", "owns", "exempt"];
+const TOP: &[&str] = &["component", "depends", "uses", "term", "kind", "rule", "machine", "extension", "owns", "exempt"];
 const RULE: &[&str] = &[
-    "when", "while", "if", "does", "says", "because", "law", "decides", "case", "otherwise", "example", "judged",
+    "when", "while", "if", "does", "says", "because", "decides", "case", "otherwise", "example", "judged",
     "evidence", "across", "criteria",
 ];
 const CASE: &[&str] = &["when", "while", "if"];
@@ -177,16 +177,6 @@ fn kind_names(model: &Model, comp: &str) -> Vec<(String, String)> {
     out
 }
 
-fn shape_names(model: &Model, comp: &str) -> Vec<String> {
-    let mut out = vec![];
-    for c in model.components.values() {
-        for s in &c.shapes {
-            out.push(if c.id == comp { s.id.clone() } else { format!("{}/{}", c.id, s.id) });
-        }
-    }
-    out
-}
-
 /// What a name refers to: (markdown, location).
 fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
     // A local `rule/case` or `Machine/event` reads as this component's.
@@ -233,10 +223,6 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
     }
     if let Some(k) = c.kinds.iter().find(|x| x.id == local) {
         return Some((format!("**kind** `{}/{}`\n\n{}", c.id, k.id, k.values.join(" · ")), k.loc.clone()));
-    }
-    if let Some(s) = c.shapes.iter().find(|x| x.id == local) {
-        let f: Vec<String> = s.fields.iter().map(|f| format!("- `{}: {}`", f.name, f.ty)).collect();
-        return Some((format!("**shape** `{}/{}`\n\n{}", c.id, s.id, f.join("\n")), s.loc.clone()));
     }
     if let Some(m) = c.machines.iter().find(|x| x.id == local) {
         let st: Vec<String> = m.states.iter().map(|s| format!("{}{}{}", s.id, if s.initial { "*" } else { "" }, if s.is_final { "!" } else { "" })).collect();
@@ -433,7 +419,6 @@ impl Server {
         let types = || {
             let mut t: Vec<(String, String)> = BUILTINS.iter().map(|b| (b.to_string(), "built-in type".to_string())).collect();
             t.extend(kinds().into_iter().map(|(n, v)| (n, format!("kind: {v}"))));
-            t.extend(shape_names(&model, &comp).into_iter().map(|s| (s, "shape".to_string())));
             t
         };
 
@@ -455,7 +440,7 @@ impl Server {
                 }
                 Some("example") => kw(EXAMPLE),
                 Some("machine") => kw(MACHINE),
-                Some("kind") | Some("criteria") | Some("term") | Some("shape") => {
+                Some("kind") | Some("criteria") | Some("term") => {
                     if block == Some("term") { kw(&["says"]) } else { vec![] }
                 }
                 _ => vec![],
@@ -500,7 +485,7 @@ impl Server {
                 let k = words.get(1).map(|w| w.trim_end_matches(':')).unwrap_or("");
                 find_kind(&model, &comp, k).map(|(_, k)| k.values.iter().map(|v| (v.clone(), format!("{} value", k.id))).collect()).unwrap_or_default()
             }
-            (Some("shape"), _, _) | (Some("example"), "given" | "expect", _) if fact.contains(':') && !fact.contains('=') => types(),
+            (Some("example"), "given" | "expect", _) if fact.contains(':') && !fact.contains('=') => types(),
             (Some("machine"), _, _) if fact.contains(':') => {
                 let m = head(stack.len() - 1).and(stack.last().and_then(|h| h.get(1))).and_then(|id| {
                     model.components.get(&comp)?.machines.iter().find(|m| &m.id == id)

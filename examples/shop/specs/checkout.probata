@@ -51,9 +51,8 @@ rule refund-window {
 
 rule summary-shows-total {
   says "The checkout summary shows the total with shipping before paying.";
-  snapshot test: "SummaryViewTests", name: "testTotalIncludesShipping";
   judged by capture;
-  evidence tests/__Snapshots__/SummaryViewTests/*.png;
+  evidence "tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.{Lang}-{Theme}.png";
   across app/Lang;
   across app/Theme: light;
   criteria {

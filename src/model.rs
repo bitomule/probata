@@ -31,7 +31,7 @@ pub struct Component {
     pub owns_not: Vec<Owns>,
     /// Paths left out of the deletion test, each with its reason.
     pub exempt: Vec<Exempt>,
-    /// Components whose kinds, shapes or rules this one may cite.
+    /// Components whose kinds or rules this one may cite.
     pub depends: Vec<Dependency>,
     /// Extensions declared here.
     pub extensions: Vec<Extension>,
@@ -39,7 +39,6 @@ pub struct Component {
     pub uses: Vec<Dependency>,
     pub terms: Vec<Term>,
     pub kinds: Vec<Kind>,
-    pub shapes: Vec<Shape>,
     pub rules: Vec<Rule>,
     pub machines: Vec<Machine>,
 }
@@ -189,13 +188,6 @@ pub struct Field {
     pub line: u32,
 }
 
-#[derive(Debug, Serialize)]
-pub struct Shape {
-    pub id: String,
-    pub fields: Vec<Field>,
-    pub loc: Loc,
-}
-
 /// `when`, `while` or `if`, with its explanation.
 #[derive(Debug, Clone, Serialize)]
 pub struct Trigger {
@@ -272,7 +264,6 @@ pub struct Rule {
     pub does: Vec<String>,
     pub says: Option<String>,
     pub because: Option<String>,
-    pub laws: Vec<String>,
     /// The kind whose values are the verbs of its cases and `otherwise`.
     pub decides: Option<String>,
     #[serde(skip)]
@@ -315,7 +306,7 @@ pub struct Machine {
 /// Native judges. `agent` reads the evidence (code, docs, captures) and must say what it read.
 pub const JUDGES: &[&str] = &["capture", "video", "agent", "person"];
 pub const CORE_RULE_FACTS: &[&str] = &[
-    "when", "while", "if", "does", "says", "because", "law", "decides", "case", "otherwise", "example", "judged",
+    "when", "while", "if", "does", "says", "because", "decides", "case", "otherwise", "example", "judged",
     "evidence", "across", "criteria",
 ];
 const TRIGGERS: &[&str] = &["when", "while", "if"];
@@ -625,23 +616,11 @@ impl<'a> Builder<'a> {
                 }
                 comp.kinds.push(Kind { id, values, loc: self.loc(s) });
             }
-            Some("shape") => {
-                let Some(id) = self.block_id(s, true) else { return };
-                let mut fields = Vec::new();
-                for c in s.body.iter().flatten() {
-                    match self.binding(c, false) {
-                        Some(Binding::Typed { name, ty, value, value_tokens, line }) => fields.push(Field {
-                            name,
-                            ty,
-                            default: (!value.is_empty()).then_some(value),
-                            default_tokens: value_tokens,
-                            line,
-                        }),
-                        _ => self.err(c.pos, "P013", "a `shape` field is `name: Type;` or `name: Type = default;`"),
-                    }
-                }
-                comp.shapes.push(Shape { id, fields, loc: self.loc(s) });
-            }
+            Some("shape") => self.err(
+                s.pos,
+                "P018",
+                "`shape` is not part of Probata: nothing checks a shape's fields, so it would only restate the code. Name the values a rule decides with a `kind`, and the exact ones in its examples",
+            ),
             Some("rule") => {
                 if let Some(r) = self.rule(s) {
                     comp.rules.push(r);
@@ -655,7 +634,7 @@ impl<'a> Builder<'a> {
             Some(k) => self.err(
                 s.pos,
                 "P016",
-                format!("unknown declaration `{k}`: expected term, kind, shape, rule, machine, extension, uses, owns, exempt or depends on"),
+                format!("unknown declaration `{k}`: expected term, kind, rule, machine, extension, uses, owns, exempt or depends on"),
             ),
             None => self.err(s.pos, "P016", "a declaration starts with a keyword"),
         }
@@ -737,7 +716,6 @@ impl<'a> Builder<'a> {
             does: vec![],
             says: None,
             because: None,
-            laws: vec![],
             decides: None,
             decides_line: 0,
             cases: vec![],
@@ -769,7 +747,11 @@ impl<'a> Builder<'a> {
                     }
                     r.because = self.text_fact(c);
                 }
-                "law" => r.laws.extend(self.text_fact(c)),
+                "law" => self.err(
+                    c.pos,
+                    "P038",
+                    "`law` is not part of Probata: no test could cite it. Write it as its own rule, `rule <name> { says \"…\"; because \"…\"; }`, and cite that",
+                ),
                 "decides" => match (word(c.head.get(1)), c.head.len(), &c.body) {
                     (Some(k), 2, None) => {
                         if r.decides.is_some() {
@@ -798,14 +780,11 @@ impl<'a> Builder<'a> {
                                 }
                                 case.outcome = self.outcome(f);
                             }
-                            None => self.err(f.pos, "P013", "a case holds a trigger and one outcome"),
+                            None => self.err(f.pos, "P013", "a case holds a trigger and, in a rule that `decides`, one outcome"),
                         }
                     }
                     if case.trigger.is_none() {
                         self.err(c.pos, "P036", format!("case `{cid}` needs `when \"…\";` (or `while`/`if`)"));
-                    }
-                    if case.outcome.is_none() {
-                        self.err(c.pos, "P036", format!("case `{cid}` needs an outcome, like `refuse \"…\";` or `allow;`"));
                     }
                     r.cases.push(case);
                 }
@@ -899,7 +878,7 @@ impl<'a> Builder<'a> {
                     _ => self.err(
                         c.pos,
                         "P013",
-                        format!("`{k}` is not a rule fact: expected when, while, if, does, says, because, law, case, otherwise, example, judged by, evidence, across, criteria, or a fact of an extension used as `{k} name: value, …;`"),
+                        format!("`{k}` is not a rule fact: expected when, while, if, does, says, because, decides, case, otherwise, example, judged by, evidence, across, criteria, or a fact of an extension used as `{k} name: value, …;`"),
                     ),
                 },
             }
@@ -910,12 +889,7 @@ impl<'a> Builder<'a> {
         if !r.does.is_empty() && r.says.is_some() {
             self.warn(s.pos, "W101", format!("rule `{id}` has both `does` and `says`: `says` is for rules that are a statement, not an action"));
         }
-        if (!r.cases.is_empty() || r.otherwise.is_some()) && r.decides.is_none() {
-            self.err(s.pos, "P080", format!("rule `{id}` has cases but no `decides <Kind>;` naming the verbs they may use"));
-        }
-        if !r.cases.is_empty() && r.otherwise.is_none() {
-            self.warn(s.pos, "W102", format!("rule `{id}` has cases but no `otherwise`: what happens when none matches is unspecified"));
-        }
+        self.check_decision(&r, s.pos);
         match (&mut r.judged, judged_pos) {
             (Some(j), Some(p)) => {
                 if criteria.is_empty() {
@@ -934,6 +908,50 @@ impl<'a> Builder<'a> {
             _ => {}
         }
         Some(r)
+    }
+
+    /// Cases are either the named conditions of a rule (a test cites each one), or, under
+    /// `decides <Kind>`, a decision table whose outcomes are contract. A table must carry exact
+    /// text somewhere: verbs alone restate the rule's `does` and a test checks nothing more.
+    fn check_decision(&mut self, r: &Rule, pos: Pos) {
+        let id = &r.id;
+        let Some(kind) = &r.decides else {
+            for c in r.cases.iter().filter(|c| c.outcome.is_some()) {
+                let at = Pos { line: c.loc.line, col: 1 };
+                self.err(at, "P080", format!("case `{}` has an outcome, but rule `{id}` has no `decides <Kind>;` naming the verbs it may use. Without one, a case is a named condition: drop its outcome", c.id));
+            }
+            if r.otherwise.is_some() {
+                self.err(pos, "P080", format!("rule `{id}` has `otherwise` but no `decides <Kind>;`: `otherwise` is the last row of a decision table"));
+            }
+            return;
+        };
+        for c in r.cases.iter().filter(|c| c.outcome.is_none()) {
+            let at = Pos { line: c.loc.line, col: 1 };
+            self.err(at, "P036", format!("case `{}` needs an outcome, a {kind}: rule `{id}` decides one in every case", c.id));
+        }
+        if r.cases.is_empty() {
+            self.err(pos, "P039", format!("rule `{id}` decides a {kind} but has no case: drop `decides`, or add the cases it decides between"));
+            return;
+        }
+        if r.otherwise.is_none() {
+            self.warn(pos, "W102", format!("rule `{id}` has cases but no `otherwise`: what happens when none matches is unspecified"));
+        }
+        let outcomes: Vec<&Outcome> = r.cases.iter().filter_map(|c| c.outcome.as_ref()).chain(r.otherwise.as_ref()).collect();
+        if outcomes.iter().any(|o| o.exact.is_some()) || outcomes.len() < r.cases.len() {
+            return;
+        }
+        let case_verbs: BTreeSet<&str> = r.cases.iter().filter_map(|c| c.outcome.as_ref()).map(|o| o.verb.as_str()).collect();
+        let msg = if case_verbs.len() == 1 {
+            format!(
+                "every case of rule `{id}` decides `{}` and no outcome carries exact text: these are conditions, not a decision. Drop `decides`, `otherwise` and the outcomes; each case stays a named condition a test cites",
+                case_verbs.iter().next().unwrap()
+            )
+        } else {
+            format!(
+                "no outcome of rule `{id}` carries exact text, so the {kind} only names what each `does` would say: write one rule per outcome, or give the outcomes their exact text (`refuse \"…\";`)"
+            )
+        };
+        self.err(Pos { line: r.decides_line, col: 1 }, "P039", msg);
     }
 
     fn machine(&mut self, s: &Stmt) -> Option<Machine> {
@@ -1073,7 +1091,6 @@ pub fn check_components(model: &Model) -> Vec<Diagnostic> {
             .iter()
             .map(|x| (x.id.as_str(), &x.loc))
             .chain(comp.kinds.iter().map(|x| (x.id.as_str(), &x.loc)))
-            .chain(comp.shapes.iter().map(|x| (x.id.as_str(), &x.loc)))
             .chain(comp.rules.iter().map(|x| (x.id.as_str(), &x.loc)))
             .chain(comp.machines.iter().map(|x| (x.id.as_str(), &x.loc)))
             .collect();
@@ -1106,7 +1123,7 @@ mod tests {
 
     #[test]
     fn duplicate_id_reports_the_later_declaration() {
-        let src = "component x;\n\nrule plan {\n  does \"plan\";\n}\n\nterm plan {\n  says \"A plan.\";\n}\n";
+        let src = "component x;\n\nterm plan {\n  says \"A plan.\";\n}\n\nrule plan {\n  does \"make a [[plan]]\";\n}\n";
         assert_eq!(codes(src), ["P070@7: `x/plan` is already declared at x.probata:3"]);
     }
 
@@ -1122,7 +1139,7 @@ mod tests {
 
     #[test]
     fn duplicates_are_reported_once_and_not_added() {
-        let src = "component x;\n\nkind Plan {\n  free;\n  free;\n}\n\nmachine M {\n  states a*, b!, b!;\n  go: a -> b;\n}\n";
+        let src = "component x;\n\nkind Plan {\n  free;\n  free;\n}\n\nmachine M {\n  states a*, b!, b!;\n  go: a -> b;\n}\n\nrule r {\n  does \"r\";\n  example e {\n    given plan: Plan = free;\n    expect \"done\";\n  }\n}\n";
         let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
         let x = &model.components["x"];
         assert_eq!(x.kinds[0].values, ["free"]);
@@ -1146,7 +1163,7 @@ mod tests {
 
     #[test]
     fn kind_values_are_kebab_case_and_not_literals() {
-        let src = "component x;\n\nkind Plan {\n  free;\n  Pro;\n  none;\n  true;\n  iphone-16;\n}\n";
+        let src = "component x;\n\nkind Plan {\n  free;\n  Pro;\n  none;\n  true;\n  iphone-16;\n}\n\nrule r {\n  does \"r\";\n  example e {\n    given plan: Plan = free;\n    expect \"done\";\n  }\n}\n";
         let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
         assert_eq!(diags.iter().map(|d| (d.code, d.pos.line)).collect::<Vec<_>>(), [("P011", 5), ("P011", 6), ("P011", 7)]);
         assert_eq!(model.components["x"].kinds[0].values, ["free", "Pro", "iphone-16"]);
@@ -1159,5 +1176,60 @@ mod tests {
         let x = &model.components["x"];
         assert_eq!((x.owns[0].path.as_str(), x.owns[0].loc.line), ("src/", 3));
         assert_eq!((x.owns_not[0].path.as_str(), x.owns_not[0].loc.line), ("src/tests/", 4));
+    }
+
+    #[test]
+    fn a_case_without_decides_is_a_named_condition() {
+        let src = "component x;\n\nrule stays-local {\n  does \"refuse a volume that is not local\";\n  case network {\n    when \"the volume is mounted over the network\";\n  }\n  case read-only {\n    when \"the volume is read-only\";\n  }\n}\n";
+        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        assert!(diags.is_empty(), "{diags:?}");
+        let r = &model.components["x"].rules[0];
+        assert_eq!(r.cases.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["network", "read-only"]);
+        assert!(r.cases.iter().all(|c| c.outcome.is_none()));
+    }
+
+    #[test]
+    fn an_outcome_or_otherwise_without_decides_is_refused() {
+        let src = "component x;\n\nrule r {\n  does \"r\";\n  case c {\n    when \"bad\";\n    refuse \"No.\";\n  }\n}\n";
+        let got = codes(src);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("P080@5: case `c` has an outcome"), "{got:?}");
+        let src = "component x;\n\nrule r {\n  does \"r\";\n  case c {\n    when \"bad\";\n  }\n  otherwise allow;\n}\n";
+        let got = codes(src);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("P080@3: rule `r` has `otherwise`"), "{got:?}");
+    }
+
+    #[test]
+    fn a_decision_without_exact_text_is_refused() {
+        // One verb everywhere and no text: conditions, not a decision.
+        let src = "component x;\n\nkind Check {\n  fail;\n  pass;\n}\n\nrule r {\n  does \"check\";\n  decides Check;\n  case a {\n    when \"a\";\n    fail;\n  }\n  case b {\n    when \"b\";\n    fail;\n  }\n  otherwise pass;\n}\n";
+        let got = codes(src);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("P039@10: every case of rule `r` decides `fail`") && got[0].contains("conditions, not a decision"), "{got:?}");
+        // Several verbs and no text: one rule per outcome.
+        let src = "component x;\n\nkind Verdict {\n  allow;\n  refuse;\n}\n\nrule r {\n  does \"decide\";\n  decides Verdict;\n  case a {\n    when \"a\";\n    refuse;\n  }\n  case b {\n    when \"b\";\n    allow;\n  }\n  otherwise allow;\n}\n";
+        let got = codes(src);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("P039@10:") && got[0].contains("write one rule per outcome"), "{got:?}");
+        // Exact text in one outcome is enough.
+        let fixed = src.replacen("    refuse;", "    refuse \"No.\";", 1);
+        assert_eq!(codes(&fixed), Vec::<String>::new());
+        // `decides` with no case.
+        let src = "component x;\n\nkind Verdict {\n  allow;\n}\n\nrule r {\n  does \"decide\";\n  decides Verdict;\n}\n";
+        let got = codes(src);
+        assert!(got.iter().any(|d| d.starts_with("P039@") && d.contains("has no case")), "{got:?}");
+    }
+
+    #[test]
+    fn law_and_shape_are_not_part_of_the_language() {
+        let src = "component x;\n\nrule r {\n  says \"r\";\n  law \"never twice\";\n}\n";
+        let got = codes(src);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("P038@5: `law` is not part of Probata"), "{got:?}");
+        let src = "component x;\n\nshape S {\n  a: Int;\n}\n";
+        let got = codes(src);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("P018@3: `shape` is not part of Probata"), "{got:?}");
     }
 }

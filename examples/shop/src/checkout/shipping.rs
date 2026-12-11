@@ -1,4 +1,7 @@
 // spec: checkout/shipping-price
+mod order;
+pub use order::Order;
+
 pub fn shipping_price(weight_kg: f64, basket_eur: f64) -> f64 {
     // spec: checkout/shipping-price/heavy
     if weight_kg > 30.0 {

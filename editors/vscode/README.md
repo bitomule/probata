@@ -4,7 +4,7 @@ Highlighting plus everything `probata lsp` offers: diagnostics as you type, form
 completion (keywords per block, the verbs of a rule's `decides` kind, kinds and their values for
 `across` and types, machine states, judges, components after `depends on`, extensions after
 `uses`, the facts and fields of the extensions a component uses, and anything a `[[` can name),
-hover and go to definition (terms, kinds, shapes, rules, cases, examples, machines, states and
+hover and go to definition (terms, kinds, rules, cases, examples, machines, states and
 transitions).
 
 ## Install (local, from this repo)

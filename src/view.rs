@@ -61,7 +61,6 @@ fn rule_view(model: &Model, comp: &Component, r: &Rule) -> Value {
         "does": r.does,
         "says": r.says,
         "because": r.because,
-        "laws": r.laws,
         "decides": r.decides,
         "cases": r.cases.iter().map(|c| format!("{reference}/{}", c.id)).collect::<Vec<_>>(),
         "examples": r.examples.iter().map(|e| json!({
@@ -120,19 +119,14 @@ pub fn views(model: &Model, only: Option<&str>) -> Value {
                 })).collect::<Vec<_>>(),
             }));
         }
-        let types = refs(comp.kinds.iter().map(|k| k.id.as_str()).chain(comp.shapes.iter().map(|s| s.id.as_str())).collect());
-        if (!comp.kinds.is_empty() || !comp.shapes.is_empty()) && wanted(&comp.id, &types) {
+        let types = refs(comp.kinds.iter().map(|k| k.id.as_str()).collect());
+        if !comp.kinds.is_empty() && wanted(&comp.id, &types) {
             out.push(json!({
                 "view": "vocabulary",
                 "ref": comp.id,
                 "component": comp.id,
                 "kinds": comp.kinds.iter().map(|k| json!({
                     "ref": format!("{}/{}", comp.id, k.id), "id": k.id, "values": k.values, "source": source(&k.loc),
-                })).collect::<Vec<_>>(),
-                "shapes": comp.shapes.iter().map(|s| json!({
-                    "ref": format!("{}/{}", comp.id, s.id), "id": s.id,
-                    "fields": s.fields.iter().map(|f| json!({ "name": f.name, "type": f.ty, "default": f.default })).collect::<Vec<_>>(),
-                    "source": source(&s.loc),
                 })).collect::<Vec<_>>(),
             }));
         }
@@ -192,7 +186,7 @@ pub fn views(model: &Model, only: Option<&str>) -> Value {
 mod tests {
     use super::*;
 
-    const SRC: &str = "component x;\n\nowns src/;\nowns not src/gen/;\nexempt docs/ because \"prose\";\nuses shots;\n\nextension shots {\n  fact shot {\n    name: Text;\n  }\n  evidence \"shots/{name}.png\";\n}\n\nkind Verdict {\n  allow;\n  refuse;\n}\n\nrule r {\n  does \"decide\";\n  decides Verdict;\n  case c {\n    when \"bad\";\n    refuse;\n  }\n  otherwise allow;\n  example e {\n    expect \"allowed\";\n  }\n}\n\nmachine M {\n  states a*, b!;\n  go: a -> b;\n}\n";
+    const SRC: &str = "component x;\n\nowns src/;\nowns not src/gen/;\nexempt docs/ because \"prose\";\nuses shots;\n\nextension shots {\n  fact shot {\n    name: Text;\n  }\n  evidence \"shots/{name}.png\";\n}\n\nkind Verdict {\n  allow;\n  refuse;\n}\n\nrule r {\n  does \"decide\";\n  decides Verdict;\n  case c {\n    when \"bad\";\n    refuse \"No.\";\n  }\n  otherwise allow;\n  example e {\n    expect \"allowed\";\n  }\n}\n\nmachine M {\n  states a*, b!;\n  go: a -> b;\n}\n";
 
     fn names(only: &str) -> Vec<String> {
         let (model, diags) = crate::analyze(&[("x.probata".into(), SRC.into())]);

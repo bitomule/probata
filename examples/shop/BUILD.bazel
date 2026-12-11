@@ -7,10 +7,13 @@ filegroup(
     visibility = ["//:__pkg__"],
 )
 
-# The shop's shipping code and its test, so `probata verify` has a real suite to run.
+# The shop's checkout code and its tests, so `probata verify` has real suites to run.
 rust_library(
     name = "shop",
-    srcs = ["src/checkout/shipping.rs"],
+    srcs = [
+        "src/checkout/order.rs",
+        "src/checkout/shipping.rs",
+    ],
     crate_root = "src/checkout/shipping.rs",
     edition = "2024",
 )
@@ -19,6 +22,14 @@ rust_test(
     name = "shipping_test",
     size = "small",
     srcs = ["tests/shipping_test.rs"],
+    edition = "2024",
+    deps = [":shop"],
+)
+
+rust_test(
+    name = "order_test",
+    size = "small",
+    srcs = ["tests/order_test.rs"],
     edition = "2024",
     deps = [":shop"],
 )

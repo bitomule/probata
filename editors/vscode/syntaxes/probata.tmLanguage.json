@@ -19,7 +19,7 @@
     "escape": { "name": "constant.character.escape.probata", "match": "\\\\[\"\\\\]" },
     "explanation": {
       "comment": "Text after these keywords explains; it is not contract.",
-      "begin": "\\b(says|because|when|while|if|does|law|on)\\b\\s*(\")",
+      "begin": "\\b(says|because|when|while|if|does|on)\\b\\s*(\")",
       "beginCaptures": { "1": { "name": "keyword.other.probata" }, "2": { "name": "punctuation.definition.string.begin.probata" } },
       "end": "\"",
       "endCaptures": { "0": { "name": "punctuation.definition.string.end.probata" } },
@@ -40,7 +40,7 @@
           "captures": { "1": { "name": "keyword.declaration.probata" }, "2": { "name": "entity.name.function.probata" } }
         },
         {
-          "match": "\\b(kind|shape|machine)\\s+([A-Z][A-Za-z0-9]*)",
+          "match": "\\b(kind|machine)\\s+([A-Z][A-Za-z0-9]*)",
           "captures": { "1": { "name": "keyword.declaration.probata" }, "2": { "name": "entity.name.type.probata" } }
         },
         {
@@ -67,7 +67,7 @@
     },
     "fact": {
       "patterns": [
-        { "name": "keyword.other.probata", "match": "\\b(states|criteria|given|expect|because|says|does|law|when|while|if|on)\\b" },
+        { "name": "keyword.other.probata", "match": "\\b(states|criteria|given|expect|because|says|does|when|while|if|on)\\b" },
         {
           "comment": "A transition `event:` at the start of a fact.",
           "match": "^\\s*([a-z][a-z0-9-]*)\\s*(:)(?=[^\\]]*->)",

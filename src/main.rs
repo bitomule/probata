@@ -141,7 +141,7 @@ fn cmd_check(paths: &[PathBuf]) -> ExitCode {
         count(|c| c.rules.iter().map(|r| r.examples.len()).sum()),
         count(|c| c.machines.len()),
         count(|c| c.terms.len()),
-        count(|c| c.kinds.len() + c.shapes.len()),
+        count(|c| c.kinds.len()),
         errors,
         warnings
     );
@@ -277,6 +277,12 @@ fn options(args: &[String], flags: &[&str], switches: &[&str]) -> (Vec<(String, 
 
 fn load_checked(specs: &[PathBuf]) -> Option<Workspace> {
     let ws = load(specs);
+    if ws.files.is_empty() {
+        // Nothing to verify is not "everything verified": give each spec folder as its own argument.
+        let given: Vec<String> = specs.iter().map(|p| format!("`{}`", p.display())).collect();
+        eprintln!("no .probata files found in {}", given.join(", "));
+        return None;
+    }
     let errors: Vec<_> = ws.diags.iter().filter(|d| d.severity == Severity::Error).collect();
     if errors.is_empty() {
         return Some(ws);
@@ -386,7 +392,7 @@ fn cmd_validate(args: &[String]) -> ExitCode {
             }
         }
         let n = |k: &str| items.iter().filter(|i| i.kind == k).count();
-        println!("\npending: {} tests to run (probata verify), {} adequate and {} judged to judge (probata judge)", n("test"), n("adequate"), n("judged"));
+        println!("\npending: {} untested (its author writes the test), {} tests to run (probata verify), {} adequate and {} judged to judge (probata judge)", n("untested"), n("test"), n("adequate"), n("judged"));
     }
     if items.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

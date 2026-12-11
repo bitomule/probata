@@ -13,12 +13,15 @@ Probata is a spec language and a spec engine. A spec says what a part of your sy
 as a list of **rules**. Each rule carries its **reason**, so that whoever changes the code later
 knows what the behaviour protects.
 
-Three ideas shape everything else:
+Four ideas shape everything else:
 
 - **Specs are not tests.** A rule states a behaviour; tests, flows and code prove it. They point at
   the rule they prove with a `spec:` comment, and Probata tells you which rules nobody proves.
-- **Everything is typed and deterministic.** IDs, vocabularies (`kind`), records (`shape`), literal
-  units and state machines are checked. The same files give the same answer on every machine.
+- **Everything is typed and deterministic.** IDs, vocabularies (`kind`), literal units and state
+  machines are checked. The same files give the same answer on every machine.
+- **Every construct earns its place.** A test cites it, a check analyses it, or a judge reads it.
+  What none of them would use, the language rejects or warns about: a spec holds nothing that only
+  restates the code.
 - **Probata never draws.** It parses, checks, formats, measures coverage, runs the tests that
   cite a rule and keeps what verified each rule, and it hands the model's views (rules, decision tables, state machines, glossaries) out as JSON.
   Drawing them is the job of a client; a demo web renderer lives in `renderers/web/`.
@@ -93,7 +96,6 @@ The rule is the unit of a spec. Its full reference is `component/rule`, here
 | `does "…";` | one or more | What the system does. |
 | `says "…";` | at most one | A statement about the system, for rules that are not an action. |
 | `because "…";` | at most one | The reason. Keep it short. |
-| `law "…";` | any | A property that always holds, to link property-based tests to. |
 
 A rule needs at least one `does` or a `says`. Use `does` for behaviour and `says` for a statement;
 having both is allowed but gives warning `W101`.
@@ -133,6 +135,18 @@ A lesson learned is also a rule: write what the system does now, and put the inc
 `because`. An end-to-end journey (a UI flow that walks the running app) is a rule too; the flow
 cites it like any other test. There is no separate "journey" or "flow" construct.
 
+A property that always holds is a rule too. Write it as its own rule with `says`, so a
+property-based test can cite it by name:
+
+```probata
+rule refund-never-exceeds-payment {
+  says "A refund never returns more than the buyer paid for the order.";
+  because "the shop pays the difference out of its own pocket";
+}
+```
+
+There is no `law` fact inside a rule: no test could cite it, so it is error `P038`.
+
 ### Exact text and explanation
 
 Quoted text plays one of two roles. In `says`, `because`, `when`, `while`, `if`, `does` and
@@ -153,7 +167,7 @@ rule refund-window {
 
 `check` resolves every `[[…]]` and reports one that names nothing (`P093`). A reference is
 written from the current component: `rule`, `rule/case`, `rule/example`, `Machine/event`, a term,
-kind, shape or machine, or `component/…` for another component's (which needs `depends on`,
+kind or machine, or `component/…` for another component's (which needs `depends on`,
 below). The same `[[…]]` is also read in an example's prose. Exact text is never interpreted: in
 `refuse "…"` or a `Text` value, `[[` is just two characters.
 
@@ -167,38 +181,40 @@ term basket {
 }
 ```
 
-`probata view` collects the terms of a component into a glossary view.
+`probata view` collects the terms of a component into a glossary view. A term earns its place
+when the spec uses it: cite it as `[[basket]]` where a text means it, as in
+`does "empty the [[basket]] after payment"`. A term no `[[…]]` cites gives warning `W107`: say
+where it applies, or drop it.
 
-## Kinds and shapes
+## Kinds
 
-A `kind` is a closed list of values, one per fact. A `shape` is a record of typed fields. Both are
-named like types, starting with a capital letter (`Shipping`, `Parcel`). The values of a kind are
-kebab-case (`post`, `iphone-16`), and `none`, `true` and `false` cannot be values: they are
-literals.
+A `kind` is a closed list of values, one per fact. It is named like a type, starting with a
+capital letter (`Carrier`, `Shipping`). Its values are kebab-case (`post`, `iphone-16`), and
+`none`, `true` and `false` cannot be values: they are literals.
 
 ```probata
 kind Carrier {
   post;
   courier;
 }
-
-shape Parcel {
-  weight: Decimal;
-  carrier: Carrier = post;
-  tracked: Bool = false;
-}
 ```
 
-A field is `name: Type;` or `name: Type = default;`. The built-in types are `Text`, `Int`,
-`Decimal`, `Bool`, `Size`, `Duration`, `Percent` and `Time`; `[T]` is a list of `T`, `T?` is `T` or
-`none`, and any kind or shape is a type too. Defaults are checked against the type: `= post` must
-be a value of `Carrier`, `= 15s` must be a duration, and so on. Units are glued to their number:
+A kind is a type wherever a type is written: in a typed example value (`given carrier: Carrier =
+post;`, see [Examples](#examples)), in an extension's fact, or as the dimension of an `across`.
+The built-in types are `Text`, `Int`, `Decimal`, `Bool`, `Size`, `Duration`, `Percent` and `Time`;
+`[T]` is a list of `T` and `T?` is `T` or `none`. Values are checked against their type: `post`
+must be a value of `Carrier`, `15s` must be a duration, and so on. Units are glued to their number:
 `1.5GB`, `0.5GiB`, `15s`, `20min`, `10%`, `09:58`. There is no expression language: values are
 literals.
 
+A kind must be used. One that no rule decides and no example, fact or `across` takes gives
+warning `W108`, and so does a value of a decided kind that no rule decides. There are no record
+types: a record of fields would only restate the code, and nothing would check it (`shape` is
+error `P018`). Name the values a rule decides with a kind, and the exact ones in its examples.
+
 ## Depending on other components
 
-Kinds, shapes and rules are shared across components by qualifying them with the component,
+Kinds and rules are shared across components by qualifying them with the component,
 `component/Kind`. The shop keeps its languages and themes in a common `app` component:
 
 ```probata
@@ -238,10 +254,38 @@ Without `depends on app;`, citing `app/Lang` is an error (`P091`) that says whic
 `P090`, and one that nothing cites is warning `W106`. Dependencies are the map of who relies on
 whom: the top of a file tells you what else to read.
 
-## Decisions with cases
+## Cases: conditions and decisions
 
-When a rule chooses between outcomes, list the choices as **cases**. The rule names the kind whose
-values are the possible outcomes with `decides`, and every case ends in one of those values:
+A rule can name the situations it covers as **cases**. A case has an ID and one trigger, and a
+test cites it as `component/rule/case`. Cases come in two forms.
+
+### Named conditions
+
+Without `decides`, a case is a named condition: the rule's `does` says what happens, and each case
+names one situation it covers. A rule that refuses unsafe volumes:
+
+```probata
+rule only-local-writable-volumes {
+  does "watch a volume only while it can be read, is local and can be written";
+  does "ignore it in each case below";
+  case read-only {
+    when "the volume is read-only";
+  }
+  case on-the-network {
+    when "the volume is on the network";
+  }
+}
+```
+
+Each case is something a test must prove on its own: `only-local-writable-volumes/read-only` is
+cited by one test, `only-local-writable-volumes/on-the-network` by another. A case under a rule without `decides` holds
+a trigger and nothing else. An outcome there, or an `otherwise`, is error `P080`.
+
+### Decision tables
+
+When a rule chooses between outcomes and the outcomes are part of the contract, it **decides**.
+The rule names the kind whose values are the possible outcomes with `decides`, and every case ends
+in one of those values:
 
 ```probata
 kind Shipping {
@@ -268,13 +312,21 @@ rule shipping-price {
 How it reads:
 
 - Each `case` has an ID (`heavy`), one trigger and one outcome. The outcome is a value of the
-  `decides` kind, alone (`free;`) or followed by its exact text (`charge "12 €";`).
+  `decides` kind, alone (`free;`) or followed by its exact text (`charge "12 €";`). A case with
+  no outcome under `decides` is error `P036`.
 - The **first case that matches wins**, so order matters: a heavy parcel in a 60 € basket pays
   12 €. A `case` written after `otherwise` could never apply, and is an error.
 - `otherwise` says what happens when no case matches. Leaving it out is allowed but gives warning
   `W102`.
-- Using a verb that is not a value of the kind is an error (`P083`), and so is having cases without
-  `decides` (`P080`). An editor using `probata lsp` completes the verbs from the kind.
+- Using a verb that is not a value of the kind is an error (`P083`). An editor using
+  `probata lsp` completes the verbs from the kind.
+- At least one outcome must carry exact text, like `charge "12 €"`. Error `P039` refuses a table
+  whose outcomes are bare verbs, because the verbs alone only restate the rule's `does`:
+  - when every case has the same verb (eight checks that all `fail`), these are conditions, not a
+    decision: drop `decides`, `otherwise` and the outcomes, and keep the cases as named
+    conditions;
+  - when the verbs differ, write one rule per outcome, or give the outcomes their exact text.
+  - `decides` with no case at all is `P039` too.
 
 Probata does not run the verbs; they are names your code and tests agree on. A login lockout can
 use a `Verdict` kind with `refuse` and `allow`, and its refusal message is exact text:
@@ -301,7 +353,7 @@ rule lock-after-failed-attempts {
 ```
 
 A case has its own reference, `component/rule/case`, here `login/lock-after-failed-attempts/locked`.
-`probata view` turns a rule with cases into a decision table.
+`probata view` turns a rule that decides into a decision table.
 
 ## Examples
 
@@ -334,7 +386,7 @@ rule hold-the-items {
 }
 ```
 
-Typed values are checked like shape defaults: `2%` must be a `Percent`, `15min` a `Duration`,
+Typed values are checked against their type: `2%` must be a `Percent`, `15min` a `Duration`,
 `14:00` a `Time`, and a `Text` value must be quoted.
 
 When the literal says its type, leave the type out and write `name = value`:
@@ -363,6 +415,11 @@ or a boundary (`never under 0.30 €`: what does a 10 € basket pay?), the orde
 parcel in a basket over 50 €), a computation that is easy to get wrong (a refund that returns
 shipping for one parcel of an order but not the other). Each example has an ID inside the rule, so a test can cite
 it as `component/rule/example`.
+
+A **typed** example (one with a `name: Type = value` or `name = value` binding) is contract: a test
+must cite it, like a case, before the rule counts as tested (see [Verifying rules](#verifying-rules)).
+An example written only in prose illustrates the rule for the reader; nothing checks it, so no test
+has to cite it.
 
 **When not to.** Do not restate the rule with numbers when the numbers add nothing, and do not use
 examples as a list of test cases: the tests live with the code and cite the rule. Most rules in the
@@ -413,8 +470,9 @@ machine Order {
 }
 ```
 
-A test cites a transition by its event, `component/Machine/event`, like a rule. The shop's order
-test cites one:
+A test cites a transition by its event, `component/Machine/event`, like a rule. An event is a unit
+of verification of its own, like a rule: it needs a test that cites it, and a validator judges
+whether those tests really check it. The shop's order test cites one:
 
 ```rust
 // spec: checkout/Order/pay
@@ -437,7 +495,7 @@ QR code, a message reads politely. Such a rule says who judges it and against wh
 rule summary-shows-total {
   says "The checkout summary shows the total with shipping before paying.";
   judged by capture;
-  evidence docs/captures/summary/*.png;
+  evidence "tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.{Lang}-{Theme}.png";
   across app/Lang;
   across app/Theme: light;
   criteria {
@@ -454,6 +512,11 @@ rule summary-shows-total {
 - `across Kind;` multiplies the evidence by every value of a kind; `across Kind: a | b;` by a
   subset. Write one `across` per dimension. Here the matrix is every `app/Lang` (es, it, pt) times
   `light`, so the view reports 3 expected captures.
+- Each `across` dimension must have its place in an `evidence` path, as `{Kind}` with the kind's
+  own name, so the path says where the capture of each value goes. A path with a placeholder is
+  quoted. Without one, `across` is error `P087`. The shop keeps three captures,
+  `testTotalIncludesShipping.es-light.png`, `.it-light.png` and `.pt-light.png`, and
+  `probata judge --kind judged` refuses until every combination of values has its versioned file.
 
 `judged by person` covers checks that only a human can do, such as a weekly manual pass or a
 physical device:
@@ -516,7 +579,8 @@ appId: com.example.shop
 A mark names a rule (`component/rule`), one of its cases or examples (`component/rule/case`), or
 a transition (`component/Machine/event`). It must come right after the comment opener (`//`,
 `//!`, `///`, `#`, `--`, `/*`, `*`, `<!--` or `;`): `// spec: a/b` is a mark, `// TODO spec: a/b`
-is not, and neither is `spec:` inside a string or after a `#!` shebang. A mark that names
+is not, and neither is `spec:` inside a string or after a `#!` shebang. A test that proves one case
+cites the case, not only the rule: `// spec: checkout/shipping-price/heavy`. A mark that names
 something that does not exist is reported by `coverage` (the shop's `tests/shipping_test.rs` cites
 `checkout/shiping-price/…` and `tests/order_test.rs` cites `checkout/Order/refund` on purpose). A
 mark with characters no reference has, such as `spec: checkout/shipping_price`, is reported as
@@ -545,7 +609,7 @@ extension snapshot-testing {
 }
 ```
 
-- `fact <name> { … }` declares a fact with typed fields, written like shape fields; `T?` makes a
+- `fact <name> { … }` declares a fact with typed fields, each `name: Type;`; `T?` makes a
   field optional. The name cannot be one of the core rule facts (`does`, `case`, `evidence`…).
 - `evidence "…";` is a path pattern (the globs of `owns`) where `{field}` stands for the value of
   that field in each use. A field the use leaves out matches anything.
@@ -559,9 +623,10 @@ component checkout;
 depends on testing;
 uses testing/snapshot-testing;
 
-rule summary-shows-total {
-  says "The checkout summary shows the total with shipping before paying.";
-  snapshot test: "SummaryViewTests", name: "testTotalIncludesShipping";
+rule refund-window {
+  does "let the buyer ask for a refund within 48 hours of delivery";
+  snapshot test: "RefundTests";
+  because "after that the payment has reached the seller";
 }
 ```
 
@@ -571,6 +636,10 @@ uses (`P101`), every field must exist and fit its type, and every required field
 needs `depends on` like any other citation; a local one is just `uses extension;`. `coverage`
 fills each pattern with the use's values, links every versioned file that matches to the rule, and
 reports a use whose pattern finds nothing (`C007`), so a renamed test never goes unnoticed.
+
+The files an extension finds count as the rule's evidence on their own. A judged rule whose
+`evidence` repeats a file its extension fact already finds is error `C009`: drop the `evidence`
+line and let the fact say it once.
 
 The repository's `extensions/` folder holds generic extensions (snapshot images, UI flows, golden
 files) to copy into a project and adjust; see its README.
@@ -605,22 +674,22 @@ probata coverage --root examples/shop
 ```
 
 ```text
-Coverage of examples/shop (12 versioned files)
+Coverage of examples/shop (15 versioned files)
 
 Rules
   checkout/shipping-price            2 artifacts   [heavy ✓, free-over-50 ✓]
   checkout/buyer-completes-purchase  1 artifact
   checkout/refund-window             — no artifact cites it
-  checkout/summary-shows-total       1 artifact
+  checkout/summary-shows-total       judged by capture
 
 Machines (transitions cited by event)
   checkout/Order   [pay ✓, ship ·, deliver ·, cancel ·]
 
 Deletion test (versioned files, without specs)
-  cites a rule             4 files     46 lines
+  cites a rule             5 files     77 lines
   owned, no rule cited      1 file     13 lines   src/checkout/SummaryView.swift
   no spec at all            1 file     11 lines   src/legacy/coupons.rs
-  → 16% of the lines have no spec (11 of 70)
+  → 11% of the lines have no spec (11 of 101)
 
 Exempt (left out of the test)
   BUILD.bazel  — build configuration
@@ -632,8 +701,8 @@ tests/shipping_test.rs:9: error[C003]: `checkout/shiping-price/free-over-50`: co
 ```
 
 Reading it: `refund-window` is a rule nobody proves yet, and its snapshot test has no recorded
-image. `summary-shows-total` is cited by the image its snapshot test recorded, found by the
-extension. Of the order machine, only `pay` has a test. `SummaryView.swift` belongs to `checkout`
+image. `summary-shows-total` is judged by capture: its judge reads the three captures its
+`evidence` path names. Of the order machine, only `pay` has a test. `SummaryView.swift` belongs to `checkout`
 but cites no rule. `coupons.rs` is code no spec answers for: either it needs a spec or it can go.
 The errors make the command fail; a `C008` warning alone would not.
 
@@ -645,9 +714,20 @@ owned and exempt are errors.
 
 A spec says what must hold; the **ledger** says what verified it. Nobody types "pass": a test's
 pass is written only when its runner says it passed, and a judgement rests on fingerprints of what
-was read. A rule proven by tests needs two things: every test file that cites it passed, and a
-validator judged that those tests really check it (an **adequate** judgement). A judged rule needs
-a **judged** judgement resting on its evidence.
+was read.
+
+What a test proves on its own is a **unit**: a rule, or an event of a machine
+(`checkout/Order/pay`). A unit proven by tests needs three things:
+
+- tests that cite it, run by a runner. Inside a rule that is not judged, each case and each typed
+  example must also be cited by name by such a test (`checkout/shipping-price/heavy`): a rule is
+  not tested while one of its conditions goes untested. Prose examples illustrate and need no
+  citation;
+- every test file that cites it passed;
+- a validator judged that those tests really check it (an **adequate** judgement).
+
+A judged rule needs a **judged** judgement resting on its evidence; its judge reads all of it, so
+its parts need no test of their own.
 
 ### Tests and runners
 
@@ -703,23 +783,48 @@ probata validate --root examples/shop
 ```
 
 ```text
+test     missing tests/order_test.rs
+                 runner bazel
 test     missing tests/shipping_test.rs
                  runner bazel
-adequate missing checkout/shipping-price
+untested missing checkout/shipping-price/free-over-50
                  examples/shop/specs/checkout.probata:18
-                 tests/shipping_test.rs
+untested missing checkout/buyer-completes-purchase
+                 examples/shop/specs/checkout.probata:41
+untested missing checkout/refund-window
+                 examples/shop/specs/checkout.probata:46
 judged   missing checkout/summary-shows-total
                  examples/shop/specs/checkout.probata:52
-                 tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.1.png
+                 tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.es-light.png
+                 tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.it-light.png
+                 tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.pt-light.png
+adequate missing checkout/Order/pay
+                 examples/shop/specs/checkout.probata:33
+                 tests/order_test.rs
+untested missing checkout/Order/ship
+                 examples/shop/specs/checkout.probata:33
+untested missing checkout/Order/deliver
+                 examples/shop/specs/checkout.probata:33
+untested missing checkout/Order/cancel
+                 examples/shop/specs/checkout.probata:33
 
-pending: 1 tests to run (probata verify), 1 adequate and 1 judged to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 tests to run (probata verify), 1 adequate and 1 judged to judge (probata judge)
 ```
 
 Each item has a kind, a state and what to read:
 
+- `untested`: a unit no test a runner runs cites (and no judge reads), or a case or typed example
+  no such test cites by name. Only its author can resolve it, by writing the test; a validator
+  reports it and moves on.
 - `test`: a test file with no pass at its current fingerprint. `probata verify` runs it.
-- `adequate`: a rule whose tests nobody has judged to really check it. Read the rule and its tests.
+- `adequate`: a unit whose tests nobody has judged to really check it. Read the rule or the event
+  and its tests. A rule with an untested part is not offered yet: the author goes first.
 - `judged`: a judged rule waiting for its judgement. Read the rule and its evidence.
+
+The shop's six `untested` items are on purpose, and each one is the author's work:
+`free-over-50` has a test, but its mark misspells the rule (`shiping-price`), so nothing valid
+cites the case; the Maestro flow cites `buyer-completes-purchase`, but no extension the component
+uses runs it; nothing tests `refund-window`; and only `pay` of the order machine has a test.
 
 The state is `missing` (never recorded), `stale` (recorded, but something it rested on changed) or
 `unmet` (judged, and it did not hold). `validate` exits `0` when the list is empty, `1` when something is
@@ -732,13 +837,15 @@ probata verify --root examples/shop
 ```
 
 ```text
+▶ bazelisk test //examples/shop:order_test
 ▶ bazelisk test //examples/shop:shipping_test
+✓ tests/order_test.rs  //examples/shop:order_test passed
 ✓ tests/shipping_test.rs  //examples/shop:shipping_test passed
 ```
 
 `verify` runs every test file that has no pass at its current **fingerprint** through its runner,
 and writes a pass to the ledger for each one that passes. The fingerprint covers the test file,
-the code its component owns, and the meaning of the component's rules the file cites. Run it again
+the code its component owns, and the meaning of the component's rules and events the file cites. Run it again
 with nothing changed and nothing runs:
 
 ```text
@@ -752,45 +859,77 @@ runs, a test that passed writes nothing either: the pass would claim code it nev
 
 ### Judging
 
-A passing test proves a rule only if it really checks it. A validator reads the rule and every
-test that cites it, and records whether a broken rule would make one of them fail:
+A passing test proves a unit only if it really checks it. A validator reads the rule or the event
+and every test that cites it, and records whether a broken one would make a test fail. The shop's
+`shipping-price` is not ready for that, because no test cites its case `free-over-50` yet:
 
 ```sh
 probata judge checkout/shipping-price met --kind adequate --root examples/shop \
-  --reasoning "shipping_test.rs checks the heavy case (31 kg pays 12); the free-over-50 test cites a misspelled rule" \
-  --nearest-wrong "charging 4.99 for a basket over 50 € would pass: no valid test cites free-over-50"
+  --reasoning "…" --nearest-wrong "…"
 ```
 
 ```text
-judged checkout/shipping-price adequate met: examples/shop/.probata/ledger/checkout/adequate/shipping-price.json
+not judged: no test cites checkout/shipping-price/free-over-50 yet: an adequate judgement covers the whole rule
 ```
 
-- The verdict is `met` or `unmet`. An `unmet` makes the rule **failed** until it is judged again.
+The `pay` event is ready:
+
+```sh
+probata judge checkout/Order/pay met --kind adequate --root examples/shop \
+  --reasoning "order_test.rs pays a placed order and checks it is paid" \
+  --nearest-wrong "paying an order twice would pass: no test pays one that is already paid"
+```
+
+```text
+judged checkout/Order/pay adequate met: examples/shop/.probata/ledger/checkout/adequate/Order/pay.json
+```
+
+- The verdict is `met` or `unmet`. An `unmet` makes the unit **failed** until it is judged again.
 - `--kind adequate` needs `--nearest-wrong`: the closest broken behaviour the tests would still
-  accept. Naming it is what keeps the judgement honest.
+  accept. Naming it is what keeps the judgement honest. It works for rules and for events.
 - `--kind judged` is for rules with `judged by`, and rests on the versioned files the rule's
-  `evidence` matches. Without them it is refused: a `capture` needs an image (`png`, `jpg`,
-  `jpeg`, `webp`), a `video` a video (`mov`, `mp4`, `webm`), and an `agent` at least one file.
-  Only a `person` may judge with no evidence.
+  `evidence` paths match, plus those its extension facts find. Without them it is refused: a
+  `capture` needs an image (`png`, `jpg`, `jpeg`, `webp`), a `video` a video (`mov`, `mp4`,
+  `webm`), and an `agent` at least one file. Only a `person` may judge with no evidence. With
+  `across`, it is refused until every combination of values has its file.
 - The fingerprint goes to the ledger; the reasoning goes to `.probata/runs/judgements.jsonl`,
   which stays out of git.
 
-The shop's `summary-shows-total` points its `evidence` at the image its snapshot test recorded,
-`tests/__Snapshots__/SummaryViewTests/*.png`, so whoever judges it looks at exactly what the test
-produced:
+The shop's `summary-shows-total` names one capture per language,
+`tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.{Lang}-{Theme}.png`, and its
+judge opens all three:
 
-(The shop's image is a placeholder; in a real project you open it before you judge.)
+(The shop's images are placeholders; in a real project you open them before you judge.)
 
 ```sh
 probata judge checkout/summary-shows-total met --kind judged --root examples/shop \
-  --reasoning "the summary capture shows 54.99 €, the sum of its lines with shipping"
+  --reasoning "the es, it and pt captures show the total with shipping, equal to the sum of its lines"
 ```
 
 ```text
 judged checkout/summary-shows-total judged met: examples/shop/.probata/ledger/checkout/judged/summary-shows-total.json
 ```
 
-With every item resolved, the round is closed:
+With every test run and every judgement made, what is left is the author's:
+
+```text
+untested missing checkout/shipping-price/free-over-50
+                 examples/shop/specs/checkout.probata:18
+untested missing checkout/buyer-completes-purchase
+                 examples/shop/specs/checkout.probata:41
+untested missing checkout/refund-window
+                 examples/shop/specs/checkout.probata:46
+untested missing checkout/Order/ship
+                 examples/shop/specs/checkout.probata:33
+untested missing checkout/Order/deliver
+                 examples/shop/specs/checkout.probata:33
+untested missing checkout/Order/cancel
+                 examples/shop/specs/checkout.probata:33
+
+pending: 6 untested (its author writes the test), 0 tests to run (probata verify), 0 adequate and 0 judged to judge (probata judge)
+```
+
+When the list is empty, `validate` says so and the round is closed:
 
 ```text
 clean: every test passed and every judgement holds at the current fingerprints
@@ -811,27 +950,76 @@ probata status --root examples/shop
 ```
 
 ```text
+· checkout/Order/cancel              not verified — no test cites this event
+· checkout/Order/deliver             not verified — no test cites this event
+· checkout/Order/ship                not verified — no test cites this event
 · checkout/buyer-completes-purchase  not verified (no runner) — tests/maestro/buyer_completes_purchase.yaml cites it, but no extension this component uses runs it
 · checkout/refund-window             not verified — no test cites it and it is not judged
+· checkout/shipping-price            not verified (shipping_test.rs, parts, adequate) — no test cites free-over-50
+✓ checkout/Order/pay                 passed (order_test.rs, adequate)
+✓ checkout/summary-shows-total       passed (judged by capture)
+
+8 rules and events: 2 passed, 0 failed, 0 stale, 6 not verified
+```
+
+Each rule and each event gets one state, with what verifies it in brackets and the reason after
+the dash:
+
+- **passed** `✓`: every test file that cites it passed at its current fingerprint, every case and
+  typed example is cited, and its tests were judged adequate; or, when it is judged, it was judged
+  `met` at its current fingerprint.
+- **failed** `✗`: it was judged `unmet`.
+- **stale** `⟳`: it passed once, but something it rested on has changed since.
+- **not verified** `·`: a test has never passed or was never judged adequate, a part has no test
+  (`parts`, with the parts named after the dash), a file cites it but no runner runs that file,
+  nothing cites it, or it waits for a judgement.
+
+A unit takes the worst state of its parts. Here `shipping-price` waits for a test of
+`free-over-50`, the Maestro flow cites `buyer-completes-purchase` but no extension the component
+uses runs it, and nothing proves `refund-window` or three of the order's events.
+
+### The author's part
+
+An `untested` item goes back to whoever wrote the work. Fix the mark in
+`examples/shop/tests/shipping_test.rs` (`shiping-price` → `shipping-price`) and validate again:
+
+```text
+test     stale   tests/shipping_test.rs
+                 runner bazel
+adequate missing checkout/shipping-price
+                 examples/shop/specs/checkout.probata:18
+                 tests/shipping_test.rs
+untested missing checkout/buyer-completes-purchase
+                 examples/shop/specs/checkout.probata:41
+untested missing checkout/refund-window
+                 examples/shop/specs/checkout.probata:46
+untested missing checkout/Order/ship
+                 examples/shop/specs/checkout.probata:33
+untested missing checkout/Order/deliver
+                 examples/shop/specs/checkout.probata:33
+untested missing checkout/Order/cancel
+                 examples/shop/specs/checkout.probata:33
+
+pending: 5 untested (its author writes the test), 1 tests to run (probata verify), 1 adequate and 0 judged to judge (probata judge)
+```
+
+Every case of `shipping-price` is now cited, so the rule is offered for an adequate judgement, and
+the edited test must run again. After `verify` and a `judge --kind adequate`, `status` shows:
+
+```text
+· checkout/Order/cancel              not verified — no test cites this event
+· checkout/Order/deliver             not verified — no test cites this event
+· checkout/Order/ship                not verified — no test cites this event
+· checkout/buyer-completes-purchase  not verified (no runner) — tests/maestro/buyer_completes_purchase.yaml cites it, but no extension this component uses runs it
+· checkout/refund-window             not verified — no test cites it and it is not judged
+✓ checkout/Order/pay                 passed (order_test.rs, adequate)
 ✓ checkout/shipping-price            passed (shipping_test.rs, adequate)
 ✓ checkout/summary-shows-total       passed (judged by capture)
 
-4 rules: 2 passed, 0 failed, 0 stale, 2 not verified
+8 rules and events: 3 passed, 0 failed, 0 stale, 5 not verified
 ```
 
-Each rule gets one state, with what verifies it in brackets and the reason after the dash:
-
-- **passed** `✓`: every test file that cites it passed at its current fingerprint and its tests
-  were judged adequate, or, when it is judged, it was judged `met` at its current fingerprint.
-- **failed** `✗`: it was judged `unmet`.
-- **stale** `⟳`: it passed once, but something it rested on has changed since.
-- **not verified** `·`: a test has never passed or was never judged adequate, a file cites it but
-  no runner runs that file, nothing cites it, or it waits for a judgement.
-
-A rule takes the worst state of its parts. Here, the Maestro flow cites `buyer-completes-purchase`
-but no extension the component uses runs it, and nothing proves `refund-window`.
-
-`status` exits `1` when a rule failed, and with `--strict` when any rule has not passed; `--json`
+`status` exits `1` when a unit failed, and with `--strict` when any unit has not passed; `--json`
 prints the same rows as data.
 
 ### Staleness
@@ -843,34 +1031,49 @@ probata validate --root examples/shop
 ```
 
 ```text
+test     stale   tests/order_test.rs
+                 runner bazel
 test     stale   tests/shipping_test.rs
                  runner bazel
+untested missing checkout/buyer-completes-purchase
+                 examples/shop/specs/checkout.probata:41
+untested missing checkout/refund-window
+                 examples/shop/specs/checkout.probata:46
+untested missing checkout/Order/ship
+                 examples/shop/specs/checkout.probata:33
+untested missing checkout/Order/deliver
+                 examples/shop/specs/checkout.probata:33
+untested missing checkout/Order/cancel
+                 examples/shop/specs/checkout.probata:33
 
-pending: 1 tests to run (probata verify), 0 adequate and 0 judged to judge (probata judge)
+pending: 5 untested (its author writes the test), 2 tests to run (probata verify), 0 adequate and 0 judged to judge (probata judge)
 ```
 
-The pass belongs to the old fingerprint, so it no longer counts. `probata verify` runs the test
-again; it fails, nothing is written, and the item stays until the code is fixed:
+Both test files rest on the code `checkout` owns, so both passes belong to the old fingerprint and
+no longer count. `probata verify` runs them again; the order test passes, the shipping test fails,
+nothing is written for it, and its item stays until the code is fixed:
 
 ```text
+▶ bazelisk test //examples/shop:order_test
 ▶ bazelisk test //examples/shop:shipping_test
+✓ tests/order_test.rs  //examples/shop:order_test passed
 ✗ tests/shipping_test.rs  //examples/shop:shipping_test failed (exit status: 3) after 1s; log examples/shop/.probata/runs/examples_shop_shipping_test.log
 …the last 12 lines of the log…
 ```
 
-Put `12.0` back and the round is clean again without running anything, because the ledger still
-holds the pass of that fingerprint.
+Put `12.0` back and only the five `untested` items are left, without running anything, because
+the ledger still holds the pass of that fingerprint.
 
-Validation is **incremental**. Fingerprints are per test file and per rule, and each covers only
+Validation is **incremental**. Fingerprints are per test file and per unit, and each covers only
 what that item rests on:
 
-- a test file's pass: the file, the code its component owns, and the meaning of the rules of that
-  component it cites;
-- an adequate judgement: the rule's meaning and every test file that cites it;
-- a judged judgement: the rule's meaning and every versioned file its `evidence` matches.
+- a test file's pass: the file, the code its component owns, and the meaning of the rules and
+  events of that component it cites;
+- an adequate judgement: the meaning of the rule or event, and every test file that cites it;
+- a judged judgement: the rule's meaning and every versioned file its evidence matches.
 
 So a change re-opens only the items that rest on it. Above, the code changed but neither the rule
-nor its test did: the test must run again, and the adequate judgement still holds. Changing one
+nor the tests did: the tests must run again, and the adequate judgements still hold. Changing one
 component re-opens only that component's items; everything else stays valid. Moving a rule or
 reformatting its file changes nothing, because a rule's meaning is its model without positions.
 Nothing stays green by inertia.
@@ -882,6 +1085,7 @@ The ledger is a few small files under `.probata/ledger/`, committed with the cod
 ```text
 .probata/ledger/checkout/tests/tests__shipping_test.rs.json    {"format":1,"passes":["…", …]}
 .probata/ledger/checkout/adequate/shipping-price.json          {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
+.probata/ledger/checkout/adequate/Order/pay.json               {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 .probata/ledger/checkout/judged/summary-shows-total.json       {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 ```
 
@@ -913,7 +1117,7 @@ extension. It re-checks the whole workspace as you type, so its diagnostics are 
 It formats on save, completes keywords per block, the verbs of a rule's `decides` kind, kinds and
 their values, types, machine states, judges, components after `depends on`, extensions after
 `uses`, the facts and fields of the extensions a component uses, and anything a `[[` can name. It
-shows a hover and goes to the definition of terms, kinds, shapes, rules, machines, states, cases,
+shows a hover and goes to the definition of terms, kinds, rules, machines, states, cases,
 examples and transitions.
 
 If a repository holds several independent sets of specs (like this one, with `examples/shop` and
@@ -932,13 +1136,15 @@ probata fmt specs                   # rewrite in the canonical layout
 probata fmt --check specs           # in CI: exits 1 if a file is not canonical
 probata view specs --ref checkout   # the views as JSON, for a client to draw
 probata coverage --root .           # who cites which rule, and the deletion test
-probata validate --root .           # what is not valid: tests to run, rules to judge
+probata validate --root .           # what is not valid: tests to write, tests to run, units to judge
 probata verify --root .             # run the tests whose pass is missing or stale
 probata judge c/rule met --kind adequate --reasoning "…" --nearest-wrong "…"
 probata status --root .             # what passed, failed, went stale or is not verified
 ```
 
 - Run `check` while you write. Warnings (`W…`) do not fail the command; errors (`P…`) do.
+- When you add a case or a typed example, write the test that cites it in the same change:
+  `validate` lists it as `untested` until you do.
 - Run `fmt` before committing. The layout has no options: two-space indent, one fact per line,
   every block unfolded even when it holds one fact, no aligned columns. Comments are kept.
 - Before a pull request whose specs or code changed, have someone who did not write it run a

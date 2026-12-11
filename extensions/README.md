@@ -30,7 +30,7 @@ extension golden-files {
 }
 ```
 
-- `fact <name> { field: Type; … }`: the fact rules state. Fields are typed like shape fields; `T?`
+- `fact <name> { field: Type; … }`: the fact rules state. Fields are `name: Type;` with the types of the reference (§7); `T?`
   (or a default) makes a field optional. The name cannot be a core rule fact (`does`, `case`,
   `evidence`…).
 - `evidence "<pattern>";`: a path pattern with the globs of `owns`, where `{field}` is replaced by
@@ -45,9 +45,9 @@ component checkout;
 depends on testing;
 uses testing/snapshot-testing;
 
-rule summary-shows-total {
-  says "The checkout summary shows the total with shipping before paying.";
-  snapshot test: "SummaryViewTests";
+rule refund-window {
+  does "let the buyer ask for a refund within 48 hours of delivery";
+  snapshot test: "RefundTests";
 }
 ```
 
@@ -58,10 +58,15 @@ declares (`P101`), an unknown, repeated or missing field (`P102`), a value of th
 (`P086`), a bad `uses` (`P103`), a malformed extension (`P100`). See the
 [reference](../docs/reference.md) for the details.
 
+The files an extension finds are the rule's evidence. For a judged rule they are what its judge
+reads, with no `evidence` line: a rule's own `evidence` that names a file its extension fact
+already finds is `C009`. A test still proves each case of a rule only by citing it by name with a
+`spec:` mark.
+
 ## Runners: extensions that run tests
 
-A spec never lists its tests. A test is a file that cites a rule with a `spec:` mark, and an
-extension with a `runner` runs it for `probata verify`. The example shop declares one in its
+A spec never lists its tests. A test is a file that cites a rule, a part of a rule or a machine
+event with a `spec:` mark, and an extension with a `runner` runs it for `probata verify`. The example shop declares one in its
 `testing` component (`examples/shop/specs/testing.probata`):
 
 ```

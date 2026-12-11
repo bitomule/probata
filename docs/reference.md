@@ -98,32 +98,34 @@ the payment is on its way";`. The reference is everything between `[[` and the n
 (`P093`); a reference to another component needs `depends on` (`P091`).
 
 `[[…]]` is read in the texts of `says` (rules, terms and extensions), `because`, `when`, `while`,
-`if`, `does`, `law`, the triggers of cases, `criteria`, and an example's prose (`given "…"`,
+`if`, `does`, the triggers of cases, `criteria`, and an example's prose (`given "…"`,
 `on "…"`, `expect "…"`). Exact text is never interpreted: in the text of an outcome or a `Text`
 value, `[[` and `]]` are ordinary characters.
+
+A term is there to be cited: a term that no `[[…]]` names is warning `W107`.
 
 ## 3. Names and references
 
 | Name | Rule | Used for |
 |---|---|---|
 | kebab-case ID | Starts with `a`–`z`; only `a`–`z`, `0`–`9` and `-`; no trailing `-`; no `--`. | components, terms, rules, cases, examples, states, events, extensions, extension facts, kind values |
-| type name | Starts with `A`–`Z`; only ASCII letters and digits. | kinds, shapes, machines |
+| type name | Starts with `A`–`Z`; only ASCII letters and digits. | kinds, machines |
 
 A name that breaks its rule is `P011`. A kind value also may not be `none`, `true` or `false`,
-which are literals (`P011`). Not checked: the names of shape and fact fields, and the names in
+which are literals (`P011`). Not checked: the names of extension fact fields, and the names in
 typed `given`/`expect` bindings. They are single words, but any word is accepted.
 
 References:
 
 | Reference | Names |
 |---|---|
-| `component/id` | A rule, term, kind, shape, machine or extension of a component (`checkout/shipping-price`, `task-life/Phase`). |
+| `component/id` | A rule, term, kind, machine or extension of a component (`checkout/shipping-price`, `task-life/Phase`). |
 | `component/rule/part` | A case or an example of a rule (`checkout/shipping-price/heavy`). |
 | `component/Machine/event` | The transitions of a machine that share an event (`checkout/Order/pay`). |
-| `component/Kind`, `component/Shape` | A kind or shape of another component, wherever a type or kind is expected (`across app/Lang;`). |
+| `component/Kind` | A kind of another component, wherever a type or kind is expected (`across app/Lang;`). |
 
 Inside its own component, a reference may leave out the component: `shipping-price/heavy`,
-`Order/pay`. That short form is accepted in `[[…]]` (§2) and wherever a kind or shape is named; a
+`Order/pay`. That short form is accepted in `[[…]]` (§2) and wherever a kind is named; a
 `spec:` mark (§11), `view --ref` and `judge` always take the full form.
 
 `spec:` marks accept `component/rule`, `component/rule/part` and `component/Machine/event`.
@@ -132,8 +134,10 @@ Inside its own component, a reference may leave out the component: `shipping-pri
 ## 4. Top-level declarations
 
 After `component`, a file holds any number of the declarations below, in any order: `depends on`,
-`uses`, `extension`, `owns`, `exempt`, `term`, `kind`, `shape`, `rule` and `machine`. Any other
-keyword is `P016`.
+`uses`, `extension`, `owns`, `exempt`, `term`, `kind`, `rule` and `machine`. Any other
+keyword is `P016`. `shape` is not part of the language (`P018`): nothing would check a shape's
+fields, so it would only restate the code. Name the values a rule decides with a `kind`, and the
+exact ones in its examples.
 
 ### `component`
 
@@ -149,13 +153,13 @@ Exactly two tokens: the keyword and a kebab-case ID.
 depends on app;
 ```
 
-Exactly `depends on <component>;`. A component may cite the kinds, shapes, rules, extensions and
+Exactly `depends on <component>;`. A component may cite the kinds, rules, extensions and
 other parts of another component only if it declares `depends on` that component. Citing one
-without it is `P091`; the message names the line to add. Citations are: a `component/Kind` or
-`component/Shape` type (shape fields, typed bindings, `decides`, `across`), `uses
-component/extension`, and a `[[component/…]]` reference in a text.
+without it is `P091`; the message names the line to add. Citations are: a `component/Kind` type
+(extension fact fields, typed bindings, `decides`, `across`), `uses component/extension`, and a
+`[[component/…]]` reference in a text.
 
-- Any other shape, a component that depends on itself, or the same `depends on` twice is `P090`.
+- Any other form, a component that depends on itself, or the same `depends on` twice is `P090`.
 - A component that does not exist is `P092`; the message lists the known ones.
 - A `depends on` that nothing in the component cites is warning `W106`.
 
@@ -179,9 +183,9 @@ lives. It holds:
 
 - `says "…";`: what it is, optional.
 - `fact <name> { <fields> }`: any number. The name is kebab-case and cannot be a core rule fact
-  (`when`, `while`, `if`, `does`, `says`, `because`, `law`, `decides`, `case`, `otherwise`,
-  `example`, `judged`, `evidence`, `across`, `criteria`). Fields are written like shape fields,
-  `name: Type;` or `name: Type = default;`. A field is optional when its type is `T?` or it has a
+  (`when`, `while`, `if`, `does`, `says`, `because`, `decides`, `case`, `otherwise`,
+  `example`, `judged`, `evidence`, `across`, `criteria`). Fields are written `name: Type;` or
+  `name: Type = default;`. A field is optional when its type is `T?` or it has a
   default. A fact declared twice in the extension is reported and the second is ignored.
 - `evidence "<pattern>";`: any number. One quoted path pattern, with the globs of `owns`, in which
   `{field}` stands for the value of that field in each use (§12). Every `{field}` must be a field
@@ -189,7 +193,7 @@ lives. It holds:
 
 - `runner bazel;` or `runner mav;`: optional, at most once. The extension runs tests (below).
 
-Anything else in the block, or any of these in another shape, is `P100`. Field types and defaults
+Anything else in the block, or any of these in another form, is `P100`. Field types and defaults
 are checked as in §7.
 
 #### Runners
@@ -204,15 +208,15 @@ extension bazel-tests {
 }
 ```
 
-There is no list of tests in a spec. A test is a file that cites a rule with a `spec:` mark (§11)
-and that a **runner** runs: an extension with `runner`, used by the component whose rule the file
-cites. `probata verify` (§10) runs such files, and the ledger (§14) keeps one pass per test file.
+There is no list of tests in a spec. A test is a file that cites a rule or a machine event with a
+`spec:` mark (§11) and that a **runner** runs: an extension with `runner`, used by the component
+whose rule or event the file cites. `probata verify` (§10) runs such files, and the ledger (§14) keeps one pass per test file.
 A runner's facts:
 
 | Fact | Meaning |
 |---|---|
 | `runner bazel;` / `runner mav;` | Required first, once. `bazel` runs a file through the Bazel test targets that hold it; `mav` runs it as a mav flow. |
-| `runs "glob";` | Required, repeatable. One quoted path or glob, with the globs of `owns`, of the files that are this runner's tests. A file that cites a rule is a test only when a `runs` of a runner its component uses matches it: production code and evidence that cite a rule are not tests. |
+| `runs "glob";` | Required, repeatable. One quoted path or glob, with the globs of `owns`, of the files that are this runner's tests. A file that cites a rule or an event is a test only when a `runs` of a runner its component uses matches it: production code and evidence that cite a rule are not tests. |
 | `command "program" "arg"…;` | Optional. The program and its leading arguments, each quoted. Default `"bazelisk"` for `bazel`, `"mav"` for `mav`. A later `command` replaces an earlier one. |
 | `param <name> "program" "arg"…;` | `mav` only, repeatable. A flow parameter whose value is the trimmed standard output of the command, run from the root before the flow. |
 | `timeout <duration>;` | Optional. A whole number with `s`, `min` or `h` (`90s`, `10min`, `2h`), more than zero. Default `1h`. |
@@ -242,7 +246,7 @@ uses testing/snapshot-testing;  # declared in the component `testing`
 Exactly `uses <extension>;` for an extension of the same component, or `uses
 <component>/<extension>;` for another component's, which also needs `depends on` that component
 (`P091`). A rule of the component may state the facts of the extensions it uses (§5). Any other
-shape, the same `uses` twice, or an extension that does not exist is `P103`.
+form, the same `uses` twice, or an extension that does not exist is `P103`.
 
 ### `owns` and `owns not`
 
@@ -260,7 +264,7 @@ component's own `owns`. The path is a word or a quoted string, and is one of:
   matches any number of segments (including none): `crates/*/src/disk_*.rs`, `src/**/*.rs`
 
 Paths use `/`, are relative to the coverage root (§12), and may not start with `/` or contain a `.`
-or `..` segment (`P010`). Any other shape is `P010`.
+or `..` segment (`P010`). Any other form is `P010`.
 
 ### `exempt`
 
@@ -269,7 +273,7 @@ exempt src/checkout/generated/ because "generated from the API schema";
 ```
 
 Exactly `exempt <path> because "<reason>";`. The path follows the rules of `owns`. Without the
-reason, or in any other shape, it is `P017`. Exempt files are left out of the deletion test and
+reason, or in any other form, it is `P017`. Exempt files are left out of the deletion test and
 listed with their reason (§12). `exempt` is declared in a component, but it applies to files
 regardless of who owns them.
 
@@ -282,7 +286,8 @@ term peak {
 ```
 
 A block with a kebab-case ID holding exactly one `says "…";`. Any other fact is `P013`; a missing
-`says` is `P014`.
+`says` is `P014`. A term earns its place where a text cites it as `[[peak]]` (§2); a term nothing
+cites is warning `W107`.
 
 ### `kind`
 
@@ -297,25 +302,19 @@ A block with a type name, holding one value per fact. Each value is a single keb
 is not `none`, `true` or `false` (`P011`). A fact that is not a single word is `P013`; a value
 listed twice is `P015`, and the repeated value is ignored.
 
-### `shape`
-
-```probata
-shape Parcel {
-  weight: Decimal;
-  tracked: Bool = false;
-}
-```
-
-A block with a type name, holding fields `name: Type;` or `name: Type = default;`. Anything else is
-`P013`. The type and the default are checked as described in §7.
+A kind earns its place by being used: a rule `decides` it, or an example binding, an extension
+fact field or an `across` takes it as a type. A kind used by nothing is warning `W108`. A kind used
+only by `decides` must have every value decided by some case or `otherwise`; a value no rule
+decides is also `W108`. A kind used as a type or by `across` is a domain, and all its values are in
+play.
 
 ### `rule` and `machine`
 
 See §5 and §6.
 
-### The `<id> { … }` shape
+### The `<id> { … }` form
 
-`term`, `kind`, `shape`, `rule`, `machine`, `extension`, `fact`, `case` and `example` all take exactly one name and a
+`term`, `kind`, `rule`, `machine`, `extension`, `fact`, `case` and `example` all take exactly one name and a
 block. Missing the name, adding extra words, or ending with `;` instead of a block is `P012`.
 
 ## 5. Rules
@@ -334,32 +333,59 @@ Facts may appear in any order, except that no `case` may follow `otherwise`.
 | `does` | `does "…";` | any | What the system does. |
 | `says` | `says "…";` | at most one (`P032`) | A statement, for rules that are not an action. |
 | `because` | `because "…";` | at most one (`P032`) | The reason. |
-| `law` | `law "…";` | any | A property that always holds. |
-| `decides` | `decides <Kind>;` | at most one (`P032`) | The kind whose values are the outcomes of the cases and `otherwise`. Any other shape is `P081`. |
+| `decides` | `decides <Kind>;` | at most one (`P032`) | The kind whose values are the outcomes of the cases and `otherwise`. Any other form is `P081`. |
 | `case` | `case <id> { … }` | any | See below. |
 | `otherwise` | `otherwise <verb>;` or `otherwise <verb> "…";` | at most one (`P032`) | The outcome when no case matches. With no verb it is `P031`. |
 | `example` | `example <id> { … }` | any | See below. |
 | `judged by` | `judged by capture;` `judged by video;` `judged by agent;` `judged by person;` | one | Any other form is `P050`. |
-| `evidence` | `evidence <path or glob>;` | any | One word or quoted string. Otherwise `P051`. |
+| `evidence` | `evidence <path or glob>;` | any | One word or quoted string. Otherwise `P051`. A path with `{Kind}` places must be quoted (see Judgement). |
 | `across` | `across <Kind>;` or `across <Kind>: a \| b;` | one per kind (`P084`) | Otherwise `P052`. |
 | `criteria` | `criteria { "…"; "…"; }` | — | Each item is one quoted text (`P053`). |
 | extension fact | `<fact> field: value, field: value;` | any | A fact of an extension the component uses. See below. |
 
-Each text fact (`when`, `while`, `if`, `does`, `says`, `because`, `law`, `on`, and `says` in a term
+Each text fact (`when`, `while`, `if`, `does`, `says`, `because`, `on`, and `says` in a term
 or an extension) takes exactly one quoted string: `kw "…";`. Anything else is `P010`.
 
 A fact with any other keyword is read as an extension fact; one that cannot be (it has a block, or
-its words are not `field: value` pairs) is `P013`.
+its words are not `field: value` pairs) is `P013`. `law` is not part of the language (`P038`): no
+test could cite it. Write the property as its own rule, `rule <name> { says "…"; because "…"; }`,
+and cite that.
 
 Checks on the whole rule:
 
 - It needs at least one `does` or a `says` (`P037`).
 - Both `does` and `says` is warning `W101`.
-- Cases or `otherwise` without `decides` is `P080`.
-- Cases without `otherwise` is warning `W102`.
+- An outcome in a case, or `otherwise`, without `decides` is `P080` (§5, Cases).
+- `decides` with no case, or a decision table whose outcomes carry no exact text, is `P039`.
+- Cases under `decides` without `otherwise` is warning `W102`.
 - `evidence`, `criteria` or `across` without `judged by` is warning `W103`.
 
 ### Cases
+
+A case is one of two things, depending on whether the rule `decides`.
+
+**A named condition**, in a rule without `decides`: the case holds exactly one trigger (`when`,
+`while` or `if`) and nothing else. It names one condition of the rule so a test can cite it as
+`component/rule/case`.
+
+```probata
+rule only-local-writable-volumes {
+  does "watch a volume only while it can be read, is local and can be written";
+  does "ignore it in each case below";
+  case read-only {
+    when "the volume is read-only";
+  }
+  case on-the-network {
+    when "the volume is on the network";
+  }
+}
+```
+
+An outcome in such a case, or an `otherwise`, is `P080`: without `decides` there is no vocabulary
+of outcomes.
+
+**A row of a decision table**, in a rule with `decides <Kind>;`: the case holds exactly one trigger
+and exactly one outcome.
 
 ```probata
 case heavy {
@@ -368,12 +394,23 @@ case heavy {
 }
 ```
 
-A case holds exactly one trigger (`when`, `while` or `if`) and exactly one outcome:
-
 - An **outcome** is `verb;` or `verb "exact text";`, where the verb is a value of the rule's
-  `decides` kind (`P083` otherwise). Any other shape is `P031`.
-- A second trigger is `P030`; a second outcome is `P035`; a missing trigger or outcome is `P036`.
+  `decides` kind (`P083` otherwise). Any other form is `P031`.
+- A second trigger is `P030`; a second outcome is `P035`; a missing trigger is `P036`, and so is a
+  missing outcome under `decides`.
 - Cases are evaluated in order and the first that matches wins. A case after `otherwise` is `P033`.
+- `otherwise <verb>;` is the last row: the outcome when no case matches. Without it, warning
+  `W102`.
+
+The outcomes are contract, so a decision table must carry exact text in at least one outcome (a
+case's or `otherwise`'s): verbs alone only restate the rule's `does`, and a test would check
+nothing more. A table with no exact text is `P039`:
+
+- when every case has the same verb, the cases are conditions, not a decision: drop `decides`,
+  `otherwise` and the outcomes, and keep each case as a named condition;
+- otherwise, write one rule per outcome, or give the outcomes their exact text (`refuse "…";`).
+
+`decides` with no case is also `P039`.
 
 Probata does not execute verbs. They are the vocabulary the rule, the code and the tests share.
 
@@ -419,6 +456,11 @@ typed. Any other fact is `P013`. Types and values are checked as in §7.
 
 Cases and examples share one namespace inside their rule: an ID used twice is `P034`.
 
+An example with at least one typed binding (`name: Type = value` or `name = value`) is checked by a
+test: like a case, a test must cite it as `component/rule/example` before the rule is verified
+(§10, `validate`). An example with only prose bindings illustrates the rule; nothing checks it, so
+no test has to cite it.
+
 ### Extension facts
 
 ```probata
@@ -432,8 +474,8 @@ A rule states a fact of an extension its component uses (§4) as the fact's name
   several used extensions declare, is `P101`.
 - Each field must be a field of the fact and appear once, and every required field must be given
   (`P102`).
-- Each value is checked against the field's type as in §7 (`P086`); kinds and shapes in field types
-  are looked up in the extension's component.
+- Each value is checked against the field's type as in §7 (`P086`); kinds in field types are looked
+  up in the extension's component.
 
 `coverage` turns each use into evidence (§12).
 
@@ -441,8 +483,8 @@ A rule states a fact of an extension its component uses (§4) as the fact's name
 
 `judged by capture`, `judged by video`, `judged by agent` or `judged by person` marks a rule that
 is proven by inspection rather than by an automated assertion. These four judges are native. A
-judgement is recorded with `probata judge` and rests on the versioned files `evidence` matches
-(§10, §14).
+judgement is recorded with `probata judge` and rests on the versioned files its `evidence` matches
+and the files its extension facts find (§10, §12, §14).
 
 - `criteria { … }` is required (`P054`).
 - At least one `evidence` is required for `capture`, `video` and `agent` (`P055`); it is optional
@@ -450,11 +492,31 @@ judgement is recorded with `probata judge` and rests on the versioned files `evi
 - `across <Kind>;` takes every value of the kind; `across <Kind>: a | b;` a subset, where each value
   must belong to the kind (`P083`). The kind must exist (`P082`). One `across` per kind (`P084`).
   The kind can be local or `component/Kind`.
+- Each `across` dimension needs a capture per value, so an `evidence` path must say where each one
+  goes with a `{Kind}` place (the kind's own name, without its component), and the path must be
+  quoted. A judged rule with `evidence` and an `across` whose `{Kind}` no evidence path holds is
+  `P087`.
+
+```probata
+rule summary-shows-total {
+  says "The checkout summary shows the total with shipping before paying.";
+  judged by capture;
+  evidence "tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.{Lang}-{Theme}.png";
+  across app/Lang;
+  across app/Theme: light;
+  criteria {
+    "The total includes shipping and matches the sum of its lines.";
+  }
+}
+```
 
 The rule view (§13) shows the resulting matrix and the number of expected captures: the product of
-the number of values of each dimension.
+the number of values of each dimension. `check` does not look at the file system; `probata judge
+--kind judged` refuses until every combination of values has a matching versioned file (§10). A
+`{Kind}` place matches any text inside one path segment when the files are read.
 
-`evidence` paths are not checked against the file system.
+Evidence that an extension fact of the rule finds (§12) counts as the rule's evidence too, so an
+`evidence` line that names the same files is redundant: `coverage` reports it as `C009`.
 
 ## 6. Machines
 
@@ -510,12 +572,12 @@ A type is written as one of:
 | Type | Meaning |
 |---|---|
 | `Text`, `Int`, `Decimal`, `Bool`, `Size`, `Duration`, `Percent`, `Time` | Built-in types. |
-| `Name` or `component/Name` | A kind or shape (§8). |
+| `Name` or `component/Name` | A kind (§8). |
 | `[T]` | A list of `T`. |
 | `T?` | `T` or `none`. |
 
 These nest: `[[Size]]`, `[Size?]`, `Plan?`. A type that is not of this form, or that names nothing
-known, is `P085`. Types appear in shape fields and in typed `given`/`expect` bindings.
+known, is `P085`. Types appear in extension fact fields and in typed `given`/`expect` bindings.
 
 ### Literals
 
@@ -530,7 +592,6 @@ known, is `P085`. Types appear in shape fields and in typed `given`/`expect` bin
 | `Percent` | A non-negative number glued to `%`: `10%`, `12.5%`. |
 | `Time` | `HH:MM`, two digits each, hours `00`–`23`, minutes `00`–`59`: `09:58`. |
 | a kind | One of the kind's values. |
-| a shape | Not checked yet: any single unquoted word is accepted. Prefer prose for such examples. |
 | `[T]` | `[a, b, …]` with every item a `T`; `[]` is the empty list. |
 | `T?` | `none`, or a `T`. |
 
@@ -545,7 +606,7 @@ There is no expression language: values are literals only. Any wrong value is `P
 
 - **Components** are global: the same ID in two files is the same component. A component sees
   another one's names only through `depends on` (§4).
-- **Inside a component**, terms, kinds, shapes, rules and machines share one namespace across all
+- **Inside a component**, terms, kinds, rules and machines share one namespace across all
   the component's files. A second declaration with an ID already used is `P070`, reported at the
   later declaration (by file order, then line) and pointing at the earlier one.
 - **Inside a rule**, cases and examples share one namespace (`P034`).
@@ -556,7 +617,7 @@ There is no expression language: values are literals only. Any wrong value is `P
 - **Type and kind lookup** (`decides`, `across`, field and binding types): an unqualified name looks
   only in the current component; `component/Name` looks in that component. An unknown kind in
   `decides` or `across` is `P082`; the message lists the kinds that are known. The built-in type
-  names are checked first, so a kind or shape named like a built-in is never used as such.
+  names are checked first, so a kind named like a built-in is never used as such.
 - **Extension lookup** (`uses`): a bare name looks in the current component; `component/name` in
   that component.
 
@@ -568,7 +629,7 @@ model, and formatting twice gives the same result.
 
 - Two-space indentation; one statement per line; every fact ends with `;`.
 - Every block opens with `{` at the end of its head line and closes with `}` on its own line, even
-  when it holds one fact, so lengthening a text never changes the block's shape.
+  when it holds one fact, so lengthening a text never changes the block's layout.
 - A stray `;` after a `}` is removed.
 - Tokens are separated by one space, except: no space before `;`, `,`, `:` or `]`, and none after
   `[`. So `[ under the limit ]` becomes `[under the limit]` and `empty|full->full` becomes
@@ -594,7 +655,7 @@ probata view [paths…] [--ref reference]
 probata coverage [specs…] [--root dir] [--json]
 probata validate [specs…] [--root dir] [--json]
 probata verify [specs…] [--root dir] [--all]
-probata judge <component/rule> <met|unmet> --kind adequate|judged --reasoning TEXT [--nearest-wrong TEXT] [--root dir] [specs…]
+probata judge <component/unit> <met|unmet> --kind adequate|judged --reasoning TEXT [--nearest-wrong TEXT] [--root dir] [specs…]
 probata status [specs…] [--root dir] [--json] [--strict]
 probata merge-ledger <base> <ours> <theirs> [path]
 probata register-merge-driver [program] [--root dir]
@@ -622,7 +683,7 @@ namespaces, kinds, types and literals. Prints every diagnostic as
 ```
 
 sorted by file and position, then a summary line with the number of files, components, rules,
-cases, examples, machines, terms, types (kinds plus shapes), errors and warnings.
+cases, examples, machines, terms, types (kinds), errors and warnings.
 
 | Exit | When |
 |---|---|
@@ -650,7 +711,7 @@ the reference names, that sit under it, or that contain it:
 - `--ref checkout/shipping-price` keeps the rule view and the decision table of that rule.
 - `--ref checkout/shipping-price/heavy` (a case) keeps the same two; a reference to an example
   keeps only the rule view.
-- `--ref checkout/Shipping` (a kind or shape) keeps the component's vocabulary; a term keeps its
+- `--ref checkout/Shipping` (a kind) keeps the component's vocabulary; a term keeps its
   glossary.
 - `--ref checkout/Order` or `--ref checkout/Order/pay` (a machine or one of its events) keeps the
   state-machine view.
@@ -680,31 +741,55 @@ relative to `--root`.
 probata validate [specs…] [--root dir] [--json]
 ```
 
-Lists every item that is not valid at the current fingerprints (§14), as one round of work for a
-validator. It never runs anything. Reads the specs (default: the root) and measures the files git
-tracks under `--root` (default `.`), like `coverage`. There are three kinds of item:
+Lists every item that is not valid at the current fingerprints (§14), as one round of work. It
+never runs anything. Reads the specs (default: the root) and measures the files git tracks under
+`--root` (default `.`), like `coverage`.
+
+What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
+(`component/Machine/event`). Inside a rule that is not judged, each case and each typed example
+(§5) is a **part** that a test must cite by name: a rule is not verified while one of its
+conditions goes untested. A prose example needs no citation. There are four kinds of item:
 
 | Kind | Subject | Valid when | What to read |
 |---|---|---|---|
-| `test` | A test file: it cites a rule and a runner (§4) runs it. | The ledger holds a pass at its current fingerprint, for every component whose rules it cites. | `runner bazel` or `runner mav`. |
-| `adequate` | A rule that some test file cites. | Its latest judgement at the current fingerprint is `met`. | The rule (`file:line`) and every test file that cites it. |
-| `judged` | A rule with `judged by`. | Its latest judgement at the current fingerprint is `met`. | The rule (`file:line`) and every versioned file its `evidence` matches. |
+| `untested` | A unit no test a runner runs cites, and that is not judged; or a part (`component/rule/part`) of a rule no such test cites by name. | A test a runner runs cites it. Its author writes that test: no validator can. | The rule or machine (`file:line`). |
+| `test` | A test file: it cites a unit and a runner (§4) runs it. | The ledger holds a pass at its current fingerprint, for every component whose units it cites. | `runner bazel` or `runner mav`. |
+| `adequate` | A unit that some test file cites, with no untested part. | Its latest judgement at the current fingerprint is `met`. | The rule or machine (`file:line`) and every test file that cites the unit. |
+| `judged` | A rule with `judged by`. | Its latest judgement at the current fingerprint is `met`. | The rule (`file:line`) and its evidence: every versioned file its `evidence` paths match (each `{Kind}` place open) and every file its extension facts find. |
 
-Each item is in one state: `missing` (nothing recorded yet), `stale` (recorded, but not at the
-current fingerprint) or `unmet` (judged `unmet` at the current fingerprint). The output lists one
-item per line, kind, state and subject, with what to read below it, then a count:
+A rule with an untested part is not offered as `adequate` yet: the author writes the missing test
+first. Each item is in one state: `missing` (nothing recorded yet), `stale` (recorded, but not at
+the current fingerprint) or `unmet` (judged `unmet` at the current fingerprint). The output lists
+one item per line, kind, state and subject, with what to read below it, then a count. On the shop,
+before anything ran:
 
 ```text
+test     missing tests/order_test.rs
+                 runner bazel
 test     missing tests/shipping_test.rs
                  runner bazel
-adequate missing checkout/shipping-price
+untested missing checkout/shipping-price/free-over-50
                  examples/shop/specs/checkout.probata:18
-                 tests/shipping_test.rs
+untested missing checkout/buyer-completes-purchase
+                 examples/shop/specs/checkout.probata:41
+untested missing checkout/refund-window
+                 examples/shop/specs/checkout.probata:46
 judged   missing checkout/summary-shows-total
                  examples/shop/specs/checkout.probata:52
-                 tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.1.png
+                 tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.es-light.png
+                 tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.it-light.png
+                 tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.pt-light.png
+adequate missing checkout/Order/pay
+                 examples/shop/specs/checkout.probata:33
+                 tests/order_test.rs
+untested missing checkout/Order/ship
+                 examples/shop/specs/checkout.probata:33
+untested missing checkout/Order/deliver
+                 examples/shop/specs/checkout.probata:33
+untested missing checkout/Order/cancel
+                 examples/shop/specs/checkout.probata:33
 
-pending: 1 tests to run (probata verify), 1 adequate and 1 judged to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 tests to run (probata verify), 1 adequate and 1 judged to judge (probata judge)
 ```
 
 When nothing is pending:
@@ -770,19 +855,19 @@ fingerprint (or no extension runs them)`.
 ### `judge`
 
 ```text
-probata judge <component/rule> <met|unmet> --kind adequate|judged --reasoning TEXT [--nearest-wrong TEXT] [--root dir] [specs…]
+probata judge <component/unit> <met|unmet> --kind adequate|judged --reasoning TEXT [--nearest-wrong TEXT] [--root dir] [specs…]
 ```
 
-Records a validator's judgement of a rule. The rule takes the full form `component/rule`; the
-verdict is `met` or `unmet`. Positional arguments after the verdict are spec paths (default: the
-root).
+Records a validator's judgement of a unit: a rule, `component/rule`, or a machine event,
+`component/Machine/event`, always in full form. The verdict is `met` or `unmet`. Positional
+arguments after the verdict are spec paths (default: the root).
 
-- `--kind adequate` judges that the test files citing the rule really check it. It rests on the
-  rule's meaning and those files. It needs `--nearest-wrong`: the closest broken behaviour the tests
-  would still accept.
+- `--kind adequate` judges that the test files citing the unit really check it. It rests on the
+  unit's meaning and those files. It needs `--nearest-wrong`: the closest broken behaviour the tests
+  would still accept. Rules and events alike are judged adequate.
 - `--kind judged` judges a rule with `judged by` (§5) against its criteria. It rests on the rule's
-  meaning and the files git tracks under the root that its `evidence` globs match now, and stores
-  the hash of each.
+  meaning and its evidence now: the files git tracks under the root that its `evidence` paths match
+  (each `{Kind}` place open), and the files its extension facts find. It stores the hash of each.
 - `--reasoning` says what was read and why it holds or not. It is required.
 
 The fingerprint and verdict go to the ledger (§14). The reasoning, the nearest wrong behaviour, the
@@ -792,20 +877,23 @@ never committed. Probata does not check who judged: the validation skill
 
 A judgement is refused when:
 
-- the reference is not a rule, the verdict is neither `met` nor `unmet`, the kind is neither
-  `adequate` nor `judged`, or `--reasoning` is missing or empty;
-- `adequate`: no test file that a runner runs cites the rule, or `--nearest-wrong` is missing or
-  empty;
-- `judged`: the rule has no `judged by`; the rule is judged by `capture`, `video` or `agent` and its
-  `evidence` matches no versioned file (`evidence_required`); or a `capture` has no image among its
-  evidence (`png`, `jpg`, `jpeg`, `webp`), or a `video` no video (`mov`, `mp4`, `webm`)
-  (`evidence_required`).
+- the reference is neither a rule nor an event, the verdict is neither `met` nor `unmet`, the kind
+  is neither `adequate` nor `judged`, or `--reasoning` is missing or empty;
+- `adequate`: no test file that a runner runs cites the unit; a case or typed example of the rule
+  is cited by no such test (`no test cites <part> yet: an adequate judgement covers the whole
+  rule`); or `--nearest-wrong` is missing or empty;
+- `judged`: the unit is not a rule with `judged by`; the rule has `across` and some combination of
+  values has no evidence file (`evidence_required: … no evidence file covers Lang=es Theme=light,
+  …`): each `{Kind}` place is filled with each value in turn; the rule is judged by `capture`,
+  `video` or `agent` and its evidence holds no versioned file (`evidence_required`); or a `capture`
+  has no image among its evidence (`png`, `jpg`, `jpeg`, `webp`), or a `video` no video (`mov`,
+  `mp4`, `webm`) (`evidence_required`).
 
 A rule judged by `person` may be judged with no evidence. A new judgement at the same fingerprint
 replaces the previous one.
 
 ```text
-judged checkout/shipping-price adequate met: examples/shop/.probata/ledger/checkout/adequate/shipping-price.json
+judged checkout/Order/pay adequate met: examples/shop/.probata/ledger/checkout/adequate/Order/pay.json
 ```
 
 | Exit | When |
@@ -816,28 +904,33 @@ judged checkout/shipping-price adequate met: examples/shop/.probata/ledger/check
 
 ### `status`
 
-Computes the state of every rule from the ledger against the present (§14) and prints one line per
-rule, worst first, then a count per state:
+Computes the state of every unit, rules and machine events, from the ledger against the present
+(§14) and prints one line per unit, worst first, then a count per state:
 
 ```text
-⟳ checkout/shipping-price            stale (shipping_test.rs, adequate) — tests/shipping_test.rs passed before it, the code or the rule changed: probata verify
+· checkout/Order/cancel              not verified — no test cites this event
+· checkout/Order/deliver             not verified — no test cites this event
+· checkout/Order/ship                not verified — no test cites this event
 · checkout/buyer-completes-purchase  not verified (no runner) — tests/maestro/buyer_completes_purchase.yaml cites it, but no extension this component uses runs it
 · checkout/refund-window             not verified — no test cites it and it is not judged
+· checkout/shipping-price            not verified (shipping_test.rs, parts, adequate) — no test cites free-over-50
+✓ checkout/Order/pay                 passed (order_test.rs, adequate)
 ✓ checkout/summary-shows-total       passed (judged by capture)
 
-4 rules: 1 passed, 0 failed, 1 stale, 2 not verified
+8 rules and events: 2 passed, 0 failed, 0 stale, 6 not verified
 ```
 
-In brackets, what verifies the rule: the names of its test files and `adequate`, `judged by
-<judge>`, or `no runner`. After the dash, the reason it has not passed.
+In brackets, what verifies the unit: the names of its test files, `parts` when some case or typed
+example of the rule is cited by no test, `adequate`, `judged by <judge>`, or `no runner`. After the
+dash, the reason it has not passed.
 
 With `--json`, prints the rows as `[{ "ref", "state", "by": [what verifies it], "why": text or null }]`,
 in model order, where `state` is `failed`, `stale`, `not-verified` or `passed`.
 
 | Exit | When |
 |---|---|
-| 0 | No rule failed (with `--strict`: every rule passed). |
-| 1 | A spec has an error, a rule failed, a ledger file cannot be read, or, with `--strict`, a rule did not pass. |
+| 0 | No unit failed (with `--strict`: every unit passed). |
+| 1 | A spec has an error, a unit failed, a ledger file cannot be read, or, with `--strict`, a unit did not pass. |
 | 2 | `git` cannot be run, or the root is not inside a git repository. |
 
 ### `merge-ledger`
@@ -891,9 +984,9 @@ of `check`. It also offers:
   after `uses`; the facts of the extensions the component uses at the start of a rule fact, then
   their fields, and a field's values when its type is a kind or `Bool`; the kinds after `decides`
   and `across`; a kind's values after `otherwise`, inside a case and after `across Kind:`; the
-  judges after `judged by`; types after `:` in shape fields and typed bindings; state names in
+  judges after `judged by`; types after `:` in typed bindings; state names in
   transitions; and, after `[[` in a text, everything a reference can name.
-- **Hover and go to definition** for terms, kinds, shapes, rules, machines, states, cases and
+- **Hover and go to definition** for terms, kinds, rules, machines, states, cases and
   examples (`rule/part`, `component/rule/part`) and transitions (`Machine/event`,
   `component/Machine/event`).
 
@@ -905,7 +998,7 @@ here.
 
 ## 11. `spec:` marks
 
-A file links itself to a rule with a mark in a comment:
+A file links itself to a rule, a part of a rule or a machine event with a mark in a comment:
 
 ```text
 // spec: checkout/shipping-price
@@ -931,7 +1024,8 @@ Rules for a mark, line by line:
 
 A reference must be `component/rule`, `component/rule/part`, where `part` is a case or an example
 of the rule, or `component/Machine/event`, where `event` is an event of the machine whose
-transitions all have the same guard. Anything else is a broken mark (`C003`).
+transitions all have the same guard. Anything else is a broken mark (`C003`). A mark on a rule does
+not cite its parts: a test proves a case or a typed example only by naming it (§10, `validate`).
 
 Marks are read from every file git tracks under the coverage root, except `.probata` files, files
 larger than 4 MiB, and files containing a NUL byte.
@@ -962,10 +1056,13 @@ and a field the use leaves out becomes `*`. Every versioned file the filled patt
 artifact of the rule, as if it held a mark on its line 0. A pattern that matches no file is `C007`,
 reported at the line of the use: the evidence a rule claims must exist.
 
-With `snapshot test: "SummaryViewTests", name: "testTotalIncludesShipping";` and the pattern
-`**/__Snapshots__/{test}/{name}.*.png`, the shop's
-`tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.1.png` cites
-`checkout/summary-shows-total`.
+With `snapshot test: "RefundTests";` and the pattern `**/__Snapshots__/{test}/{name}.*.png`, every
+versioned `tests/__Snapshots__/RefundTests/<name>.<n>.png` would cite `checkout/refund-window`; the
+shop has none, so its use is `C007`.
+
+Evidence an extension finds counts as the rule's evidence when the rule is judged (§5, §10), so a
+judged rule needs no `evidence` line for it. A judged rule's own `evidence` path that matches a file
+its extension facts already find is `C009`: drop the `evidence` line.
 
 ### The report
 
@@ -1054,7 +1151,7 @@ its exemptions, the components it depends on, the extensions it uses (as written
 of rules and machines. It is not filtered by `--ref`.
 
 `views` holds, for each component in ID order: its glossary (if it has terms), its vocabulary (if it
-has kinds or shapes), one state-machine view per machine, and for each rule its rule view followed
+has kinds), one state-machine view per machine, and for each rule its rule view followed
 by its decision table (if it has cases). Every item that comes from a spec carries `source`:
 `{ "file": "…", "line": N }`, so a client can go back to the text. Fields that are absent in the
 spec are `null` (single values) or `[]` (lists).
@@ -1074,7 +1171,6 @@ spec are `null` (single values) or `[]` (lists).
 | `view` | `"vocabulary"` |
 | `ref`, `component` | The component ID. |
 | `kinds` | `[{ "ref": "comp/Kind", "id", "values": [..], "source" }]` |
-| `shapes` | `[{ "ref": "comp/Shape", "id", "fields": [{ "name", "type", "default" }], "source" }]` — `default` is the default as written, or `null`. |
 
 ### `state-machine`
 
@@ -1097,7 +1193,6 @@ spec are `null` (single values) or `[]` (lists).
 | `trigger` | `{ "kind": "when" \| "while" \| "if", "text" }` or `null` |
 | `does` | list of texts |
 | `says`, `because` | text or `null` |
-| `laws` | list of texts |
 | `decides` | the kind as written (`"Verdict"`, `"app/Lang"`), or `null` |
 | `cases` | list of case references, `comp/rule/case`, in order |
 | `examples` | `[{ "ref": "comp/rule/example", "id", "given": [..], "on": text or null, "expect": [..], "source" }]`. Each binding is `{ "text" }` (prose) or `{ "name", "type", "value" }` (typed, value as written). |
@@ -1110,7 +1205,8 @@ rule has no `across`.
 
 ### `decision-table`
 
-Emitted after the rule view of a rule that has cases.
+Emitted after the rule view of a rule that has cases. In a rule without `decides`, `decides`,
+each row's `outcome` and `otherwise` are `null`: the cases are named conditions.
 
 | Field | Value |
 |---|---|
@@ -1120,7 +1216,7 @@ Emitted after the rule view of a rule that has cases.
 | `decides` | the kind, as written |
 | `order` | `"first-match"` |
 | `columns` | `["case", "when", "verb", "exact"]` |
-| `rows` | `[{ "ref": "comp/rule/case", "case", "when": { "kind", "text" }, "outcome": { "verb", "exact": text or null }, "source" }]` |
+| `rows` | `[{ "ref": "comp/rule/case", "case", "when": { "kind", "text" }, "outcome": { "verb", "exact": text or null } or null, "source" }]` |
 | `otherwise` | `{ "verb", "exact" }` or `null` |
 | `source` | the rule's |
 
@@ -1134,10 +1230,11 @@ there is no database. `<root>/.probata/runs/` holds run logs and the reasoning o
 ```text
 .probata/ledger/<component>/tests/<test file path, with / as __>.json
 .probata/ledger/<component>/adequate/<rule>.json
+.probata/ledger/<component>/adequate/<Machine>/<event>.json
 .probata/ledger/<component>/judged/<rule>.json
 ```
 
-A test file that cites rules of several components has a file under each of them.
+A test file that cites units of several components has a file under each of them.
 
 ```json
 { "format": 1, "passes": ["e081d66ac7a3a3bd03653cb6fdf03dee"] }
@@ -1170,34 +1267,37 @@ A test file that cites rules of several components has a file under each of them
 Fingerprints are the first 32 hex digits of a BLAKE3 hash. A rule's meaning is hashed over its
 model without source locations, so moving a rule, reformatting the file or editing a `#` comment
 keeps it, and changing any of its texts, cases, examples, judgement or extension facts changes it.
-A file is hashed over its bytes. Only files git tracks count.
+An event's meaning is hashed over its transitions (sources, target and guard). A file is hashed
+over its bytes. Only files git tracks count.
 
 - A **test file's fingerprint**, for one component, covers the test file; every versioned file the
-  component owns (`owns` minus `owns not`); and the meaning of every rule of that component the
-  file cites.
-- An **adequate judgement's fingerprint** covers the rule's meaning and every test file that cites
+  component owns (`owns` minus `owns not`); and the meaning of every rule and event of that
+  component the file cites.
+- An **adequate judgement's fingerprint** covers the unit's meaning and every test file that cites
   it.
-- A **judged judgement's fingerprint** covers the rule's meaning and every versioned file its
-  `evidence` matches.
+- A **judged judgement's fingerprint** covers the rule's meaning and every file of its evidence
+  (§10, `judge`).
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
 A change to one component's code, tests or rules re-opens that component's items; every other item
 stays valid. A change to the code re-opens the tests, not the adequate judgement; a change to a
-test re-opens it and the adequate judgements of the rules it cites.
+test re-opens it and the adequate judgements of the units it cites.
 
 ### States
 
-`probata status` gives every rule one state from its parts:
+`probata status` gives every unit (rule or machine event) one state from its parts:
 
-- Every test file that cites the rule and that a runner runs: **passed** when its current
+- Every test file that cites the unit and that a runner runs: **passed** when its current
   fingerprint is in `passes`; **not verified** when `passes` is empty (`f has not passed yet`);
   **stale** otherwise (`f passed before it, the code or the rule changed`).
+- For a rule that is not judged, its cases and typed examples that no such file cites by name:
+  **not verified**, `parts` (`no test cites <part>, …`).
 - When such a file exists, the adequate judgement: the entry at its current fingerprint gives
   **passed** for `met` and **failed** for `unmet`; with no entry at that fingerprint it is **not
   verified** when the file is empty (`waiting for a validator to judge that its tests really check
-  it`), **stale** otherwise (`its tests or the rule changed since a validator judged them
+  it`), **stale** otherwise (`its tests or its meaning changed since a validator judged them
   adequate`).
-- A rule that is not judged, when files cite it but no runner runs any of them: **not verified**,
+- A unit that is not judged, when files cite it but no runner runs any of them: **not verified**,
   `no runner` (`f cites it, but no extension this component uses runs it`).
 - A judged rule: the same as the adequate judgement, with the judged judgement (`waiting for a
   validator to judge it (<judge>)`, `judged before the rule or its evidence changed`).
@@ -1209,10 +1309,12 @@ test re-opens it and the adequate judgements of the rules it cites.
 | not verified | `·` | `not-verified` |
 | passed | `✓` | `passed` |
 
-A rule takes the worst state of its parts, in the order of the table. A rule with no part (nothing
-cites it and it is not judged) is not verified: `no test cites it and it is not judged`. So a rule
-proven by tests passes when every test file citing it passed at its current fingerprint and its
-tests were judged adequate (`met`) at the current fingerprint; a judged rule passes when it is
+A unit takes the worst state of its parts, in the order of the table. A rule with no part (nothing
+cites it and it is not judged) is not verified: `no test cites it and it is not judged`; an event
+nothing cites, `no test cites this event`. So a rule proven by tests passes when a test cites each
+of its cases and typed examples, every test file citing it passed at its current fingerprint and
+its tests were judged adequate (`met`) at the current fingerprint; an event, the same without
+parts; a judged rule passes when it is
 judged `met` at its current fingerprint. `probata validate` lists the same parts as items (§10).
 
 ### Joining two versions
@@ -1247,13 +1349,14 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P003` | fact without its closing `;` | A fact is not ended by `;` before the end of the file or before `}`. |
 | `P004` | block `{` is never closed with `}` | A block runs to the end of the file. |
 | `P010` | `kw` takes one quoted text / `owns` takes one path / paths are relative… | A text fact without exactly one quoted string; an `owns` or `owns not` without exactly one path; an `owns`, `owns not` or `exempt` path that is absolute or has a `.` or `..` segment. |
-| `P011` | `x` is not a valid … name / `v` is not a valid value of kind `K` / `v` cannot be a value of kind `K` | A component, term, rule, case, example, state, event, extension or extension fact that is not kebab-case; a kind, shape or machine that is not a type name; a kind value that is not kebab-case or is `none`, `true` or `false`. |
-| `P012` | expected `kw <id> { … }` | A `term`, `kind`, `shape`, `rule`, `machine`, `extension`, `fact`, `case` or `example` without exactly one name and a block. |
-| `P013` | a `term` only holds… / a `kind` lists one value per fact / a `shape` field is… / a case holds a trigger and one outcome / an example holds `given`, `on` and `expect` / `x` is not a rule fact / a rule fact starts with a keyword | A fact that does not belong in its block. In a rule, a fact with an unknown keyword that is not written like an extension fact. |
+| `P011` | `x` is not a valid … name / `v` is not a valid value of kind `K` / `v` cannot be a value of kind `K` | A component, term, rule, case, example, state, event, extension or extension fact that is not kebab-case; a kind or machine that is not a type name; a kind value that is not kebab-case or is `none`, `true` or `false`. |
+| `P012` | expected `kw <id> { … }` | A `term`, `kind`, `rule`, `machine`, `extension`, `fact`, `case` or `example` without exactly one name and a block. |
+| `P013` | a `term` only holds… / a `kind` lists one value per fact / a case holds a trigger and, in a rule that `decides`, one outcome / an example holds `given`, `on` and `expect` / `x` is not a rule fact / a rule fact starts with a keyword | A fact that does not belong in its block. In a rule, a fact with an unknown keyword that is not written like an extension fact. |
 | `P014` | term `x` needs `says "…";` | A term without `says`. |
 | `P015` | `v` is listed twice in kind `K` | A duplicate kind value (the repeat is ignored). |
-| `P016` | unknown declaration `x` / a declaration starts with a keyword | A top-level statement that is not `depends on`, `uses`, `extension`, `owns`, `exempt`, `term`, `kind`, `shape`, `rule` or `machine`. |
-| `P017` | expected `exempt <path> because "…";` | An exemption without a reason or in another shape. |
+| `P016` | unknown declaration `x` / a declaration starts with a keyword | A top-level statement that is not `depends on`, `uses`, `extension`, `owns`, `exempt`, `term`, `kind`, `rule` or `machine`. |
+| `P017` | expected `exempt <path> because "…";` | An exemption without a reason or in another form. |
+| `P018` | `shape` is not part of Probata | A `shape` declaration. Nothing checks a shape's fields; name the values a rule decides with a `kind`, and the exact ones in its examples. |
 | `P020` | a file starts with `component <id>;` / empty file | The first statement is not `component <id>;`, or the file has no statements. |
 | `P021` | one `component` per file, on its first line | A second `component` statement. |
 | `P030` | only one trigger per rule or case | Two of `when`, `while`, `if` in one rule or case. |
@@ -1262,9 +1365,11 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P033` | a `case` after `otherwise` never applies | A case written after `otherwise`. |
 | `P034` | `x` is used twice in rule `r` | Two cases or examples with the same ID in one rule. |
 | `P035` | case `x` has more than one outcome | A case with two outcomes. |
-| `P036` | case `x` needs `when "…";` / needs an outcome | A case without a trigger or without an outcome. |
+| `P036` | case `x` needs `when "…";` / case `x` needs an outcome, a K | A case without a trigger, or a case without an outcome in a rule that `decides`. |
 | `P037` | rule `r` needs `does "…";` or `says "…";` | A rule with neither. |
-| `P040` | a typed `given`/`expect` needs a value / `given` takes `"prose"` or `name: Type = value` | A typed binding without `= value`, or a binding of another shape. |
+| `P038` | `law` is not part of Probata | A `law` fact. No test could cite it: write it as its own rule (`says`, `because`) and cite that. |
+| `P039` | rule `r` decides a K but has no case / every case of rule `r` decides `v` and no outcome carries exact text: these are conditions, not a decision / no outcome of rule `r` carries exact text … write one rule per outcome | `decides` with no case, or a decision table with no exact text in any outcome (§5, Cases). |
+| `P040` | a typed `given`/`expect` needs a value / `given` takes `"prose"` or `name: Type = value` | A typed binding without `= value`, or a binding of another form. |
 | `P041` | example `x` needs at least one `expect` | An example without `expect`. |
 | `P042` | `x = w`: a bare word is a kind value, and its kind cannot be inferred / write `1GB` without a space / the type of `x` cannot be inferred from its value | An inferred binding `name = value` whose literal does not say its type (§5). |
 | `P050` | expected `judged by capture;`, `video`, `agent` or `person` | A malformed or unknown judgement. |
@@ -1282,14 +1387,15 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P066` | `s` is not a state of `M` | A transition names an undeclared state. |
 | `P067` | `s` is final and cannot have transitions out | A transition from a final state. |
 | `P068` | `e` from `s` is declared twice with the same guard | Duplicate event, source and guard. |
-| `P070` | `comp/id` is already declared at file:line | Two declarations with the same ID in a component (terms, kinds, shapes, rules and machines share one namespace). Reported at the later one. |
-| `P080` | rule `r` has cases but no `decides <Kind>;` | Cases or `otherwise` without `decides`. |
+| `P070` | `comp/id` is already declared at file:line | Two declarations with the same ID in a component (terms, kinds, rules and machines share one namespace). Reported at the later one. |
+| `P080` | case `c` has an outcome, but rule `r` has no `decides <Kind>;` / rule `r` has `otherwise` but no `decides <Kind>;` | An outcome in a case, or `otherwise`, in a rule without `decides`. Without it a case is a named condition. |
 | `P081` | `decides` names a kind | `decides` not followed by exactly one name. |
 | `P082` | unknown kind `K` (known: …) | `decides` or `across` names a kind that does not exist. |
 | `P083` | `v` is not a K (values) | An outcome verb (case or `otherwise`) that is not a value of the `decides` kind, or an `across` value that is not a value of its kind. |
 | `P084` | `across K` is listed twice | Two `across` for the same kind in one rule. |
-| `P085` | `T` is not a type / unknown type `T` | A malformed type, or one that names no built-in, kind or shape. |
+| `P085` | `T` is not a type / unknown type `T` | A malformed type, or one that names no built-in or kind. |
 | `P086` | `name: T`: … / write `1GB` without a space / has a value that is not a literal or a list | A default, binding or extension field value that does not fit its type, or is not a literal. |
+| `P087` | `across K` needs a capture per value, so an `evidence` path must say where each goes: `{K}` | A judged rule with `evidence` and an `across` whose `{K}` place no evidence path holds (§5, Judgement). |
 | `P090` | expected `depends on <component>;` / a component does not depend on itself / `depends on c` is already declared | A malformed, self or repeated dependency. |
 | `P091` | `c/Name` belongs to `c`: add `depends on c;` to `comp` | A citation of another component without `depends on` it. |
 | `P092` | there is no component `c` (known: …) | `depends on` names no component. |
@@ -1305,11 +1411,13 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | Code | Message (abridged) | Meaning |
 |---|---|---|
 | `W101` | rule `r` has both `does` and `says` | `says` is for rules that are a statement, not an action. |
-| `W102` | rule `r` has cases but no `otherwise` | What happens when no case matches is unspecified. |
+| `W102` | rule `r` has cases but no `otherwise` | A rule that `decides` has cases but no `otherwise`: what happens when no case matches is unspecified. |
 | `W103` | rule `r` has evidence or criteria but no `judged by` | Nothing will judge them (also raised by `across` alone). |
 | `W104` | state `s` of `M` cannot be reached from an initial state | Unreachable state. |
 | `W105` | state `s` of `M` has no way out and is not final | A dead end not marked `!`. |
 | `W106` | `depends on c` is never used | A dependency nothing in the component cites. |
+| `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
+| `W108` | kind `K` is used by nothing / kind `K`: no rule decides `v` | A kind no rule decides and no example, extension fact or `across` takes; or, for a kind used only by `decides`, a value no case or `otherwise` decides. |
 
 ### Coverage problems (`C`)
 
@@ -1322,8 +1430,9 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `C005` | owned by `comp` and exempt at once | A file both owned and exempt. Error. |
 | `C007` | `fact` in `comp/rule` expects evidence at `pattern`, and no versioned file matches | An extension fact whose evidence is missing. Error. |
 | `C008` | `spec: x` has `c`, which no reference has | A mark with characters no reference has; it is not read. Warning. |
+| `C009` | `evidence p` in `comp/rule` names f, which its extension fact already finds | A judged rule's own `evidence` repeats a file its extension facts find; that evidence already counts. Error. |
 
 Positions: syntax and structure errors carry the exact line and column. `P070`, the dependency and
 reference checks (`P090`–`P093`), the extension use checks (`P101`–`P103`), the type checks
-(`P082`–`P086`) and the machine checks `P066`–`P068`, `W104` and `W105` point at column 1 of the
+(`P082`–`P087`), the unused checks `W107` and `W108`, and the machine checks `P066`–`P068`, `W104` and `W105` point at column 1 of the
 line involved (for `W104` and `W105`, the machine's first line).

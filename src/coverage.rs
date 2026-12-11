@@ -18,6 +18,20 @@ const COMMENT_OPENERS: &[&str] = &["//", "//!", "#", "--", "/*", "/*!", "*", "<!
 
 // ---------- globs ----------
 
+/// An evidence path with its `{Dimension}` places left open: `shots/total-{Lang}.png` → `shots/total-*.png`.
+pub fn open_slots(pattern: &str) -> String {
+    let mut out = String::new();
+    let mut rest = pattern;
+    while let Some(i) = rest.find('{') {
+        let Some(j) = rest[i..].find('}') else { break };
+        out.push_str(&rest[..i]);
+        out.push('*');
+        rest = &rest[i + j + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A file, a folder ending in `/` (everything under it), or a glob where `*` stays
 /// inside one folder and `**` crosses folders.
 pub fn path_matches(pattern: &str, path: &str) -> bool {
@@ -194,6 +208,10 @@ pub struct Report {
     pub machines: Vec<MachineCoverage>,
     pub files: Vec<FileCoverage>,
     pub problems: Vec<Problem>,
+    /// Every mark that names something declared, and every evidence file an extension found
+    /// (line 0): what verification reads.
+    #[serde(skip)]
+    pub marks: Vec<Mark>,
 }
 
 impl Report {
@@ -395,6 +413,26 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         }
     }
 
+    // A judged rule's own `evidence` must not repeat what its extension facts already find.
+    for c in model.components.values() {
+        for r in &c.rules {
+            let Some(j) = &r.judged else { continue };
+            let base = format!("{}/{}", c.id, r.id);
+            let found: BTreeSet<&str> = marks.iter().filter(|m| m.line == 0 && m.reference == base).map(|m| m.file.as_str()).collect();
+            for e in &j.evidence {
+                let glob = open_slots(e);
+                if let Some(f) = files.iter().find(|f| path_matches(&glob, f) && found.contains(f.as_str())) {
+                    problems.push(Problem::error(
+                        r.loc.file.clone(),
+                        r.loc.line,
+                        "C009",
+                        format!("`evidence {e}` in `{base}` names {f}, which its extension fact already finds: drop the `evidence` line"),
+                    ));
+                }
+            }
+        }
+    }
+
     // A file an extension found as evidence cites that rule too.
     for row in &mut file_rows {
         for m in marks.iter().filter(|m| m.file == row.file && m.line == 0) {
@@ -453,7 +491,8 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
             machines.push(MachineCoverage { reference: base, events });
         }
     }
-    Ok(Report { root: root.display().to_string(), versioned_files: files.len(), rules, machines, files: file_rows, problems })
+    marks.retain(|m| m.line == 0 || resolve(model, &m.reference).is_ok());
+    Ok(Report { root: root.display().to_string(), versioned_files: files.len(), rules, machines, files: file_rows, problems, marks })
 }
 
 pub fn print(rep: &Report) {
@@ -536,6 +575,16 @@ mod tests {
         assert!(path_matches("src/**/*.rs", "src/a.rs"));
         assert!(path_matches("src/**/*.rs", "src/x/y/a.rs"));
         assert!(path_matches("crates/*/src/disk_*.rs", "crates/system/src/disk_tests.rs"));
+    }
+
+    #[test]
+    fn open_slots_leave_each_dimension_open() {
+        assert_eq!(open_slots("shots/total-{Lang}-{Theme}.png"), "shots/total-*-*.png");
+        assert_eq!(open_slots("shots/total.png"), "shots/total.png");
+        assert_eq!(open_slots("shots/{Lang}/a.png"), "shots/*/a.png");
+        assert_eq!(open_slots("shots/{unclosed.png"), "shots/{unclosed.png");
+        assert!(path_matches(&open_slots("shots/total-{Lang}.png"), "shots/total-es.png"));
+        assert!(!path_matches(&open_slots("shots/total-{Lang}.png"), "shots/es/total.png"));
     }
 
     #[test]

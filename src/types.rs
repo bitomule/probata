@@ -1,9 +1,11 @@
-//! Second pass, once every file is read: resolves kinds and shapes (also across components,
+//! Second pass, once every file is read: resolves kinds (also across components,
 //! as `<component>/<Name>`) and checks verbs, `across` values, types and literals.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diag::{Diagnostic, Pos};
 use crate::lexer::{Tok, Token};
-use crate::model::{Binding, Component, Extension, FactDef, Kind, Model, Shape};
+use crate::model::{Binding, Component, Extension, FactDef, Kind, Model};
 
 pub const BUILTINS: &[&str] = &["Text", "Int", "Decimal", "Bool", "Size", "Duration", "Percent", "Time"];
 const SIZE_UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB"];
@@ -30,7 +32,7 @@ fn parse_type(s: &str) -> Option<Type> {
 #[derive(Debug)]
 enum Value {
     Word(String),
-    Str(String),
+    Str,
     List(Vec<Value>),
 }
 
@@ -40,7 +42,7 @@ fn parse_value(tokens: &[Token]) -> Option<Value> {
         *i += 1;
         match tok {
             Tok::Word(w) => Some(Value::Word(w.clone())),
-            Tok::Str(s) => Some(Value::Str(s.clone())),
+            Tok::Str(_) => Some(Value::Str),
             Tok::Punct("[") => {
                 let mut items = vec![];
                 if t.get(*i).map(|x| &x.tok) == Some(&Tok::Punct("]")) {
@@ -79,7 +81,7 @@ fn is_unit(u: &str) -> bool {
 pub fn infer_type(tokens: &[Token]) -> Option<String> {
     fn one(v: &Value) -> Option<String> {
         match v {
-            Value::Str(_) => Some("Text".into()),
+            Value::Str => Some("Text".into()),
             Value::List(items) => {
                 let types: Vec<String> = items.iter().map(one).collect::<Option<_>>()?;
                 let first = types.first()?.clone();
@@ -148,10 +150,6 @@ impl<'a> Ctx<'a> {
         self.lookup(name, |c| &c.kinds, |k| &k.id)
     }
 
-    fn shape(&self, name: &str) -> Option<&'a Shape> {
-        self.lookup(name, |c| &c.shapes, |s| &s.id)
-    }
-
     fn known_kinds(&self) -> String {
         let mut names: Vec<String> = self.comp.kinds.iter().map(|k| k.id.clone()).collect();
         for c in self.model.components.values().filter(|c| c.id != self.comp.id) {
@@ -172,12 +170,12 @@ impl<'a> Ctx<'a> {
             }
         }
         let n = names(&t);
-        if !BUILTINS.contains(&n) && self.kind(n).is_none() && self.shape(n).is_none() {
+        if !BUILTINS.contains(&n) && self.kind(n).is_none() {
             self.err(
                 file,
                 line,
                 "P085",
-                format!("unknown type `{n}`: use {}, or a kind or shape ({})", BUILTINS.join(", "), self.known_kinds()),
+                format!("unknown type `{n}`: use {}, or a kind ({})", BUILTINS.join(", "), self.known_kinds()),
             );
             return None;
         }
@@ -194,8 +192,8 @@ impl<'a> Ctx<'a> {
             (Type::Named(_), Value::List(_)) => Some("a list is not a single value".into()),
             (Type::Named(n), v) => {
                 let w = match v {
-                    Value::Str(_) if n == "Text" => return None,
-                    Value::Str(_) => return Some(format!("a quoted text is not a {n}; only Text is quoted")),
+                    Value::Str if n == "Text" => return None,
+                    Value::Str => return Some(format!("a quoted text is not a {n}; only Text is quoted")),
                     Value::Word(w) => w.as_str(),
                     Value::List(_) => unreachable!(),
                 };
@@ -219,7 +217,7 @@ impl<'a> Ctx<'a> {
                             return (!k.values.iter().any(|x| x == w))
                                 .then(|| format!("`{w}` is not a {other} ({})", k.values.join(", ")));
                         }
-                        None => return None, // shapes have no literal yet
+                        None => return None, // an unknown type is reported where the type is read
                     },
                 };
                 (!ok).then(|| match n.as_str() {
@@ -289,7 +287,6 @@ fn explanations(comp: &Component) -> Vec<(&str, &str, u32)> {
         out.extend(r.does.iter().map(|d| (d.as_str(), f, l)));
         out.extend(r.says.iter().map(|d| (d.as_str(), f, l)));
         out.extend(r.because.iter().map(|d| (d.as_str(), f, l)));
-        out.extend(r.laws.iter().map(|d| (d.as_str(), f, l)));
         for c in &r.cases {
             out.extend(c.trigger.iter().map(|t| (t.text.as_str(), f, c.loc.line)));
         }
@@ -301,7 +298,7 @@ fn explanations(comp: &Component) -> Vec<(&str, &str, u32)> {
             }
             out.extend(e.on.iter().map(|o| (o.as_str(), f, e.loc.line)));
         }
-        for j in &r.judged {
+        if let Some(j) = &r.judged {
             out.extend(j.criteria.iter().map(|c| (c.as_str(), f, l)));
         }
     }
@@ -320,7 +317,6 @@ pub fn resolve_ref(model: &Model, comp: &Component, r: &str) -> Result<String, S
         [id] => {
             c.terms.iter().any(|x| x.id == *id)
                 || c.kinds.iter().any(|x| x.id == *id)
-                || c.shapes.iter().any(|x| x.id == *id)
                 || c.rules.iter().any(|x| x.id == *id)
                 || c.machines.iter().any(|x| x.id == *id)
                 || c.extensions.iter().any(|x| x.id == *id)
@@ -344,18 +340,13 @@ fn cross_refs(comp: &Component) -> Vec<(String, String, u32)> {
         }
     }
     let mut refs: Vec<(String, String, u32)> = vec![];
-    let mut add_type = |ty: &str, file: &str, line: u32, refs: &mut Vec<(String, String, u32)>| {
+    let add_type = |ty: &str, file: &str, line: u32, refs: &mut Vec<(String, String, u32)>| {
         if let Some(t) = parse_type(ty) {
             let mut names = vec![];
             type_names(&t, &mut names);
             refs.extend(names.into_iter().map(|n| (n, file.to_string(), line)));
         }
     };
-    for s in &comp.shapes {
-        for f in &s.fields {
-            add_type(&f.ty, &s.loc.file, f.line, &mut refs);
-        }
-    }
     for r in &comp.rules {
         if let Some(k) = &r.decides {
             refs.push((k.clone(), r.loc.file.clone(), r.decides_line));
@@ -519,11 +510,6 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             out.extend(cx.out);
         }
         let mut cx = Ctx { model, comp, out: vec![] };
-        for s in &comp.shapes {
-            for f in &s.fields {
-                cx.check_value(&s.loc.file, f.line, &f.name, &f.ty, &f.default_tokens);
-            }
-        }
         for r in &comp.rules {
             let file = r.loc.file.as_str();
             if let Some(kname) = &r.decides {
@@ -563,6 +549,16 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                             }
                         }
                     }
+                    let local = a.kind.rsplit('/').next().unwrap_or(&a.kind);
+                    let slot = format!("{{{local}}}");
+                    if !j.evidence.is_empty() && !j.evidence.iter().any(|e| e.contains(&slot)) {
+                        cx.err(
+                            file,
+                            a.line,
+                            "P087",
+                            format!("`across {}` needs a capture per value, so an `evidence` path must say where each goes: `{slot}`, like `evidence \"captures/name-{slot}.png\";`", a.kind),
+                        );
+                    }
                 }
             }
             for ex in &r.examples {
@@ -574,6 +570,74 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             }
         }
         out.extend(cx.out);
+    }
+    out.extend(unused(model));
+    out
+}
+
+/// Terms nothing cites and kind values no rule decides: things a reader is asked to learn that
+/// no rule, test or judge uses.
+fn unused(model: &Model) -> Vec<Diagnostic> {
+    let mut out = vec![];
+    let mut cited: BTreeSet<String> = BTreeSet::new();
+    // A kind used as a type or `across` is a domain: all its values are in play.
+    let mut domains: BTreeSet<String> = BTreeSet::new();
+    let mut decided: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let full = |comp: &Component, name: &str| if name.contains('/') { name.to_string() } else { format!("{}/{name}", comp.id) };
+    for comp in model.components.values() {
+        for (text, _, _) in explanations(comp) {
+            cited.extend(text_refs(text).iter().filter_map(|r| resolve_ref(model, comp, r).ok()));
+        }
+        let mut types: Vec<String> = vec![];
+        for e in &comp.extensions {
+            types.extend(e.facts.iter().flat_map(|d| d.fields.iter().map(|f| f.ty.clone())));
+        }
+        for r in &comp.rules {
+            if let Some(k) = &r.decides {
+                let verbs = r.cases.iter().filter_map(|c| c.outcome.as_ref()).chain(r.otherwise.as_ref()).map(|o| o.verb.clone());
+                decided.entry(full(comp, k)).or_default().extend(verbs);
+            }
+            for a in r.judged.iter().flat_map(|j| &j.across) {
+                domains.insert(full(comp, &a.kind));
+            }
+            for b in r.examples.iter().flat_map(|e| e.given.iter().chain(&e.expect)) {
+                if let Binding::Typed { ty, .. } = b {
+                    types.push(ty.clone());
+                }
+            }
+        }
+        for ty in types {
+            let name = ty.trim_start_matches('[').trim_end_matches([']', '?']);
+            domains.insert(full(comp, name));
+        }
+    }
+    let warn = |out: &mut Vec<Diagnostic>, file: &str, line: u32, code: &'static str, msg: String| {
+        let mut d = Diagnostic::warning(Pos { line, col: 1 }, code, msg);
+        d.file = file.to_string();
+        out.push(d);
+    };
+    for comp in model.components.values() {
+        for t in &comp.terms {
+            if !cited.contains(&format!("{}/{}", comp.id, t.id)) {
+                warn(&mut out, &t.loc.file, t.loc.line, "W107", format!("term `{}` is cited by no `[[{}]]`: say where it applies, or drop it", t.id, t.id));
+            }
+        }
+        for k in &comp.kinds {
+            let name = format!("{}/{}", comp.id, k.id);
+            if domains.contains(&name) {
+                continue;
+            }
+            match decided.get(&name) {
+                None => warn(&mut out, &k.loc.file, k.loc.line, "W108", format!("kind `{}` is used by nothing: no rule decides it, and no example, fact or `across` takes it", k.id)),
+                Some(used) => {
+                    let idle: Vec<&String> = k.values.iter().filter(|v| !used.contains(*v)).collect();
+                    if !idle.is_empty() {
+                        let list = idle.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", ");
+                        warn(&mut out, &k.loc.file, k.loc.line, "W108", format!("kind `{}`: no rule decides {list}", k.id));
+                    }
+                }
+            }
+        }
     }
     out
 }
@@ -592,7 +656,7 @@ mod tests {
 
     #[test]
     fn unit_advice_only_for_known_units() {
-        let src = "component x;\n\nshape S {\n  a: Size = 1 GB;\n  b: Int = 1 2;\n}\n";
+        let src = "component x;\n\nrule r {\n  does \"r\";\n  example e {\n    given a: Size = 1 GB;\n    given b: Int = 1 2;\n    expect \"done\";\n  }\n}\n";
         let (_, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
         let msgs: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(
@@ -613,5 +677,42 @@ mod tests {
     fn types() {
         assert_eq!(parse_type("[[Size]]"), Some(Type::List(Box::new(Type::List(Box::new(Type::Named("Size".into())))))));
         assert_eq!(parse_type("Plan?"), Some(Type::Optional(Box::new(Type::Named("Plan".into())))));
+    }
+
+    fn diags(src: &str) -> Vec<String> {
+        let (_, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        diags.iter().map(|d| format!("{}@{}: {}", d.code, d.pos.line, d.message)).collect()
+    }
+
+    #[test]
+    fn across_needs_its_place_in_an_evidence_path() {
+        let judged = |evidence: &str| {
+            format!("component x;\n\nkind Lang {{\n  es;\n  it;\n}}\n\nrule r {{\n  says \"r\";\n  judged by capture;\n  evidence {evidence};\n  across Lang;\n  criteria {{\n    \"It reads well.\";\n  }}\n}}\n")
+        };
+        let got = diags(&judged("shots/*.png"));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("P087@12: `across Lang` needs a capture per value") && got[0].contains("`{Lang}`"), "{got:?}");
+        assert_eq!(diags(&judged("\"shots/total-{Lang}.png\"")), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_term_no_text_cites_is_reported() {
+        let src = "component x;\n\nterm plan {\n  says \"A plan.\";\n}\n\nterm unused {\n  says \"Nothing cites it.\";\n}\n\nrule r {\n  does \"make a [[plan]]\";\n}\n";
+        assert_eq!(diags(src), ["W107@7: term `unused` is cited by no `[[unused]]`: say where it applies, or drop it"]);
+    }
+
+    #[test]
+    fn a_kind_or_a_value_nothing_uses_is_reported() {
+        let src = "component x;\n\nkind Idle {\n  a;\n}\n\nkind Verdict {\n  allow;\n  refuse;\n  defer;\n}\n\nrule r {\n  does \"decide\";\n  decides Verdict;\n  case c {\n    when \"bad\";\n    refuse \"No.\";\n  }\n  otherwise allow;\n}\n";
+        assert_eq!(
+            diags(src),
+            [
+                "W108@3: kind `Idle` is used by nothing: no rule decides it, and no example, fact or `across` takes it",
+                "W108@7: kind `Verdict`: no rule decides `defer`",
+            ]
+        );
+        // A kind used as a type is a domain: every value is in play.
+        let typed = "component x;\n\nkind Plan {\n  free;\n  pro;\n}\n\nrule r {\n  does \"r\";\n  example e {\n    given plan: Plan = free;\n    expect \"done\";\n  }\n}\n";
+        assert_eq!(diags(typed), Vec::<String>::new());
     }
 }
