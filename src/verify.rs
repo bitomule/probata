@@ -1,4 +1,4 @@
-//! Verification, the way Alondra does it, without declaring what to run:
+//! Verification, without declaring what to run:
 //!
 //! - A test cites the rule it proves (`spec:` mark). An extension with a **runner** (`bazel`, `mav`)
 //!   knows how to run that file and read whether it passed. `probata verify` runs the pending files
