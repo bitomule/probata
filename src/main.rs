@@ -61,6 +61,11 @@ fn spec_files(paths: &[PathBuf]) -> Vec<PathBuf> {
             if path.is_dir() && (name.starts_with('.') || name == "target" || name == "node_modules") {
                 continue;
             }
+            // A linked folder inside a project is another view of files found elsewhere (Bazel's
+            // `bazel-*` links into its output tree): following it would read each spec twice.
+            if e.file_type().is_ok_and(|t| t.is_symlink()) && path.is_dir() {
+                continue;
+            }
             walk(&path, out);
         }
     }
