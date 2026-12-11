@@ -1,0 +1,29 @@
+# Probata for VS Code
+
+Highlighting plus everything `probata lsp` offers: diagnostics as you type, format on save,
+completion (keywords per block, the verbs of a rule's `decides` kind, kinds and their values for
+`across` and types, machine states, judges, components after `depends on`, extensions after
+`uses`, the facts and fields of the extensions a component uses, and anything a `[[` can name),
+hover and go to definition (terms, kinds, shapes, rules, cases, examples, machines, states and
+transitions).
+
+## Install (local, from this repo)
+
+Build the server, package the extension as a `.vsix`, and install it:
+
+```sh
+bazelisk build //:probata                                   # the server
+(cd editors/vscode && npm install)                          # the client library
+python3 tools/make_vsix.py editors/vscode /tmp/probata.vsix # package, no download needed
+code --install-extension /tmp/probata.vsix --force
+```
+
+Reload VS Code. A folder symlinked into `~/.vscode/extensions` does not load in current VS Code;
+install the `.vsix` instead, and package and install it again after changing the extension.
+
+## Settings
+
+| Setting | Meaning |
+|---|---|
+| `probata.path` | The `probata` binary. Empty: the open workspace's `.bazel-links/bazel-bin/probata`, then `probata` on `PATH`. To use the extension in another repository, point it at the built binary. |
+| `probata.roots` | Folders, relative to the workspace, that are independent spec workspaces, each checked on its own. Empty: the whole workspace is one. In this repository: `["examples/shop", "extensions"]`. |

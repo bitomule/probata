@@ -1,0 +1,112 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Probata",
+  "scopeName": "source.probata",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#explanation" },
+    { "include": "#exact" },
+    { "include": "#declaration" },
+    { "include": "#fact" },
+    { "include": "#guard" },
+    { "include": "#literal" },
+    { "include": "#type" },
+    { "include": "#state" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comment": { "name": "comment.line.number-sign.probata", "match": "#.*$" },
+    "escape": { "name": "constant.character.escape.probata", "match": "\\\\[\"\\\\]" },
+    "explanation": {
+      "comment": "Text after these keywords explains; it is not contract.",
+      "begin": "\\b(says|because|when|while|if|does|law|on)\\b\\s*(\")",
+      "beginCaptures": { "1": { "name": "keyword.other.probata" }, "2": { "name": "punctuation.definition.string.begin.probata" } },
+      "end": "\"",
+      "endCaptures": { "0": { "name": "punctuation.definition.string.end.probata" } },
+      "contentName": "string.quoted.double.explanation.probata",
+      "patterns": [{ "include": "#escape" }, { "name": "markup.inline.raw.probata", "match": "`[^`]*`" }]
+    },
+    "exact": {
+      "comment": "Any other quoted text is exact contract text.",
+      "begin": "\"",
+      "end": "\"",
+      "name": "string.quoted.double.exact.probata",
+      "patterns": [{ "include": "#escape" }]
+    },
+    "declaration": {
+      "patterns": [
+        {
+          "match": "\\b(component|term|rule|case|example)\\s+([a-z][a-z0-9-]*)",
+          "captures": { "1": { "name": "keyword.declaration.probata" }, "2": { "name": "entity.name.function.probata" } }
+        },
+        {
+          "match": "\\b(kind|shape|machine)\\s+([A-Z][A-Za-z0-9]*)",
+          "captures": { "1": { "name": "keyword.declaration.probata" }, "2": { "name": "entity.name.type.probata" } }
+        },
+        {
+          "match": "\\b(decides)\\s+([a-z0-9-]+/)?([A-Z][A-Za-z0-9]*)",
+          "captures": { "1": { "name": "keyword.other.probata" }, "2": { "name": "entity.name.namespace.probata" }, "3": { "name": "entity.name.type.probata" } }
+        },
+        {
+          "match": "\\b(across)\\s+([a-z0-9-]+/)?([A-Z][A-Za-z0-9]*)",
+          "captures": { "1": { "name": "keyword.other.probata" }, "2": { "name": "entity.name.namespace.probata" }, "3": { "name": "entity.name.type.probata" } }
+        },
+        {
+          "match": "\\b(owns(?:\\s+not)?|exempt|evidence)\\s+([^\\s;\"]+)",
+          "captures": { "1": { "name": "keyword.other.probata" }, "2": { "name": "string.unquoted.path.probata" } }
+        },
+        {
+          "match": "\\b(judged)\\s+(by)\\s+(capture|video|person)\\b",
+          "captures": { "1": { "name": "keyword.other.probata" }, "2": { "name": "keyword.other.probata" }, "3": { "name": "constant.language.probata" } }
+        },
+        {
+          "match": "^\\s*(otherwise)\\s+([a-z][a-z0-9-]*)",
+          "captures": { "1": { "name": "keyword.control.probata" }, "2": { "name": "support.function.verb.probata" } }
+        }
+      ]
+    },
+    "fact": {
+      "patterns": [
+        { "name": "keyword.other.probata", "match": "\\b(states|criteria|given|expect|because|says|does|law|when|while|if|on)\\b" },
+        {
+          "comment": "A transition `event:` at the start of a fact.",
+          "match": "^\\s*([a-z][a-z0-9-]*)\\s*(:)(?=[^\\]]*->)",
+          "captures": { "1": { "name": "entity.name.tag.event.probata" }, "2": { "name": "punctuation.separator.probata" } }
+        },
+        {
+          "comment": "A case outcome: a verb, then optional exact text.",
+          "match": "^\\s*([a-z][a-z0-9-]*)(?=\\s*(\"|;))",
+          "captures": { "1": { "name": "support.function.verb.probata" } }
+        }
+      ]
+    },
+    "guard": {
+      "match": "(\\[)([^\\]\\[]*\\s[^\\]\\[]*)(\\])",
+      "captures": { "1": { "name": "punctuation.section.probata" }, "2": { "name": "comment.block.guard.probata" }, "3": { "name": "punctuation.section.probata" } }
+    },
+    "literal": {
+      "patterns": [
+        { "name": "constant.numeric.unit.probata", "match": "\\b\\d+(\\.\\d+)?(KiB|MiB|GiB|TiB|KB|MB|GB|TB|B|ms|min|s|h|d)\\b" },
+        { "name": "constant.numeric.percent.probata", "match": "\\b\\d+(\\.\\d+)?%" },
+        { "name": "constant.numeric.time.probata", "match": "\\b\\d{2}:\\d{2}\\b" },
+        { "name": "constant.numeric.probata", "match": "\\b\\d+(\\.\\d+)?\\b" },
+        { "name": "constant.language.probata", "match": "\\b(true|false|none)\\b" }
+      ]
+    },
+    "type": {
+      "match": "\\b([a-z0-9-]+/)?([A-Z][A-Za-z0-9]*)\\b",
+      "captures": { "1": { "name": "entity.name.namespace.probata" }, "2": { "name": "entity.name.type.probata" } }
+    },
+    "state": {
+      "match": "\\b([a-z][a-z0-9-]*)([*!])",
+      "captures": { "1": { "name": "variable.other.enummember.probata" }, "2": { "name": "keyword.operator.probata" } }
+    },
+    "punctuation": {
+      "patterns": [
+        { "name": "keyword.operator.arrow.probata", "match": "->" },
+        { "name": "keyword.operator.probata", "match": "\\|" },
+        { "name": "punctuation.terminator.probata", "match": ";" }
+      ]
+    }
+  }
+}

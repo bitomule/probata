@@ -1,0 +1,12 @@
+[package]
+name = "probata"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "An open spec language: rules with their reason, linked to the tests that prove them."
+
+[dependencies]
+blake3 = { version = "1.8.9", features = ["pure"] }
+lsp-server = "0.10.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }

@@ -1,0 +1,14 @@
+component testing;
+
+# Golden files: a test records what crossed a boundary (requests, navigation, analytics events)
+# and compares it with a reviewed reference. Each golden is a frozen, approved example of the rule.
+# Adjust the pattern to where your project keeps its references.
+
+extension golden-files {
+  says "A golden-file test: its reviewed reference files are frozen examples of the rule.";
+  fact golden {
+    spec: Text;
+    scenario: Text?;
+  }
+  evidence "**/References/{spec}*{scenario}*.json";
+}

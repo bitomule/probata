@@ -1,0 +1,1071 @@
+//! The precise model: what a set of `.probata` files says, merged per component.
+//! Built from the generic syntax tree; every misuse becomes a diagnostic.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use serde::Serialize;
+
+use crate::diag::{Diagnostic, Pos};
+use crate::lexer::{Tok, Token};
+use crate::render;
+use crate::syntax::{self, Stmt};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Loc {
+    pub file: String,
+    pub line: u32,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Model {
+    pub components: BTreeMap<String, Component>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Component {
+    pub id: String,
+    pub files: Vec<String>,
+    /// Paths and globs whose code this component answers for.
+    pub owns: Vec<Owns>,
+    /// Exclusions from `owns`.
+    pub owns_not: Vec<Owns>,
+    /// Paths left out of the deletion test, each with its reason.
+    pub exempt: Vec<Exempt>,
+    /// Components whose kinds, shapes or rules this one may cite.
+    pub depends: Vec<Dependency>,
+    /// Extensions declared here.
+    pub extensions: Vec<Extension>,
+    /// Extensions this component's rules may use: `name` or `component/name`.
+    pub uses: Vec<Dependency>,
+    pub terms: Vec<Term>,
+    pub kinds: Vec<Kind>,
+    pub shapes: Vec<Shape>,
+    pub rules: Vec<Rule>,
+    pub machines: Vec<Machine>,
+}
+
+/// A project-defined extension: typed facts for rules and where their evidence lives.
+#[derive(Debug, Serialize)]
+pub struct Extension {
+    pub id: String,
+    pub says: Option<String>,
+    pub facts: Vec<FactDef>,
+    /// Path patterns; `{field}` is replaced by that field's value in each use.
+    pub evidence: Vec<String>,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FactDef {
+    pub name: String,
+    pub fields: Vec<Field>,
+}
+
+/// One use of an extension's fact inside a rule.
+#[derive(Debug, Serialize)]
+pub struct ExtFact {
+    pub name: String,
+    pub args: Vec<Arg>,
+    #[serde(skip)]
+    pub line: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Arg {
+    pub name: String,
+    pub value: String,
+    #[serde(skip)]
+    pub tokens: Vec<Token>,
+}
+
+/// `name: value, name: value` → args; `None` if it is not that shape.
+pub fn parse_args(h: &[Token]) -> Option<Vec<Arg>> {
+    if h.is_empty() {
+        return Some(vec![]);
+    }
+    let mut out = vec![];
+    let mut parts: Vec<&[Token]> = vec![];
+    let (mut depth, mut start) = (0i32, 0usize);
+    for (i, t) in h.iter().enumerate() {
+        match t.tok {
+            Tok::Punct("[") => depth += 1,
+            Tok::Punct("]") => depth -= 1,
+            Tok::Punct(",") if depth == 0 => {
+                parts.push(&h[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&h[start..]);
+    for p in parts {
+        match p {
+            [n, colon, value @ ..] if colon.tok == Tok::Punct(":") && !value.is_empty() => {
+                let Tok::Word(name) = &n.tok else { return None };
+                out.push(Arg { name: name.clone(), value: render::join(value), tokens: value.to_vec() });
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+#[derive(Debug, Serialize)]
+pub struct Dependency {
+    pub component: String,
+    pub loc: Loc,
+}
+
+/// One `owns` or `owns not` path, with where it is declared.
+#[derive(Debug, Serialize)]
+pub struct Owns {
+    pub path: String,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Exempt {
+    pub path: String,
+    pub because: String,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Term {
+    pub id: String,
+    pub says: String,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Kind {
+    pub id: String,
+    pub values: Vec<String>,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Field {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub default: Option<String>,
+    #[serde(skip)]
+    pub default_tokens: Vec<Token>,
+    #[serde(skip)]
+    pub line: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Shape {
+    pub id: String,
+    pub fields: Vec<Field>,
+    pub loc: Loc,
+}
+
+/// `when`, `while` or `if`, with its explanation.
+#[derive(Debug, Clone, Serialize)]
+pub struct Trigger {
+    pub kind: String,
+    pub text: String,
+}
+
+/// The result of a case: a domain verb with optional exact text (`refuse "…"`, `allow`, `then "…"`).
+#[derive(Debug, Clone, Serialize)]
+pub struct Outcome {
+    pub verb: String,
+    /// Exact text: part of the contract.
+    pub exact: Option<String>,
+    #[serde(skip)]
+    pub line: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Case {
+    pub id: String,
+    pub trigger: Option<Trigger>,
+    pub outcome: Option<Outcome>,
+    pub loc: Loc,
+}
+
+/// A `given` or `expect`: either prose or a typed binding `name: Type = value`.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Binding {
+    Prose { text: String },
+    Typed {
+        name: String,
+        #[serde(rename = "type")]
+        ty: String,
+        value: String,
+        #[serde(skip)]
+        value_tokens: Vec<Token>,
+        #[serde(skip)]
+        line: u32,
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub struct Example {
+    pub id: String,
+    pub given: Vec<Binding>,
+    pub on: Option<String>,
+    pub expect: Vec<Binding>,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Judgement {
+    /// `capture`, `video` or `person`.
+    pub by: String,
+    pub evidence: Vec<String>,
+    pub across: Vec<Across>,
+    pub criteria: Vec<String>,
+}
+
+/// One dimension of the capture matrix: a kind, and the subset of its values (empty = all).
+#[derive(Debug, Serialize)]
+pub struct Across {
+    pub kind: String,
+    pub values: Vec<String>,
+    #[serde(skip)]
+    pub line: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Rule {
+    pub id: String,
+    pub trigger: Option<Trigger>,
+    pub does: Vec<String>,
+    pub says: Option<String>,
+    pub because: Option<String>,
+    pub laws: Vec<String>,
+    /// The kind whose values are the verbs of its cases and `otherwise`.
+    pub decides: Option<String>,
+    #[serde(skip)]
+    pub decides_line: u32,
+    pub cases: Vec<Case>,
+    pub otherwise: Option<Outcome>,
+    pub examples: Vec<Example>,
+    pub judged: Option<Judgement>,
+    /// Facts that come from extensions (`snapshot test: "…", device: iphone-16;`).
+    pub facts: Vec<ExtFact>,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Serialize)]
+pub struct State {
+    pub id: String,
+    pub initial: bool,
+    #[serde(rename = "final")]
+    pub is_final: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Transition {
+    pub event: String,
+    pub from: Vec<String>,
+    pub to: String,
+    /// A text label; never evaluated.
+    pub guard: Option<String>,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Machine {
+    pub id: String,
+    pub states: Vec<State>,
+    pub transitions: Vec<Transition>,
+    pub loc: Loc,
+}
+
+/// Native judges. `agent` reads the evidence (code, docs, captures) and must say what it read.
+pub const JUDGES: &[&str] = &["capture", "video", "agent", "person"];
+pub const CORE_RULE_FACTS: &[&str] = &[
+    "when", "while", "if", "does", "says", "because", "law", "decides", "case", "otherwise", "example", "judged",
+    "evidence", "across", "criteria",
+];
+const TRIGGERS: &[&str] = &["when", "while", "if"];
+
+pub fn is_kebab(s: &str) -> bool {
+    let mut cs = s.chars();
+    matches!(cs.next(), Some('a'..='z'))
+        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !s.ends_with('-')
+        && !s.contains("--")
+}
+
+fn is_type_name(s: &str) -> bool {
+    matches!(s.chars().next(), Some('A'..='Z')) && s.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// Reads the facts of one file into the model, reporting what is wrong.
+pub struct Builder<'a> {
+    pub model: &'a mut Model,
+    pub diags: Vec<Diagnostic>,
+    file: String,
+}
+
+fn word(t: Option<&Token>) -> Option<&str> {
+    match t.map(|t| &t.tok) {
+        Some(Tok::Word(w)) => Some(w),
+        _ => None,
+    }
+}
+
+fn string(t: Option<&Token>) -> Option<&str> {
+    match t.map(|t| &t.tok) {
+        Some(Tok::Str(s)) => Some(s),
+        _ => None,
+    }
+}
+
+impl<'a> Builder<'a> {
+    pub fn new(model: &'a mut Model, file: &str) -> Self {
+        Self { model, diags: Vec::new(), file: file.to_string() }
+    }
+
+    fn loc(&self, s: &Stmt) -> Loc {
+        Loc { file: self.file.clone(), line: s.pos.line }
+    }
+
+    fn err(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>) {
+        let mut d = Diagnostic::error(pos, code, msg);
+        d.file = self.file.clone();
+        self.diags.push(d);
+    }
+
+    fn warn(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>) {
+        let mut d = Diagnostic::warning(pos, code, msg);
+        d.file = self.file.clone();
+        self.diags.push(d);
+    }
+
+    /// `kw "text";` → the text.
+    fn text_fact(&mut self, s: &Stmt) -> Option<String> {
+        let kw = s.keyword().unwrap_or_default().to_string();
+        if s.body.is_some() || s.head.len() != 2 || string(s.head.get(1)).is_none() {
+            self.err(s.pos, "P010", format!("`{kw}` takes one quoted text: `{kw} \"…\";`"));
+            return None;
+        }
+        string(s.head.get(1)).map(str::to_string)
+    }
+
+    /// `kw <id> { … }` → the id, checked.
+    fn block_id(&mut self, s: &Stmt, type_name: bool) -> Option<String> {
+        let kw = s.keyword().unwrap_or_default().to_string();
+        let id = word(s.head.get(1)).map(str::to_string);
+        let ok_shape = s.head.len() == 2 && s.body.is_some();
+        match id {
+            Some(id) if ok_shape => {
+                let valid = if type_name { is_type_name(&id) } else { is_kebab(&id) };
+                if !valid {
+                    let want = if type_name { "a type name like `Plan`" } else { "kebab-case like `reserve-the-average`" };
+                    self.err(s.head[1].pos, "P011", format!("`{id}` is not a valid {kw} name: use {want}"));
+                }
+                Some(id)
+            }
+            _ => {
+                let shape = if type_name { "Name" } else { "<id>" };
+                self.err(s.pos, "P012", format!("expected `{kw} {shape} {{ … }}`"));
+                None
+            }
+        }
+    }
+
+    pub fn file(&mut self, file: &syntax::File) {
+        let mut stmts = file.stmts.iter();
+        let Some(first) = stmts.next() else {
+            self.err(Pos { line: 1, col: 1 }, "P020", "empty file: it must start with `component <id>;`");
+            return;
+        };
+        let comp_id = match (first.keyword(), word(first.head.get(1))) {
+            (Some("component"), Some(id)) if first.head.len() == 2 && first.body.is_none() => {
+                if !is_kebab(id) {
+                    self.err(first.head[1].pos, "P011", format!("`{id}` is not a valid component name: use kebab-case"));
+                }
+                id.to_string()
+            }
+            _ => {
+                self.err(first.pos, "P020", "a file starts with `component <id>;`");
+                return;
+            }
+        };
+        let file_name = self.file.clone();
+        let mut comp = std::mem::take(self.model.components.entry(comp_id.clone()).or_default());
+        comp.id = comp_id;
+        comp.files.push(file_name);
+        for s in stmts {
+            self.top(&mut comp, s);
+        }
+        self.model.components.insert(comp.id.clone(), comp);
+    }
+
+    fn top(&mut self, comp: &mut Component, s: &Stmt) {
+        match s.keyword() {
+            Some("component") => self.err(s.pos, "P021", "one `component` per file, on its first line"),
+            Some("owns") => {
+                let negated = word(s.head.get(1)) == Some("not");
+                let at = if negated { 2 } else { 1 };
+                let p = match (s.body.is_some(), s.head.len() == at + 1, s.head.get(at).map(|t| &t.tok)) {
+                    (false, true, Some(Tok::Word(w) | Tok::Str(w))) => w.clone(),
+                    _ => {
+                        return self.err(
+                            s.pos,
+                            "P010",
+                            "`owns` takes one path: a file, a folder ending in `/`, or a glob (`owns crates/disk/src/;`, `owns not crates/disk/src/tests/;`)",
+                        );
+                    }
+                };
+                if p.starts_with('/') || p.split('/').any(|seg| seg == ".." || seg == ".") {
+                    return self.err(s.pos, "P010", format!("`{p}`: paths are relative to the repository root, without `.` or `..`"));
+                }
+                let o = Owns { path: p, loc: self.loc(s) };
+                if negated { comp.owns_not.push(o) } else { comp.owns.push(o) }
+            }
+            Some("uses") => match (s.head.get(1).map(|t| &t.tok), s.head.len(), &s.body) {
+                (Some(Tok::Word(e)), 2, None) => {
+                    if comp.uses.iter().any(|u| &u.component == e) {
+                        return self.err(s.pos, "P103", format!("`uses {e}` is already declared"));
+                    }
+                    comp.uses.push(Dependency { component: e.clone(), loc: self.loc(s) });
+                }
+                _ => self.err(s.pos, "P103", "expected `uses <extension>;` or `uses <component>/<extension>;`"),
+            },
+            Some("extension") => {
+                let Some(id) = self.block_id(s, false) else { return };
+                let mut ext = Extension { id: id.clone(), says: None, facts: vec![], evidence: vec![], loc: self.loc(s) };
+                for c in s.body.iter().flatten() {
+                    match c.keyword() {
+                        Some("says") => ext.says = self.text_fact(c),
+                        Some("evidence") => match (string(c.head.get(1)), c.head.len()) {
+                            (Some(p), 2) => ext.evidence.push(p.to_string()),
+                            _ => self.err(c.pos, "P100", "`evidence` in an extension is one quoted pattern: `evidence \"**/__Snapshots__/{test}/*.png\";`"),
+                        },
+                        Some("fact") => {
+                            let Some(name) = self.block_id(c, false) else { continue };
+                            if CORE_RULE_FACTS.contains(&name.as_str()) {
+                                self.err(c.pos, "P100", format!("`{name}` is a core fact of rules; an extension fact needs another name"));
+                                continue;
+                            }
+                            if ext.facts.iter().any(|f| f.name == name) {
+                                self.err(c.pos, "P100", format!("fact `{name}` is declared twice in extension `{id}`"));
+                                continue;
+                            }
+                            let mut fields = vec![];
+                            for f in c.body.iter().flatten() {
+                                match self.binding(f, false) {
+                                    Some(Binding::Typed { name, ty, value, value_tokens, line }) => fields.push(Field {
+                                        name,
+                                        ty,
+                                        default: (!value.is_empty()).then_some(value),
+                                        default_tokens: value_tokens,
+                                        line,
+                                    }),
+                                    _ => self.err(f.pos, "P100", "a fact field is `name: Type;` (`T?` when it is optional)"),
+                                }
+                            }
+                            ext.facts.push(FactDef { name, fields });
+                        }
+                        _ => self.err(c.pos, "P100", "an extension holds `says`, `fact <name> { … }` and `evidence \"…\";`"),
+                    }
+                }
+                // Every `{field}` in an evidence pattern must be a field of one of its facts.
+                for p in &ext.evidence {
+                    for hole in p.split('{').skip(1).filter_map(|x| x.split_once('}')).map(|x| x.0) {
+                        if !ext.facts.iter().any(|f| f.fields.iter().any(|fl| fl.name == hole)) {
+                            self.err(s.pos, "P100", format!("evidence `{p}` uses `{{{hole}}}`, which no fact of `{id}` has"));
+                        }
+                    }
+                }
+                comp.extensions.push(ext);
+            }
+            Some("depends") => match (word(s.head.get(1)), word(s.head.get(2)), s.head.len(), &s.body) {
+                (Some("on"), Some(c), 3, None) => {
+                    if c == comp.id {
+                        return self.err(s.pos, "P090", "a component does not depend on itself");
+                    }
+                    if comp.depends.iter().any(|d| d.component == c) {
+                        return self.err(s.pos, "P090", format!("`depends on {c}` is already declared"));
+                    }
+                    comp.depends.push(Dependency { component: c.to_string(), loc: self.loc(s) });
+                }
+                _ => self.err(s.pos, "P090", "expected `depends on <component>;`"),
+            },
+            Some("exempt") => {
+                // exempt <path> because "<reason>";
+                let path = match s.head.get(1).map(|t| &t.tok) {
+                    Some(Tok::Word(w) | Tok::Str(w)) => Some(w.clone()),
+                    _ => None,
+                };
+                match (path, word(s.head.get(2)), string(s.head.get(3)), s.head.len(), &s.body) {
+                    (Some(path), Some("because"), Some(reason), 4, None) => {
+                        if path.starts_with('/') || path.split('/').any(|seg| seg == ".." || seg == ".") {
+                            return self.err(s.pos, "P010", format!("`{path}`: paths are relative to the repository root, without `.` or `..`"));
+                        }
+                        comp.exempt.push(Exempt { path, because: reason.to_string(), loc: self.loc(s) });
+                    }
+                    _ => self.err(
+                        s.pos,
+                        "P017",
+                        "expected `exempt <path> because \"…\";`: an exemption always says why",
+                    ),
+                }
+            }
+            Some("term") => {
+                let Some(id) = self.block_id(s, false) else { return };
+                let mut says = None;
+                for c in s.body.iter().flatten() {
+                    match c.keyword() {
+                        Some("says") => says = self.text_fact(c),
+                        _ => self.err(c.pos, "P013", "a `term` only holds `says \"…\";`"),
+                    }
+                }
+                if says.is_none() {
+                    self.err(s.pos, "P014", format!("term `{id}` needs `says \"…\";`"));
+                }
+                comp.terms.push(Term { id, says: says.unwrap_or_default(), loc: self.loc(s) });
+            }
+            Some("kind") => {
+                let Some(id) = self.block_id(s, true) else { return };
+                let mut values: Vec<String> = Vec::new();
+                for c in s.body.iter().flatten() {
+                    match (word(c.head.first()), c.head.len(), &c.body) {
+                        (Some(v), 1, None) => {
+                            if matches!(v, "none" | "true" | "false") {
+                                self.err(c.pos, "P011", format!("`{v}` cannot be a value of kind `{id}`: it is a literal (`none`, `true`, `false`)"));
+                                continue;
+                            }
+                            if !is_kebab(v) {
+                                self.err(c.pos, "P011", format!("`{v}` is not a valid value of kind `{id}`: use kebab-case like `free` or `iphone-16`"));
+                            }
+                            if values.iter().any(|x| x == v) {
+                                self.err(c.pos, "P015", format!("`{v}` is listed twice in kind `{id}`"));
+                                continue;
+                            }
+                            values.push(v.to_string());
+                        }
+                        _ => self.err(c.pos, "P013", "a `kind` lists one value per fact: `free;`"),
+                    }
+                }
+                comp.kinds.push(Kind { id, values, loc: self.loc(s) });
+            }
+            Some("shape") => {
+                let Some(id) = self.block_id(s, true) else { return };
+                let mut fields = Vec::new();
+                for c in s.body.iter().flatten() {
+                    match self.binding(c, false) {
+                        Some(Binding::Typed { name, ty, value, value_tokens, line }) => fields.push(Field {
+                            name,
+                            ty,
+                            default: (!value.is_empty()).then_some(value),
+                            default_tokens: value_tokens,
+                            line,
+                        }),
+                        _ => self.err(c.pos, "P013", "a `shape` field is `name: Type;` or `name: Type = default;`"),
+                    }
+                }
+                comp.shapes.push(Shape { id, fields, loc: self.loc(s) });
+            }
+            Some("rule") => {
+                if let Some(r) = self.rule(s) {
+                    comp.rules.push(r);
+                }
+            }
+            Some("machine") => {
+                if let Some(m) = self.machine(s) {
+                    comp.machines.push(m);
+                }
+            }
+            Some(k) => self.err(
+                s.pos,
+                "P016",
+                format!("unknown declaration `{k}`: expected term, kind, shape, rule, machine, extension, uses, owns, exempt or depends on"),
+            ),
+            None => self.err(s.pos, "P016", "a declaration starts with a keyword"),
+        }
+    }
+
+    fn trigger(&mut self, s: &Stmt, slot: &mut Option<Trigger>) {
+        let kind = s.keyword().unwrap_or_default().to_string();
+        if let Some(text) = self.text_fact(s) {
+            if slot.is_some() {
+                self.err(s.pos, "P030", "only one trigger (`when`, `while` or `if`) per rule or case");
+            }
+            *slot = Some(Trigger { kind, text });
+        }
+    }
+
+    /// `verb;` or `verb "exact text";`
+    fn outcome(&mut self, s: &Stmt) -> Option<Outcome> {
+        let verb = s.keyword()?.to_string();
+        match (s.head.len(), string(s.head.get(1)), &s.body) {
+            (1, _, None) => Some(Outcome { verb, exact: None, line: s.pos.line }),
+            (2, Some(t), None) => Some(Outcome { verb, exact: Some(t.to_string()), line: s.pos.line }),
+            _ => {
+                self.err(s.pos, "P031", format!("an outcome is `{verb};` or `{verb} \"exact text\";`"));
+                None
+            }
+        }
+    }
+
+    /// `"prose"` or `name: Type = value` (with `allow_untyped_value`, the `= value` is required).
+    fn binding(&mut self, s: &Stmt, in_example: bool) -> Option<Binding> {
+        let h = if in_example { &s.head[1..] } else { &s.head[..] };
+        if s.body.is_some() {
+            return None;
+        }
+        if let ([t], true) = (h, in_example) {
+            if let Tok::Str(text) = &t.tok {
+                return Some(Binding::Prose { text: text.clone() });
+            }
+        }
+        let name = word(h.first())?.to_string();
+        if h.get(1).map(|t| &t.tok) != Some(&Tok::Punct(":")) {
+            return None;
+        }
+        let eq = h.iter().position(|t| t.tok == Tok::Punct("="));
+        let ty_toks = &h[2..eq.unwrap_or(h.len())];
+        if ty_toks.is_empty() {
+            return None;
+        }
+        let value_tokens = eq.map(|e| h[e + 1..].to_vec()).unwrap_or_default();
+        let value = render::join(&value_tokens);
+        if in_example && value.is_empty() {
+            self.err(s.pos, "P040", "a typed `given`/`expect` needs a value: `name: Type = value;`");
+        }
+        Some(Binding::Typed { name, ty: render::join(ty_toks), value, value_tokens, line: s.pos.line })
+    }
+
+    fn rule(&mut self, s: &Stmt) -> Option<Rule> {
+        let id = self.block_id(s, false)?;
+        let mut r = Rule {
+            id: id.clone(),
+            trigger: None,
+            does: vec![],
+            says: None,
+            because: None,
+            laws: vec![],
+            decides: None,
+            decides_line: 0,
+            cases: vec![],
+            otherwise: None,
+            examples: vec![],
+            judged: None,
+            facts: vec![],
+            loc: self.loc(s),
+        };
+        let mut judged_pos = None;
+        let mut evidence = vec![];
+        let mut criteria = vec![];
+        let mut across = vec![];
+        let mut sub_ids: HashSet<String> = HashSet::new();
+        for c in s.body.iter().flatten() {
+            let kw = c.keyword().unwrap_or_default();
+            match kw {
+                k if TRIGGERS.contains(&k) => self.trigger(c, &mut r.trigger),
+                "does" => r.does.extend(self.text_fact(c)),
+                "says" => {
+                    if r.says.is_some() {
+                        self.err(c.pos, "P032", "one `says` per rule");
+                    }
+                    r.says = self.text_fact(c);
+                }
+                "because" => {
+                    if r.because.is_some() {
+                        self.err(c.pos, "P032", "one `because` per rule: keep the reason short");
+                    }
+                    r.because = self.text_fact(c);
+                }
+                "law" => r.laws.extend(self.text_fact(c)),
+                "decides" => match (word(c.head.get(1)), c.head.len(), &c.body) {
+                    (Some(k), 2, None) => {
+                        if r.decides.is_some() {
+                            self.err(c.pos, "P032", "one `decides` per rule");
+                        }
+                        r.decides = Some(k.to_string());
+                        r.decides_line = c.pos.line;
+                    }
+                    _ => self.err(c.pos, "P081", "`decides` names a kind: `decides Verdict;`"),
+                },
+                "case" => {
+                    if r.otherwise.is_some() {
+                        self.err(c.pos, "P033", "a `case` after `otherwise` never applies: the first case that matches wins");
+                    }
+                    let Some(cid) = self.block_id(c, false) else { continue };
+                    if !sub_ids.insert(cid.clone()) {
+                        self.err(c.pos, "P034", format!("`{cid}` is used twice in rule `{id}`"));
+                    }
+                    let mut case = Case { id: cid.clone(), trigger: None, outcome: None, loc: self.loc(c) };
+                    for f in c.body.iter().flatten() {
+                        match f.keyword() {
+                            Some(k) if TRIGGERS.contains(&k) => self.trigger(f, &mut case.trigger),
+                            Some(_) => {
+                                if case.outcome.is_some() {
+                                    self.err(f.pos, "P035", format!("case `{cid}` has more than one outcome"));
+                                }
+                                case.outcome = self.outcome(f);
+                            }
+                            None => self.err(f.pos, "P013", "a case holds a trigger and one outcome"),
+                        }
+                    }
+                    if case.trigger.is_none() {
+                        self.err(c.pos, "P036", format!("case `{cid}` needs `when \"…\";` (or `while`/`if`)"));
+                    }
+                    if case.outcome.is_none() {
+                        self.err(c.pos, "P036", format!("case `{cid}` needs an outcome, like `refuse \"…\";` or `allow;`"));
+                    }
+                    r.cases.push(case);
+                }
+                "otherwise" => {
+                    if r.otherwise.is_some() {
+                        self.err(c.pos, "P032", "one `otherwise` per rule");
+                    }
+                    let tail = Stmt { head: c.head[1..].to_vec(), ..c.clone() };
+                    if tail.head.is_empty() {
+                        self.err(c.pos, "P031", "`otherwise` names an outcome: `otherwise allow;`");
+                    } else {
+                        r.otherwise = self.outcome(&tail);
+                    }
+                }
+                "example" => {
+                    let Some(eid) = self.block_id(c, false) else { continue };
+                    if !sub_ids.insert(eid.clone()) {
+                        self.err(c.pos, "P034", format!("`{eid}` is used twice in rule `{id}`"));
+                    }
+                    let mut ex = Example { id: eid.clone(), given: vec![], on: None, expect: vec![], loc: self.loc(c) };
+                    for f in c.body.iter().flatten() {
+                        match f.keyword() {
+                            Some(k @ ("given" | "expect")) => match self.binding(f, true) {
+                                Some(b) if k == "given" => ex.given.push(b),
+                                Some(b) => ex.expect.push(b),
+                                None => self.err(f.pos, "P040", format!("`{k}` takes `\"prose\"` or `name: Type = value`")),
+                            },
+                            Some("on") => {
+                                if ex.on.is_some() {
+                                    self.err(f.pos, "P032", format!("one `on` per example: `{eid}` already has one"));
+                                }
+                                ex.on = self.text_fact(f);
+                            }
+                            _ => self.err(f.pos, "P013", "an example holds `given`, `on` and `expect`"),
+                        }
+                    }
+                    if ex.expect.is_empty() {
+                        self.err(c.pos, "P041", format!("example `{eid}` needs at least one `expect`"));
+                    }
+                    r.examples.push(ex);
+                }
+                "judged" => {
+                    match (word(c.head.get(1)), word(c.head.get(2)), c.head.len()) {
+                        (Some("by"), Some(by), 3) if JUDGES.contains(&by) => {
+                            r.judged = Some(Judgement { by: by.to_string(), ..Default::default() });
+                        }
+                        _ => self.err(c.pos, "P050", "expected `judged by capture;`, `video`, `agent` or `person`"),
+                    }
+                    judged_pos = Some(c.pos);
+                }
+                "evidence" => match (&c.head.get(1).map(|t| &t.tok), c.head.len()) {
+                    (Some(Tok::Word(p) | Tok::Str(p)), 2) => evidence.push(p.clone()),
+                    _ => self.err(c.pos, "P051", "`evidence` takes one path or glob: `evidence docs/captures/*.png;`"),
+                },
+                "across" => {
+                    // across Kind;  or  across Kind: a | b;
+                    let h = &c.head;
+                    let kind = word(h.get(1));
+                    let values: Vec<String> = h.iter().skip(3).filter_map(|t| word(Some(t)).map(str::to_string)).collect();
+                    let ok = match h.len() {
+                        2 => true,
+                        n if n >= 4 => {
+                            h[2].tok == Tok::Punct(":")
+                                && h[3..].iter().enumerate().all(|(i, t)| {
+                                    if i % 2 == 0 { matches!(t.tok, Tok::Word(_)) } else { t.tok == Tok::Punct("|") }
+                                })
+                                && h.len() % 2 == 0
+                        }
+                        _ => false,
+                    };
+                    match (kind, ok, &c.body) {
+                        (Some(k), true, None) => across.push(Across { kind: k.to_string(), values, line: c.pos.line }),
+                        _ => self.err(c.pos, "P052", "expected `across Kind;` or `across Kind: a | b;`"),
+                    }
+                }
+                "criteria" => match &c.body {
+                    Some(items) if c.head.len() == 1 => {
+                        for it in items {
+                            match (string(it.head.first()), it.head.len()) {
+                                (Some(t), 1) => criteria.push(t.to_string()),
+                                _ => self.err(it.pos, "P053", "each criterion is one quoted text: `\"…\";`"),
+                            }
+                        }
+                    }
+                    _ => self.err(c.pos, "P053", "expected `criteria { \"…\"; }`"),
+                },
+                "" => self.err(c.pos, "P013", "a rule fact starts with a keyword"),
+                // Anything else may be a fact of an extension; the second pass resolves it.
+                k => match (c.body.is_none(), parse_args(&c.head[1..])) {
+                    (true, Some(args)) => r.facts.push(ExtFact { name: k.to_string(), args, line: c.pos.line }),
+                    _ => self.err(
+                        c.pos,
+                        "P013",
+                        format!("`{k}` is not a rule fact: expected when, while, if, does, says, because, law, case, otherwise, example, judged by, evidence, across, criteria, or a fact of an extension used as `{k} name: value, …;`"),
+                    ),
+                },
+            }
+        }
+        if r.does.is_empty() && r.says.is_none() {
+            self.err(s.pos, "P037", format!("rule `{id}` needs `does \"…\";` or `says \"…\";`"));
+        }
+        if !r.does.is_empty() && r.says.is_some() {
+            self.warn(s.pos, "W101", format!("rule `{id}` has both `does` and `says`: `says` is for rules that are a statement, not an action"));
+        }
+        if (!r.cases.is_empty() || r.otherwise.is_some()) && r.decides.is_none() {
+            self.err(s.pos, "P080", format!("rule `{id}` has cases but no `decides <Kind>;` naming the verbs they may use"));
+        }
+        if !r.cases.is_empty() && r.otherwise.is_none() {
+            self.warn(s.pos, "W102", format!("rule `{id}` has cases but no `otherwise`: what happens when none matches is unspecified"));
+        }
+        match (&mut r.judged, judged_pos) {
+            (Some(j), Some(p)) => {
+                if criteria.is_empty() {
+                    self.err(p, "P054", format!("rule `{id}` is judged but has no `criteria {{ \"…\"; }}`"));
+                }
+                if evidence.is_empty() && j.by != "person" {
+                    self.err(p, "P055", format!("rule `{id}` is judged by {} but names no `evidence`", j.by));
+                }
+                j.evidence = evidence;
+                j.criteria = criteria;
+                j.across = across;
+            }
+            _ if !evidence.is_empty() || !criteria.is_empty() || !across.is_empty() => {
+                self.warn(s.pos, "W103", format!("rule `{id}` has evidence or criteria but no `judged by`: nothing will judge them"));
+            }
+            _ => {}
+        }
+        Some(r)
+    }
+
+    fn machine(&mut self, s: &Stmt) -> Option<Machine> {
+        let id = self.block_id(s, true)?;
+        let mut m = Machine { id: id.clone(), states: vec![], transitions: vec![], loc: self.loc(s) };
+        let mut states_pos = None;
+        for c in s.body.iter().flatten() {
+            if c.keyword() == Some("states") && c.head.get(1).map(|t| &t.tok) != Some(&Tok::Punct(":")) {
+                states_pos = Some(c.pos);
+                for t in &c.head[1..] {
+                    match &t.tok {
+                        Tok::Punct(",") => {}
+                        Tok::Word(w) => {
+                            // `a*` initial, `a!` final, `a*!` both: a machine that may start done.
+                            let sid = w.trim_end_matches(['*', '!']).to_string();
+                            let marks = &w[sid.len()..];
+                            let initial = marks.contains('*');
+                            let is_final = marks.contains('!');
+                            if !is_kebab(&sid) {
+                                self.err(t.pos, "P011", format!("`{sid}` is not a valid state name: use kebab-case"));
+                            }
+                            if m.states.iter().any(|x| x.id == sid) {
+                                self.err(t.pos, "P060", format!("state `{sid}` is declared twice"));
+                                continue;
+                            }
+                            m.states.push(State { id: sid, initial, is_final });
+                        }
+                        _ => self.err(t.pos, "P061", "states are listed as `states a*, b, c!;` (* initial, ! final)"),
+                    }
+                }
+                continue;
+            }
+            // event: a | b -> c [guard];
+            let h = &c.head;
+            let arrow = h.iter().position(|t| t.tok == Tok::Punct("->"));
+            let ok = c.body.is_none() && word(h.first()).is_some() && h.get(1).map(|t| &t.tok) == Some(&Tok::Punct(":"));
+            let (Some(arrow), true) = (arrow, ok) else {
+                self.err(c.pos, "P062", "a machine holds `states …;` and transitions `event: from | from -> to [guard];`");
+                continue;
+            };
+            let event = word(h.first()).unwrap().to_string();
+            if !is_kebab(&event) {
+                self.err(h[0].pos, "P011", format!("`{event}` is not a valid event name: use kebab-case"));
+            }
+            let mut from = vec![];
+            for t in &h[2..arrow] {
+                match &t.tok {
+                    Tok::Punct("|") => {}
+                    Tok::Word(w) => from.push(w.clone()),
+                    _ => self.err(t.pos, "P062", "sources are state names separated by `|`"),
+                }
+            }
+            let to = word(h.get(arrow + 1)).map(str::to_string);
+            let rest = &h[(arrow + 2).min(h.len())..];
+            let guard = match rest {
+                [] => None,
+                [open, inner @ .., close] if open.tok == Tok::Punct("[") && close.tok == Tok::Punct("]") && !inner.is_empty() => {
+                    Some(render::join(inner))
+                }
+                _ => {
+                    self.err(c.pos, "P063", "after the target state only a guard label `[…]` may follow");
+                    None
+                }
+            };
+            match (to, from.is_empty()) {
+                (Some(to), false) => m.transitions.push(Transition { event, from, to, guard, loc: self.loc(c) }),
+                _ => self.err(c.pos, "P062", "a transition is `event: from -> to;`"),
+            }
+        }
+        // Semantic checks.
+        let Some(sp) = states_pos else {
+            self.err(s.pos, "P064", format!("machine `{id}` needs `states …;`"));
+            return Some(m);
+        };
+        let known: BTreeSet<&str> = m.states.iter().map(|s| s.id.as_str()).collect();
+        if !m.states.iter().any(|s| s.initial) {
+            self.err(sp, "P065", format!("machine `{id}` has no initial state: mark one with `*`"));
+        }
+        let mut seen = HashSet::new();
+        let mut diags = vec![];
+        for t in &m.transitions {
+            for st in t.from.iter().chain(std::iter::once(&t.to)) {
+                if !known.contains(st.as_str()) {
+                    diags.push((t.loc.line, "P066", format!("`{st}` is not a state of `{id}`"), true));
+                }
+            }
+            for f in &t.from {
+                if m.states.iter().any(|s| &s.id == f && s.is_final) {
+                    diags.push((t.loc.line, "P067", format!("`{f}` is final (`!`) and cannot have transitions out"), true));
+                }
+                if !seen.insert((t.event.clone(), f.clone(), t.guard.clone())) {
+                    diags.push((
+                        t.loc.line,
+                        "P068",
+                        format!("`{}` from `{f}` is declared twice with the same guard", t.event),
+                        true,
+                    ));
+                }
+            }
+        }
+        // Reachability from the initial states.
+        let mut reach: BTreeSet<&str> = m.states.iter().filter(|s| s.initial).map(|s| s.id.as_str()).collect();
+        loop {
+            let before = reach.len();
+            for t in &m.transitions {
+                if t.from.iter().any(|f| reach.contains(f.as_str())) {
+                    reach.insert(t.to.as_str());
+                }
+            }
+            if reach.len() == before {
+                break;
+            }
+        }
+        for st in &m.states {
+            if !reach.contains(st.id.as_str()) {
+                diags.push((m.loc.line, "W104", format!("state `{}` of `{id}` cannot be reached from an initial state", st.id), false));
+            }
+            if !st.is_final && !m.transitions.iter().any(|t| t.from.contains(&st.id)) {
+                diags.push((m.loc.line, "W105", format!("state `{}` of `{id}` has no way out and is not final (`!`)", st.id), false));
+            }
+        }
+        for (line, code, msg, is_err) in diags {
+            let pos = Pos { line, col: 1 };
+            if is_err { self.err(pos, code, msg) } else { self.warn(pos, code, msg) }
+        }
+        Some(m)
+    }
+}
+
+/// Checks that need every file of a component: one namespace of IDs per component.
+pub fn check_components(model: &Model) -> Vec<Diagnostic> {
+    let mut out = vec![];
+    for comp in model.components.values() {
+        let mut seen: BTreeMap<&str, &Loc> = BTreeMap::new();
+        let mut ids: Vec<(&str, &Loc)> = comp
+            .terms
+            .iter()
+            .map(|x| (x.id.as_str(), &x.loc))
+            .chain(comp.kinds.iter().map(|x| (x.id.as_str(), &x.loc)))
+            .chain(comp.shapes.iter().map(|x| (x.id.as_str(), &x.loc)))
+            .chain(comp.rules.iter().map(|x| (x.id.as_str(), &x.loc)))
+            .chain(comp.machines.iter().map(|x| (x.id.as_str(), &x.loc)))
+            .collect();
+        // The later declaration, by file and line, is the duplicate of the earlier one.
+        let file_order = |f: &str| comp.files.iter().position(|x| x == f).unwrap_or(usize::MAX);
+        ids.sort_by_key(|(_, loc)| (file_order(&loc.file), loc.line));
+        for (id, loc) in ids {
+            if let Some(first) = seen.get(id) {
+                let mut d = Diagnostic::error(
+                    Pos { line: loc.line, col: 1 },
+                    "P070",
+                    format!("`{}/{id}` is already declared at {}:{}", comp.id, first.file, first.line),
+                );
+                d.file = loc.file.clone();
+                out.push(d);
+            } else {
+                seen.insert(id, loc);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    fn codes(src: &str) -> Vec<String> {
+        let (_, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        diags.iter().map(|d| format!("{}@{}: {}", d.code, d.pos.line, d.message)).collect()
+    }
+
+    #[test]
+    fn duplicate_id_reports_the_later_declaration() {
+        let src = "component x;\n\nrule plan {\n  does \"plan\";\n}\n\nterm plan {\n  says \"A plan.\";\n}\n";
+        assert_eq!(codes(src), ["P070@7: `x/plan` is already declared at x.probata:3"]);
+    }
+
+    #[test]
+    fn a_state_can_be_initial_and_final() {
+        let src = "component x;\n\nmachine M {\n  states idle*!, busy;\n  go: idle -> busy;\n  stop: busy -> idle;\n}\n";
+        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        let idle = &model.components["x"].machines[0].states[0];
+        assert!(idle.initial && idle.is_final, "{idle:?}");
+        // `idle` is final, so `go` out of it is refused as for any final state.
+        assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["P067"]);
+    }
+
+    #[test]
+    fn duplicates_are_reported_once_and_not_added() {
+        let src = "component x;\n\nkind Plan {\n  free;\n  free;\n}\n\nmachine M {\n  states a*, b!, b!;\n  go: a -> b;\n}\n";
+        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        let x = &model.components["x"];
+        assert_eq!(x.kinds[0].values, ["free"]);
+        assert_eq!(x.machines[0].states.len(), 2);
+        assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["P015", "P060"]);
+    }
+
+    #[test]
+    fn a_fact_declared_twice_is_reported_once_and_not_added() {
+        let src = "component x;\n\nuses shots;\n\nextension shots {\n  fact shot {\n    name: Text;\n  }\n  fact shot {\n    name: Text;\n  }\n}\n\nrule r {\n  does \"r\";\n  shot name: \"a\";\n}\n";
+        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        assert_eq!(model.components["x"].extensions[0].facts.len(), 1);
+        assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["P100"]);
+    }
+
+    #[test]
+    fn one_on_per_example() {
+        let src = "component x;\n\nrule r {\n  does \"r\";\n  example e {\n    on \"first\";\n    on \"second\";\n    expect \"done\";\n  }\n}\n";
+        assert_eq!(codes(src), ["P032@7: one `on` per example: `e` already has one"]);
+    }
+
+    #[test]
+    fn kind_values_are_kebab_case_and_not_literals() {
+        let src = "component x;\n\nkind Plan {\n  free;\n  Pro;\n  none;\n  true;\n  iphone-16;\n}\n";
+        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        assert_eq!(diags.iter().map(|d| (d.code, d.pos.line)).collect::<Vec<_>>(), [("P011", 5), ("P011", 6), ("P011", 7)]);
+        assert_eq!(model.components["x"].kinds[0].values, ["free", "Pro", "iphone-16"]);
+    }
+
+    #[test]
+    fn owns_keeps_where_it_is_declared() {
+        let src = "component x;\n\nowns src/;\nowns not src/tests/;\n";
+        let (model, _) = crate::analyze(&[("x.probata".into(), src.into())]);
+        let x = &model.components["x"];
+        assert_eq!((x.owns[0].path.as_str(), x.owns[0].loc.line), ("src/", 3));
+        assert_eq!((x.owns_not[0].path.as_str(), x.owns_not[0].loc.line), ("src/tests/", 4));
+    }
+}

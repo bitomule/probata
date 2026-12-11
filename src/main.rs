@@ -1,0 +1,374 @@
+mod coverage;
+mod diag;
+mod fmt;
+mod lexer;
+mod lsp;
+mod model;
+mod render;
+mod results;
+mod syntax;
+mod types;
+mod view;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use diag::{Diagnostic, Severity};
+use model::{Builder, Model};
+
+const USAGE: &str = "\
+probata — an open spec language
+
+usage:
+  probata check [paths…]        parse and lint every .probata file (default: .)
+  probata fmt [--check] [paths…] rewrite files in the canonical layout; --check only lists them
+  probata view [paths…] [--ref component[/id]]
+                                print the views of the model as JSON (probata.views/0); clients draw them
+  probata coverage [specs…] [--root dir] [--json]
+                                which artifacts cite which rules, and the deletion test over the files
+                                git tracks under --root (default: .)
+  probata record <c/rule> <pass|fail|review> [--by judge] [--read file]… [--who name] [--note text] [--root dir]
+                                keep a verdict in .probata/results, fingerprinted against the rule and its artifacts
+  probata status [specs…] [--root dir] [--json] [--strict]
+                                what passed, failed, went stale, needs a human, or was never verified
+  probata lsp                   language server over stdio (diagnostics, formatting, completion, hover,
+                                go to definition), for VS Code or any LSP editor
+";
+
+/// Every `.probata` file under the given paths, sorted, skipping hidden dirs and `target`.
+fn spec_files(paths: &[PathBuf]) -> Vec<PathBuf> {
+    fn walk(p: &Path, out: &mut Vec<PathBuf>) {
+        if p.is_file() {
+            if p.extension().is_some_and(|e| e == "probata") {
+                out.push(p.to_path_buf());
+            }
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        for e in rd.flatten() {
+            let path = e.path();
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if path.is_dir() && (name.starts_with('.') || name == "target" || name == "node_modules") {
+                continue;
+            }
+            walk(&path, out);
+        }
+    }
+    let mut out = vec![];
+    for p in paths {
+        walk(p, &mut out);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+pub struct Workspace {
+    pub model: Model,
+    pub diags: Vec<Diagnostic>,
+    pub files: Vec<PathBuf>,
+}
+
+pub fn load(paths: &[PathBuf]) -> Workspace {
+    let files = spec_files(paths);
+    let mut sources = vec![];
+    let mut diags = vec![];
+    for f in &files {
+        let name = f.display().to_string();
+        match std::fs::read_to_string(f) {
+            Ok(s) => sources.push((name, s)),
+            Err(e) => {
+                let mut d = Diagnostic::error(Default::default(), "P000", format!("cannot read: {e}"));
+                d.file = name;
+                diags.push(d);
+            }
+        }
+    }
+    let (model, more) = analyze(&sources);
+    diags.extend(more);
+    diags.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
+    Workspace { model, diags, files }
+}
+
+/// Parses and checks a set of (name, source) pairs as one workspace.
+pub fn analyze(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
+    let mut model = Model::default();
+    let mut diags = vec![];
+    for (name, src) in sources {
+        let parsed = syntax::parse(src);
+        for mut d in parsed.errors.clone() {
+            d.file = name.clone();
+            diags.push(d);
+        }
+        let mut b = Builder::new(&mut model, name);
+        b.file(&parsed);
+        diags.extend(b.diags);
+    }
+    diags.extend(model::check_components(&model));
+    diags.extend(types::check(&model));
+    (model, diags)
+}
+
+fn cmd_check(paths: &[PathBuf]) -> ExitCode {
+    let ws = load(paths);
+    if ws.files.is_empty() {
+        eprintln!("no .probata files found");
+        return ExitCode::from(2);
+    }
+    for d in &ws.diags {
+        println!("{d}");
+    }
+    let errors = ws.diags.iter().filter(|d| d.severity == Severity::Error).count();
+    let warnings = ws.diags.len() - errors;
+    let m = &ws.model;
+    let count = |f: fn(&model::Component) -> usize| m.components.values().map(f).sum::<usize>();
+    println!(
+        "{} files, {} components: {} rules ({} cases, {} examples), {} machines, {} terms, {} types — {} errors, {} warnings",
+        ws.files.len(),
+        m.components.len(),
+        count(|c| c.rules.len()),
+        count(|c| c.rules.iter().map(|r| r.cases.len()).sum()),
+        count(|c| c.rules.iter().map(|r| r.examples.len()).sum()),
+        count(|c| c.machines.len()),
+        count(|c| c.terms.len()),
+        count(|c| c.kinds.len() + c.shapes.len()),
+        errors,
+        warnings
+    );
+    if errors > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn cmd_fmt(args: &[String]) -> ExitCode {
+    let check = args.iter().any(|a| a == "--check");
+    let rest: Vec<PathBuf> = args.iter().filter(|a| *a != "--check").map(PathBuf::from).collect();
+    let rest = if rest.is_empty() { vec![PathBuf::from(".")] } else { rest };
+    let (mut changed, mut failed) = (0, 0);
+    for f in spec_files(&rest) {
+        let Ok(src) = std::fs::read_to_string(&f) else {
+            eprintln!("{}: cannot read", f.display());
+            failed += 1;
+            continue;
+        };
+        let parsed = syntax::parse(&src);
+        if !parsed.errors.is_empty() {
+            for mut d in parsed.errors {
+                d.file = f.display().to_string();
+                eprintln!("{d}");
+            }
+            eprintln!("{}: not formatted, fix the syntax first", f.display());
+            failed += 1;
+            continue;
+        }
+        let out = fmt::format(&parsed);
+        if out != src {
+            changed += 1;
+            if check {
+                println!("{}", f.display());
+            } else if let Err(e) = std::fs::write(&f, out) {
+                eprintln!("{}: cannot write: {e}", f.display());
+                failed += 1;
+            } else {
+                println!("formatted {}", f.display());
+            }
+        }
+    }
+    if failed > 0 || (check && changed > 0) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn cmd_view(args: &[String]) -> ExitCode {
+    let mut only = None;
+    let mut rest = vec![];
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--ref" {
+            only = it.next().cloned();
+        } else {
+            rest.push(PathBuf::from(a));
+        }
+    }
+    if rest.is_empty() {
+        rest.push(PathBuf::from("."));
+    }
+    let ws = load(&rest);
+    let errors: Vec<_> = ws.diags.iter().filter(|d| d.severity == Severity::Error).collect();
+    if !errors.is_empty() {
+        for d in errors {
+            eprintln!("{d}");
+        }
+        eprintln!("no views: fix the errors first (probata check)");
+        return ExitCode::FAILURE;
+    }
+    let v = view::views(&ws.model, only.as_deref());
+    if v["views"].as_array().is_some_and(|a| a.is_empty()) {
+        eprintln!("no views match {}", only.unwrap_or_default());
+        return ExitCode::FAILURE;
+    }
+    println!("{}", serde_json::to_string_pretty(&v).unwrap());
+    ExitCode::SUCCESS
+}
+
+fn cmd_coverage(args: &[String]) -> ExitCode {
+    let mut root = PathBuf::from(".");
+    let mut json = false;
+    let mut specs = vec![];
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--root" => root = it.next().map(PathBuf::from).unwrap_or(root),
+            "--json" => json = true,
+            _ => specs.push(PathBuf::from(a)),
+        }
+    }
+    if specs.is_empty() {
+        specs.push(root.clone());
+    }
+    let ws = load(&specs);
+    let errors: Vec<_> = ws.diags.iter().filter(|d| d.severity == Severity::Error).collect();
+    if !errors.is_empty() {
+        for d in errors {
+            eprintln!("{d}");
+        }
+        eprintln!("no coverage: fix the errors first (probata check)");
+        return ExitCode::FAILURE;
+    }
+    match coverage::report(&ws.model, &root) {
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(2)
+        }
+        Ok(rep) => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+            } else {
+                coverage::print(&rep);
+            }
+            if rep.problems.iter().any(|p| p.severity == "error") { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+        }
+    }
+}
+
+/// Splits `--flag value` options (repeatable) from positional arguments.
+fn options(args: &[String], flags: &[&str], switches: &[&str]) -> (Vec<(String, String)>, Vec<String>, Vec<String>) {
+    let (mut opts, mut on, mut pos) = (vec![], vec![], vec![]);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if flags.contains(&a.as_str()) {
+            if let Some(v) = it.next() {
+                opts.push((a.clone(), v.clone()));
+            }
+        } else if switches.contains(&a.as_str()) {
+            on.push(a.clone());
+        } else {
+            pos.push(a.clone());
+        }
+    }
+    (opts, on, pos)
+}
+
+fn load_checked(specs: &[PathBuf]) -> Option<Workspace> {
+    let ws = load(specs);
+    let errors: Vec<_> = ws.diags.iter().filter(|d| d.severity == Severity::Error).collect();
+    if errors.is_empty() {
+        return Some(ws);
+    }
+    for d in errors {
+        eprintln!("{d}");
+    }
+    eprintln!("fix the errors first (probata check)");
+    None
+}
+
+fn cmd_record(args: &[String]) -> ExitCode {
+    let (opts, _, pos) = options(args, &["--by", "--read", "--who", "--note", "--root"], &[]);
+    let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
+    let [reference, outcome, specs @ ..] = pos.as_slice() else {
+        eprintln!("usage: probata record <component/rule> <pass|fail|review> [--by judge] [--read file]… [--who name] [--note text] [--root dir] [specs…]");
+        return ExitCode::from(2);
+    };
+    let root = PathBuf::from(get("--root").unwrap_or_else(|| ".".into()));
+    let specs: Vec<PathBuf> = if specs.is_empty() { vec![root.clone()] } else { specs.iter().map(PathBuf::from).collect() };
+    let Some(ws) = load_checked(&specs) else { return ExitCode::FAILURE };
+    let cx = match results::context(&ws.model, &root) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let a = results::RecordArgs {
+        reference: reference.clone(),
+        outcome: outcome.clone(),
+        by: get("--by"),
+        read: opts.iter().filter(|(f, _)| f == "--read").map(|(_, v)| v.clone()).collect(),
+        who: get("--who"),
+        note: get("--note"),
+    };
+    match results::record(&ws.model, &cx, a) {
+        Ok(p) => {
+            println!("recorded {outcome} for {reference} in {}", p.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("not recorded: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_status(args: &[String]) -> ExitCode {
+    let (opts, on, pos) = options(args, &["--root"], &["--json", "--strict"]);
+    let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
+    let specs: Vec<PathBuf> = if pos.is_empty() { vec![root.clone()] } else { pos.iter().map(PathBuf::from).collect() };
+    let Some(ws) = load_checked(&specs) else { return ExitCode::FAILURE };
+    let cx = match results::context(&ws.model, &root) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let rows = results::status(&ws.model, &cx);
+    if on.iter().any(|o| o == "--json") {
+        println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+    } else {
+        results::print(&rows);
+    }
+    let failed = rows.iter().any(|r| r.state == results::State::Failed);
+    let incomplete = rows.iter().any(|r| r.state != results::State::Passed);
+    if failed || (on.iter().any(|o| o == "--strict") && incomplete) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn main() -> ExitCode {
+    // Under `bazel run`, paths are the user's: run from where they typed the command.
+    if let Ok(dir) = std::env::var("BUILD_WORKING_DIRECTORY") {
+        let _ = std::env::set_current_dir(dir);
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let paths = |rest: &[String]| -> Vec<PathBuf> {
+        if rest.is_empty() { vec![PathBuf::from(".")] } else { rest.iter().map(PathBuf::from).collect() }
+    };
+    match args.first().map(String::as_str) {
+        Some("--version" | "version") => {
+            println!("probata {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Some("check") => cmd_check(&paths(&args[1..])),
+        Some("fmt") => cmd_fmt(&args[1..]),
+        Some("view") => cmd_view(&args[1..]),
+        Some("coverage") => cmd_coverage(&args[1..]),
+        Some("record") => cmd_record(&args[1..]),
+        Some("status") => cmd_status(&args[1..]),
+        Some("lsp") => match lsp::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("probata lsp: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        _ => {
+            eprint!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}

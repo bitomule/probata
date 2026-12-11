@@ -1,0 +1,12 @@
+component app;
+
+kind Lang {
+  es;
+  it;
+  pt;
+}
+
+kind Theme {
+  light;
+  dark;
+}

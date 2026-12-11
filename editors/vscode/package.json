@@ -1,0 +1,47 @@
+{
+  "name": "probata",
+  "displayName": "Probata",
+  "description": "Probata spec language: highlighting, diagnostics, completion, hover, go to definition and formatting through `probata lsp`.",
+  "version": "0.2.0",
+  "publisher": "probata",
+  "license": "(MIT OR Apache-2.0)",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Programming Languages", "Formatters", "Linters"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:probata"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "probata",
+        "aliases": ["Probata", "probata"],
+        "extensions": [".probata"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "probata", "scopeName": "source.probata", "path": "./syntaxes/probata.tmLanguage.json" }
+    ],
+    "configuration": {
+      "title": "Probata",
+      "properties": {
+        "probata.roots": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Folders (relative to the workspace) that are independent spec workspaces, each analysed on its own. Empty: the whole workspace is one."
+        },
+        "probata.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the probata binary. Empty: the workspace's .bazel-links/bazel-bin/probata, then `probata` on PATH."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[probata]": { "editor.formatOnSave": true, "editor.tabSize": 2, "editor.insertSpaces": true }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

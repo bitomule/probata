@@ -1,0 +1,5 @@
+.claude/
+target/
+.bazel-links/
+renderers/web/views.js
+editors/vscode/node_modules/

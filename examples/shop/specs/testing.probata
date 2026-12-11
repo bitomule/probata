@@ -1,0 +1,13 @@
+component testing;
+
+# Point-Free's swift-snapshot-testing records reference files next to the test file:
+# <folder>/__Snapshots__/<TestFile>/<testName>.<n>.png
+
+extension snapshot-testing {
+  says "A snapshot test of Point-Free's swift-snapshot-testing: the reference images it recorded are the rule's evidence.";
+  fact snapshot {
+    test: Text;
+    name: Text?;
+  }
+  evidence "**/__Snapshots__/{test}/{name}.*.png";
+}

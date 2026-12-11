@@ -1,0 +1,8 @@
+appId: com.example.shop
+# spec: checkout/buyer-completes-purchase
+---
+- launchApp
+- tapOn: "Ongoing purchases"
+- tapOn: "Item OK"
+- tapOn: "Confirm"
+- assertVisible: "Enjoy your purchase"

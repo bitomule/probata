@@ -1,0 +1,11 @@
+component testing;
+
+# Maestro end-to-end flows, one YAML file per flow under .maestro/.
+
+extension maestro {
+  says "A Maestro end-to-end flow that walks the rule in the running app.";
+  fact flow {
+    file: Text;
+  }
+  evidence ".maestro/**/{file}.yaml";
+}

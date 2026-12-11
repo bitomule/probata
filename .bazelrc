@@ -1,0 +1,19 @@
+startup --digest_function=blake3
+common --cache_computed_file_digests=500000
+
+# The convenience symlinks go in one directory that .bazelignore skips.
+common --symlink_prefix=.bazel-links/bazel-
+build --incompatible_strict_action_env
+
+# Tests compile their Rust at opt-level 0: faster rounds, debug assertions on.
+test --@rules_rust//rust/settings:extra_rustc_flags=-Copt-level=0
+
+# Short, moderate, long and eternal, in seconds.
+test --test_timeout=60,300,600,900
+test --test_output=errors
+test --keep_going
+
+common:ci --color=yes
+common:ci --announce_rc
+
+try-import %workspace%/.bazelrc.local

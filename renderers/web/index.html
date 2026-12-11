@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Probata views</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
+    --accent: #2f5fd0; --exact-bg: #fff6d9; --exact-ink: #5a4500; --verb-bg: #e8eefc; --ok: #2f7d4f;
+    --state: #f0f3fa; --final: #e9f5ee;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #16171a; --card: #1f2125; --ink: #ecebe7; --muted: #9a9a94; --line: #33363c;
+      --accent: #7ea2ff; --exact-bg: #3a3217; --exact-ink: #f3dc9b; --verb-bg: #24304d; --ok: #7fd3a2;
+      --state: #262b36; --final: #1f3329;
+    }
+  }
+  body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.45; }
+  header { padding: 20px 24px 8px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  .layout { display: grid; grid-template-columns: 220px 1fr; gap: 20px; padding: 12px 24px 40px; }
+  @media (max-width: 760px) { .layout { grid-template-columns: 1fr; padding: 12px 16px 40px; } }
+  main { min-width: 0; }
+  nav a { display: block; padding: 6px 10px; border-radius: 6px; color: var(--ink); text-decoration: none; font-size: 14px; }
+  nav a.on { background: var(--verb-bg); color: var(--accent); font-weight: 600; }
+  nav small { color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; }
+  .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .ref { font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: var(--accent); }
+  h2 { margin: 2px 0 10px; font-size: 17px; }
+  .trigger { font-weight: 600; }
+  .because { color: var(--muted); font-style: italic; }
+  .src { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--muted); margin-top: 10px; }
+  .exact { background: var(--exact-bg); color: var(--exact-ink); padding: 2px 6px; border-radius: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+  .exact::before { content: "contract  "; font-size: 9px; text-transform: uppercase; letter-spacing: .08em; opacity: .7; }
+  .verb { background: var(--verb-bg); color: var(--accent); padding: 1px 8px; border-radius: 10px; font-weight: 600; font-size: 13px; white-space: nowrap; }
+  .chip { display: inline-block; border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; margin: 2px; font-size: 12.5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.n { color: var(--muted); width: 1%; }
+  .scroll { overflow-x: auto; }
+  ul { margin: 6px 0; padding-left: 20px; }
+  svg text { fill: var(--ink); font-size: 12px; font-family: -apple-system, sans-serif; }
+  svg .lbl { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--card); stroke-width: 5px; stroke-linejoin: round; }
+  #drop { border: 2px dashed var(--line); border-radius: 10px; padding: 40px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Probata views</h1>
+  <p>Demo renderer. Probata only produces <code>probata.views/0</code> data; this page draws it. Drop a JSON from <code>probata view</code> anywhere on the page.</p>
+</header>
+<div class="layout">
+  <nav id="nav"></nav>
+  <main id="main"><div id="drop">Drop <code>views.json</code> here, or put <code>views.js</code> next to this page.<br><br><input type="file" id="file" accept=".json"></div></main>
+</div>
+<script src="views.js" onerror="void 0"></script>
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const md = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+const src = s => s ? `<div class="src">${esc(s.file)}:${s.line}</div>` : "";
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
+
+function binding(b) {
+  return b.text !== undefined ? md(b.text) : `<code>${esc(b.name)}: ${esc(b.type)} = ${esc(b.value)}</code>`;
+}
+
+function rule(v) {
+  const trig = v.trigger ? `<span class="trigger">${cap(v.trigger.kind)} ${md(v.trigger.text)},</span> ` : "";
+  const body = v.says
+    ? `<p>${md(v.says)}</p>`
+    : (v.does.length === 1 ? `<p>${trig}${md(v.does[0])}.</p>` : `<p>${trig}</p><ul>${v.does.map(d => `<li>${md(d)}</li>`).join("")}</ul>`);
+  const because = v.because ? `<p class="because">Because ${md(v.because)}.</p>` : "";
+  const ex = v.examples.length ? `<div class="kind" style="margin-top:12px">Examples</div>` + v.examples.map(e => `
+      <p><span class="ref">${esc(e.id)}</span><br>
+      ${e.given.map(g => "Given " + binding(g)).join("<br>")}${e.on ? "<br>On " + md(e.on) : ""}<br>
+      ${e.expect.map(x => "Expect " + binding(x)).join("<br>")}</p>`).join("") : "";
+  let judged = "";
+  if (v.judged) {
+    const j = v.judged;
+    const matrix = j.matrix.map(m => `<div>${esc(m.kind)}: ${m.values.map(x => `<span class="chip">${esc(x)}</span>`).join("")}</div>`).join("");
+    judged = `<div class="kind" style="margin-top:12px">Judged by ${esc(j.by)}${j.expected_captures ? ` · ${j.expected_captures} captures expected` : ""}</div>
+      ${matrix}<div>Evidence: ${j.evidence.map(e => `<code>${esc(e)}</code>`).join(", ") || "—"}</div>
+      <ul>${j.criteria.map(c => `<li>${md(c)}</li>`).join("")}</ul>`;
+  }
+  const decides = v.decides ? `<p>Decides with <span class="verb">${esc(v.decides)}</span> in ${v.cases.length} cases, first match wins (table below).</p>` : "";
+  return `<div class="card"><div class="kind">Rule</div><div class="ref">${esc(v.ref)}</div><h2>${esc(v.id.replaceAll("-", " "))}</h2>
+    ${body}${because}${decides}${ex}${judged}${src(v.source)}</div>`;
+}
+
+function table(v) {
+  const rows = v.rows.map((r, i) => `<tr><td class="n">${i + 1}</td><td><span class="ref">${esc(r.case)}</span></td>
+      <td>${r.when ? md(r.when.text) : ""}</td>
+      <td><span class="verb">${esc(r.outcome?.verb)}</span></td>
+      <td>${r.outcome?.exact ? `<span class="exact">${md(r.outcome.exact)}</span>` : ""}</td></tr>`).join("");
+  const other = v.otherwise ? `<tr><td class="n">∗</td><td><em>otherwise</em></td><td></td><td><span class="verb">${esc(v.otherwise.verb)}</span></td>
+      <td>${v.otherwise.exact ? `<span class="exact">${md(v.otherwise.exact)}</span>` : ""}</td></tr>` : "";
+  return `<div class="card"><div class="kind">Decision table · ${esc(v.decides)} · first match wins</div><div class="ref">${esc(v.ref)}</div>
+    <div class="scroll"><table><tr><th>#</th><th>Case</th><th>When</th><th>Decides</th><th>Exact text</th></tr>${rows}${other}</table></div>${src(v.source)}</div>`;
+}
+
+function machine(v) {
+  // Layered layout: column = longest path from an initial state (edges that close a cycle are ignored).
+  const depth = {}; v.states.forEach(s => depth[s.id] = 0);
+  for (let i = 0; i < v.states.length; i++) {
+    v.edges.forEach(e => { if (e.from !== e.to && depth[e.to] <= depth[e.from] && depth[e.from] < v.states.length - 1) depth[e.to] = depth[e.from] + 1; });
+  }
+  const cols = {}; v.states.forEach(s => (cols[depth[s.id]] ??= []).push(s));
+  const longest = Math.max(0, ...v.edges.filter(e => depth[e.to] - depth[e.from] === 1)
+    .map(e => (e.event + (e.guard ? ` [${e.guard}]` : "")).length));
+  const W = 140, H = 36, GX = Math.max(110, longest * 6.2 + 24), GY = 40, TOP = 20, pos = {};
+  Object.entries(cols).forEach(([d, ss]) => ss.forEach((s, i) => pos[s.id] = { x: 20 + d * (W + GX), y: TOP + i * (H + GY) }));
+  const ncols = Object.keys(cols).length;
+  const width = 20 + ncols * (W + GX) - GX + 20;
+  const rowsBottom = TOP + Math.max(...Object.values(cols).map(c => c.length)) * (H + GY) - GY;
+  let below = 0, above = 0;
+  const parts = v.edges.map(e => {
+    const a = pos[e.from], b = pos[e.to];
+    const span = depth[e.to] - depth[e.from];
+    const label = e.event + (e.guard ? ` [${e.guard}]` : "");
+    let path, lx, ly;
+    if (span === 1) {
+      const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
+      path = `M${x1},${y1} C${x1 + 50},${y1} ${x2 - 50},${y2} ${x2},${y2}`;
+      lx = (x1 + x2) / 2; ly = (y1 + y2) / 2 - 7;
+    } else if (span > 1) {
+      // Long forward edge: arc under the rows.
+      const yb = rowsBottom + 26 + 22 * below++;
+      const x1 = a.x + W / 2, x2 = b.x + W / 2;
+      path = `M${x1},${a.y + H} C${x1},${yb} ${x2},${yb} ${x2},${b.y + H}`;
+      lx = (x1 + x2) / 2; ly = yb - 2;
+    } else {
+      // Back edge or same column: arc over the rows.
+      const yt = -16 - 22 * above++;
+      const x1 = a.x + W / 2, x2 = b.x + W / 2;
+      path = `M${x1},${a.y} C${x1},${yt} ${x2},${yt} ${x2},${b.y}`;
+      lx = (x1 + x2) / 2; ly = yt + 14;
+    }
+    return { path: `<path d="${path}" fill="none" stroke="currentColor" opacity=".45" marker-end="url(#arr)"/>`,
+             label: `<text class="lbl" x="${lx}" y="${ly}" text-anchor="middle">${esc(label)}</text>` };
+  });
+  const minY = -26 - 22 * above, maxY = rowsBottom + 30 + 22 * below;
+  const edges = parts.map(p => p.path).join("") + parts.map(p => p.label).join("");
+  const nodes = v.states.map(s => { const p = pos[s.id];
+    return `<rect x="${p.x}" y="${p.y}" width="${W}" height="${H}" rx="${s.final ? 4 : 18}" fill="var(${s.final ? "--final" : "--state"})" stroke="currentColor" stroke-opacity="${s.initial ? .9 : .3}" stroke-width="${s.initial ? 2 : 1}"/>
+      ${s.final ? `<rect x="${p.x + 3}" y="${p.y + 3}" width="${W - 6}" height="${H - 6}" rx="3" fill="none" stroke="currentColor" stroke-opacity=".3"/>` : ""}
+      <text x="${p.x + W / 2}" y="${p.y + H / 2 + 4}" text-anchor="middle">${esc(s.id)}</text>`; }).join("");
+  return `<div class="card"><div class="kind">State machine · thick border = initial, double = final</div><div class="ref">${esc(v.ref)}</div>
+    <div class="scroll" style="color:var(--ink)"><svg style="max-width:100%;height:auto" width="${width}" height="${maxY - minY}" viewBox="0 ${minY} ${width} ${maxY - minY}">
+    <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" opacity=".6"/></marker></defs>
+    ${edges}${nodes}</svg></div>${src(v.source)}</div>`;
+}
+
+function glossary(v) {
+  return `<div class="card"><div class="kind">Glossary</div>${v.terms.map(t => `<p><strong>${esc(t.id)}</strong> — ${md(t.says)}</p>`).join("")}</div>`;
+}
+
+function vocabulary(v) {
+  const kinds = v.kinds.map(k => `<p><span class="ref">${esc(k.ref)}</span><br>${k.values.map(x => `<span class="chip">${esc(x)}</span>`).join("")}</p>`).join("");
+  const shapes = v.shapes.map(s => `<p><span class="ref">${esc(s.ref)}</span><br>${s.fields.map(f => `<code>${esc(f.name)}: ${esc(f.type)}${f.default ? " = " + esc(f.default) : ""}</code>`).join("<br>")}</p>`).join("");
+  return `<div class="card"><div class="kind">Vocabulary</div>${kinds}${shapes}</div>`;
+}
+
+const draw = { rule, "decision-table": table, "state-machine": machine, glossary, vocabulary };
+
+function render(data, only) {
+  if (data.schema !== "probata.views/0") { alert("Not probata.views/0 data"); return; }
+  const comps = data.components.map(c => c.id);
+  only = only ?? location.hash.slice(1) ?? "";
+  if (!comps.includes(only)) only = comps.find(c => data.views.some(v => v.component === c && v.view === "rule")) ?? comps[0];
+  document.getElementById("nav").innerHTML = data.components.map(c =>
+    `<a href="#${esc(c.id)}" class="${c.id === only ? "on" : ""}">${esc(c.id)}<br><small>${c.rules} rules · ${c.machines} machines</small></a>`).join("");
+  document.getElementById("main").innerHTML = data.views.filter(v => v.component === only).map(v => (draw[v.view] ?? (() => ""))(v)).join("")
+    || `<div class="card">Nothing to show for ${esc(only)}.</div>`;
+  window.onhashchange = () => render(data, location.hash.slice(1));
+}
+
+function load(text) { try { render(JSON.parse(text)); } catch (e) { alert("Cannot read JSON: " + e.message); } }
+document.getElementById("file").onchange = e => e.target.files[0]?.text().then(load);
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", e => { e.preventDefault(); e.dataTransfer.files[0]?.text().then(load); });
+if (window.PROBATA_VIEWS) render(window.PROBATA_VIEWS);
+</script>
+</body>
+</html>
