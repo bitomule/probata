@@ -1,7 +1,8 @@
-//! The ledger: what verified each suite and judged rule, as fingerprints only (no dates, no names,
+//! The ledger: what verified each test file and judged rule, as fingerprints only (no dates, no names,
 //! no free text), in small files committed with the code:
 //!
-//!   .probata/ledger/<component>/suites/<suite>.json   {"format":1,"passes":["<fp>", …]}
+//!   .probata/ledger/<component>/tests/<file>.json     {"format":1,"passes":["<fp>", …]}
+//!   .probata/ledger/<component>/adequate/<rule>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
 //!   .probata/ledger/<component>/judged/<rule>.json    {"format":1,"entries":[{fingerprint, verdict, evidence}]}
 //!
 //! Each file keeps the last `KEEP` fingerprints, newest first, so branches that verify in parallel
@@ -42,8 +43,13 @@ pub struct JudgedEntry {
     pub entries: Vec<Judgement>,
 }
 
-pub fn suite_path(root: &Path, component: &str, suite: &str) -> PathBuf {
-    root.join(".probata/ledger").join(component).join("suites").join(format!("{suite}.json"))
+/// The passes of one test file for one component: `tests/<path with / as __>.json`.
+pub fn test_path(root: &Path, component: &str, file: &str) -> PathBuf {
+    root.join(".probata/ledger").join(component).join("tests").join(format!("{}.json", file.replace('/', "__")))
+}
+
+pub fn adequate_path(root: &Path, component: &str, rule: &str) -> PathBuf {
+    root.join(".probata/ledger").join(component).join("adequate").join(format!("{rule}.json"))
 }
 
 pub fn judged_path(root: &Path, component: &str, rule: &str) -> PathBuf {

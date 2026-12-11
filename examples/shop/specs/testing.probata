@@ -11,3 +11,13 @@ extension snapshot-testing {
   }
   evidence "**/__Snapshots__/{test}/{name}.*.png";
 }
+
+# Any test file Bazel builds: `probata verify` finds its test target with `bazel query`,
+# runs it with `bazel test` (a cached result answers at once) and records the pass.
+extension bazel-tests {
+  says "Tests that Bazel runs: a test file's target is found with bazel query and run with bazel test.";
+  runner bazel;
+  runs "tests/**/*.rs";
+  command "bazelisk";
+  timeout 10min;
+}

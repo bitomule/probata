@@ -132,7 +132,7 @@ Inside its own component, a reference may leave out the component: `shipping-pri
 ## 4. Top-level declarations
 
 After `component`, a file holds any number of the declarations below, in any order: `depends on`,
-`uses`, `extension`, `owns`, `exempt`, `suite`, `term`, `kind`, `shape`, `rule` and `machine`. Any other
+`uses`, `extension`, `owns`, `exempt`, `term`, `kind`, `shape`, `rule` and `machine`. Any other
 keyword is `P016`.
 
 ### `component`
@@ -187,8 +187,50 @@ lives. It holds:
   `{field}` stands for the value of that field in each use (§12). Every `{field}` must be a field
   of one of the extension's facts.
 
+- `runner bazel;` or `runner mav;`: optional, at most once. The extension runs tests (below).
+
 Anything else in the block, or any of these in another shape, is `P100`. Field types and defaults
 are checked as in §7.
+
+#### Runners
+
+```probata
+extension bazel-tests {
+  says "Tests that Bazel runs: a test file's target is found with bazel query and run with bazel test.";
+  runner bazel;
+  runs "tests/**/*.rs";
+  command "bazelisk";
+  timeout 10min;
+}
+```
+
+There is no list of tests in a spec. A test is a file that cites a rule with a `spec:` mark (§11)
+and that a **runner** runs: an extension with `runner`, used by the component whose rule the file
+cites. `probata verify` (§10) runs such files, and the ledger (§14) keeps one pass per test file.
+A runner's facts:
+
+| Fact | Meaning |
+|---|---|
+| `runner bazel;` / `runner mav;` | Required first, once. `bazel` runs a file through the Bazel test targets that hold it; `mav` runs it as a mav flow. |
+| `runs "glob";` | Required, repeatable. One quoted path or glob, with the globs of `owns`, of the files that are this runner's tests. A file that cites a rule is a test only when a `runs` of a runner its component uses matches it: production code and evidence that cite a rule are not tests. |
+| `command "program" "arg"…;` | Optional. The program and its leading arguments, each quoted. Default `"bazelisk"` for `bazel`, `"mav"` for `mav`. A later `command` replaces an earlier one. |
+| `param <name> "program" "arg"…;` | `mav` only, repeatable. A flow parameter whose value is the trimmed standard output of the command, run from the root before the flow. |
+| `timeout <duration>;` | Optional. A whole number with `s`, `min` or `h` (`90s`, `10min`, `2h`), more than zero. Default `1h`. |
+
+How each runner runs a test file, from the root, without a shell, with standard input closed:
+
+- **bazel**: `<command> query <file>` gives the file's label; `<command> query
+  'tests(rdeps(<package>/..., <label>))'` gives the test targets of its package that depend on it;
+  then `<command> test <target>` runs each target once, even when several pending files share it.
+  A result Bazel has cached answers at once. The file passes when every one of its targets passes.
+  A file Bazel does not know, or that no test target holds, fails.
+- **mav**: `<command> run <file> --param=<name>=<value>…`, one `--param` per `param`. A `param`
+  whose command fails makes the flow fail without running it.
+
+When several runners match a file, the first one runs it: the components whose rules it cites by
+ID, and each one's `uses` in order. A runner fact before `runner`, a second `runner`, a runner other than `bazel` or `mav`,
+`command` or `param` without quoted strings, `param` in a `bazel` runner, a `runs` that is not one
+quoted string, a malformed `timeout`, or a runner without `runs` is `P104`.
 
 ### `uses`
 
@@ -230,33 +272,6 @@ Exactly `exempt <path> because "<reason>";`. The path follows the rules of `owns
 reason, or in any other shape, it is `P017`. Exempt files are left out of the deletion test and
 listed with their reason (§12). `exempt` is declared in a component, but it applies to files
 regardless of who owns them.
-
-### `suite`
-
-```probata
-suite unit {
-  run "bazelisk" "test" "//examples/shop:shipping_test";
-  tests "tests/shipping_test.rs";
-  inputs "tests/fixtures/";
-  timeout 10min;
-}
-```
-
-`suite <id> { … }` declares a command that runs some of the component's tests. `probata verify`
-(§10) runs it and writes a pass to the ledger (§14) only when it exits 0 within its time. The ID
-is kebab-case (`P011`) and unique among the component's suites. Its facts:
-
-| Fact | Meaning |
-|---|---|
-| `run "program" "arg"…;` | Required, once. The program and its arguments, each a quoted string. It runs from the root, without a shell, with no standard input. |
-| `tests "path";` | Required, at least once. A path or glob of the test files the suite runs, matched like `owns` against the files git tracks under the root. A test file that cites a rule ties the rule to the suite (§14). |
-| `inputs "path";` | Optional, repeatable. More versioned files whose change invalidates a pass. |
-| `timeout <duration>;` | Optional. A whole number with `s`, `min` or `h` (`90s`, `10min`, `2h`), more than zero. Default `30min`. |
-
-`tests` and `inputs` take one path each, a word or a quoted string, relative to the root: not
-absolute, and without a `..` segment. A suite without `run` or `tests`, a second `run`, a `run`
-with an unquoted word, a malformed path or duration, any other fact, or two suites with the same
-ID in one component is `P110`. A name that is missing or followed by extra words is `P012`.
 
 ### `term`
 
@@ -300,7 +315,7 @@ See §5 and §6.
 
 ### The `<id> { … }` shape
 
-`term`, `kind`, `shape`, `rule`, `machine`, `suite`, `case` and `example` all take exactly one name and a
+`term`, `kind`, `shape`, `rule`, `machine`, `extension`, `fact`, `case` and `example` all take exactly one name and a
 block. Missing the name, adding extra words, or ending with `;` instead of a block is `P012`.
 
 ## 5. Rules
@@ -375,9 +390,29 @@ example timeout {
 
 An example holds:
 
-- `given` — any number. Either prose `given "…";` or typed `given name: Type = value;`.
+- `given` — any number. Prose `given "…";`, typed `given name: Type = value;`, or inferred
+  `given name = value;`.
 - `on "…";` — optional, the action. At most one (`P032`).
-- `expect` — at least one (`P041`), prose or typed like `given`.
+- `expect` — at least one (`P041`), prose, typed or inferred like `given`.
+
+An inferred binding takes its type from its literal (§7): a quoted string is `Text`, `true` or
+`false` `Bool`, `3` `Int`, `2.5` `Decimal`, `1GB` `Size`, `15s` `Duration`, `10%` `Percent`,
+`09:58` `Time`, and a list whose items all have one type `T` is `[T]`. A bare word is a kind value
+and says nothing of its kind: write `name: Kind = value;`. A value whose type cannot be inferred
+(a bare word, a list of mixed or no items, a number and a unit with a space between) is `P042`.
+
+```probata
+example late-link {
+  given link = "https://shop.example/r/42";
+  given size = 1GB;
+  given wait = 15s;
+  given discount = 10%;
+  given at = 09:58;
+  given tracked = true;
+  given tags = ["gift", "fragile"];
+  expect state: Shipping = free;
+}
+```
 
 A typed binding without `= value` is `P040`, and so is a `given`/`expect` that is neither prose nor
 typed. Any other fact is `P013`. Types and values are checked as in §7.
@@ -557,8 +592,9 @@ probata check [paths…]
 probata fmt [--check] [paths…]
 probata view [paths…] [--ref reference]
 probata coverage [specs…] [--root dir] [--json]
-probata verify [specs…] [--root dir] [--suite id] [--all]
-probata judge <component/rule> <met|unmet> [--root dir] [specs…]
+probata validate [specs…] [--root dir] [--json]
+probata verify [specs…] [--root dir] [--all]
+probata judge <component/rule> <met|unmet> --kind adequate|judged --reasoning TEXT [--nearest-wrong TEXT] [--root dir] [specs…]
 probata status [specs…] [--root dir] [--json] [--strict]
 probata merge-ledger <base> <ours> <theirs> [path]
 probata register-merge-driver [program] [--root dir]
@@ -638,80 +674,144 @@ Reads the specs (default: the root), then measures the files git tracks under `-
 Spec paths are relative to the current directory; `owns`, `owns not` and `exempt` paths are
 relative to `--root`.
 
-### `verify`
-
-Runs the suites (§4) whose current fingerprint has no pass in the ledger (§14), one at a time, and
-writes a pass for each one that exits 0 within its `timeout`. Reads the specs (default: the root)
-and measures the files git tracks under `--root` (default `.`), like `coverage`.
-
-| Option | Meaning |
-|---|---|
-| `--suite <id>` | Run only the suites it names: a suite ID (`unit`), `component/suite` (`checkout/unit`), or a component (`checkout`, all of its suites). |
-| `--all` | Run every selected suite, even one that already passed at its current fingerprint. |
-| `--root <dir>` | The repository root to measure, run from and write under (default `.`). |
-
-Before a suite runs, it prints `▶ component/suite: <command>`. Afterwards it prints one line per
-suite:
+### `validate`
 
 ```text
-✓ checkout/unit  passed in 2s
-= checkout/unit  already passed at this fingerprint
-✗ checkout/unit  failed (exit status: 3) after 1s; log examples/shop/.probata/runs/checkout-unit.log
+probata validate [specs…] [--root dir] [--json]
 ```
 
-A failed line is followed by the last 15 lines of the log. A suite fails, and writes nothing, when
-its command cannot start, exits with a status other than 0, or runs out of time (`killed at its
-<n>s limit`: its whole process group is sent `TERM`, then `KILL` two seconds later); when its
-`tests` match no versioned file; or when its fingerprint changed while it ran (`its files changed
-while it ran; run it again`).
+Lists every item that is not valid at the current fingerprints (§14), as one round of work for a
+validator. It never runs anything. Reads the specs (default: the root) and measures the files git
+tracks under `--root` (default `.`), like `coverage`. There are three kinds of item:
 
-The command runs with the root as its working directory, without a shell, with standard input
-closed, and with its standard output and error written to `<root>/.probata/runs/<component>-<suite>.log`,
-replaced on every run. `verify` creates `<root>/.probata/.gitignore` with `runs/` when it does not
-exist, so logs are never committed. When no suite is declared, or none matches `--suite`, it says
-so and exits `0`.
+| Kind | Subject | Valid when | What to read |
+|---|---|---|---|
+| `test` | A test file: it cites a rule and a runner (§4) runs it. | The ledger holds a pass at its current fingerprint, for every component whose rules it cites. | `runner bazel` or `runner mav`. |
+| `adequate` | A rule that some test file cites. | Its latest judgement at the current fingerprint is `met`. | The rule (`file:line`) and every test file that cites it. |
+| `judged` | A rule with `judged by`. | Its latest judgement at the current fingerprint is `met`. | The rule (`file:line`) and every versioned file its `evidence` matches. |
 
-The fingerprint of a suite covers its `run`, `tests` and `inputs`; the bytes of every versioned
-file its `tests` or `inputs` match or its component owns (`owns` minus `owns not`); and the meaning
-of every rule a test file of the suite cites (§14).
+Each item is in one state: `missing` (nothing recorded yet), `stale` (recorded, but not at the
+current fingerprint) or `unmet` (judged `unmet` at the current fingerprint). The output lists one
+item per line, kind, state and subject, with what to read below it, then a count:
+
+```text
+test     missing tests/shipping_test.rs
+                 runner bazel
+adequate missing checkout/shipping-price
+                 examples/shop/specs/checkout.probata:18
+                 tests/shipping_test.rs
+judged   missing checkout/summary-shows-total
+                 examples/shop/specs/checkout.probata:52
+                 tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.1.png
+
+pending: 1 tests to run (probata verify), 1 adequate and 1 judged to judge (probata judge)
+```
+
+When nothing is pending:
+
+```text
+clean: every test passed and every judgement holds at the current fingerprints
+```
+
+With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "subject", "state",
+"read": [..] }] }` on one line.
 
 | Exit | When |
 |---|---|
-| 0 | Every selected suite passed or had already passed (also when there is none). |
-| 1 | A spec has an error (nothing runs), a suite did not pass, or a ledger file cannot be read or written. |
+| 0 | Clean: no item is pending. |
+| 1 | At least one item is pending. |
+| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, `git` cannot be run, or the root is not inside a git repository. |
+
+### `verify`
+
+```text
+probata verify [specs…] [--root dir] [--all]
+```
+
+Runs every test file (§4, runners) that has no pass at its current fingerprint (§14) through its
+runner, and writes a pass for each one that passes. Reads the specs (default: the root) and
+measures the files git tracks under `--root` (default `.`), like `coverage`.
+
+| Option | Meaning |
+|---|---|
+| `--all` | Run every test file, even one that already passed at its current fingerprint. |
+| `--root <dir>` | The repository root to measure, run from and write under (default `.`). |
+
+Bazel test files are run first: the targets of every pending file are gathered, and each target
+runs once. Then each mav flow runs. Before each run it prints `▶ <command>`; at the end, one line
+per test file:
+
+```text
+▶ bazelisk test //examples/shop:shipping_test
+✓ tests/shipping_test.rs  //examples/shop:shipping_test passed
+✗ tests/shipping_test.rs  //examples/shop:shipping_test failed (exit status: 3) after 1s; log examples/shop/.probata/runs/examples_shop_shipping_test.log
+```
+
+A failed line is followed by the last 12 lines of the log. A test file fails, and writes nothing,
+when Bazel does not know it or no test target holds it; when a command cannot start, exits with a
+status other than 0, or runs out of time (`killed at its <n>s limit`: its whole process group is
+sent `TERM`, then `KILL` two seconds later); when a mav `param` command fails; or when its
+fingerprint changed while it ran (`its files changed while it ran; verify again`). A Bazel file
+passes when every target that holds it passes.
+
+Commands run with the root as their working directory, without a shell, with standard input
+closed, and with their standard output and error written to a log under `<root>/.probata/runs/`
+(the target or the flow path, with `/` and `:` as `_`), replaced on every run. `verify` creates
+`<root>/.probata/.gitignore` with `runs/` when it does not exist, so logs are never committed. When
+nothing is pending it prints `nothing to run: every test that cites a rule passed at its current
+fingerprint (or no extension runs them)`.
+
+| Exit | When |
+|---|---|
+| 0 | Every test that ran passed (also when nothing ran). |
+| 1 | A spec has an error (nothing runs), a test did not pass, or a ledger file cannot be read or written. |
 | 2 | `git` cannot be run, or the root is not inside a git repository. |
 
 ### `judge`
 
 ```text
-probata judge <component/rule> <met|unmet> [--root dir] [specs…]
+probata judge <component/rule> <met|unmet> --kind adequate|judged --reasoning TEXT [--nearest-wrong TEXT] [--root dir] [specs…]
 ```
 
-Records a judgement of a judged rule (§5) in the ledger. The rule takes the full form
-`component/rule`; the verdict is `met` or `unmet`. Positional arguments after the verdict are spec
-paths (default: the root).
+Records a validator's judgement of a rule. The rule takes the full form `component/rule`; the
+verdict is `met` or `unmet`. Positional arguments after the verdict are spec paths (default: the
+root).
 
-The judgement rests on the files git tracks under the root that the rule's `evidence` globs match
-now, and stores the fingerprint of each. It is refused when:
+- `--kind adequate` judges that the test files citing the rule really check it. It rests on the
+  rule's meaning and those files. It needs `--nearest-wrong`: the closest broken behaviour the tests
+  would still accept.
+- `--kind judged` judges a rule with `judged by` (§5) against its criteria. It rests on the rule's
+  meaning and the files git tracks under the root that its `evidence` globs match now, and stores
+  the hash of each.
+- `--reasoning` says what was read and why it holds or not. It is required.
 
-- the reference is not a rule, or the rule has no `judged by` (its tests verify it: `verify`);
-- the verdict is neither `met` nor `unmet`;
-- the rule is judged by `capture`, `video` or `agent` and its `evidence` matches no versioned file
-  (`evidence_required`);
-- a `capture` has no image among its evidence (`png`, `jpg`, `jpeg`, `webp`), or a `video` no video
-  (`mov`, `mp4`, `webm`) (`evidence_required`).
+The fingerprint and verdict go to the ledger (§14). The reasoning, the nearest wrong behaviour, the
+files read and the time go, as one JSON line, to `<root>/.probata/runs/judgements.jsonl`, which is
+never committed. Probata does not check who judged: the validation skill
+(`skills/probata-validation/SKILL.md`) asks for someone who did not write the work.
+
+A judgement is refused when:
+
+- the reference is not a rule, the verdict is neither `met` nor `unmet`, the kind is neither
+  `adequate` nor `judged`, or `--reasoning` is missing or empty;
+- `adequate`: no test file that a runner runs cites the rule, or `--nearest-wrong` is missing or
+  empty;
+- `judged`: the rule has no `judged by`; the rule is judged by `capture`, `video` or `agent` and its
+  `evidence` matches no versioned file (`evidence_required`); or a `capture` has no image among its
+  evidence (`png`, `jpg`, `jpeg`, `webp`), or a `video` no video (`mov`, `mp4`, `webm`)
+  (`evidence_required`).
 
 A rule judged by `person` may be judged with no evidence. A new judgement at the same fingerprint
 replaces the previous one.
 
 ```text
-judged checkout/summary-shows-total met: examples/shop/.probata/ledger/checkout/judged/summary-shows-total.json
+judged checkout/shipping-price adequate met: examples/shop/.probata/ledger/checkout/adequate/shipping-price.json
 ```
 
 | Exit | When |
 |---|---|
 | 0 | The judgement was written; the ledger path is printed. |
-| 1 | A spec has an error, the judgement was refused (`not judged: <reason>` on stderr), or the ledger file cannot be read or written. |
+| 1 | A spec has an error, the judgement was refused (`not judged: <reason>` on stderr), or a file cannot be read or written. |
 | 2 | Missing arguments (usage on stderr), or `git` cannot be run. |
 
 ### `status`
@@ -720,16 +820,16 @@ Computes the state of every rule from the ledger against the present (§14) and 
 rule, worst first, then a count per state:
 
 ```text
-⟳ checkout/shipping-price            stale (checkout/unit) — suite checkout/unit passed before its tests, code or rules changed: probata verify
-· checkout/buyer-completes-purchase  not verified (no suite) — tests/maestro/buyer_completes_purchase.yaml cites it, but no suite runs it
+⟳ checkout/shipping-price            stale (shipping_test.rs, adequate) — tests/shipping_test.rs passed before it, the code or the rule changed: probata verify
+· checkout/buyer-completes-purchase  not verified (no runner) — tests/maestro/buyer_completes_purchase.yaml cites it, but no extension this component uses runs it
 · checkout/refund-window             not verified — no test cites it and it is not judged
 ✓ checkout/summary-shows-total       passed (judged by capture)
 
 4 rules: 1 passed, 0 failed, 1 stale, 2 not verified
 ```
 
-In brackets, what verifies the rule: its suites as `component/suite`, `judged by <judge>`, or `no
-suite`. After the dash, the reason it has not passed.
+In brackets, what verifies the rule: the names of its test files and `adequate`, `judged by
+<judge>`, or `no runner`. After the dash, the reason it has not passed.
 
 With `--json`, prints the rows as `[{ "ref", "state", "by": [what verifies it], "why": text or null }]`,
 in model order, where `state` is `failed`, `stale`, `not-verified` or `passed`.
@@ -1026,14 +1126,18 @@ Emitted after the rule view of a rule that has cases.
 
 ## 14. Ledger
 
-`probata verify` and `probata judge` (§10) write what verified each suite and each judged rule in
+`probata verify` and `probata judge` (§10) write what verified each test file and each judgement in
 the repository, one small JSON file each, under `<root>/.probata/ledger/`. Commit the folder;
-there is no database. `<root>/.probata/runs/` holds run logs and is ignored by git.
+there is no database. `<root>/.probata/runs/` holds run logs and the reasoning of judgements
+(`judgements.jsonl`), and is ignored by git.
 
 ```text
-.probata/ledger/<component>/suites/<suite>.json
+.probata/ledger/<component>/tests/<test file path, with / as __>.json
+.probata/ledger/<component>/adequate/<rule>.json
 .probata/ledger/<component>/judged/<rule>.json
 ```
+
+A test file that cites rules of several components has a file under each of them.
 
 ```json
 { "format": 1, "passes": ["e081d66ac7a3a3bd03653cb6fdf03dee"] }
@@ -1054,36 +1158,49 @@ there is no database. `<root>/.probata/runs/` holds run logs and is ignored by g
 
 - `format` is `1`. A file with any other field, or that is not JSON, is not a ledger file: the
   commands that read it fail.
-- `passes` holds the fingerprints at which the suite passed; `entries` the judgements, each with
-  its fingerprint, `met` or `unmet`, and the fingerprint of every evidence file it rested on.
+- `passes` holds the fingerprints at which the test file passed; `entries` the judgements, each
+  with its fingerprint, `met` or `unmet`, and, for a judged rule, the hash of every evidence file it
+  rested on (empty for an adequate judgement).
 - Only fingerprints: no dates, no names, no free text. Who ran what, and when, is in the commit.
 - Each file keeps the last 8 fingerprints, newest first. A new pass or judgement at a fingerprint
   already listed moves it to the front (a judgement replaces the earlier one).
 
-Fingerprints are the first 32 hex digits of a BLAKE3 hash. A rule's meaning is hashed over its
-model without source locations, so moving a rule or reformatting the file keeps it, and changing
-any of its texts, cases, examples, judgement or extension facts changes it. A file is hashed over
-its bytes. Only files git tracks count.
+### Fingerprints
 
-- A **suite's fingerprint** covers its `run`, `tests` and `inputs`; every versioned file its
-  `tests` or `inputs` match or its component owns, with its hash; and the meaning of every rule its
-  test files cite (marks and extension evidence, as `coverage` finds them).
-- A **judgement's fingerprint** covers the rule's meaning and every versioned file its `evidence`
-  matches, with its hash.
+Fingerprints are the first 32 hex digits of a BLAKE3 hash. A rule's meaning is hashed over its
+model without source locations, so moving a rule, reformatting the file or editing a `#` comment
+keeps it, and changing any of its texts, cases, examples, judgement or extension facts changes it.
+A file is hashed over its bytes. Only files git tracks count.
+
+- A **test file's fingerprint**, for one component, covers the test file; every versioned file the
+  component owns (`owns` minus `owns not`); and the meaning of every rule of that component the
+  file cites.
+- An **adequate judgement's fingerprint** covers the rule's meaning and every test file that cites
+  it.
+- A **judged judgement's fingerprint** covers the rule's meaning and every versioned file its
+  `evidence` matches.
+
+Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
+A change to one component's code, tests or rules re-opens that component's items; every other item
+stays valid. A change to the code re-opens the tests, not the adequate judgement; a change to a
+test re-opens it and the adequate judgements of the rules it cites.
 
 ### States
 
 `probata status` gives every rule one state from its parts:
 
-- Every suite, of any component, holding a test file that cites the rule: **passed** when its
-  current fingerprint is in `passes`; **not verified** when `passes` is empty (`suite c/s has not
-  passed yet`); **stale** otherwise (`suite c/s passed before its tests, code or rules changed`).
-- A rule that is not judged, when files cite it but no suite holds any of them: **not verified**,
-  `no suite` (`f cites it, but no suite runs it`).
-- A judged rule: the entry at its current fingerprint gives **passed** for `met` and **failed** for
-  `unmet` (`judged unmet`); with no entry at that fingerprint it is **not verified** when the file
-  is empty (`waiting for a <judge> judgement`), **stale** otherwise (`judged before the rule or its
-  evidence changed`).
+- Every test file that cites the rule and that a runner runs: **passed** when its current
+  fingerprint is in `passes`; **not verified** when `passes` is empty (`f has not passed yet`);
+  **stale** otherwise (`f passed before it, the code or the rule changed`).
+- When such a file exists, the adequate judgement: the entry at its current fingerprint gives
+  **passed** for `met` and **failed** for `unmet`; with no entry at that fingerprint it is **not
+  verified** when the file is empty (`waiting for a validator to judge that its tests really check
+  it`), **stale** otherwise (`its tests or the rule changed since a validator judged them
+  adequate`).
+- A rule that is not judged, when files cite it but no runner runs any of them: **not verified**,
+  `no runner` (`f cites it, but no extension this component uses runs it`).
+- A judged rule: the same as the adequate judgement, with the judged judgement (`waiting for a
+  validator to judge it (<judge>)`, `judged before the rule or its evidence changed`).
 
 | State | Mark | JSON |
 |---|---|---|
@@ -1094,8 +1211,9 @@ its bytes. Only files git tracks count.
 
 A rule takes the worst state of its parts, in the order of the table. A rule with no part (nothing
 cites it and it is not judged) is not verified: `no test cites it and it is not judged`. So a rule
-passes when every suite holding a test that cites it has a pass at its current fingerprint and,
-when it is judged, it is judged `met` at its current fingerprint.
+proven by tests passes when every test file citing it passed at its current fingerprint and its
+tests were judged adequate (`met`) at the current fingerprint; a judged rule passes when it is
+judged `met` at its current fingerprint. `probata validate` lists the same parts as items (§10).
 
 ### Joining two versions
 
@@ -1116,7 +1234,7 @@ re-run the join, so the ledger is joined rather than conflicted.
 ## 15. Diagnostics
 
 Codes are stable, and each appears once below. `P` codes are errors from `check` (and block `view`,
-`coverage`, `verify`, `judge` and `status`), `W` codes are warnings, and `C` codes are problems found by
+`coverage`, `validate`, `verify`, `judge` and `status`), `W` codes are warnings, and `C` codes are problems found by
 `coverage`.
 
 ### Errors (`P`)
@@ -1129,12 +1247,12 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P003` | fact without its closing `;` | A fact is not ended by `;` before the end of the file or before `}`. |
 | `P004` | block `{` is never closed with `}` | A block runs to the end of the file. |
 | `P010` | `kw` takes one quoted text / `owns` takes one path / paths are relative… | A text fact without exactly one quoted string; an `owns` or `owns not` without exactly one path; an `owns`, `owns not` or `exempt` path that is absolute or has a `.` or `..` segment. |
-| `P011` | `x` is not a valid … name / `v` is not a valid value of kind `K` / `v` cannot be a value of kind `K` | A component, term, rule, case, example, state, event, suite, extension or extension fact that is not kebab-case; a kind, shape or machine that is not a type name; a kind value that is not kebab-case or is `none`, `true` or `false`. |
-| `P012` | expected `kw <id> { … }` | A `term`, `kind`, `shape`, `rule`, `machine`, `suite`, `extension`, `fact`, `case` or `example` without exactly one name and a block. |
+| `P011` | `x` is not a valid … name / `v` is not a valid value of kind `K` / `v` cannot be a value of kind `K` | A component, term, rule, case, example, state, event, extension or extension fact that is not kebab-case; a kind, shape or machine that is not a type name; a kind value that is not kebab-case or is `none`, `true` or `false`. |
+| `P012` | expected `kw <id> { … }` | A `term`, `kind`, `shape`, `rule`, `machine`, `extension`, `fact`, `case` or `example` without exactly one name and a block. |
 | `P013` | a `term` only holds… / a `kind` lists one value per fact / a `shape` field is… / a case holds a trigger and one outcome / an example holds `given`, `on` and `expect` / `x` is not a rule fact / a rule fact starts with a keyword | A fact that does not belong in its block. In a rule, a fact with an unknown keyword that is not written like an extension fact. |
 | `P014` | term `x` needs `says "…";` | A term without `says`. |
 | `P015` | `v` is listed twice in kind `K` | A duplicate kind value (the repeat is ignored). |
-| `P016` | unknown declaration `x` / a declaration starts with a keyword | A top-level statement that is not `depends on`, `uses`, `extension`, `owns`, `exempt`, `suite`, `term`, `kind`, `shape`, `rule` or `machine`. |
+| `P016` | unknown declaration `x` / a declaration starts with a keyword | A top-level statement that is not `depends on`, `uses`, `extension`, `owns`, `exempt`, `term`, `kind`, `shape`, `rule` or `machine`. |
 | `P017` | expected `exempt <path> because "…";` | An exemption without a reason or in another shape. |
 | `P020` | a file starts with `component <id>;` / empty file | The first statement is not `component <id>;`, or the file has no statements. |
 | `P021` | one `component` per file, on its first line | A second `component` statement. |
@@ -1148,6 +1266,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P037` | rule `r` needs `does "…";` or `says "…";` | A rule with neither. |
 | `P040` | a typed `given`/`expect` needs a value / `given` takes `"prose"` or `name: Type = value` | A typed binding without `= value`, or a binding of another shape. |
 | `P041` | example `x` needs at least one `expect` | An example without `expect`. |
+| `P042` | `x = w`: a bare word is a kind value, and its kind cannot be inferred / write `1GB` without a space / the type of `x` cannot be inferred from its value | An inferred binding `name = value` whose literal does not say its type (§5). |
 | `P050` | expected `judged by capture;`, `video`, `agent` or `person` | A malformed or unknown judgement. |
 | `P051` | `evidence` takes one path or glob | `evidence` without exactly one path. |
 | `P052` | expected `across Kind;` or `across Kind: a \| b;` | A malformed `across`. |
@@ -1175,11 +1294,11 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P091` | `c/Name` belongs to `c`: add `depends on c;` to `comp` | A citation of another component without `depends on` it. |
 | `P092` | there is no component `c` (known: …) | `depends on` names no component. |
 | `P093` | `[[r]]` names nothing declared in `comp` | A `[[reference]]` in a text that resolves to nothing. |
-| `P100` | an extension holds `says`, `fact <name> { … }` and `evidence "…";` / a fact field is `name: Type;` / `x` is a core fact of rules / fact `x` is declared twice / evidence `p` uses `{f}`, which no fact has / `evidence` in an extension is one quoted pattern | A malformed extension. |
+| `P100` | an extension holds `says`, `fact <name> { … }`, `evidence "…";` and a `runner` with its settings / a fact field is `name: Type;` / `x` is a core fact of rules / fact `x` is declared twice / evidence `p` uses `{f}`, which no fact has / `evidence` in an extension is one quoted pattern | A malformed extension. |
 | `P101` | `x` is not a rule fact here: … / `x` is declared by several extensions used here | A rule states a fact no used extension declares, or one several declare. |
 | `P102` | `x` has no field `f` / `f` is given twice / `x` needs `f: T` | An extension fact with an unknown, repeated or missing field. |
 | `P103` | expected `uses <extension>;` or `uses <component>/<extension>;` / `uses e` is already declared / there is no extension `e` (known: …) | A malformed, repeated or unknown `uses`. |
-| `P110` | suite `s` needs `run "…";` and at least one `tests "…";` / `run` is the program and its arguments, each quoted, once / `tests` (or `inputs`) takes one path or glob relative to the root / `timeout` is a duration / a suite holds `run`, `tests`, `inputs` and `timeout` / suite `s` is declared twice | A malformed suite (§4). |
+| `P104` | expected `runner bazel;` or `runner mav;`, once per extension / `k` configures a runner: declare `runner …;` first / `command` is the program and its leading arguments, each quoted / `runs` is one quoted glob / `param <name> "program" "arg"…;` gives a mav flow parameter the output of a command / `timeout` is a duration / extension `e` has a runner but no `runs "…";` | A malformed runner (§4). |
 
 ### Warnings (`W`)
 

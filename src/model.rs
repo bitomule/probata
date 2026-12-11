@@ -37,8 +37,6 @@ pub struct Component {
     pub extensions: Vec<Extension>,
     /// Extensions this component's rules may use: `name` or `component/name`.
     pub uses: Vec<Dependency>,
-    /// Commands that verify this component's rules: `probata verify` runs them.
-    pub suites: Vec<Suite>,
     pub terms: Vec<Term>,
     pub kinds: Vec<Kind>,
     pub shapes: Vec<Shape>,
@@ -54,8 +52,28 @@ pub struct Extension {
     pub facts: Vec<FactDef>,
     /// Path patterns; `{field}` is replaced by that field's value in each use.
     pub evidence: Vec<String>,
+    /// How this extension runs the tests that cite rules, if it does: `bazel` or `mav`.
+    pub runner: Option<Runner>,
     pub loc: Loc,
 }
+
+/// A built-in way to run tests and read their results, configured by an extension.
+#[derive(Debug, Serialize)]
+pub struct Runner {
+    /// bazel or mav.
+    pub kind: String,
+    /// The program (and leading arguments) to call: `bazelisk` by default for bazel, `mav` for mav.
+    pub command: Vec<String>,
+    /// Which files this runner runs. Default for bazel: any file a Bazel test target holds.
+    pub runs: Vec<String>,
+    /// mav flow parameters whose value is the output of a command: name → program and arguments.
+    pub params: Vec<(String, Vec<String>)>,
+    /// bazel only: arguments for `bazel test` before the target (`--config=testing`).
+    pub test_args: Vec<String>,
+    pub timeout_secs: u64,
+}
+
+pub const RUNNERS: &[&str] = &["bazel", "mav"];
 
 #[derive(Debug, Serialize)]
 pub struct FactDef {
@@ -110,21 +128,6 @@ pub fn parse_args(h: &[Token]) -> Option<Vec<Arg>> {
         }
     }
     Some(out)
-}
-
-/// A command that runs tests. It passes when it exits 0 within its time limit; a rule passes when
-/// every suite that holds a test citing it has passed at the current fingerprint.
-#[derive(Debug, Serialize)]
-pub struct Suite {
-    pub id: String,
-    /// Program and arguments, run without a shell from the root.
-    pub run: Vec<String>,
-    /// The tests this suite runs (paths or globs). A test file citing a rule ties the rule to it.
-    pub tests: Vec<String>,
-    /// More files whose change makes a pass stale, besides the tests and the component's code.
-    pub inputs: Vec<String>,
-    pub timeout_secs: u64,
-    pub loc: Loc,
 }
 
 /// `15s`, `20min`, `2h` → seconds.
@@ -453,48 +456,6 @@ impl<'a> Builder<'a> {
                 let o = Owns { path: p, loc: self.loc(s) };
                 if negated { comp.owns_not.push(o) } else { comp.owns.push(o) }
             }
-            Some("suite") => {
-                let Some(id) = self.block_id(s, false) else { return };
-                if comp.suites.iter().any(|x| x.id == id) {
-                    return self.err(s.pos, "P110", format!("suite `{id}` is declared twice"));
-                }
-                let mut suite = Suite { id: id.clone(), run: vec![], tests: vec![], inputs: vec![], timeout_secs: 1800, loc: self.loc(s) };
-                for c in s.body.iter().flatten() {
-                    let args: Vec<Option<String>> = c.head[1..]
-                        .iter()
-                        .map(|t| match &t.tok {
-                            Tok::Str(x) | Tok::Word(x) => Some(x.clone()),
-                            Tok::Punct(_) => None,
-                        })
-                        .collect();
-                    let one = || if args.len() == 1 { args[0].clone() } else { None };
-                    match c.keyword() {
-                        Some("run") => {
-                            let strings: Option<Vec<String>> =
-                                c.head[1..].iter().map(|t| if let Tok::Str(x) = &t.tok { Some(x.clone()) } else { None }).collect();
-                            match strings {
-                                Some(v) if !v.is_empty() && suite.run.is_empty() => suite.run = v,
-                                _ => self.err(c.pos, "P110", "`run` is the program and its arguments, each quoted, once: `run \"bazelisk\" \"test\" \"//app:tests\";`"),
-                            }
-                        }
-                        Some(k @ ("tests" | "inputs")) => match one() {
-                            Some(p) if !p.starts_with('/') && !p.split('/').any(|x| x == "..") => {
-                                if k == "tests" { suite.tests.push(p) } else { suite.inputs.push(p) }
-                            }
-                            _ => self.err(c.pos, "P110", format!("`{k}` takes one path or glob relative to the root")),
-                        },
-                        Some("timeout") => match one().as_deref().and_then(duration_secs) {
-                            Some(n) if n > 0 => suite.timeout_secs = n,
-                            _ => self.err(c.pos, "P110", "`timeout` is a duration: `timeout 30min;`"),
-                        },
-                        _ => self.err(c.pos, "P110", "a suite holds `run`, `tests`, `inputs` and `timeout`"),
-                    }
-                }
-                if suite.run.is_empty() || suite.tests.is_empty() {
-                    self.err(s.pos, "P110", format!("suite `{id}` needs `run \"…\";` and at least one `tests \"…\";`"));
-                }
-                comp.suites.push(suite);
-            }
             Some("uses") => match (s.head.get(1).map(|t| &t.tok), s.head.len(), &s.body) {
                 (Some(Tok::Word(e)), 2, None) => {
                     if comp.uses.iter().any(|u| &u.component == e) {
@@ -506,10 +467,49 @@ impl<'a> Builder<'a> {
             },
             Some("extension") => {
                 let Some(id) = self.block_id(s, false) else { return };
-                let mut ext = Extension { id: id.clone(), says: None, facts: vec![], evidence: vec![], loc: self.loc(s) };
+                let mut ext = Extension { id: id.clone(), says: None, facts: vec![], evidence: vec![], runner: None, loc: self.loc(s) };
+                let strings = |c: &Stmt, from: usize| -> Option<Vec<String>> {
+                    let v: Option<Vec<String>> = c.head[from..].iter().map(|t| if let Tok::Str(x) = &t.tok { Some(x.clone()) } else { None }).collect();
+                    v.filter(|v| !v.is_empty())
+                };
                 for c in s.body.iter().flatten() {
                     match c.keyword() {
                         Some("says") => ext.says = self.text_fact(c),
+                        Some("runner") => match word(c.head.get(1)) {
+                            Some(k) if c.head.len() == 2 && RUNNERS.contains(&k) && ext.runner.is_none() => {
+                                let command = if k == "bazel" { vec!["bazelisk".to_string()] } else { vec!["mav".to_string()] };
+                                ext.runner = Some(Runner { kind: k.to_string(), command, runs: vec![], params: vec![], test_args: vec![], timeout_secs: 3600 });
+                            }
+                            _ => self.err(c.pos, "P104", format!("expected `runner bazel;` or `runner mav;`, once per extension")),
+                        },
+                        Some(k @ ("command" | "runs" | "param" | "test" | "timeout")) => {
+                            let Some(r) = ext.runner.as_mut() else {
+                                self.err(c.pos, "P104", format!("`{k}` configures a runner: declare `runner bazel;` or `runner mav;` first"));
+                                continue;
+                            };
+                            match k {
+                                "command" => match strings(c, 1) {
+                                    Some(v) => r.command = v,
+                                    None => self.err(c.pos, "P104", "`command` is the program and its leading arguments, each quoted: `command \"mise\" \"exec\" \"--\" \"bazelisk\";`"),
+                                },
+                                "test" => match strings(c, 1) {
+                                    Some(v) if r.kind == "bazel" => r.test_args = v,
+                                    _ => self.err(c.pos, "P104", "`test \"arg\"…;` gives a bazel runner's `bazel test` its extra arguments, each quoted: `test \"--config=testing\";`"),
+                                },
+                                "runs" => match (string(c.head.get(1)), c.head.len()) {
+                                    (Some(g), 2) => r.runs.push(g.to_string()),
+                                    _ => self.err(c.pos, "P104", "`runs` is one quoted glob of the files this runner runs"),
+                                },
+                                "param" => match (word(c.head.get(1)), strings(c, 2)) {
+                                    (Some(n), Some(cmd)) if r.kind == "mav" => r.params.push((n.to_string(), cmd)),
+                                    _ => self.err(c.pos, "P104", "`param <name> \"program\" \"arg\"…;` gives a mav flow parameter the output of a command"),
+                                },
+                                _ => match word(c.head.get(1)).and_then(duration_secs) {
+                                    Some(n) if c.head.len() == 2 && n > 0 => r.timeout_secs = n,
+                                    _ => self.err(c.pos, "P104", "`timeout` is a duration: `timeout 30min;`"),
+                                },
+                            }
+                        }
                         Some("evidence") => match (string(c.head.get(1)), c.head.len()) {
                             (Some(p), 2) => ext.evidence.push(p.to_string()),
                             _ => self.err(c.pos, "P100", "`evidence` in an extension is one quoted pattern: `evidence \"**/__Snapshots__/{test}/*.png\";`"),
@@ -539,7 +539,7 @@ impl<'a> Builder<'a> {
                             }
                             ext.facts.push(FactDef { name, fields });
                         }
-                        _ => self.err(c.pos, "P100", "an extension holds `says`, `fact <name> { … }` and `evidence \"…\";`"),
+                        _ => self.err(c.pos, "P100", "an extension holds `says`, `fact <name> { … }`, `evidence \"…\";` and a `runner` with its settings"),
                     }
                 }
                 // Every `{field}` in an evidence pattern must be a field of one of its facts.
@@ -549,6 +549,9 @@ impl<'a> Builder<'a> {
                             self.err(s.pos, "P100", format!("evidence `{p}` uses `{{{hole}}}`, which no fact of `{id}` has"));
                         }
                     }
+                }
+                if ext.runner.as_ref().is_some_and(|r| r.runs.is_empty()) {
+                    self.err(s.pos, "P104", format!("extension `{id}` has a runner but no `runs \"…\";`: say which files are its tests"));
                 }
                 comp.extensions.push(ext);
             }
@@ -652,7 +655,7 @@ impl<'a> Builder<'a> {
             Some(k) => self.err(
                 s.pos,
                 "P016",
-                format!("unknown declaration `{k}`: expected term, kind, shape, rule, machine, suite, extension, uses, owns, exempt or depends on"),
+                format!("unknown declaration `{k}`: expected term, kind, shape, rule, machine, extension, uses, owns, exempt or depends on"),
             ),
             None => self.err(s.pos, "P016", "a declaration starts with a keyword"),
         }
@@ -693,6 +696,23 @@ impl<'a> Builder<'a> {
             }
         }
         let name = word(h.first())?.to_string();
+        // `name = value`: the type comes from the literal.
+        if in_example && h.get(1).map(|t| &t.tok) == Some(&Tok::Punct("=")) {
+            let value_tokens = h[2..].to_vec();
+            let Some(ty) = crate::types::infer_type(&value_tokens) else {
+                let msg = match value_tokens.as_slice() {
+                    [Token { tok: Tok::Word(n), .. }, Token { tok: Tok::Word(u), .. }] if n.parse::<f64>().is_ok() => {
+                        format!("`{name}`: write `{n}{u}` without a space; a unit is glued to its number")
+                    }
+                    [Token { tok: Tok::Word(w), .. }] => format!("`{name} = {w}`: a bare word is a kind value, and its kind cannot be inferred: write `{name}: Kind = {w};`"),
+                    _ => format!("the type of `{name}` cannot be inferred from its value (a list needs one type for all its items): write `{name}: Type = value;`"),
+                };
+                self.err(s.pos, "P042", msg);
+                return Some(Binding::Prose { text: String::new() });
+            };
+            let value = render::join(&value_tokens);
+            return Some(Binding::Typed { name, ty, value, value_tokens, line: s.pos.line });
+        }
         if h.get(1).map(|t| &t.tok) != Some(&Tok::Punct(":")) {
             return None;
         }

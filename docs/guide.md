@@ -19,9 +19,8 @@ Three ideas shape everything else:
   the rule they prove with a `spec:` comment, and Probata tells you which rules nobody proves.
 - **Everything is typed and deterministic.** IDs, vocabularies (`kind`), records (`shape`), literal
   units and state machines are checked. The same files give the same answer on every machine.
-- **Probata never draws.** It parses, checks, formats, measures coverage, runs your test suites
-  and keeps what verified each rule, and it
-  hands the model's views (rules, decision tables, state machines, glossaries) out as JSON.
+- **Probata never draws.** It parses, checks, formats, measures coverage, runs the tests that
+  cite a rule and keeps what verified each rule, and it hands the model's views (rules, decision tables, state machines, glossaries) out as JSON.
   Drawing them is the job of a client; a demo web renderer lives in `renderers/web/`.
 
 Specs live in the repository of the implementation they describe. If two apps implement the same
@@ -338,6 +337,27 @@ rule hold-the-items {
 Typed values are checked like shape defaults: `2%` must be a `Percent`, `15min` a `Duration`,
 `14:00` a `Time`, and a `Text` value must be quoted.
 
+When the literal says its type, leave the type out and write `name = value`:
+
+```probata
+rule share-link-expires {
+  does "let a share link open the item for 15 minutes";
+  example opened-late {
+    given link = "https://shop.example/r/42";
+    given ttl = 15s;
+    given opened-at = 09:58;
+    given tags = ["lamp", "rug"];
+    expect works = false;
+  }
+}
+```
+
+A quoted string is `Text`, `1GB` a `Size`, `15s` a `Duration`, `10%` a `Percent`, `09:58` a
+`Time`, `true` or `false` a `Bool`, a whole number an `Int` and `2.5` a `Decimal`; a list whose
+items share one type `T` is `[T]`. A bare word is a kind value, and the word alone does not say
+which kind: write `verdict: Verdict = refuse;`. A value whose type cannot be inferred is error
+`P042`.
+
 **When to write one.** Add an example when the rule's words leave room for two readings: a floor
 or a boundary (`never under 0.30 €`: what does a 10 € basket pay?), the order of cases (a heavy
 parcel in a basket over 50 €), a computation that is easy to get wrong (a refund that returns
@@ -345,7 +365,7 @@ shipping for one parcel of an order but not the other). Each example has an ID i
 it as `component/rule/example`.
 
 **When not to.** Do not restate the rule with numbers when the numbers add nothing, and do not use
-examples as a test suite: the tests live with the code and cite the rule. Most rules in the
+examples as a list of test cases: the tests live with the code and cite the rule. Most rules in the
 examples have no example at all. If you need many examples to say what a rule means, the rule
 text is probably too vague; rewrite it first.
 
@@ -606,7 +626,7 @@ Exempt (left out of the test)
   BUILD.bazel  — build configuration
   src/checkout/generated/api.rs  — generated from the API schema
 
-examples/shop/specs/checkout.probata:54: error[C007]: `snapshot` in `checkout/refund-window` expects evidence at `**/__Snapshots__/RefundTests/*.*.png`, and no versioned file matches
+examples/shop/specs/checkout.probata:48: error[C007]: `snapshot` in `checkout/refund-window` expects evidence at `**/__Snapshots__/RefundTests/*.*.png`, and no versioned file matches
 tests/order_test.rs:9: error[C003]: `checkout/Order/refund`: machine `checkout/Order` has no event `refund` (events: cancel, deliver, pay, ship)
 tests/shipping_test.rs:9: error[C003]: `checkout/shiping-price/free-over-50`: component `checkout` has no rule `shiping-price`
 ```
@@ -623,77 +643,166 @@ owned and exempt are errors.
 
 ## Verifying rules
 
-A spec says what must hold; the **ledger** says what verified it. Nobody types "pass": a suite's
-pass is written only when its command exits 0, and a judgement rests on versioned evidence.
-`probata status` then checks everything in the ledger against the present.
+A spec says what must hold; the **ledger** says what verified it. Nobody types "pass": a test's
+pass is written only when its runner says it passed, and a judgement rests on fingerprints of what
+was read. A rule proven by tests needs two things: every test file that cites it passed, and a
+validator judged that those tests really check it (an **adequate** judgement). A judged rule needs
+a **judged** judgement resting on its evidence.
 
-### Suites
+### Tests and runners
 
-A component says how its tests run with a `suite`. The shop's `checkout` runs its shipping test
-with Bazel:
+There is no list of tests in a spec. A test is a file that cites a rule with a `spec:` mark, and an
+extension with a **runner** knows how to run it. The shop's `testing` component declares one for
+the Rust tests Bazel builds:
 
 ```probata
-component checkout;
+component testing;
 
-owns src/checkout/;
-
-suite unit {
-  run "bazelisk" "test" "//examples/shop:shipping_test";
-  tests "tests/shipping_test.rs";
+extension bazel-tests {
+  says "Tests that Bazel runs: a test file's target is found with bazel query and run with bazel test.";
+  runner bazel;
+  runs "tests/**/*.rs";
+  command "bazelisk";
   timeout 10min;
 }
 ```
 
-- `run` is the program and its arguments, each quoted. It runs from the root, without a shell: no
-  pipes, variables or `&&`. If you need them, put them in a script and run the script.
-- `tests "…";` names the test files the suite runs, as a path or glob like those of `owns`. Write
-  one `tests` per path; at least one is required. A test file that cites a rule with a `spec:`
-  mark ties that rule to this suite.
-- `inputs "…";` (optional, repeatable) names more versioned files whose change must invalidate a
-  pass: fixtures, a lockfile, a script the command calls.
-- `timeout` is a duration in `s`, `min` or `h`, 30 minutes by default. At the limit the command
-  and every process it started are killed, and the run fails.
+and `checkout` uses it, like any other extension:
 
-A mistake in a suite is error `P110`. A UI flow that asserts (a Maestro flow, for instance) is a
-test like any other: put it in a suite, and its exit code is the verdict.
+```probata
+component checkout;
 
-### Running suites
+depends on testing;
+uses testing/bazel-tests;
+```
+
+- `runner bazel;` or `runner mav;` says how the files run. A `bazel` runner asks `bazel query`
+  for the file's label, then for the test targets of its package that depend on it
+  (`tests(rdeps(<package>/..., <label>))`), and runs each with `bazel test`; a result Bazel has
+  cached answers at once. A `mav` runner runs the file as a flow: `mav run <flow>`.
+- `runs "…";` is required: which files are this runner's tests, as a glob like those of `owns`.
+  Production code and evidence that cite a rule are not tests, so `shipping.rs`, which cites
+  `shipping-price`, never runs.
+- `command "…" "…";` is the program and its leading arguments, each quoted: `bazelisk` or `mav` by
+  default, `command "mise" "exec" "--" "bazelisk";` when the tool comes from somewhere else.
+- `param <name> "…" "…";` (mav only) gives a flow parameter the output of a command, run before the
+  flow: `param udid "scripts/booted-simulator.sh";` passes `--param=udid=<its output>`.
+- `timeout` is a duration in `s`, `min` or `h`, an hour by default. At the limit the run and every
+  process it started are killed, and the test fails.
+
+A mistake in a runner is error `P104`. A UI flow that asserts is a test like any other: a `mav`
+runner runs it, and its exit code is the verdict.
+
+### One round of validation
+
+`probata validate` lists every item that is not valid at the current fingerprints, and never runs
+anything:
+
+```sh
+probata validate --root examples/shop
+```
+
+```text
+test     missing tests/shipping_test.rs
+                 runner bazel
+adequate missing checkout/shipping-price
+                 examples/shop/specs/checkout.probata:18
+                 tests/shipping_test.rs
+judged   missing checkout/summary-shows-total
+                 examples/shop/specs/checkout.probata:52
+                 tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.1.png
+
+pending: 1 tests to run (probata verify), 1 adequate and 1 judged to judge (probata judge)
+```
+
+Each item has a kind, a state and what to read:
+
+- `test`: a test file with no pass at its current fingerprint. `probata verify` runs it.
+- `adequate`: a rule whose tests nobody has judged to really check it. Read the rule and its tests.
+- `judged`: a judged rule waiting for its judgement. Read the rule and its evidence.
+
+The state is `missing` (never recorded), `stale` (recorded, but something it rested on changed) or
+`unmet` (judged, and it did not hold). `validate` exits `0` when the list is empty, `1` when something is
+pending and `2` when the specs or the ledger cannot be read; `--json` prints the same items as data.
+
+### Running the tests
 
 ```sh
 probata verify --root examples/shop
 ```
 
 ```text
-▶ checkout/unit: bazelisk test //examples/shop:shipping_test
-✓ checkout/unit  passed in 2s
+▶ bazelisk test //examples/shop:shipping_test
+✓ tests/shipping_test.rs  //examples/shop:shipping_test passed
 ```
 
-`verify` runs every suite that has no pass at its current **fingerprint**, and writes a pass to
-the ledger for each one that exits 0 within its time. The fingerprint covers everything the suite
-ran on: its declaration, its test files, its `inputs`, the code its component owns, and the
-meaning of every rule its tests cite. Run it again with nothing changed and nothing runs:
+`verify` runs every test file that has no pass at its current **fingerprint** through its runner,
+and writes a pass to the ledger for each one that passes. The fingerprint covers the test file,
+the code its component owns, and the meaning of the component's rules the file cites. Run it again
+with nothing changed and nothing runs:
 
 ```text
-= checkout/unit  already passed at this fingerprint
+nothing to run: every test that cites a rule passed at its current fingerprint (or no extension runs them)
 ```
 
-- `--suite <id>` runs only the suites it names: `unit`, `checkout/unit`, or `checkout` for all of
-  that component's.
-- `--all` runs every suite, even those that already passed.
-- The output of each run goes to `.probata/runs/<component>-<suite>.log`. `verify` writes
-  `.probata/.gitignore` so the logs stay out of git.
+`--all` runs every test, even those that already passed. The output of each run goes to
+`.probata/runs/`, which `verify` keeps out of git. A test that fails or runs out of time writes
+nothing, prints the end of its log, and makes `verify` exit `1`. If its files change while it
+runs, a test that passed writes nothing either: the pass would claim code it never saw.
 
-A suite that fails, runs out of time, or matches no versioned test file writes nothing, prints the
-end of its log, and makes `verify` exit `1`:
+### Judging
+
+A passing test proves a rule only if it really checks it. A validator reads the rule and every
+test that cites it, and records whether a broken rule would make one of them fail:
+
+```sh
+probata judge checkout/shipping-price met --kind adequate --root examples/shop \
+  --reasoning "shipping_test.rs checks the heavy case (31 kg pays 12); the free-over-50 test cites a misspelled rule" \
+  --nearest-wrong "charging 4.99 for a basket over 50 € would pass: no valid test cites free-over-50"
+```
 
 ```text
-▶ checkout/unit: bazelisk test //examples/shop:shipping_test
-✗ checkout/unit  failed (exit status: 3) after 1s; log examples/shop/.probata/runs/checkout-unit.log
-…the last 15 lines of the log…
+judged checkout/shipping-price adequate met: examples/shop/.probata/ledger/checkout/adequate/shipping-price.json
 ```
 
-If its files change while it runs, a suite that passed writes nothing either: the pass would claim
-code the suite never saw.
+- The verdict is `met` or `unmet`. An `unmet` makes the rule **failed** until it is judged again.
+- `--kind adequate` needs `--nearest-wrong`: the closest broken behaviour the tests would still
+  accept. Naming it is what keeps the judgement honest.
+- `--kind judged` is for rules with `judged by`, and rests on the versioned files the rule's
+  `evidence` matches. Without them it is refused: a `capture` needs an image (`png`, `jpg`,
+  `jpeg`, `webp`), a `video` a video (`mov`, `mp4`, `webm`), and an `agent` at least one file.
+  Only a `person` may judge with no evidence.
+- The fingerprint goes to the ledger; the reasoning goes to `.probata/runs/judgements.jsonl`,
+  which stays out of git.
+
+The shop's `summary-shows-total` points its `evidence` at the image its snapshot test recorded,
+`tests/__Snapshots__/SummaryViewTests/*.png`, so whoever judges it looks at exactly what the test
+produced:
+
+(The shop's image is a placeholder; in a real project you open it before you judge.)
+
+```sh
+probata judge checkout/summary-shows-total met --kind judged --root examples/shop \
+  --reasoning "the summary capture shows 54.99 €, the sum of its lines with shipping"
+```
+
+```text
+judged checkout/summary-shows-total judged met: examples/shop/.probata/ledger/checkout/judged/summary-shows-total.json
+```
+
+With every item resolved, the round is closed:
+
+```text
+clean: every test passed and every judgement holds at the current fingerprints
+```
+
+### Who validates
+
+Validation is worth something only when it is done by someone who did not write the work. The
+skill `skills/probata-validation/SKILL.md` tells an agent how to run a round: list it, run the
+tests, judge each item after reading what it lists, never edit code, specs or the ledger while
+validating, and hand it back to someone else when it wrote the change itself. Probata does not
+check who judged; the skill asks for it.
 
 ### Reading the status
 
@@ -702,83 +811,84 @@ probata status --root examples/shop
 ```
 
 ```text
-· checkout/buyer-completes-purchase  not verified (no suite) — tests/maestro/buyer_completes_purchase.yaml cites it, but no suite runs it
+· checkout/buyer-completes-purchase  not verified (no runner) — tests/maestro/buyer_completes_purchase.yaml cites it, but no extension this component uses runs it
 · checkout/refund-window             not verified — no test cites it and it is not judged
-· checkout/summary-shows-total       not verified (judged by capture) — waiting for a capture judgement: probata judge checkout/summary-shows-total met|unmet
-✓ checkout/shipping-price            passed (checkout/unit)
+✓ checkout/shipping-price            passed (shipping_test.rs, adequate)
+✓ checkout/summary-shows-total       passed (judged by capture)
 
-4 rules: 1 passed, 0 failed, 0 stale, 3 not verified
+4 rules: 2 passed, 0 failed, 0 stale, 2 not verified
 ```
 
 Each rule gets one state, with what verifies it in brackets and the reason after the dash:
 
-- **passed** `✓`: every suite holding a test that cites the rule has a pass at its current
-  fingerprint and, when the rule is judged, its latest judgement at the current fingerprint is
-  `met`.
+- **passed** `✓`: every test file that cites it passed at its current fingerprint and its tests
+  were judged adequate, or, when it is judged, it was judged `met` at its current fingerprint.
 - **failed** `✗`: it was judged `unmet`.
 - **stale** `⟳`: it passed once, but something it rested on has changed since.
-- **not verified** `·`: its suite has never passed, a test cites it but no suite runs that test,
-  nothing cites it, or it waits for a judgement.
+- **not verified** `·`: a test has never passed or was never judged adequate, a file cites it but
+  no runner runs that file, nothing cites it, or it waits for a judgement.
 
 A rule takes the worst state of its parts. Here, the Maestro flow cites `buyer-completes-purchase`
-but no suite runs it, nothing proves `refund-window`, and `summary-shows-total` waits for someone
-to look at its capture.
+but no extension the component uses runs it, and nothing proves `refund-window`.
 
 `status` exits `1` when a rule failed, and with `--strict` when any rule has not passed; `--json`
 prints the same rows as data.
-
-### Judging
-
-A judged rule is not run: someone looks at its evidence and says whether it holds.
-
-```sh
-probata judge checkout/summary-shows-total met --root examples/shop
-```
-
-```text
-judged checkout/summary-shows-total met: examples/shop/.probata/ledger/checkout/judged/summary-shows-total.json
-```
-
-- The verdict is `met` or `unmet`. An `unmet` makes the rule **failed** until it is judged again.
-- Only rules with `judged by` take a judgement; a rule proven by tests is verified by `verify`.
-- The judgement rests on the versioned files the rule's `evidence` matches at that moment, and
-  stores their fingerprints. Without them it is refused: a `capture` needs an image (`png`, `jpg`,
-  `jpeg`, `webp`), a `video` a video (`mov`, `mp4`, `webm`), and an `agent` at least one file. Only
-  a `person` may judge with no evidence.
-
-The shop's `summary-shows-total` points its `evidence` at the image its snapshot test recorded,
-`tests/__Snapshots__/SummaryViewTests/*.png`, so whoever judges it looks at exactly what the test
-produced.
 
 ### Staleness
 
 Change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs`, the code `checkout` owns:
 
-```text
-⟳ checkout/shipping-price            stale (checkout/unit) — suite checkout/unit passed before its tests, code or rules changed: probata verify
+```sh
+probata validate --root examples/shop
 ```
 
-The pass belongs to the old fingerprint, so it no longer counts. `probata verify` runs the suite
-again; the test fails, nothing is written, and the rule stays stale until the code is fixed. Put
-`12.0` back and the rule passes again without running anything, because the ledger still holds
-the pass of that fingerprint.
+```text
+test     stale   tests/shipping_test.rs
+                 runner bazel
 
-A judgement goes stale the same way when the rule's meaning or any of its evidence files changes,
-or a new file starts matching its `evidence`: `status` then says to judge it again. Moving a rule
-or reformatting its file changes nothing. Nothing stays green by inertia.
+pending: 1 tests to run (probata verify), 0 adequate and 0 judged to judge (probata judge)
+```
+
+The pass belongs to the old fingerprint, so it no longer counts. `probata verify` runs the test
+again; it fails, nothing is written, and the item stays until the code is fixed:
+
+```text
+▶ bazelisk test //examples/shop:shipping_test
+✗ tests/shipping_test.rs  //examples/shop:shipping_test failed (exit status: 3) after 1s; log examples/shop/.probata/runs/examples_shop_shipping_test.log
+…the last 12 lines of the log…
+```
+
+Put `12.0` back and the round is clean again without running anything, because the ledger still
+holds the pass of that fingerprint.
+
+Validation is **incremental**. Fingerprints are per test file and per rule, and each covers only
+what that item rests on:
+
+- a test file's pass: the file, the code its component owns, and the meaning of the rules of that
+  component it cites;
+- an adequate judgement: the rule's meaning and every test file that cites it;
+- a judged judgement: the rule's meaning and every versioned file its `evidence` matches.
+
+So a change re-opens only the items that rest on it. Above, the code changed but neither the rule
+nor its test did: the test must run again, and the adequate judgement still holds. Changing one
+component re-opens only that component's items; everything else stays valid. Moving a rule or
+reformatting its file changes nothing, because a rule's meaning is its model without positions.
+Nothing stays green by inertia.
 
 ### The ledger and merges
 
 The ledger is a few small files under `.probata/ledger/`, committed with the code:
 
 ```text
-.probata/ledger/checkout/suites/unit.json                   {"format":1,"passes":["e081d66a…", …]}
-.probata/ledger/checkout/judged/summary-shows-total.json    {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
+.probata/ledger/checkout/tests/tests__shipping_test.rs.json    {"format":1,"passes":["…", …]}
+.probata/ledger/checkout/adequate/shipping-price.json          {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
+.probata/ledger/checkout/judged/summary-shows-total.json       {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 ```
 
-They hold fingerprints only: no dates, no names, no free text. Who ran what, and when, is in the
-commit. Each file keeps its last 8 fingerprints, newest first, so two branches that verify in
-parallel add to each other instead of overwriting.
+A test file's passes are stored under its path with `/` written as `__`. The files hold
+fingerprints only: no dates, no names, no free text. Who ran what, and when, is in the commit.
+Each file keeps its last 8 fingerprints, newest first, so two branches that verify in parallel add
+to each other instead of overwriting.
 
 When two branches both touch the same ledger file, git needs Probata to join them. Register the
 merge driver **once per clone**:
@@ -822,15 +932,20 @@ probata fmt specs                   # rewrite in the canonical layout
 probata fmt --check specs           # in CI: exits 1 if a file is not canonical
 probata view specs --ref checkout   # the views as JSON, for a client to draw
 probata coverage --root .           # who cites which rule, and the deletion test
-probata verify --root .             # run the suites whose pass is missing or stale
+probata validate --root .           # what is not valid: tests to run, rules to judge
+probata verify --root .             # run the tests whose pass is missing or stale
+probata judge c/rule met --kind adequate --reasoning "…" --nearest-wrong "…"
 probata status --root .             # what passed, failed, went stale or is not verified
 ```
 
 - Run `check` while you write. Warnings (`W…`) do not fail the command; errors (`P…`) do.
 - Run `fmt` before committing. The layout has no options: two-space indent, one fact per line,
   every block unfolded even when it holds one fact, no aligned columns. Comments are kept.
-- Run `verify` before committing, and commit `.probata/ledger/` with the code it verified.
-- `view`, `coverage`, `verify`, `judge` and `status` refuse to run while `check` finds errors.
+- Before a pull request whose specs or code changed, have someone who did not write it run a
+  round (`validate`, `verify`, `judge`; the skill `skills/probata-validation/SKILL.md` guides an
+  agent through it), and commit `.probata/ledger/` with the code it verified.
+- `view`, `coverage`, `validate`, `verify`, `judge` and `status` refuse to run while `check` finds
+  errors.
 - In this repository, `bazelisk test //...` runs the unit tests and checks that the example
   passes `check` and `fmt --check`.
 

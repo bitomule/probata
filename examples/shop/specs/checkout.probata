@@ -3,18 +3,12 @@ component checkout;
 depends on app;
 depends on testing;
 uses testing/snapshot-testing;
+uses testing/bazel-tests;
 
 owns src/checkout/;
 owns not src/checkout/generated/;
 exempt src/checkout/generated/ because "generated from the API schema";
 exempt BUILD.bazel because "build configuration";
-
-# `probata verify` runs this suite and writes its pass to the ledger only when it exits 0.
-suite unit {
-  run "bazelisk" "test" "//examples/shop:shipping_test";
-  tests "tests/shipping_test.rs";
-  timeout 10min;
-}
 
 kind Shipping {
   charge;

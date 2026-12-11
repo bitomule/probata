@@ -3,7 +3,8 @@
 Generic extensions a project can copy into its specs and adjust. Each one adds a typed fact to
 rules and says where that fact's evidence lives; `probata check` validates every use like a core
 fact, the LSP completes it, and `probata coverage` links the files it finds to the rule (and fails
-with `C007` when a pattern finds nothing, so a renamed test never goes unnoticed).
+with `C007` when a pattern finds nothing, so a renamed test never goes unnoticed). An extension can
+also declare a **runner** that runs the tests citing a rule (see [Runners](#runners-extensions-that-run-tests)).
 
 | File | Fact | Evidence |
 |---|---|---|
@@ -56,6 +57,50 @@ is its name followed by `field: value` pairs. Mistakes are diagnostics: a fact n
 declares (`P101`), an unknown, repeated or missing field (`P102`), a value of the wrong type
 (`P086`), a bad `uses` (`P103`), a malformed extension (`P100`). See the
 [reference](../docs/reference.md) for the details.
+
+## Runners: extensions that run tests
+
+A spec never lists its tests. A test is a file that cites a rule with a `spec:` mark, and an
+extension with a `runner` runs it for `probata verify`. The example shop declares one in its
+`testing` component (`examples/shop/specs/testing.probata`):
+
+```
+extension bazel-tests {
+  says "Tests that Bazel runs: a test file's target is found with bazel query and run with bazel test.";
+  runner bazel;
+  runs "tests/**/*.rs";
+  command "bazelisk";
+  timeout 10min;
+}
+```
+
+and a component that wants its tests run declares `uses testing/bazel-tests;`. A runner of UI
+flows run by mav looks like this:
+
+```
+extension mav-flows {
+  says "UI flows that mav runs on a simulator.";
+  runner mav;
+  runs "flows/**/*.yaml";
+  param udid "scripts/booted-simulator.sh";
+  timeout 30min;
+}
+```
+
+- `runner bazel;` or `runner mav;`, once. `bazel` asks `bazel query <file>` for the file's label,
+  then `bazel query 'tests(rdeps(<package>/..., <label>))'` for the test targets that depend on it,
+  and runs each with `bazel test` (a cached result answers at once). `mav` runs `mav run <flow>`.
+- `runs "<glob>";`, required: which files are this runner's tests. Production code and evidence
+  that cite a rule are not tests, so they never run.
+- `command "<program>" "<arg>"…;`: the program and its leading arguments, `bazelisk` or `mav` by
+  default (`command "mise" "exec" "--" "bazelisk";` when a tool manager provides it).
+- `param <name> "<program>" "<arg>"…;` (mav only): a flow parameter whose value is the output of a
+  command, passed as `--param=<name>=<value>`.
+- `timeout <duration>;`: `s`, `min` or `h`, an hour by default.
+
+A mistake in a runner is `P104`. `probata verify` writes one pass per test file to the ledger, and
+`probata validate` lists the files with no pass at their current fingerprint; see the
+[guide](../docs/guide.md#verifying-rules).
 
 Still to come (decision 15): extensions that add judges (`judged by <x>`) and read tool results
 into the verifier contract.

@@ -1,6 +1,14 @@
-//! Verification: suites run by `probata verify`, judgements by `probata judge`, and the status of
-//! every rule computed from the ledger against the present. Nobody types "pass": a suite's pass is
-//! written only when its command exits 0 within its limit, at the fingerprint of everything it ran on.
+//! Verification, the way Alondra does it, without declaring what to run:
+//!
+//! - A test cites the rule it proves (`spec:` mark). An extension with a **runner** (`bazel`, `mav`)
+//!   knows how to run that file and read whether it passed. `probata verify` runs the pending files
+//!   and writes a pass per file, at the fingerprint of that file, the component's code and the
+//!   meaning of the rules it cites. Nobody types "pass".
+//! - A passing test proves a rule only if it really checks it: an **adequate** judgement.
+//! - A judged rule needs a **judged** judgement resting on its evidence.
+//!
+//! `probata validate` lists every item that is not valid; a validator (an agent that did not write
+//! the work, per the validation skill) runs `verify` and records judgements with `probata judge`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -14,7 +22,7 @@ use serde_json::Value;
 
 use crate::coverage::{self, path_matches};
 use crate::ledger::{self, JudgedEntry, Judgement, SuiteEntry};
-use crate::model::{Component, Model, Rule, Suite};
+use crate::model::{Component, Model, Rule, Runner};
 
 const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp"];
 const VIDEO: &[&str] = &["mov", "mp4", "webm"];
@@ -40,6 +48,19 @@ pub fn rule_hash(rule: &Rule) -> String {
     hash(v.to_string().as_bytes())
 }
 
+fn file_hash(root: &Path, f: &str) -> String {
+    std::fs::read(root.join(f)).map(|b| hash(&b)).unwrap_or_else(|_| "missing".into())
+}
+
+fn owned(c: &Component, f: &str) -> bool {
+    c.owns.iter().any(|p| path_matches(&p.path, f)) && !c.owns_not.iter().any(|p| path_matches(&p.path, f))
+}
+
+fn find_rule<'a>(model: &'a Model, reference: &str) -> Option<&'a Rule> {
+    let (c, r) = reference.split_once('/')?;
+    model.components.get(c)?.rules.iter().find(|x| x.id == r)
+}
+
 /// Everything the commands need, computed once from the model and the files git tracks.
 pub struct Context<'a> {
     pub model: &'a Model,
@@ -60,47 +81,53 @@ pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String>
     Ok(Context { model, root: root.to_path_buf(), files: coverage::git_files(root)?, cites })
 }
 
-fn file_hash(root: &Path, f: &str) -> String {
-    std::fs::read(root.join(f)).map(|b| hash(&b)).unwrap_or_else(|_| "missing".into())
-}
-
-fn owned(c: &Component, f: &str) -> bool {
-    c.owns.iter().any(|p| path_matches(&p.path, f)) && !c.owns_not.iter().any(|p| path_matches(&p.path, f))
-}
-
-fn find_rule<'a>(model: &'a Model, reference: &str) -> Option<&'a Rule> {
-    let (c, r) = reference.split_once('/')?;
-    model.components.get(c)?.rules.iter().find(|x| x.id == r)
-}
-
 impl Context<'_> {
-    fn tests_of(&self, s: &Suite) -> Vec<&String> {
-        self.files.iter().filter(|f| s.tests.iter().any(|p| path_matches(p, f))).collect()
-    }
-
-    /// The fingerprint of a suite: its declaration, every file it runs on (its tests, its inputs,
-    /// the component's code) and the meaning of every rule its tests cite. Change any: stale.
-    pub fn suite_fingerprint(&self, c: &Component, s: &Suite) -> String {
-        let mut text = format!("suite/1\n{}\n{}\n{}\n", s.run.join("\0"), s.tests.join("\0"), s.inputs.join("\0"));
-        let mut rules = BTreeSet::new();
-        for f in &self.files {
-            let is_test = s.tests.iter().any(|p| path_matches(p, f));
-            if is_test || s.inputs.iter().any(|p| path_matches(p, f)) || owned(c, f) {
-                text.push_str(&format!("{f}\0{}\n", file_hash(&self.root, f)));
-            }
-            if is_test {
-                rules.extend(self.cites.get(f).into_iter().flatten().cloned());
+    /// The runner that runs a file, from the extensions the citing components use: the first whose
+    /// `runs` globs match it. Production code and evidence that cite a rule are not tests.
+    pub fn runner_for(&self, file: &str) -> Option<&Runner> {
+        let comps: BTreeSet<&str> = self.cites.get(file)?.iter().filter_map(|r| r.split_once('/').map(|x| x.0)).collect();
+        let mut runners: Vec<&Runner> = vec![];
+        for c in comps.iter().filter_map(|c| self.model.components.get(*c)) {
+            for u in &c.uses {
+                if let Some((_, e)) = crate::types::find_extension(self.model, c, &u.component) {
+                    runners.extend(e.runner.as_ref());
+                }
             }
         }
-        for r in rules {
-            if let Some(rule) = find_rule(self.model, &r) {
+        runners.iter().find(|r| r.runs.iter().any(|g| path_matches(g, file))).copied()
+    }
+
+    /// Files that cite a rule and that some runner runs.
+    pub fn tests_citing(&self, reference: &str) -> Vec<&String> {
+        self.cites.iter().filter(|(f, rs)| rs.contains(reference) && self.runner_for(f).is_some()).map(|(f, _)| f).collect()
+    }
+
+    /// A test file's pass for one component holds while the file, the component's code and the
+    /// meaning of the component's rules the file cites stay as they were.
+    pub fn test_fingerprint(&self, c: &Component, file: &str) -> String {
+        let mut text = format!("test/1\n{file}\0{}\n", file_hash(&self.root, file));
+        for f in self.files.iter().filter(|f| owned(c, f)) {
+            text.push_str(&format!("{f}\0{}\n", file_hash(&self.root, f)));
+        }
+        for r in self.cites.get(file).into_iter().flatten().filter(|r| r.starts_with(&format!("{}/", c.id))) {
+            if let Some(rule) = find_rule(self.model, r) {
                 text.push_str(&format!("{r}\0{}\n", rule_hash(rule)));
             }
         }
         hash(text.as_bytes())
     }
 
-    /// The files a judgement rests on: the versioned files its `evidence` globs match.
+    /// An adequate judgement says the tests really check the rule: it rests on the rule's meaning
+    /// and every test file that cites it. Change either and the judgement is open again.
+    pub fn adequate_fingerprint(&self, reference: &str, r: &Rule) -> String {
+        let mut text = format!("adequate/1\n{}\n", rule_hash(r));
+        for f in self.tests_citing(reference) {
+            text.push_str(&format!("{f}\0{}\n", file_hash(&self.root, f)));
+        }
+        hash(text.as_bytes())
+    }
+
+    /// The files a judged rule rests on: the versioned files its `evidence` globs match.
     fn evidence_of(&self, r: &Rule) -> Vec<&String> {
         let globs = r.judged.as_ref().map(|j| j.evidence.clone()).unwrap_or_default();
         self.files.iter().filter(|f| globs.iter().any(|g| path_matches(g, f))).collect()
@@ -116,61 +143,84 @@ impl Context<'_> {
         }
         (hash(text.as_bytes()), evidence)
     }
+
+    /// The components whose rules a file cites.
+    fn components_of(&self, file: &str) -> Vec<&Component> {
+        let ids: BTreeSet<&str> = self.cites.get(file).into_iter().flatten().filter_map(|r| r.split_once('/').map(|x| x.0)).collect();
+        ids.into_iter().filter_map(|c| self.model.components.get(c)).collect()
+    }
+
+    /// Whether a test file has a pass at the current fingerprint for every component it cites.
+    fn test_state(&self, file: &str) -> Result<&'static str, String> {
+        let mut state = "valid";
+        for c in self.components_of(file) {
+            let entry: SuiteEntry = ledger::read(&ledger::test_path(&self.root, &c.id, file))?;
+            if !entry.passes.contains(&self.test_fingerprint(c, file)) {
+                state = if entry.passes.is_empty() { "missing" } else { "stale" };
+            }
+        }
+        Ok(state)
+    }
 }
 
-// ---------- verify ----------
+// ---------- running ----------
 
-pub struct VerifyOptions {
-    pub suite: Option<String>,
-    pub all: bool,
-}
-
-pub struct SuiteRun {
-    pub reference: String,
-    pub passed: bool,
-    pub skipped: bool,
-    pub detail: String,
-}
-
-/// Runs a command in its own process group, killing the group at the time limit.
-fn run_command(root: &Path, s: &Suite, log: &Path) -> (bool, String) {
-    let Ok(out) = std::fs::File::create(log) else { return (false, format!("cannot write {}", log.display())) };
+/// Runs a command in its own process group, writing its output to `log`, killing the group at
+/// the limit. Returns whether it exited 0 and a one-line account.
+fn run_command(root: &Path, argv: &[String], timeout: u64, log: &Path) -> (bool, String) {
+    let Ok(out) = std::fs::OpenOptions::new().create(true).append(true).open(log) else {
+        return (false, format!("cannot write {}", log.display()));
+    };
     let err = out.try_clone().unwrap();
     let started = Instant::now();
-    let child = Command::new(&s.run[0])
-        .args(&s.run[1..])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(err)
-        .process_group(0)
-        .spawn();
+    let child = Command::new(&argv[0]).args(&argv[1..]).current_dir(root).stdin(Stdio::null()).stdout(out).stderr(err).process_group(0).spawn();
     let mut child = match child {
         Ok(c) => c,
-        Err(e) => return (false, format!("cannot start `{}`: {e}", s.run[0])),
+        Err(e) => return (false, format!("cannot start `{}`: {e}", argv[0])),
     };
-    let limit = Duration::from_secs(s.timeout_secs);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 let secs = started.elapsed().as_secs();
-                return if status.success() {
-                    (true, format!("passed in {secs}s"))
-                } else {
-                    (false, format!("failed ({status}) after {secs}s"))
-                };
+                return (status.success(), if status.success() { format!("passed in {secs}s") } else { format!("failed ({status}) after {secs}s") });
             }
-            Ok(None) if started.elapsed() > limit => {
+            Ok(None) if started.elapsed() > Duration::from_secs(timeout) => {
                 let _ = Command::new("kill").args(["-TERM", &format!("-{}", child.id())]).status();
                 std::thread::sleep(Duration::from_secs(2));
                 let _ = Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).status();
                 let _ = child.wait();
-                return (false, format!("killed at its {}s limit", s.timeout_secs));
+                return (false, format!("killed at its {timeout}s limit"));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(200)),
             Err(e) => return (false, e.to_string()),
         }
     }
+}
+
+/// Output of a short command, trimmed.
+fn capture(root: &Path, argv: &[String]) -> Result<String, String> {
+    let out = Command::new(&argv[0]).args(&argv[1..]).current_dir(root).stdin(Stdio::null()).stderr(Stdio::null()).output();
+    match out {
+        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
+        Ok(o) => Err(format!("`{}` failed ({})", argv.join(" "), o.status)),
+        Err(e) => Err(format!("cannot run `{}`: {e}", argv[0])),
+    }
+}
+
+/// The Bazel test targets that hold a file: its label, then the tests in its package that depend on it.
+fn bazel_targets(root: &Path, r: &Runner, file: &str) -> Result<Vec<String>, String> {
+    let mut q = r.command.clone();
+    q.extend(["query".into(), file.into()]);
+    let label = capture(root, &q).map_err(|e| format!("{file}: Bazel does not know this file ({e})"))?;
+    let label = label.lines().last().unwrap_or("").to_string();
+    let package = label.split(':').next().unwrap_or("").to_string();
+    let mut q = r.command.clone();
+    q.extend(["query".into(), format!("tests(rdeps({package}/..., {label}))")]);
+    let targets: Vec<String> = capture(root, &q)?.lines().filter(|l| l.starts_with("//") || l.starts_with('@')).map(str::to_string).collect();
+    if targets.is_empty() {
+        return Err(format!("{file}: no Bazel test target in {package} holds it"));
+    }
+    Ok(targets)
 }
 
 fn tail(path: &Path, n: usize) -> String {
@@ -179,85 +229,194 @@ fn tail(path: &Path, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// Runs every suite whose current fingerprint has no pass (all of them with `all`), and writes a
-/// pass for each that exits 0 in time. Returns what happened to each.
-pub fn verify(cx: &Context, opts: &VerifyOptions) -> Result<Vec<SuiteRun>, String> {
+pub struct VerifyOptions {
+    /// Run every test file, not only the pending ones.
+    pub all: bool,
+}
+
+pub struct FileRun {
+    pub file: String,
+    pub passed: bool,
+    pub detail: String,
+}
+
+/// Runs every test file with no pass at its current fingerprint through its runner, and writes a
+/// pass for each that passes.
+pub fn verify(cx: &Context, opts: &VerifyOptions) -> Result<Vec<FileRun>, String> {
     let runs_dir = cx.root.join(".probata/runs");
     std::fs::create_dir_all(&runs_dir).map_err(|e| e.to_string())?;
     let ignore = cx.root.join(".probata/.gitignore");
     if !ignore.exists() {
         let _ = std::fs::write(&ignore, "runs/\n");
     }
+    let mut pending: Vec<(&String, &Runner)> = vec![];
+    for f in cx.cites.keys() {
+        if let Some(r) = cx.runner_for(f) {
+            if opts.all || cx.test_state(f)? != "valid" {
+                pending.push((f, r));
+            }
+        }
+    }
     let mut out = vec![];
-    for c in cx.model.components.values() {
-        for s in &c.suites {
-            let reference = format!("{}/{}", c.id, s.id);
-            if opts.suite.as_ref().is_some_and(|w| w != &reference && w != &s.id && w != &c.id) {
-                continue;
-            }
-            let fp = cx.suite_fingerprint(c, s);
-            let path = ledger::suite_path(&cx.root, &c.id, &s.id);
-            let mut entry: SuiteEntry = ledger::read(&path)?;
-            if !opts.all && entry.passes.first() == Some(&fp) {
-                out.push(SuiteRun { reference, passed: true, skipped: true, detail: "already passed at this fingerprint".into() });
-                continue;
-            }
-            if cx.tests_of(s).is_empty() {
-                out.push(SuiteRun { reference, passed: false, skipped: false, detail: format!("its tests ({}) match no versioned file", s.tests.join(", ")) });
-                continue;
-            }
-            println!("▶ {reference}: {}", s.run.join(" "));
-            let _ = std::io::stdout().flush();
-            let log = runs_dir.join(format!("{}-{}.log", c.id, s.id));
-            let (passed, mut detail) = run_command(&cx.root, s, &log);
-            if passed {
-                // Files changing while the suite ran would make the pass claim code it never saw.
-                if cx.suite_fingerprint(c, s) != fp {
-                    detail = "its files changed while it ran; run it again".into();
-                    out.push(SuiteRun { reference, passed: false, skipped: false, detail });
-                    continue;
+    // Bazel: each file's targets, each target run once.
+    let mut by_target: BTreeMap<String, (Vec<&String>, &Runner)> = BTreeMap::new();
+    for (f, r) in pending.iter().filter(|(_, r)| r.kind == "bazel") {
+        match bazel_targets(&cx.root, r, f) {
+            Ok(ts) => {
+                for t in ts {
+                    by_target.entry(t).or_insert_with(|| (vec![], r)).0.push(f);
                 }
-                ledger::add_pass(&mut entry, &fp);
-                ledger::write(&path, &entry)?;
-            } else {
-                detail = format!("{detail}; log {}\n{}", log.display(), tail(&log, 15));
             }
-            out.push(SuiteRun { reference, passed, skipped: false, detail });
+            Err(e) => out.push(FileRun { file: f.to_string(), passed: false, detail: e }),
+        }
+    }
+    let mut target_ok: BTreeMap<String, (bool, String)> = BTreeMap::new();
+    for (t, (_, r)) in &by_target {
+        let mut argv = r.command.clone();
+        argv.push("test".into());
+        argv.extend(r.test_args.iter().cloned());
+        argv.push(t.clone());
+        println!("▶ {}", argv.join(" "));
+        let _ = std::io::stdout().flush();
+        let log = runs_dir.join(format!("{}.log", t.trim_start_matches('/').replace(['/', ':'], "_")));
+        let _ = std::fs::remove_file(&log);
+        let (ok, mut detail) = run_command(&cx.root, &argv, r.timeout_secs, &log);
+        if !ok {
+            detail = format!("{t} {detail}; log {}\n{}", log.display(), tail(&log, 12));
+        }
+        target_ok.insert(t.clone(), (ok, detail));
+    }
+    for (f, r) in pending.iter().filter(|(_, r)| r.kind == "bazel") {
+        let targets: Vec<&String> = by_target.iter().filter(|(_, (fs, _))| fs.contains(f)).map(|(t, _)| t).collect();
+        if targets.is_empty() {
+            continue; // reported above
+        }
+        let failed: Vec<&(bool, String)> = targets.iter().map(|t| &target_ok[*t]).filter(|(ok, _)| !ok).collect();
+        let _ = r;
+        match failed.first() {
+            Some((_, d)) => out.push(FileRun { file: f.to_string(), passed: false, detail: d.clone() }),
+            None => out.push(record_pass(cx, f, format!("{} passed", targets.iter().map(|t| t.as_str()).collect::<Vec<_>>().join(", ")))?),
+        }
+    }
+    // mav: each flow, with its parameters resolved by their commands.
+    for (f, r) in pending.iter().filter(|(_, r)| r.kind == "mav") {
+        let mut argv = r.command.clone();
+        argv.extend(["run".into(), f.to_string()]);
+        let mut failed = None;
+        for (name, cmd) in &r.params {
+            match capture(&cx.root, cmd) {
+                Ok(v) => argv.push(format!("--param={name}={v}")),
+                Err(e) => failed = Some(format!("param {name}: {e}")),
+            }
+        }
+        if let Some(e) = failed {
+            out.push(FileRun { file: f.to_string(), passed: false, detail: e });
+            continue;
+        }
+        println!("▶ {} run {f}", r.command.join(" "));
+        let _ = std::io::stdout().flush();
+        let log = runs_dir.join(format!("{}.log", f.replace('/', "_")));
+        let _ = std::fs::remove_file(&log);
+        let (ok, detail) = run_command(&cx.root, &argv, r.timeout_secs, &log);
+        if ok {
+            out.push(record_pass(cx, f, detail)?);
+        } else {
+            out.push(FileRun { file: f.to_string(), passed: false, detail: format!("{detail}; log {}\n{}", log.display(), tail(&log, 12)) });
         }
     }
     Ok(out)
 }
 
+/// Writes a pass for a file in every component it cites, unless its files changed while it ran.
+fn record_pass(cx: &Context, file: &str, detail: String) -> Result<FileRun, String> {
+    // Recompute from disk: a file edited during the run would make the pass claim code it never saw.
+    let fresh = context(cx.model, &cx.root)?;
+    for c in cx.components_of(file) {
+        let fp = cx.test_fingerprint(c, file);
+        if fresh.test_fingerprint(c, file) != fp {
+            return Ok(FileRun { file: file.into(), passed: false, detail: "its files changed while it ran; verify again".into() });
+        }
+        let path = ledger::test_path(&cx.root, &c.id, file);
+        let mut entry: SuiteEntry = ledger::read(&path)?;
+        ledger::add_pass(&mut entry, &fp);
+        ledger::write(&path, &entry)?;
+    }
+    Ok(FileRun { file: file.into(), passed: true, detail })
+}
+
 // ---------- judge ----------
 
-/// Records a judgement for a judged rule, resting on the evidence its `evidence` globs match now.
-pub fn judge(cx: &Context, reference: &str, verdict: &str) -> Result<PathBuf, String> {
+pub struct JudgeArgs {
+    pub reference: String,
+    /// adequate or judged.
+    pub kind: String,
+    pub verdict: String,
+    pub reasoning: String,
+    pub nearest_wrong: Option<String>,
+}
+
+/// Records a judgement: its fingerprint goes to the ledger, its reasoning to the local record
+/// (`.probata/runs/judgements.jsonl`, never committed). Probata does not check who judged: the
+/// validation skill asks for an agent that did not write the work.
+pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
+    let reference = a.reference.as_str();
     let rule = find_rule(cx.model, reference).ok_or_else(|| format!("`{reference}` is not a rule: judge `component/rule`"))?;
-    let j = rule.judged.as_ref().ok_or_else(|| format!("`{reference}` is not judged: its tests verify it (probata verify)"))?;
-    if verdict != "met" && verdict != "unmet" {
-        return Err(format!("`{verdict}` is not a verdict: met or unmet"));
+    if a.verdict != "met" && a.verdict != "unmet" {
+        return Err(format!("`{}` is not a verdict: met or unmet", a.verdict));
     }
-    let files = cx.evidence_of(rule);
-    let ext = |f: &str| f.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    let need: Option<&[&str]> = match j.by.as_str() {
-        "capture" => Some(IMAGE),
-        "video" => Some(VIDEO),
-        _ => None,
-    };
-    if j.by != "person" && files.is_empty() {
-        return Err(format!("evidence_required: `{reference}` is judged by {}, and its evidence ({}) matches no versioned file", j.by, j.evidence.join(", ")));
+    if a.reasoning.trim().is_empty() {
+        return Err("a judgement says what was read and why it holds or not: --reasoning \"…\"".into());
     }
-    if let Some(kinds) = need {
-        if !files.iter().any(|f| kinds.contains(&ext(f).as_str())) {
-            return Err(format!("evidence_required: a {} judgement needs a {} file among its evidence", j.by, kinds.join("/")));
-        }
-    }
-    let (fingerprint, evidence) = cx.judged_fingerprint(rule);
     let (comp, rule_id) = reference.split_once('/').unwrap();
-    let path = ledger::judged_path(&cx.root, comp, rule_id);
+    let (path, fingerprint, evidence, read): (PathBuf, String, Vec<String>, Vec<String>) = match a.kind.as_str() {
+        "adequate" => {
+            let tests = cx.tests_citing(reference);
+            if tests.is_empty() {
+                return Err(format!("`{reference}` has no test that a runner runs: there is nothing to judge adequate"));
+            }
+            if a.nearest_wrong.as_deref().is_none_or(|w| w.trim().is_empty()) {
+                return Err("an adequate judgement names the nearest wrong behaviour the tests would still accept: --nearest-wrong \"…\"".into());
+            }
+            (ledger::adequate_path(&cx.root, comp, rule_id), cx.adequate_fingerprint(reference, rule), vec![], tests.into_iter().cloned().collect())
+        }
+        "judged" => {
+            let j = rule.judged.as_ref().ok_or_else(|| format!("`{reference}` is not judged: judge it --kind adequate, its tests verify it"))?;
+            let files = cx.evidence_of(rule);
+            let ext = |f: &str| f.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            let need: Option<&[&str]> = match j.by.as_str() {
+                "capture" => Some(IMAGE),
+                "video" => Some(VIDEO),
+                _ => None,
+            };
+            if j.by != "person" && files.is_empty() {
+                return Err(format!("evidence_required: `{reference}` is judged by {}, and its evidence ({}) matches no versioned file", j.by, j.evidence.join(", ")));
+            }
+            if let Some(kinds) = need {
+                if !files.iter().any(|f| kinds.contains(&ext(f).as_str())) {
+                    return Err(format!("evidence_required: a {} judgement needs a {} file among its evidence", j.by, kinds.join("/")));
+                }
+            }
+            let (fp, ev) = cx.judged_fingerprint(rule);
+            (ledger::judged_path(&cx.root, comp, rule_id), fp, ev, files.into_iter().cloned().collect())
+        }
+        k => return Err(format!("`{k}` is not a kind of judgement: adequate or judged")),
+    };
     let mut entry: JudgedEntry = ledger::read(&path)?;
-    ledger::add_judgement(&mut entry, Judgement { fingerprint, verdict: verdict.into(), evidence });
+    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence });
     ledger::write(&path, &entry)?;
+    let runs = cx.root.join(".probata/runs");
+    std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
+    let ignore = cx.root.join(".probata/.gitignore");
+    if !ignore.exists() {
+        let _ = std::fs::write(&ignore, "runs/\n");
+    }
+    let record = serde_json::json!({
+        "kind": a.kind, "rule": reference, "fingerprint": fingerprint, "verdict": a.verdict,
+        "reasoning": a.reasoning, "nearest_wrong": a.nearest_wrong, "read": read,
+        "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+    });
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(runs.join("judgements.jsonl")).map_err(|e| e.to_string())?;
+    writeln!(f, "{record}").map_err(|e| e.to_string())?;
     Ok(path)
 }
 
@@ -277,9 +436,18 @@ pub struct RuleStatus {
     #[serde(rename = "ref")]
     pub reference: String,
     pub state: State,
-    /// What verifies it: suites and/or a judge.
+    /// What verifies it: its tests, the adequate judgement, a judge.
     pub by: Vec<String>,
     pub why: Option<String>,
+}
+
+fn judgement_state(entry: &JudgedEntry, fp: &str, name: String, waiting: String, stale: &str) -> (State, String, Option<String>) {
+    match entry.entries.iter().find(|e| e.fingerprint == fp) {
+        Some(e) if e.verdict == "met" => (State::Passed, name, None),
+        Some(_) => (State::Failed, name.clone(), Some(format!("{name}: unmet"))),
+        None if entry.entries.is_empty() => (State::NotVerified, name, Some(waiting)),
+        None => (State::Stale, name, Some(stale.to_string())),
+    }
 }
 
 pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
@@ -288,44 +456,43 @@ pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
         for r in &c.rules {
             let reference = format!("{}/{}", c.id, r.id);
             let mut parts: Vec<(State, String, Option<String>)> = vec![];
-            // Tested: every suite holding a test that cites the rule.
             let citing: Vec<&String> = cx.cites.iter().filter(|(_, rs)| rs.contains(&reference)).map(|(f, _)| f).collect();
-            let mut covered: BTreeSet<&String> = BTreeSet::new();
-            for comp in cx.model.components.values() {
-                for s in &comp.suites {
-                    let holds: Vec<&&String> = citing.iter().filter(|f| s.tests.iter().any(|p| path_matches(p, f))).collect();
-                    if holds.is_empty() {
-                        continue;
-                    }
-                    covered.extend(holds.into_iter().copied());
-                    let name = format!("{}/{}", comp.id, s.id);
-                    let entry: SuiteEntry = ledger::read(&ledger::suite_path(&cx.root, &comp.id, &s.id))?;
-                    let fp = cx.suite_fingerprint(comp, s);
-                    parts.push(if entry.passes.contains(&fp) {
-                        (State::Passed, name, None)
-                    } else if entry.passes.is_empty() {
-                        (State::NotVerified, name.clone(), Some(format!("suite {name} has not passed yet: probata verify")))
-                    } else {
-                        (State::Stale, name.clone(), Some(format!("suite {name} passed before its tests, code or rules changed: probata verify")))
-                    });
-                }
+            let run: Vec<&&String> = citing.iter().filter(|f| cx.runner_for(f).is_some()).collect();
+            for f in &run {
+                let entry: SuiteEntry = ledger::read(&ledger::test_path(&cx.root, &c.id, f))?;
+                let fp = cx.test_fingerprint(c, f);
+                let name = f.rsplit('/').next().unwrap_or(f).to_string();
+                parts.push(if entry.passes.contains(&fp) {
+                    (State::Passed, name, None)
+                } else if entry.passes.is_empty() {
+                    (State::NotVerified, name, Some(format!("{f} has not passed yet: probata verify")))
+                } else {
+                    (State::Stale, name, Some(format!("{f} passed before it, the code or the rule changed: probata verify")))
+                });
             }
-            let loose: Vec<&String> = citing.iter().filter(|f| !covered.contains(*f)).copied().collect();
-            // A judged rule's evidence is judged, not run: no suite is missing for it.
+            if !run.is_empty() {
+                let entry: JudgedEntry = ledger::read(&ledger::adequate_path(&cx.root, &c.id, &r.id))?;
+                parts.push(judgement_state(
+                    &entry,
+                    &cx.adequate_fingerprint(&reference, r),
+                    "adequate".into(),
+                    "waiting for a validator to judge that its tests really check it".into(),
+                    "its tests or the rule changed since a validator judged them adequate",
+                ));
+            }
+            let loose: Vec<&&String> = citing.iter().filter(|f| cx.runner_for(f).is_none()).collect();
             if let (true, false, Some(f)) = (parts.is_empty(), r.judged.is_some(), loose.first()) {
-                parts.push((State::NotVerified, "no suite".into(), Some(format!("{f} cites it, but no suite runs it"))));
+                parts.push((State::NotVerified, "no runner".into(), Some(format!("{f} cites it, but no extension this component uses runs it"))));
             }
-            // Judged.
             if let Some(j) = &r.judged {
                 let entry: JudgedEntry = ledger::read(&ledger::judged_path(&cx.root, &c.id, &r.id))?;
-                let (fp, _) = cx.judged_fingerprint(r);
-                let name = format!("judged by {}", j.by);
-                parts.push(match entry.entries.iter().find(|e| e.fingerprint == fp) {
-                    Some(e) if e.verdict == "met" => (State::Passed, name, None),
-                    Some(_) => (State::Failed, name, Some("judged unmet".into())),
-                    None if entry.entries.is_empty() => (State::NotVerified, name, Some(format!("waiting for a {} judgement: probata judge {reference} met|unmet", j.by))),
-                    None => (State::Stale, name, Some("judged before the rule or its evidence changed: judge it again".into())),
-                });
+                parts.push(judgement_state(
+                    &entry,
+                    &cx.judged_fingerprint(r).0,
+                    format!("judged by {}", j.by),
+                    format!("waiting for a validator to judge it ({})", j.by),
+                    "judged before the rule or its evidence changed",
+                ));
             }
             let (state, why) = match parts.iter().min_by_key(|p| p.0) {
                 Some((s, _, w)) => (*s, w.clone()),
@@ -362,3 +529,60 @@ pub fn print_status(rows: &[RuleStatus]) {
         n(State::NotVerified)
     );
 }
+
+// ---------- validate ----------
+
+/// One thing a validation round has to do.
+#[derive(Debug, Serialize)]
+pub struct Item {
+    /// test, adequate or judged.
+    pub kind: &'static str,
+    /// A test file, or a rule.
+    pub subject: String,
+    /// missing, stale or unmet.
+    pub state: &'static str,
+    /// For a test, its runner; for a judgement, the spec and the files to read.
+    pub read: Vec<String>,
+}
+
+/// Every item that is not valid at the current fingerprints. Never runs anything.
+pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
+    let mut out = vec![];
+    for f in cx.cites.keys() {
+        if let Some(r) = cx.runner_for(f) {
+            let state = cx.test_state(f)?;
+            if state != "valid" {
+                out.push(Item { kind: "test", subject: f.clone(), state, read: vec![format!("runner {}", r.kind)] });
+            }
+        }
+    }
+    for c in cx.model.components.values() {
+        for r in &c.rules {
+            let reference = format!("{}/{}", c.id, r.id);
+            let spec = format!("{}:{}", r.loc.file, r.loc.line);
+            let mut check = |kind: &'static str, path: PathBuf, fp: String, files: Vec<String>| -> Result<(), String> {
+                let entry: JudgedEntry = ledger::read(&path)?;
+                let state = match entry.entries.iter().find(|e| e.fingerprint == fp) {
+                    Some(e) if e.verdict == "met" => return Ok(()),
+                    Some(_) => "unmet",
+                    None if entry.entries.is_empty() => "missing",
+                    None => "stale",
+                };
+                let mut read = vec![spec.clone()];
+                read.extend(files);
+                out.push(Item { kind, subject: reference.clone(), state, read });
+                Ok(())
+            };
+            let tests: Vec<String> = cx.tests_citing(&reference).into_iter().cloned().collect();
+            if !tests.is_empty() {
+                check("adequate", ledger::adequate_path(&cx.root, &c.id, &r.id), cx.adequate_fingerprint(&reference, r), tests)?;
+            }
+            if r.judged.is_some() {
+                let files = cx.evidence_of(r).into_iter().cloned().collect();
+                check("judged", ledger::judged_path(&cx.root, &c.id, &r.id), cx.judged_fingerprint(r).0, files)?;
+            }
+        }
+    }
+    Ok(out)
+}
+

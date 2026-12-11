@@ -28,11 +28,14 @@ usage:
   probata coverage [specs…] [--root dir] [--json]
                                 which artifacts cite which rules, and the deletion test over the files
                                 git tracks under --root (default: .)
-  probata verify [specs…] [--root dir] [--suite id] [--all]
-                                run every suite with no pass at its current fingerprint; write a pass
-                                to the ledger for each that exits 0 in time
-  probata judge <c/rule> <met|unmet> [--root dir]
-                                record a judgement of a judged rule, resting on its evidence files
+  probata validate [specs…] [--root dir] [--json]
+                                list every item not valid: tests to run, adequate and judged rules to judge
+                                (0 clean, 1 pending, 2 unreadable); never runs anything
+  probata verify [specs…] [--root dir] [--all]
+                                run the pending tests through the runner of their extension (bazel, mav) and
+                                write a pass to the ledger for each that passes
+  probata judge <c/rule> <met|unmet> --kind adequate|judged --reasoning TEXT [--nearest-wrong TEXT]
+                                record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata status [specs…] [--root dir] [--json] [--strict]
                                 every rule as passed, failed, stale or not verified, from the ledger
   probata register-merge-driver [program] [--root dir]
@@ -300,18 +303,14 @@ fn root_and_specs(opts: &[(String, String)], pos: &[String]) -> (PathBuf, Vec<Pa
 }
 
 fn cmd_verify(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--suite"], &["--all"]);
+    let (opts, on, pos) = options(args, &["--root"], &["--all"]);
     let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs) else { return ExitCode::FAILURE };
     let cx = match verification(&ws, &root) {
         Ok(c) => c,
         Err(code) => return code,
     };
-    let o = verify::VerifyOptions {
-        suite: opts.iter().find(|(f, _)| f == "--suite").map(|(_, v)| v.clone()),
-        all: on.iter().any(|x| x == "--all"),
-    };
-    let runs = match verify::verify(&cx, &o) {
+    let runs = match verify::verify(&cx, &verify::VerifyOptions { all: on.iter().any(|x| x == "--all") }) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
@@ -319,25 +318,20 @@ fn cmd_verify(args: &[String]) -> ExitCode {
         }
     };
     if runs.is_empty() {
-        if let Some(wanted) = &o.suite {
-            let known: Vec<String> = ws.model.components.values().flat_map(|c| c.suites.iter().map(move |s| format!("{}/{}", c.id, s.id))).collect();
-            eprintln!("no suite `{wanted}` (suites: {})", if known.is_empty() { "none".into() } else { known.join(", ") });
-            return ExitCode::FAILURE;
-        }
-        println!("no suites declared: add `suite <id> {{ run \"…\"; tests \"…\"; }}` to a component");
+        println!("nothing to run: every test that cites a rule passed at its current fingerprint (or no extension runs them)");
         return ExitCode::SUCCESS;
     }
     for r in &runs {
-        let mark = if r.skipped { "=" } else if r.passed { "✓" } else { "✗" };
-        println!("{mark} {}  {}", r.reference, r.detail);
+        println!("{} {}  {}", if r.passed { "✓" } else { "✗" }, r.file, r.detail);
     }
     if runs.iter().any(|r| !r.passed) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
-    let (opts, _, pos) = options(args, &["--root"], &[]);
+    let (opts, _, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong"], &[]);
+    let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
-        eprintln!("usage: probata judge <component/rule> <met|unmet> [--root dir] [specs…]");
+        eprintln!("usage: probata judge <component/rule> <met|unmet> --kind adequate|judged --reasoning \"…\" [--nearest-wrong \"…\"] [--root dir] [specs…]");
         return ExitCode::from(2);
     };
     let (root, specs) = root_and_specs(&opts, specs);
@@ -346,9 +340,16 @@ fn cmd_judge(args: &[String]) -> ExitCode {
         Ok(c) => c,
         Err(code) => return code,
     };
-    match verify::judge(&cx, reference, verdict) {
+    let a = verify::JudgeArgs {
+        reference: reference.clone(),
+        kind: get("--kind").unwrap_or_default(),
+        verdict: verdict.clone(),
+        reasoning: get("--reasoning").unwrap_or_default(),
+        nearest_wrong: get("--nearest-wrong"),
+    };
+    match verify::judge(&cx, &a) {
         Ok(p) => {
-            println!("judged {reference} {verdict}: {}", p.display());
+            println!("judged {reference} {} {verdict}: {}", a.kind, p.display());
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -356,6 +357,38 @@ fn cmd_judge(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn cmd_validate(args: &[String]) -> ExitCode {
+    let (opts, on, pos) = options(args, &["--root"], &["--json"]);
+    let (root, specs) = root_and_specs(&opts, &pos);
+    let Some(ws) = load_checked(&specs) else { return ExitCode::from(2) };
+    let cx = match verification(&ws, &root) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+    let items = match verify::validate(&cx) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    if on.iter().any(|o| o == "--json") {
+        println!("{}", serde_json::json!({ "status": if items.is_empty() { "clean" } else { "pending" }, "items": items }));
+    } else if items.is_empty() {
+        println!("clean: every test passed and every judgement holds at the current fingerprints");
+    } else {
+        for i in &items {
+            println!("{:8} {:7} {}", i.kind, i.state, i.subject);
+            for r in &i.read {
+                println!("                 {r}");
+            }
+        }
+        let n = |k: &str| items.iter().filter(|i| i.kind == k).count();
+        println!("\npending: {} tests to run (probata verify), {} adequate and {} judged to judge (probata judge)", n("test"), n("adequate"), n("judged"));
+    }
+    if items.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
 fn cmd_status(args: &[String]) -> ExitCode {
@@ -429,6 +462,7 @@ fn main() -> ExitCode {
         Some("coverage") => cmd_coverage(&args[1..]),
         Some("verify") => cmd_verify(&args[1..]),
         Some("judge") => cmd_judge(&args[1..]),
+        Some("validate") => cmd_validate(&args[1..]),
         Some("status") => cmd_status(&args[1..]),
         Some("merge-ledger") => cmd_merge_ledger(&args[1..]),
         Some("register-merge-driver") => cmd_register(&args[1..]),

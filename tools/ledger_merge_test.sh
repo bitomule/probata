@@ -15,8 +15,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 grep -qx '.probata/ledger/\*\* merge=probata-ledger' .gitattributes || fail ".gitattributes does not route the ledger"
 [ "$(git config merge.probata-ledger.driver)" = "$probata merge-ledger %O %A %B %P" ] || fail "driver not registered"
 
-mkdir -p .probata/ledger/c/suites .probata/ledger/c/judged
-suite=.probata/ledger/c/suites/unit.json
+mkdir -p .probata/ledger/c/tests .probata/ledger/c/judged
+suite=.probata/ledger/c/tests/tests__shipping_test.rs.json
 judged=.probata/ledger/c/judged/r.json
 printf '{"format":1,"passes":["base"]}\n' > "$suite"
 printf '{"format":1,"entries":[{"fingerprint":"f0","verdict":"met","evidence":[]}]}\n' > "$judged"

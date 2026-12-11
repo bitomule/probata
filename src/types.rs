@@ -73,6 +73,48 @@ fn is_unit(u: &str) -> bool {
 }
 
 /// `1.5GB` → ("1.5", "GB"); the number must be a plain non-negative decimal.
+/// The type a literal says by itself: `"…"` Text, `true` Bool, `3` Int, `2.5` Decimal, `1GB` Size,
+/// `15s` Duration, `10%` Percent, `09:58` Time, `[a, b]` a list of their common type. A bare word
+/// (a kind value) says nothing: its kind must be written.
+pub fn infer_type(tokens: &[Token]) -> Option<String> {
+    fn one(v: &Value) -> Option<String> {
+        match v {
+            Value::Str(_) => Some("Text".into()),
+            Value::List(items) => {
+                let types: Vec<String> = items.iter().map(one).collect::<Option<_>>()?;
+                let first = types.first()?.clone();
+                types.iter().all(|t| *t == first).then(|| format!("[{first}]"))
+            }
+            Value::Word(w) => {
+                if w == "true" || w == "false" {
+                    return Some("Bool".into());
+                }
+                if w.parse::<i64>().is_ok() {
+                    return Some("Int".into());
+                }
+                if w.parse::<f64>().is_ok() && !w.contains(char::is_alphabetic) {
+                    return Some("Decimal".into());
+                }
+                let p: Vec<&str> = w.split(':').collect();
+                if p.len() == 2 && p.iter().all(|x| x.len() == 2 && x.chars().all(|c| c.is_ascii_digit())) {
+                    return Some("Time".into());
+                }
+                let (_, unit) = split_unit(w)?;
+                if SIZE_UNITS.contains(&unit) {
+                    Some("Size".into())
+                } else if DURATION_UNITS.contains(&unit) {
+                    Some("Duration".into())
+                } else if unit == "%" {
+                    Some("Percent".into())
+                } else {
+                    None
+                }
+            }
+        }
+    }
+    one(&parse_value(tokens)?)
+}
+
 fn split_unit(w: &str) -> Option<(&str, &str)> {
     let end = w.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
     let (n, u) = w.split_at(end);
