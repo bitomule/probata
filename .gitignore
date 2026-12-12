@@ -3,3 +3,4 @@ target/
 .bazel-links/
 renderers/web/views.js
 editors/vscode/node_modules/
+renderers/web/graph.js

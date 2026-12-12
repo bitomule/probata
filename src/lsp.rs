@@ -15,11 +15,12 @@ use crate::diag::Severity;
 use crate::model::{Component, JUDGES, Loc, Model};
 use crate::types::BUILTINS;
 
-const TOP: &[&str] = &["component", "depends", "uses", "term", "kind", "rule", "machine", "extension", "owns", "exempt"];
+const TOP: &[&str] = &["component", "depends", "uses", "term", "kind", "rule", "machine", "decision", "extension", "owns", "exempt"];
 const RULE: &[&str] = &[
     "when", "while", "if", "does", "says", "because", "decides", "case", "otherwise", "example", "judged",
-    "evidence", "across", "criteria",
+    "evidence", "across", "criteria", "watches", "rests",
 ];
+const DECISION: &[&str] = &["status", "says", "because", "considered", "superseded"];
 const CASE: &[&str] = &["when", "while", "if"];
 const EXAMPLE: &[&str] = &["given", "on", "expect"];
 const MACHINE: &[&str] = &["states"];
@@ -440,6 +441,7 @@ impl Server {
                 }
                 Some("example") => kw(EXAMPLE),
                 Some("machine") => kw(MACHINE),
+                Some("decision") => kw(DECISION),
                 Some("kind") | Some("criteria") | Some("term") => {
                     if block == Some("term") { kw(&["says"]) } else { vec![] }
                 }

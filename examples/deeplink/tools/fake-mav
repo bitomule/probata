@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stands in for mav so the example runs offline: `mav run <flow> --param=…` passes when the flow exists.
+[ "$1" = run ] || exit 2
+[ -f "$2" ] || { echo "no flow $2" >&2; exit 1; }
+echo "✓ $2 ($*)"

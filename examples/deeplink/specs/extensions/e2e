@@ -1,0 +1,3 @@
+#!/bin/sh
+# The project's copy of the e2e extension; this example runs the one in the Probata repository.
+exec python3 "$(dirname "$0")/../../../../extensions/e2e/probata-e2e" "$@"

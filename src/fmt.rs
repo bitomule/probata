@@ -1,6 +1,8 @@
 //! `probata fmt`: one canonical layout, no options.
 //!
-//! - 2-space indent, one fact per line, `;` always.
+//! - 2-space indent, one fact per line, `;` always, except in the forms written without it: a
+//!   typed rule (`rule "Title": type { name: value … }`, one property per line), an extension
+//!   declaration and a component block.
 //! - Every block opens with `{` at the end of its line and closes with `}` on its own line,
 //!   however short: lengthening a text never changes the shape of its block.
 //! - Top-level blocks are separated by one blank line. Elsewhere a blank line the author left
@@ -9,13 +11,13 @@
 //! - Columns are never aligned, so a change never touches neighbouring lines.
 
 use crate::render;
-use crate::syntax::{BLANK, File, Stmt};
+use crate::syntax::{BLANK, File, Item, Stmt};
 
 pub fn format(file: &File) -> String {
     let mut out = String::new();
     let mut prev_was_block = false;
     for (i, s) in file.stmts.iter().enumerate() {
-        let is_block = s.body.is_some();
+        let is_block = s.body.is_some() || s.props.as_ref().is_some_and(|p| !p.is_empty() || s.keyword() == Some("rule"));
         if i > 0 && (s.blank_before || is_block || prev_was_block) {
             out.push('\n');
         }
@@ -56,11 +58,24 @@ fn stmt(file: &File, s: &Stmt, depth: usize, out: &mut String) {
         }
     }
     let head = render::join(&s.head);
+    let inner_dangling = file.dangling.iter().find(|(l, _)| *l == s.end_line && *l != 0).map(|(_, c)| c);
+    // A typed rule, or an extension with settings: `head {`, one `name: value` per line, `}`.
+    if let Some(items) = s.props.as_ref().filter(|p| !p.is_empty() || s.keyword() == Some("rule")) {
+        out.push_str(&format!("{ind}{head} {{\n"));
+        props(items, depth + 1, out);
+        if let Some(cs) = inner_dangling {
+            for c in cs {
+                out.push_str(&format!("{}{}\n", pad(depth + 1), comment(c)));
+            }
+        }
+        out.push_str(&format!("{ind}}}{}\n", trailing(s)));
+        return;
+    }
     let Some(body) = &s.body else {
-        out.push_str(&format!("{ind}{head};{}\n", trailing(s)));
+        let end = if s.bare { "" } else { ";" };
+        out.push_str(&format!("{ind}{head}{end}{}\n", trailing(s)));
         return;
     };
-    let inner_dangling = file.dangling.iter().find(|(l, _)| *l == s.end_line && *l != 0).map(|(_, c)| c);
     out.push_str(&format!("{ind}{head} {{\n"));
     for (i, c) in body.iter().enumerate() {
         if i > 0 && c.blank_before {
@@ -74,6 +89,25 @@ fn stmt(file: &File, s: &Stmt, depth: usize, out: &mut String) {
         }
     }
     out.push_str(&format!("{ind}}}{}\n", trailing(s)));
+}
+
+/// `name: value` entries, one per line.
+fn props(items: &[Item], depth: usize, out: &mut String) {
+    let ind = pad(depth);
+    for (i, it) in items.iter().enumerate() {
+        if i > 0 && it.blank_before {
+            out.push('\n');
+        }
+        for c in &it.leading {
+            if c == BLANK {
+                out.push('\n');
+            } else {
+                out.push_str(&format!("{ind}{}\n", comment(c)));
+            }
+        }
+        let tail = it.trailing.as_deref().map(|t| format!("  {}", comment(t))).unwrap_or_default();
+        out.push_str(&format!("{ind}{}: {}{tail}\n", it.name, render::join(&it.value)));
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +170,15 @@ mod tests {
             n += 1;
         }
         assert!(n >= 1, "no example specs found");
+    }
+
+    #[test]
+    fn typed_forms_become_canonical() {
+        let src = "component  x {owns \"App/\"   owns not \"App/Gen/\"}\nextension e2e \"tools/e2e\"\nextension unit \"tools/unit\" { test: [\"--config=testing\"] }\nrule \"Opens\":e2e{session:loggedIn open:\"app://x\";\n\n\n back  to: \"Account\"  # after closing\n cases: [\"a\",\"b\"]}\n";
+        let want = "component x {\n  owns \"App/\"\n  owns not \"App/Gen/\"\n}\n\nextension e2e \"tools/e2e\"\n\nextension unit \"tools/unit\" {\n  test: [\"--config=testing\"]\n}\n\nrule \"Opens\": e2e {\n  session: loggedIn\n  open: \"app://x\"\n\n  back to: \"Account\"  # after closing\n  cases: [\"a\", \"b\"]\n}\n";
+        assert_eq!(fmt(src), want);
+        assert_eq!(fmt(want), want);
+        assert_eq!(meaning(src), meaning(want));
     }
 
     #[test]

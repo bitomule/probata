@@ -4,13 +4,13 @@
 //! Deterministic by construction: only files git tracks under the root count,
 //! paths are relative to that root, and ownership comes only from `owns`/`owns not`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
-use crate::model::{Component, Model};
+use crate::model::{Component, ExtFact, Model, Rule};
 
 /// `spec:` must follow one of these comment openers on its line. `//!` and `/*!` are Rust's
 /// inner doc comments (`///` and `/**` already end in an opener); `#!` is a shebang, not one.
@@ -36,10 +36,12 @@ pub fn open_slots(pattern: &str) -> String {
 /// inside one folder and `**` crosses folders.
 pub fn path_matches(pattern: &str, path: &str) -> bool {
     if let Some(dir) = pattern.strip_suffix('/') {
-        return path.starts_with(&format!("{dir}/"));
+        return path.len() > dir.len() && path.as_bytes()[dir.len()] == b'/' && path.starts_with(dir);
     }
-    if !pattern.contains(['*', '?']) {
-        return pattern == path;
+    let Some(wild) = pattern.find(['*', '?']) else { return pattern == path };
+    // What comes before the first wildcard is matched as written: most paths differ there.
+    if !path.starts_with(&pattern[..wild]) {
+        return false;
     }
     let p: Vec<&str> = pattern.split('/').collect();
     let s: Vec<&str> = path.split('/').collect();
@@ -209,8 +211,10 @@ pub struct Report {
     pub files: Vec<FileCoverage>,
     pub problems: Vec<Problem>,
     /// Every mark that names something declared, and every evidence file an extension found
-    /// (line 0): what verification reads.
+    /// (line 0). Verification reads only the files it needs (`verify::scoped_context`); a test
+    /// checks that it finds these.
     #[serde(skip)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub marks: Vec<Mark>,
 }
 
@@ -321,6 +325,157 @@ fn resolve<'a>(model: &'a Model, r: &str) -> Result<(String, Option<String>), St
     Ok((base, None))
 }
 
+/// A versioned file's text, where marks are looked for: not a spec, not binary, not over 4 MiB
+/// (not code a spec answers for), and readable.
+fn markable_text(root: &Path, f: &str) -> Option<String> {
+    if f.ends_with(".probata") {
+        return None;
+    }
+    let bytes = std::fs::read(root.join(f)).ok()?;
+    if bytes.len() > 4 << 20 || bytes.contains(&0) {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The marks of one versioned file, unresolved, as `report` scans them; `None` when it cannot be
+/// read.
+fn scan_file(root: &Path, f: &str) -> Option<Vec<Mark>> {
+    if f.ends_with(".probata") {
+        return Some(vec![]);
+    }
+    let bytes = std::fs::read(root.join(f)).ok()?;
+    if bytes.len() > 4 << 20 || bytes.contains(&0) {
+        return Some(vec![]);
+    }
+    Some(scan_marks(f, &String::from_utf8_lossy(&bytes)).0)
+}
+
+/// Whether a reference names something declared: the marks `report` keeps.
+pub fn resolves(model: &Model, r: &str) -> bool {
+    resolve(model, r).is_ok()
+}
+
+/// Each use of an extension fact, with its evidence pattern filled in and the versioned files that
+/// match it: the evidence the extension finds for the rule. File names only; nothing is read.
+pub fn fact_evidence<'m, 'f>(model: &'m Model, files: &'f [String]) -> Vec<(&'m Component, &'m Rule, &'m ExtFact, String, Vec<&'f String>)> {
+    let mut out = vec![];
+    for c in model.components.values() {
+        for r in &c.rules {
+            for f in &r.facts {
+                let ext = c.uses.iter().filter_map(|u| crate::types::find_extension(model, c, &u.component)).find(|(_, e)| e.facts.iter().any(|d| d.name == f.name));
+                let Some((_, ext)) = ext else { continue }; // `check` already reported it
+                for pattern in &ext.evidence {
+                    let filled = fill(pattern, &f.args);
+                    let found: Vec<&String> = files.iter().filter(|p| path_matches(&filled, p)).collect();
+                    out.push((c, r, f, filled, found));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The versioned files under `root`, as `git_files` lists them, and every mark in them, unresolved:
+/// what `report` finds, without reading every file. Marks depend only on a file's content, so they
+/// are kept per git blob id in a cache under the git directory (`probata/marks-1`, shared by every
+/// worktree). A file is read only when the cache does not know its blob, when it differs from the
+/// index (`git diff-files`), or when it is a link or a conflicted path. When many blobs are new
+/// (the first run, a large pull), one `git grep -l spec:` says which of them can hold a mark.
+pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
+    // The three questions to git run at once.
+    let spawn = |args: &[&str]| {
+        Command::new("git").arg("-C").arg(root).args(args).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("cannot run git: {e}"))
+    };
+    let answer = |child: std::process::Child| -> Result<String, String> {
+        let out = child.wait_with_output().map_err(|e| format!("cannot run git: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("{} is not inside a git repository", root.display()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let (staged, modified, common) = (spawn(&["ls-files", "-s", "-z"])?, spawn(&["diff-files", "--name-only", "-z", "--relative"])?, spawn(&["rev-parse", "--git-common-dir"])?);
+    let (staged, modified, common) = (answer(staged)?, answer(modified)?, answer(common).ok());
+    let mut files = vec![];
+    // Path → its blob, when the cache may answer for it.
+    let mut blob: HashMap<&str, Option<&str>> = HashMap::new();
+    for entry in staged.split('\0').filter(|e| !e.is_empty()) {
+        let Some((meta, path)) = entry.split_once('\t') else { continue };
+        let fields: Vec<&str> = meta.split(' ').collect();
+        let cacheable = matches!(fields.as_slice(), [mode, _, "0"] if mode.starts_with("100"));
+        files.push(path.to_string());
+        // A path listed twice is in conflict: read it.
+        blob.entry(path).and_modify(|b| *b = None).or_insert(cacheable.then(|| fields[1]));
+    }
+    let modified: HashSet<&str> = modified.split('\0').filter(|s| !s.is_empty()).collect();
+    let cache_path = common.map(|d| root.join(d.trim()).join("probata/marks-1"));
+    let mut cache = cache_path.as_deref().map(read_marks_cache).unwrap_or_default();
+    let (mut marks, mut unknown) = (vec![], vec![]);
+    let mut seen = HashSet::new();
+    for f in files.iter().filter(|f| seen.insert(f.as_str())) {
+        match blob[f.as_str()] {
+            Some(sha) if !modified.contains(f.as_str()) => match cache.get(sha) {
+                Some(ms) => marks.extend(ms.iter().map(|(line, r)| Mark { file: f.clone(), line: *line, reference: r.clone() })),
+                None => unknown.push((f, sha.to_string())),
+            },
+            _ => marks.extend(scan_file(root, f).unwrap_or_default()),
+        }
+    }
+    if unknown.is_empty() {
+        return Ok((files, marks));
+    }
+    // Many new blobs: one `git grep` (git reads them in parallel) says which can hold a mark.
+    let with_spec: Option<HashSet<String>> = if unknown.len() > 256 {
+        let out = Command::new("git").arg("-C").arg(root).args(["grep", "-l", "-z", "-F", "-e", "spec:"]).output().ok();
+        // Exit 1: no file holds it. Anything else: read every new blob.
+        out.filter(|o| matches!(o.status.code(), Some(0 | 1))).map(|o| String::from_utf8_lossy(&o.stdout).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect())
+    } else {
+        None
+    };
+    for (f, sha) in unknown {
+        let found = if with_spec.as_ref().is_some_and(|w| !w.contains(f)) { Some(vec![]) } else { scan_file(root, f) };
+        // A file that cannot be read now is not remembered as holding nothing.
+        let Some(found) = found else { continue };
+        cache.insert(sha, found.iter().map(|m| (m.line, m.reference.clone())).collect());
+        marks.extend(found);
+    }
+    if let Some(p) = &cache_path {
+        write_marks_cache(p, &cache);
+    }
+    Ok((files, marks))
+}
+
+/// `<blob>\t<line>:<reference>…` per line; a blob alone holds no mark. Missing or unreadable: empty.
+fn read_marks_cache(path: &Path) -> HashMap<String, Vec<(u32, String)>> {
+    let Ok(text) = std::fs::read_to_string(path) else { return HashMap::new() };
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.split('\t');
+            let sha = it.next().filter(|s| !s.is_empty())?.to_string();
+            let ms = it.filter_map(|m| m.split_once(':')).filter_map(|(n, r)| Some((n.parse().ok()?, r.to_string()))).collect();
+            Some((sha, ms))
+        })
+        .collect()
+}
+
+/// Written whole, through a temporary file, so a reader never sees half of it. Best effort: a
+/// cache that cannot be written is read from the files again next time.
+fn write_marks_cache(path: &Path, cache: &HashMap<String, Vec<(u32, String)>>) {
+    let mut text = String::with_capacity(cache.len() * 48);
+    for (sha, ms) in cache {
+        text.push_str(sha);
+        for (line, r) in ms {
+            text.push_str(&format!("\t{line}:{r}"));
+        }
+        text.push('\n');
+    }
+    let Some(dir) = path.parent() else { return };
+    let tmp = dir.join(format!("marks-1.{}.tmp", std::process::id()));
+    if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
 pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
     let files = git_files(root)?;
     let mut problems = vec![];
@@ -355,15 +510,10 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
     let mut marks = vec![];
     let mut file_rows = vec![];
     for f in &files {
-        if f.ends_with(".probata") {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(root.join(f)) else { continue };
-        if bytes.len() > 4 << 20 || bytes.contains(&0) {
-            continue; // binary or huge: not code a spec answers for
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        let (found, bad) = scan_marks(f, &text);
+        let Some(text) = markable_text(root, f) else { continue };
+        // An exempt file answers to no spec, so it cites none either: its `spec:` lines are quoted
+        // text (documentation, another workspace's tests, test fixtures), not marks.
+        let (found, bad) = if exempt_reason(f).is_some() { (vec![], vec![]) } else { scan_marks(f, &text) };
         problems.extend(bad.into_iter().map(|(line, msg)| Problem::warning(f.clone(), line, "C008", msg)));
         let mut cites = vec![];
         for m in &found {
@@ -389,26 +539,31 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
 
     // Evidence found by extensions: each use of an extension fact fills `{field}` in the
     // extension's patterns; every versioned file that matches is an artifact of the rule.
+    for (c, r, f, filled, found) in fact_evidence(model, &files) {
+        if found.is_empty() {
+            problems.push(Problem::error(
+                r.loc.file.clone(),
+                f.line,
+                "C007",
+                format!("`{}` in `{}/{}` expects evidence at `{filled}`, and no versioned file matches", f.name, c.id, r.id),
+            ));
+        }
+        for p in found {
+            marks.push(Mark { file: p.clone(), line: 0, reference: format!("{}/{}", c.id, r.id) });
+        }
+    }
+
+    // C010: every `watches` must match a versioned file, or the tests that cite the rule would
+    // rest on nothing.
     for c in model.components.values() {
         for r in &c.rules {
-            for f in &r.facts {
-                let ext = c.uses.iter().filter_map(|u| crate::types::find_extension(model, c, &u.component)).find(|(_, e)| e.facts.iter().any(|d| d.name == f.name));
-                let Some((_, ext)) = ext else { continue }; // `check` already reported it
-                for pattern in &ext.evidence {
-                    let filled = fill(pattern, &f.args);
-                    let found: Vec<&String> = files.iter().filter(|p| path_matches(&filled, p)).collect();
-                    if found.is_empty() {
-                        problems.push(Problem::error(
-                            r.loc.file.clone(),
-                            f.line,
-                            "C007",
-                            format!("`{}` in `{}/{}` expects evidence at `{filled}`, and no versioned file matches", f.name, c.id, r.id),
-                        ));
-                    }
-                    for p in found {
-                        marks.push(Mark { file: p.clone(), line: 0, reference: format!("{}/{}", c.id, r.id) });
-                    }
-                }
+            for w in r.watches.iter().filter(|w| !files.iter().any(|f| path_matches(&w.path, f))) {
+                problems.push(Problem::error(
+                    r.loc.file.clone(),
+                    w.line,
+                    "C010",
+                    format!("`watches {}` in `{}/{}` matches no versioned file", w.path, c.id, r.id),
+                ));
             }
         }
     }
@@ -462,10 +617,10 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
                 })
                 .collect();
             rules.push(RuleCoverage {
-                reference: base,
                 cited_by,
                 parts,
                 judged_by: r.judged.as_ref().map(|j| j.by.clone()),
+                reference: base,
             });
         }
     }

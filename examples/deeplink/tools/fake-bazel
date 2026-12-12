@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stands in for bazelisk so the example runs offline: answers the two queries the unit extension
+# asks and passes every `test`.
+case "$1" in
+  query)
+    case "$2" in
+      tests\(*) echo "//App/Deeplink:DeeplinkTests" ;;
+      App/Deeplink/*) echo "//App/Deeplink:${2#App/Deeplink/}" ;;
+      *) echo "no target holds $2" >&2; exit 7 ;;
+    esac
+    ;;
+  test)
+    shift
+    for arg in "$@"; do target=$arg; done
+    echo "$target PASSED"
+    ;;
+  *) exit 2 ;;
+esac

@@ -22,8 +22,9 @@ rule shipping-price {
 
 Probata is an engine: it parses and type-checks specs, formats them, measures which code no spec
 answers for, runs the tests that cite a rule and keeps passes and judgements that go stale when the
-rule, its tests or its code change, and hands views out as data. It never draws; editors and other
-clients do.
+rule, its tests or its code change, and hands views out as data: the specs as one graph to draw at
+several zoom levels, each item marked against a git revision when a spec changes. It never draws; editors
+and other clients do.
 
 > **v0, a prototype.** It works end to end and is meant to be tried, not relied on yet.
 
@@ -55,23 +56,23 @@ test     missing tests/shipping_test.rs
 untested missing checkout/shipping-price/free-over-50
                  examples/shop/specs/checkout.probata:18
 untested missing checkout/buyer-completes-purchase
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.probata:42
 untested missing checkout/refund-window
-                 examples/shop/specs/checkout.probata:46
+                 examples/shop/specs/checkout.probata:48
 judged   missing checkout/summary-shows-total
-                 examples/shop/specs/checkout.probata:52
+                 examples/shop/specs/checkout.probata:55
                  tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.es-light.png
                  tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.it-light.png
                  tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.pt-light.png
 adequate missing checkout/Order/pay
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
                  tests/order_test.rs
 untested missing checkout/Order/ship
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/deliver
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/cancel
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 
 pending: 6 untested (its author writes the test), 2 tests to run (probata verify), 1 adequate and 1 judged to judge (probata judge)
 ```
@@ -126,15 +127,15 @@ rule`. What is left is only the author's:
 untested missing checkout/shipping-price/free-over-50
                  examples/shop/specs/checkout.probata:18
 untested missing checkout/buyer-completes-purchase
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.probata:42
 untested missing checkout/refund-window
-                 examples/shop/specs/checkout.probata:46
+                 examples/shop/specs/checkout.probata:48
 untested missing checkout/Order/ship
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/deliver
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/cancel
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 
 pending: 6 untested (its author writes the test), 0 tests to run (probata verify), 0 adequate and 0 judged to judge (probata judge)
 ```
@@ -163,7 +164,7 @@ adequate missing checkout/shipping-price
                  examples/shop/specs/checkout.probata:18
                  tests/shipping_test.rs
 untested missing checkout/buyer-completes-purchase
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.probata:42
 …
 pending: 5 untested (its author writes the test), 1 tests to run (probata verify), 1 adequate and 0 judged to judge (probata judge)
 ```
@@ -211,6 +212,22 @@ Now break something and watch:
   it is underlined, and completion offers the verbs `charge` and `free`;
 - hover a kind, Cmd+click a `[[reference]]`, save a messy file and see it formatted.
 
+Specs are not a wall of text. `buyer-completes-purchase` and `refund-window` `rest on` the decision
+`hold-payments`, which carries its status (proposed, accepted, rejected, superseded) and the
+alternative that was turned down. `shipping-price` `watches` the legacy coupon code it depends on
+without owning it, so editing that file re-opens its tests. Draw the specs at three zoom levels
+(an overview per component, short explanations per rule, full detail on demand), and review a spec
+change as marked sheets rather than a diff of text:
+
+```sh
+probata graph examples/shop/specs --root examples/shop --against HEAD~1 > renderers/web/sample/graph.json
+open -a "Google Chrome" renderers/web/review.html     # then load the file, or drop it on the page
+```
+
+With `--against <git-rev>`, `graph` and `view` mark every component, rule, case, example, event and
+decision as new, changed, removed or unchanged since that revision, compared by meaning, keep what
+each changed item was, and say which tests and judgements the change re-opens.
+
 (Undo your edits with `git checkout examples/shop` and delete `examples/shop/.probata/`.)
 
 For agents, `skills/probata-validation/SKILL.md` is a skill that runs a validation round: list it,
@@ -222,19 +239,82 @@ not enforce it.
 
 | | |
 |---|---|
-| **The language** | Rules (`when`/`while`/`if`, `does`, `says`, `because`), terms, kinds, cases as named conditions, decision tables with typed verbs and exact text (`decides`), examples, state machines, judgement by capture, video, agent or person across languages, themes or any kind (`across`, with one capture per combination), `[[references]]` in prose, examples with inferred types (`given link = "…";`), `depends on`. Every construct earns its place: a test cites it, a check analyses it or a judge reads it; terms and kinds nothing uses are warnings. |
+| **The language** | Rules (`when`/`while`/`if`, `does`, `says`, `because`, `watches` for files a rule depends on without owning them), decisions with a status that rules `rest on`, terms, kinds, cases as named conditions, decision tables with typed verbs and exact text (`decides`), examples, state machines, judgement by capture, video, agent or person across languages, themes or any kind (`across`, with one capture per combination), `[[references]]` in prose, examples with inferred types (`given link = "…";`), `depends on`. Every construct earns its place: a test cites it, a check analyses it or a judge reads it; terms and kinds nothing uses are warnings. |
 | **`check`** | Errors and warnings with stable codes and positions, across files and components. |
 | **`fmt`** | One canonical layout, no options; `--check` for CI. |
 | **`coverage`** | Links from `spec:` marks in any comment, transitions cited by event, evidence found by extensions; the deletion test over the files git tracks; `owns`, `owns not` and `exempt … because`. |
 | **`validate` / `verify` / `judge` / `status`** | One round of validation over rules and machine events: `validate` lists what is not valid, including what no test cites yet (each case and typed example too); `verify` runs the tests that cite them through the runner of an extension (Bazel, mav) and writes a pass per test file; `judge` records that a unit's tests really check it (adequate) or that a judged rule holds on its evidence. A ledger of fingerprints in `.probata/ledger/`, per test file, rule and event, so a change re-opens only what rests on it; joined across branches by a git merge driver. Passed ✓, failed ✗, stale ⟳, not verified ·. |
 | **Extensions** | A project declares typed facts and where their evidence lives (snapshot images, golden files, UI flows), and runners that run its tests (`runner bazel`, `runner mav`): see `extensions/`. |
 | **`view`** | The model's views as JSON (`probata.views/0`); a demo web renderer in `renderers/web/`. |
+| **`graph`** | The specs as one graph: components, rules and their parts, the decisions rules rest on, machine events, tests and runners, with every state (`probata.graph/0`). With `--against <git-rev>` (also on `view`), every item is marked against that revision, by meaning, with what the change re-opens. `renderers/web/review.html` draws it at three zoom levels, and a change review as marked sheets. |
+| **`context`** | What applies to some code before working on it: for the given paths (`--component <id>`, or `--changed` since a merge-base) the components that own them, their rules with how each is proven and its state, the decisions they rest on, the contracts they depend on, and what a change would reopen. Versioned JSON (`probata.context/0`, [docs/context.md](docs/context.md)) for an agent tool, an editor panel or a CI comment; Probata installs no hooks. |
 | **`lsp`** | Diagnostics, completion, hover, go to definition, formatting. VS Code extension in `editors/vscode/`. |
+
+## Typed rules (prototype)
+
+A rule's type is what proves it. The title is the rule; its properties say what is claimed and
+under which conditions, never how. An extension offers the type, through a small protocol
+([`probata.extension/1`](docs/extension-protocol.md)): it describes the properties, checks whether
+the evidence covers each one, and runs it.
+
+```
+component chatbot-deeplink {
+  owns "App/Deeplink/"
+}
+
+extension e2e "specs/extensions/e2e" {
+  command: ["tools/fake-mav"]
+}
+
+rule "Opens on top of the current screen": e2e {
+  session: loggedIn
+  from: "You"
+  open: "myapp://chatbot?source=help_center&message=Hello"
+  expect: ["Chat Support"]
+  back to: "Account"
+}
+```
+
+A `unit` rule says `when` and `then`, with optional `examples`: plain text for readers, exact
+values in backticks when they matter. Its proof is the test that cites it passing: Probata does
+not read the test's `expect`s, whose names, matcher libraries and languages vary too much to
+check, and nothing checks the examples:
+
+```probata
+rule "Ignores unknown keys": unit {
+  when: "a chatbot link carries query keys it does not declare"
+  then: "the chatbot opens all the same, without them"
+  examples: ["`utm_source` and `campaign` in a link change nothing"]
+}
+```
+
+Probata knows no domain types: a link is text. The `e2e` extension checks that `open` is an
+absolute link with a scheme, and the one its flow opens.
+
+Whether the evidence really checks the rule (an `adequate` judgement) is a policy each type
+declares: `unit` and `e2e` make it optional (for `e2e`, `check` decides every property anyway), so
+a passing run is enough. A team that wants the judgement anyway writes `adequate: required` in the
+extension's declaration.
+
+`examples/deeplink/` has two `unit` and two `e2e` rules, a fake app with Quick tests, two mav flows
+and a fake `mav` and `bazel`, so it runs offline. It shows a check gap: a flow that leaves out the
+close and the wait `back to` needs:
+
+```sh
+probata check examples/deeplink
+probata validate --root examples/deeplink   # the check gap and the tests to run
+probata verify --root examples/deeplink     # runs each rule's evidence through its extension
+```
+
+The extensions are in `extensions/e2e/` (mav flows) and `extensions/unit/` (`bazel test`). Rules
+written in the older form keep working, with the runners built into Probata.
 
 ## Learn more
 
 - [Guide](docs/guide.md): write your first specs.
 - [Reference](docs/reference.md): the whole language, every command and every diagnostic code.
+- [Extension protocol](docs/extension-protocol.md): how an extension offers rule types.
+- [Context](docs/context.md): `probata context` and its JSON (`probata.context/0`), for integrators.
 - [Extensions](extensions/README.md) and the [VS Code extension](editors/vscode/README.md).
 - [The validation skill](skills/probata-validation/SKILL.md): how an agent validates work against its specs.
 

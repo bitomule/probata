@@ -162,7 +162,7 @@ function glossary(v) {
 
 function vocabulary(v) {
   const kinds = v.kinds.map(k => `<p><span class="ref">${esc(k.ref)}</span><br>${k.values.map(x => `<span class="chip">${esc(x)}</span>`).join("")}</p>`).join("");
-  const shapes = v.shapes.map(s => `<p><span class="ref">${esc(s.ref)}</span><br>${s.fields.map(f => `<code>${esc(f.name)}: ${esc(f.type)}${f.default ? " = " + esc(f.default) : ""}</code>`).join("<br>")}</p>`).join("");
+  const shapes = (v.shapes ?? []).map(s => `<p><span class="ref">${esc(s.ref)}</span><br>${s.fields.map(f => `<code>${esc(f.name)}: ${esc(f.type)}${f.default ? " = " + esc(f.default) : ""}</code>`).join("<br>")}</p>`).join("");
   return `<div class="card"><div class="kind">Vocabulary</div>${kinds}${shapes}</div>`;
 }
 

@@ -1,5 +1,19 @@
 # Extensions
 
+## Executables that offer rule types (`probata.extension/1`)
+
+| Folder | Type | Evidence | `check` decides | `run` |
+|---|---|---|---|---|
+| `e2e/` | `e2e`: `session`, `from`, `open` (text: the link itself), `expect`, `back to` | mav flows (`**/*.yaml`) | every property, from the flow's steps; `open` must also be an absolute link with a scheme | `mav run <flow> --param=…` |
+| `unit/` | `unit`: `when`, `then`, optional `examples` (`[Text]`, for readers) | the files the `tests` setting matches | nothing: the text is for readers, assertions are not read, and the proof is the cited test passing | `bazel query` the targets, `bazel test` them |
+
+A project declares one with `extension <name> "<path to the executable>" { settings }` and writes
+`rule "Title": <type> { … }`; see the [protocol](../docs/extension-protocol.md) and
+`examples/deeplink/`. Both are Python 3, standard library only; `python3 e2e/test_e2e.py` and
+`python3 unit/test_unit.py` run their tests.
+
+## Typed facts and runners declared in a spec
+
 Generic extensions a project can copy into its specs and adjust. Each one adds a typed fact to
 rules and says where that fact's evidence lives; `probata check` validates every use like a core
 fact, the LSP completes it, and `probata coverage` links the files it finds to the rule (and fails

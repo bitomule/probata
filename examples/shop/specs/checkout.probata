@@ -18,9 +18,10 @@ kind Shipping {
 rule shipping-price {
   does "charge shipping by the parcel's weight and the basket's total";
   because "heavy parcels cost the carrier more, and free shipping over 50 € lifts the basket";
+  watches src/legacy/coupons.rs;  # coupons change the basket's total
   decides Shipping;
   case heavy {
-    when "the parcel weighs over 30 kg";
+    when "the parcel weighs more than 30 kg";
     charge "12 €";
   }
   case free-over-50 {
@@ -39,11 +40,13 @@ machine Order {
 }
 
 rule buyer-completes-purchase {
+  rests on hold-payments;
   when "the buyer confirms the item arrived as described";
-  does "close the transaction and release the payment to the seller";
+  does "close the transaction and release the held payment to the seller within one day";
 }
 
 rule refund-window {
+  rests on hold-payments;
   does "let the buyer ask for a refund within 48 hours of delivery";
   snapshot test: "RefundTests";
   because "after that the payment has reached the seller";
@@ -58,4 +61,11 @@ rule summary-shows-total {
   criteria {
     "The total includes shipping and matches the sum of its lines.";
   }
+}
+
+decision hold-payments {
+  status accepted;
+  says "The shop holds the buyer's payment until the buyer confirms the item arrived as described.";
+  because "a buyer pays a stranger only when someone else holds the money";
+  considered "pay the seller at once and refund through a dispute";
 }

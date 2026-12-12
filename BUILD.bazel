@@ -19,8 +19,36 @@ rust_test(
     name = "probata_test",
     size = "small",
     crate = ":probata",
-    data = glob(["examples/**/*.probata"], allow_empty = True) + ["//examples/shop:specs"],
+    data = glob(["examples/**/*.probata", "src/**/*.rs"], allow_empty = True) + [
+        "docs/reference.md",
+        "//examples/shop:specs",
+        ":deeplink",
+        ":extensions",
+    ],
     edition = "2024",
+)
+
+# The typed-rules example, with its fake app, flows, tools and the extensions it runs.
+filegroup(
+    name = "deeplink",
+    srcs = glob(["examples/deeplink/**"]),
+)
+
+# The extensions that speak probata.extension/1 (docs/extension-protocol.md).
+filegroup(
+    name = "extensions",
+    srcs = glob(["extensions/**"]),
+)
+
+# The e2e and unit extensions: their own tests, Python 3 standard library only.
+sh_test(
+    name = "extensions_test",
+    size = "small",
+    srcs = ["tools/extensions_test.sh"],
+    data = [
+        ":deeplink",
+        ":extensions",
+    ],
 )
 
 # Two branches verifying in parallel merge through `probata merge-ledger` with no conflict.
@@ -38,5 +66,10 @@ sh_test(
     size = "small",
     srcs = ["tools/examples_test.sh"],
     args = ["$(rootpath :probata)"],
-    data = [":probata", "//examples/shop:specs"] + glob(["examples/**/*.probata", "extensions/*.probata"], allow_empty = True),
+    data = [
+        ":deeplink",
+        ":extensions",
+        ":probata",
+        "//examples/shop:specs",
+    ] + glob(["examples/**/*.probata"], allow_empty = True),
 )

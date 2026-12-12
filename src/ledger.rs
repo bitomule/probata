@@ -2,6 +2,7 @@
 //! no free text), in small files committed with the code:
 //!
 //!   .probata/ledger/<component>/tests/<file>.json     {"format":1,"passes":["<fp>", …]}
+//!   .probata/ledger/<component>/passes/<rule>.json    {"format":1,"passes":["<fp>", …]}  (typed rules)
 //!   .probata/ledger/<component>/adequate/<rule>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
 //!   .probata/ledger/<component>/judged/<rule>.json    {"format":1,"entries":[{fingerprint, verdict, evidence}]}
 //!
@@ -46,6 +47,11 @@ pub struct JudgedEntry {
 /// The passes of one test file for one component: `tests/<path with / as __>.json`.
 pub fn test_path(root: &Path, component: &str, file: &str) -> PathBuf {
     root.join(".probata/ledger").join(component).join("tests").join(format!("{}.json", file.replace('/', "__")))
+}
+
+/// The passes of a typed rule's evidence, run by its extension: `passes/<rule>.json`.
+pub fn typed_path(root: &Path, component: &str, rule: &str) -> PathBuf {
+    root.join(".probata/ledger").join(component).join("passes").join(format!("{rule}.json"))
 }
 
 pub fn adequate_path(root: &Path, component: &str, rule: &str) -> PathBuf {

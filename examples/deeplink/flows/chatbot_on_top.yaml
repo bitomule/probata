@@ -1,0 +1,17 @@
+# spec: chatbot-deeplink/opens-on-top-of-the-current-screen
+#
+# Missing on purpose: after "Chat Support" the flow never closes the chatbot and waits for
+# "Account", so `check` reports `back to` as not covered.
+name: chatbot link, on top of the current screen
+params:
+  udid: { required: true }
+  token: { required: true }
+steps:
+  - open:
+      clearState: true
+      args: ["-AuthToken", "${params.token}"]
+  - wait: { text: "You", timeout: 20s }
+  - tap: { text: "You" }
+  - wait: { text: "Account" }
+  - openURL: { url: "myapp://chatbot?source=help_center&message=Hello" }
+  - wait: { text: "Chat Support", timeout: 10s }

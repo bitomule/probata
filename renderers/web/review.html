@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Probata review</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc; --band: #efeee9;
+    --accent: #2f5fd0; --accent-bg: #e8eefc;
+    --ok: #2c7a4b; --ok-bg: #e4f3ea; --bad: #b3261e; --bad-bg: #fbe5e3; --warn: #8a5a00; --warn-bg: #fdf0d5;
+    --idle: #5f6368; --idle-bg: #eceef0; --ins: #d8f1df; --ins-ink: #14532d; --del: #fbdcd9; --del-ink: #7f1d1d;
+    color-scheme: light;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141518; --card: #1e2024; --ink: #ecebe7; --muted: #9a9a94; --line: #33363c; --band: #191b1f;
+      --accent: #8aaaff; --accent-bg: #24304d;
+      --ok: #7fd3a2; --ok-bg: #1d3327; --bad: #ff9c94; --bad-bg: #3d1f1d; --warn: #f3c86b; --warn-bg: #3a3018;
+      --idle: #b4b8bd; --idle-bg: #2a2d33; --ins: #1d3a27; --ins-ink: #b6f0c8; --del: #45201e; --del-ink: #ffc4bd;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141518; --card: #1e2024; --ink: #ecebe7; --muted: #9a9a94; --line: #33363c; --band: #191b1f;
+    --accent: #8aaaff; --accent-bg: #24304d;
+    --ok: #7fd3a2; --ok-bg: #1d3327; --bad: #ff9c94; --bad-bg: #3d1f1d; --warn: #f3c86b; --warn-bg: #3a3018;
+    --idle: #b4b8bd; --idle-bg: #2a2d33; --ins: #1d3a27; --ins-ink: #b6f0c8; --del: #45201e; --del-ink: #ffc4bd;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.45; font-size: 15px; }
+  code, .ref, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+  button, select, input { font: inherit; color: inherit; }
+  a { color: var(--accent); text-decoration: none; cursor: pointer; }
+  a:hover { text-decoration: underline; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 5; }
+  header h1 { margin: 0; font-size: 17px; }
+  header .sub { color: var(--muted); font-size: 12.5px; }
+  .tabs { display: flex; gap: 3px; background: var(--band); border-radius: 9px; padding: 3px; flex-wrap: wrap; }
+  .tabs button { border: 0; background: none; padding: 5px 11px; border-radius: 7px; cursor: pointer; font-size: 14px; }
+  .tabs button.on { background: var(--card); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 600; }
+  .tabs button:disabled { opacity: .4; cursor: default; }
+  .tabs .n { display: inline-block; min-width: 18px; font-size: 11px; color: var(--muted); }
+  .spacer { flex: 1; }
+  .tool { border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 5px 10px; cursor: pointer; font-size: 13px; }
+  main { padding: 16px 20px 60px; max-width: 1200px; margin: 0 auto; }
+  @media (max-width: 640px) { main { padding: 12px 16px 60px; } header { padding: 10px 16px; } }
+  .crumbs { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+
+  #loader { border: 2px dashed var(--line); border-radius: 12px; padding: 32px 20px; text-align: center; color: var(--muted); max-width: 640px; margin: 40px auto; }
+  #loader label { display: inline-block; margin: 8px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
+  #loader input { display: none; }
+  body.dragging main { outline: 3px solid var(--accent); outline-offset: -3px; }
+
+  .chip { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .s-passed { background: var(--ok-bg); color: var(--ok); }
+  .s-failed { background: var(--bad-bg); color: var(--bad); }
+  .s-stale { background: var(--warn-bg); color: var(--warn); }
+  .s-not-verified, .s-none { background: var(--idle-bg); color: var(--idle); }
+  .m-new { background: var(--ok-bg); color: var(--ok); }
+  .m-removed { background: var(--bad-bg); color: var(--bad); }
+  .m-changed { background: var(--warn-bg); color: var(--warn); }
+  .st-proposed { background: var(--warn-bg); color: var(--warn); }
+  .st-accepted { background: var(--ok-bg); color: var(--ok); }
+  .st-rejected, .st-superseded { background: var(--idle-bg); color: var(--idle); }
+  .muted { color: var(--muted); }
+  .small { font-size: 12.5px; }
+  .pill { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; font-size: 12px; white-space: nowrap; }
+  .empty { color: var(--muted); padding: 20px; text-align: center; }
+
+  /* Zoom 1: overview */
+  .comps { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; }
+  .comp, .rule, .detail, .change { min-width: 0; overflow-wrap: anywhere; }
+  .comp svg, .rule svg { display: block; max-width: 100%; height: auto; }
+  .comp { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; cursor: pointer; transition: box-shadow .15s; }
+  .comp:hover { box-shadow: 0 3px 14px rgba(0,0,0,.08); }
+  .comp h2 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .comp .sentence { margin: 4px 0 10px; color: var(--muted); font-size: 13.5px; }
+  .tally { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .boxes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .box { border-radius: 8px; padding: 5px 8px; font-size: 12.5px; max-width: 100%; border: 1.5px solid transparent; position: relative; }
+  .box.mk-new { border-color: var(--ok); } .box.mk-changed { border-color: var(--warn); } .box.mk-removed { border-color: var(--bad); text-decoration: line-through; opacity: .7; }
+  .box .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; background: currentColor; }
+  .sec { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 12px 0 5px; }
+  .mini { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+  .mini td, .mini th { border-bottom: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+  .mini th { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  .decision-chip { display: inline-flex; gap: 6px; align-items: center; border: 1px dashed var(--line); border-radius: 8px; padding: 4px 8px; font-size: 12.5px; margin: 0 6px 6px 0; }
+  svg.machine text { fill: var(--ink); font-size: 11px; font-family: -apple-system, sans-serif; }
+  svg.machine .lbl { fill: var(--muted); font-size: 10px; }
+  svg.machine .new { stroke: var(--ok); } svg.machine .changed { stroke: var(--warn); } svg.machine .removed { stroke: var(--bad); stroke-dasharray: 3 3; }
+
+  /* Zoom 2: rules explained */
+  .rule { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 12px; padding: 11px 14px; margin-bottom: 10px; cursor: pointer; }
+  .rule.mk-new { border-left-color: var(--ok); } .rule.mk-changed { border-left-color: var(--warn); } .rule.mk-removed { border-left-color: var(--bad); }
+  .rule.mk-removed .say { text-decoration: line-through; opacity: .75; }
+  .rule .say { font-size: 15.5px; }
+  .rule .say b { font-weight: 600; }
+  .rule .why { color: var(--muted); font-size: 13.5px; margin-top: 2px; }
+  .rule .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 7px; font-size: 12.5px; color: var(--muted); }
+  details.parts { margin-top: 6px; font-size: 13.5px; }
+  details.parts summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+  details.parts ul { margin: 4px 0; padding-left: 18px; }
+
+  /* Zoom 3: detail */
+  .detail { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+  .detail h2 { margin: 4px 0 6px; font-size: 19px; }
+  .detail h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 18px 0 6px; }
+  .detail table.mini { margin: 4px 0 8px; }
+  .because { color: var(--muted); font-style: italic; }
+  .src { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--muted); }
+
+  /* Change review */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .tile b { display: block; font-size: 28px; line-height: 1.1; }
+  .tile span { color: var(--muted); font-size: 12.5px; }
+  .tile.new b { color: var(--ok); } .tile.removed b { color: var(--bad); } .tile.changed b { color: var(--warn); }
+  .reopen { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 18px; }
+  .reopen h3, .change h3 { margin: 0 0 6px; font-size: 15px; }
+  .reopen .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .reopen ul { margin: 4px 0; padding-left: 18px; }
+  .change { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+  .change.new { border-left-color: var(--ok); }
+  .change.removed { border-left-color: var(--bad); }
+  .change.removed h3 { text-decoration: line-through; opacity: .75; }
+  .change.decision { border-left-style: double; border-left-width: 6px; }
+  .folded { background: var(--card); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; margin-bottom: 14px; color: var(--muted); font-size: 13px; }
+  .folded summary { cursor: pointer; }
+  .folded ul { margin: 6px 0 0; padding-left: 18px; }
+  .comp-head { font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: var(--muted); margin: 22px 0 8px; display: flex; gap: 8px; align-items: center; }
+  .part { border-top: 1px solid var(--line); padding: 6px 0; font-size: 13.5px; }
+  .part.removed .ptitle { text-decoration: line-through; opacity: .75; }
+  .field { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+  @media (max-width: 640px) { .field { grid-template-columns: 1fr; } }
+  .field > .fname { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding-top: 2px; }
+  .lines div { padding: 1px 6px; border-radius: 4px; white-space: pre-wrap; word-break: break-word; }
+  .lines .add { background: var(--ins); color: var(--ins-ink); }
+  .lines .rem { background: var(--del); color: var(--del-ink); text-decoration: line-through; }
+  .lines .add::before { content: "+ "; opacity: .6; }
+  .lines .rem::before { content: "− "; opacity: .6; }
+  ins { background: var(--ins); color: var(--ins-ink); text-decoration: none; border-radius: 3px; padding: 0 1px; }
+  del { background: var(--del); color: var(--del-ink); border-radius: 3px; padding: 0 1px; }
+  .reopens-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Probata review</h1><div class="sub" id="sub">The specs at three zoom levels, and their changes</div></div>
+  <nav class="tabs" role="tablist" id="tabs">
+    <button data-go="#/overview" id="t-overview">Overview</button>
+    <button data-go="#/rules" id="t-rules">Rules</button>
+    <button data-go="#/detail" id="t-detail" disabled>Detail</button>
+    <button data-go="#/changes" id="t-changes" disabled>Changes</button>
+  </nav>
+  <div class="spacer"></div>
+  <label class="tool" title="Load graph.json">Load graph.json<input type="file" id="files" accept=".json" hidden></label>
+  <button class="tool" id="theme" title="Light or dark">◐</button>
+</header>
+<main id="main">
+  <div id="loader">
+    <p><strong>Load the graph Probata emits</strong></p>
+    <p class="small">Drop <code>graph.json</code> from <code>probata graph</code> anywhere on the page, or pick it. Made with <code>--against &lt;git-rev&gt;</code>, every item carries its change mark, and the Changes view reviews them.</p>
+    <label>graph.json<input type="file" id="f-graph" accept=".json"></label>
+    <p class="small">Opening the page from disk? Put <code>graph.js</code> next to it, setting <code>window.PROBATA_GRAPH</code>.</p>
+  </div>
+</main>
+<script src="graph.js" onerror="void 0"></script>
+<script>
+"use strict";
+// Probata never draws: this page draws probata.graph/0, with no libraries and no server.
+// Zoom 1 is a picture per component, zoom 2 a short sentence per rule, zoom 3 everything about one
+// rule. Change marks (from `probata graph --against <rev>`) show at every zoom.
+let G = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const md = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\[\[([^\]]+)\]\]/g, (_, r) => `<a data-go="#/r/${esc(r)}">${esc(r.split("/").pop())}</a>`);
+const short = r => String(r).split("/").slice(1).join("/") || r;
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const STATE = { "passed": ["✓", "proven"], "failed": ["✗", "failed"], "stale": ["⟳", "stale"], "not-verified": ["·", "not proven yet"] };
+const chip = st => st ? `<span class="chip s-${esc(st)}">${STATE[st]?.[0] ?? ""} ${STATE[st]?.[1] ?? esc(st)}</span>` : "";
+const MARK = { new: "＋ new", changed: "± changed", removed: "− removed" };
+const mark = c => MARK[c] ? `<span class="chip m-${c}">${MARK[c]}</span>` : "";
+const STATUS = { proposed: "◌ proposed", accepted: "● accepted", rejected: "✗ rejected", superseded: "↷ superseded" };
+const status = st => `<span class="chip st-${esc(st)}">${STATUS[st] ?? esc(st)}</span>`;
+const live = x => x.change !== "removed";
+const marked = () => !!G?.against;
+const TEST_STATE = { valid: "passed", missing: "not-verified", stale: "stale" };
+
+// ---------- loading ----------
+function accept(data) {
+  if (data?.schema !== "probata.graph/0") throw new Error("not probata.graph/0 data");
+  G = data;
+}
+async function loadFiles(files) {
+  for (const f of files) {
+    try { accept(JSON.parse(await f.text())); } catch (e) { alert(`${f.name}: ${e.message}`); }
+  }
+  location.hash = marked() ? "#/changes" : "#/overview";
+  render();
+}
+$("files").onchange = e => loadFiles(e.target.files);
+document.addEventListener("change", e => { if (e.target.id === "f-graph") loadFiles(e.target.files); });
+document.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("dragging"); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("dragging"); });
+document.addEventListener("drop", e => { e.preventDefault(); document.body.classList.remove("dragging"); loadFiles(e.dataTransfer.files); });
+$("theme").onclick = () => {
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const cur = document.documentElement.dataset.theme || (dark ? "dark" : "light");
+  document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+  try { localStorage.setItem("probata-theme", document.documentElement.dataset.theme); } catch (_) {}
+};
+try { const t = localStorage.getItem("probata-theme"); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
+document.addEventListener("click", e => {
+  const go = e.target.closest("[data-go]");
+  if (go && !go.disabled) { e.preventDefault(); location.hash = go.dataset.go; }
+});
+addEventListener("hashchange", render);
+
+// ---------- words a person reads ----------
+// One sentence per rule: the trigger, then what happens; a statement is its own sentence.
+function sentence(r) {
+  const what = r.says ?? (r.does?.length ? r.does.join("; ") : r.title);
+  if (r.trigger) return `<b>${esc(cap(r.trigger.kind))} ${md(r.trigger.text)}</b> → ${md(what)}`;
+  return md(cap(what));
+}
+function compSentence(c, rules, machines, decisions) {
+  const parts = [];
+  if (rules.length) parts.push(plural(rules.length, "rule"));
+  if (machines.length) parts.push(machines.map(m => `the ${m.id} lifecycle`).join(", "));
+  if (decisions.length) parts.push(plural(decisions.length, "decision"));
+  const owns = c.owns?.length ? ` for ${c.owns.map(o => `<code>${esc(o)}</code>`).join(", ")}` : "";
+  if (!parts.length) return c.uses?.length || !owns ? "Shared vocabulary and tools that other components use." : `Owns${owns}, with no rule yet.`;
+  return `Answers${owns} with ${parts.join(", ")}.`;
+}
+function tally(items) {
+  const n = {};
+  for (const x of items) n[x.state ?? "none"] = (n[x.state ?? "none"] ?? 0) + 1;
+  return ["failed", "stale", "not-verified", "passed"].filter(s => n[s]).map(s => `<span class="chip s-${s}">${STATE[s][0]} ${n[s]} ${STATE[s][1]}</span>`).join("");
+}
+function changeTally(items) {
+  const n = { new: 0, changed: 0, removed: 0 };
+  for (const x of items) if (n[x.change] !== undefined) n[x.change]++;
+  return Object.entries(n).filter(([, k]) => k).map(([c, k]) => `<span class="chip m-${c}">${MARK[c].split(" ")[0]} ${k} ${c}</span>`).join("");
+}
+function partsOf(r) { return r.parts ?? []; }
+function partsChanged(r) { return partsOf(r).filter(p => p.change && p.change !== "unchanged"); }
+function rulesOf(c) { return G.rules.filter(r => r.component === c); }
+
+// ---------- drawings ----------
+// A machine as a small state diagram: states in columns by distance from the initial one.
+function machineSvg(m, events) {
+  const states = m.states;
+  const edges = events.flatMap(e => e.transitions.flatMap(t => t.from.map(f => ({ from: f, to: t.to, event: e.event, change: e.change }))));
+  const depth = {}; states.forEach(s => depth[s.id] = s.initial ? 0 : Infinity);
+  for (let i = 0; i < states.length; i++) edges.forEach(e => { if (depth[e.from] + 1 < depth[e.to]) depth[e.to] = depth[e.from] + 1; });
+  states.forEach(s => { if (!isFinite(depth[s.id])) depth[s.id] = 0; });
+  const cols = {}; states.forEach(s => (cols[depth[s.id]] ??= []).push(s));
+  const W = 74, H = 26, GX = 46, GY = 16, pos = {};
+  Object.entries(cols).forEach(([d, ss]) => ss.forEach((s, i) => pos[s.id] = { x: 6 + d * (W + GX), y: 6 + i * (H + GY) }));
+  const width = 12 + Object.keys(cols).length * (W + GX) - GX;
+  const height = 12 + Math.max(...Object.values(cols).map(c => c.length)) * (H + GY) - GY + 14;
+  const paths = edges.filter(e => pos[e.from] && pos[e.to]).map(e => {
+    const a = pos[e.from], b = pos[e.to];
+    const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
+    const back = x2 <= x1;
+    const d = back ? `M${a.x + W / 2},${a.y + H} C${a.x + W / 2},${a.y + H + 22} ${b.x + W / 2},${b.y + H + 22} ${b.x + W / 2},${b.y + H}`
+                   : `M${x1},${y1} C${x1 + 20},${y1} ${x2 - 20},${y2} ${x2},${y2}`;
+    const cls = e.change && e.change !== "unchanged" ? e.change : "";
+    return `<path d="${d}" fill="none" stroke="currentColor" stroke-opacity=".5" class="${cls}" marker-end="url(#arr-${esc(m.id)})"><title>${esc(e.event)}${cls ? " (" + cls + ")" : ""}</title></path>`;
+  }).join("");
+  const nodes = states.map(s => { const p = pos[s.id];
+    return `<rect x="${p.x}" y="${p.y}" width="${W}" height="${H}" rx="${s.final ? 4 : 13}" fill="var(--band)" stroke="currentColor" stroke-opacity="${s.initial ? .8 : .3}" stroke-width="${s.initial ? 2 : 1}"/>
+      <text x="${p.x + W / 2}" y="${p.y + H / 2 + 4}" text-anchor="middle">${esc(s.id)}</text>`; }).join("");
+  return `<svg class="machine" style="max-width:100%;height:auto;color:var(--ink)" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(m.id)} states">
+    <defs><marker id="arr-${esc(m.id)}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" opacity=".55"/></marker></defs>${paths}${nodes}</svg>`;
+}
+// A rule that decides: its cases as a small table, first match wins.
+function decisionTable(r) {
+  const rows = partsOf(r).filter(p => p.kind === "case");
+  if (!r.decides || !rows.length) return "";
+  const row = p => `<tr class="${p.change === "removed" ? "muted" : ""}"><td>${md(p.trigger?.text ?? p.title)} ${mark(p.change)}</td><td><b>${esc(p.outcome?.verb ?? "")}</b>${p.outcome?.exact ? ` “${md(p.outcome.exact)}”` : ""}</td></tr>`;
+  const other = r.otherwise ? `<tr><td class="muted">otherwise</td><td><b>${esc(r.otherwise.verb)}</b>${r.otherwise.exact ? ` “${md(r.otherwise.exact)}”` : ""}</td></tr>` : "";
+  return `<table class="mini"><tr><th>When</th><th>${esc(r.decides)}</th></tr>${rows.map(row).join("")}${other}</table>`;
+}
+function stateColor(st) { return { passed: "var(--ok)", failed: "var(--bad)", stale: "var(--warn)" }[st] ?? "var(--idle)"; }
+
+// ---------- zoom 1: overview ----------
+function overview() {
+  const comps = G.components;
+  const cards = comps.map(c => {
+    const rules = rulesOf(c.id), machines = (G.machines ?? []).filter(m => m.component === c.id);
+    const decisions = (G.decisions ?? []).filter(d => d.component === c.id);
+    const events = G.events.filter(e => e.component === c.id);
+    if (!rules.length && !machines.length && !decisions.length && (c.change ?? "unchanged") === "unchanged") return "";
+    const boxes = rules.map(r => `<a class="box mk-${esc(r.change ?? "")}" data-go="#/r/${esc(r.ref)}" style="background:var(--band);color:${stateColor(r.state)}" title="${esc(r.title)}${r.change && r.change !== "unchanged" ? " — " + r.change : ""}"><span class="dot"></span><span style="color:var(--ink)">${esc(r.title.length > 46 ? r.title.slice(0, 44) + "…" : r.title)}</span></a>`).join("");
+    const tables = rules.filter(r => r.decides && live(r)).map(r => `<div class="sec">${esc(short(r.ref))} decides</div>${decisionTable(r)}`).join("");
+    const ms = machines.map(m => `<div class="sec">${esc(m.id)} lifecycle</div>${machineSvg(m, events.filter(e => e.machine === m.id && live(e)))}`).join("");
+    const ds = decisions.map(d => `<span class="decision-chip">${status(d.status)} ${esc(d.says.length > 60 ? d.says.slice(0, 58) + "…" : d.says)} ${mark(d.change)}</span>`).join("");
+    return `<section class="comp" data-go="#/c/${esc(c.id)}">
+      <h2>${esc(c.id)} ${mark(c.change)}</h2>
+      <p class="sentence">${compSentence(c, rules.filter(live), machines, decisions.filter(live))}</p>
+      <div class="tally">${tally([...rules.filter(live), ...events.filter(live)])}${changeTally([...rules, ...decisions, ...events])}</div>
+      ${rules.length ? `<div class="boxes">${boxes}</div>` : ""}
+      ${tables}${ms}
+      ${ds ? `<div class="sec">Rests on</div>${ds}` : ""}
+    </section>`;
+  }).join("");
+  return `<p class="crumbs">Every component at a glance: its rules as boxes coloured by state, its lifecycles, its decision tables and the decisions it rests on. Click one to read its rules.</p><div class="comps">${cards}</div>`;
+}
+
+// ---------- zoom 2: rules, one sentence each ----------
+function ruleLine(r) {
+  const ps = partsOf(r), moved = partsChanged(r);
+  const tests = r.tests?.length ? plural(r.tests.length, "test") : "no test";
+  const ds = (r.rests_on ?? []).map(x => (G.decisions ?? []).find(d => d.ref === x)).filter(Boolean);
+  return `<article class="rule mk-${esc(r.change ?? "")}" data-go="#/r/${esc(r.ref)}">
+    <div class="say">${sentence(r)}</div>
+    ${r.because ? `<div class="why">because ${md(r.because)}</div>` : ""}
+    <div class="meta">${chip(r.state)}${mark(r.change)}<span>${tests}</span>${ds.map(d => `<span class="pill">rests on ${esc(short(d.ref))} ${STATUS[d.status] ?? ""}</span>`).join("")}${r.watches?.length ? `<span class="pill">watches ${r.watches.length}</span>` : ""}</div>
+    ${ps.length ? `<details class="parts"${moved.length ? " open" : ""}><summary>${plural(ps.length, r.decides ? "case" : "part")}${moved.length ? `, ${moved.length} changed` : ""}</summary><ul>${ps.map(p => `<li>${md(p.title)} ${mark(p.change)}</li>`).join("")}</ul></details>` : ""}
+  </article>`;
+}
+function rulesView(cid) {
+  const comps = cid ? [cid] : G.components.map(c => c.id);
+  const body = comps.map(id => {
+    const rules = rulesOf(id), decisions = (G.decisions ?? []).filter(d => d.component === id);
+    const machines = (G.machines ?? []).filter(m => m.component === id);
+    if (!rules.length && !decisions.length && !machines.length) return "";
+    const events = G.events.filter(e => e.component === id);
+    const ms = machines.map(m => `<article class="rule"><div class="say"><b>${esc(m.id)}</b> moves through ${m.states.map(s => esc(s.id)).join(" → ")}</div>
+      <div style="margin-top:6px">${machineSvg(m, events.filter(e => e.machine === m.id && live(e)))}</div>
+      <div class="meta">${events.filter(e => e.machine === m.id).map(e => `<span class="pill">${esc(e.event)} ${STATE[e.state]?.[0] ?? ""}</span>${mark(e.change)}`).join("")}</div></article>`).join("");
+    const ds = decisions.map(d => `<article class="rule mk-${esc(d.change ?? "")}"><div class="say">${status(d.status)} ${md(d.says)}</div><div class="why">because ${md(d.because)}${d.considered.length ? `; turned down: ${d.considered.map(md).join("; ")}` : ""}</div><div class="meta">${mark(d.change)}<span>${d.rested_on_by.length ? `${plural(d.rested_on_by.length, "rule")} rest on it` : "no rule rests on it"}</span></div></article>`).join("");
+    return `<h2 class="comp-head" style="font-size:14px">${esc(id)} ${mark(G.components.find(c => c.id === id)?.change)}</h2>${rules.map(ruleLine).join("")}${ms}${ds ? `<div class="sec">Decisions</div>${ds}` : ""}`;
+  }).join("");
+  return `<p class="crumbs"><a data-go="#/overview">Overview</a> › ${cid ? esc(cid) : "all components"} — each rule in one sentence; open one for its detail.</p>${body}`;
+}
+
+// ---------- zoom 3: one rule, all of it ----------
+function bindingCell(b) { return b.text !== undefined ? md(b.text) : `<code>${esc(b.name)}</code> = <b>${esc(b.value)}</b> <span class="muted small">${esc(b.type)}</span>`; }
+function detailView(ref) {
+  const r = G.rules.find(x => x.ref === ref);
+  if (!r) return `<div class="empty">No rule ${esc(ref)} in this graph.</div>`;
+  const out = [`<p class="crumbs"><a data-go="#/overview">Overview</a> › <a data-go="#/c/${esc(r.component)}">${esc(r.component)}</a> › ${esc(short(r.ref))}</p><div class="detail">`];
+  out.push(`<div>${chip(r.state)} ${mark(r.change)}</div><h2>${sentence(r)}</h2>`);
+  if (r.because) out.push(`<p class="because">Because ${md(r.because)}.</p>`);
+  if (r.why) out.push(`<p class="small muted">${esc(r.why)}</p>`);
+  const own = fields(r, RULE_FIELDS);
+  if (own) out.push(`<h3>What changed</h3>${own}`);
+  const cases = partsOf(r).filter(p => p.kind === "case");
+  if (cases.length) out.push(r.decides ? `<h3>Decides ${esc(r.decides)} — first match wins</h3>${decisionTable(r)}` : `<h3>Conditions, each proven by its own test</h3><ul>${cases.map(p => `<li>${md(p.trigger?.text ?? p.title)} ${mark(p.change)} <span class="ref muted">${esc(p.ref.split("/").pop())}</span></li>`).join("")}</ul>`);
+  for (const p of cases.filter(p => p.change === "changed")) out.push(`<div class="small muted">${esc(p.ref.split("/").pop())}, before → now:</div>${Object.keys(p.was ?? {}).map(k => fieldDiff({ field: k, before: p.was[k], after: p[k] })).join("")}`);
+  const examples = partsOf(r).filter(p => p.kind === "example");
+  for (const e of examples) {
+    const rows = [...(e.given ?? []).map(b => ["Given", b]), ...(e.on ? [["On", { text: e.on }]] : []), ...(e.expect ?? []).map(b => ["Expect", b])];
+    out.push(`<h3>Example ${esc(e.ref.split("/").pop())} ${mark(e.change)}</h3><table class="mini">${rows.map(([k, b]) => `<tr><th style="width:70px">${k}</th><td>${bindingCell(b)}</td></tr>`).join("")}</table>`);
+  }
+  const ds = (r.rests_on ?? []).map(x => (G.decisions ?? []).find(d => d.ref === x) ?? { ref: x, status: "?", says: x, because: "" });
+  if (ds.length) out.push(`<h3>Rests on</h3>${ds.map(d => `<p>${status(d.status)} ${md(d.says)}<br><span class="because">because ${md(d.because)}</span></p>`).join("")}`);
+  const tests = (r.tests ?? []).map(f => G.tests.find(t => t.file === f) ?? { file: f, runner: null, state: null });
+  out.push(`<h3>Proven by</h3>${tests.length ? `<table class="mini"><tr><th>Test</th><th>Runner</th><th>State</th></tr>${tests.map(t => `<tr><td><code>${esc(t.file)}</code></td><td>${esc(t.runner ?? "no runner")}</td><td>${t.runner ? chip(TEST_STATE[t.state]) : ""}</td></tr>`).join("")}</table>` : `<p class="muted">${r.judged ? `Judged by ${esc(r.judged.by)}.` : "No test cites it yet."}</p>`}`);
+  if (r.judged) out.push(`<h3>Judged by ${esc(r.judged.by)}</h3><ul>${r.judged.criteria.map(c => `<li>${md(c)}</li>`).join("")}</ul><p class="small">Evidence: ${r.judged.evidence.map(e => `<code>${esc(e)}</code>`).join(", ") || "—"}${r.judged.across.map(a => ` · across ${esc(a.kind)}${a.values.length ? ": " + a.values.map(esc).join(", ") : ""}`).join("")}</p>`);
+  if (r.facts?.length) out.push(`<h3>Facts from extensions</h3><ul>${r.facts.map(f => `<li><b>${esc(f.name)}</b> ${f.args.map(a => `${esc(a.name)}: <code>${esc(a.value)}</code>`).join(", ")}</li>`).join("")}</ul>`);
+  if (r.watches?.length) out.push(`<h3>Watches</h3><p class="small">Its tests run again when these change: ${r.watches.map(w => `<code>${esc(w)}</code>`).join(", ")}</p>`);
+  if (r.source) out.push(`<h3>Source</h3><p class="src">${esc(r.source.file)}:${esc(r.source.line)} · ${esc(r.ref)}</p>`);
+  out.push(`</div>`);
+  return out.join("");
+}
+
+// ---------- change review ----------
+function words(a, b) {
+  const x = String(a ?? "").split(/(\s+)/), y = String(b ?? "").split(/(\s+)/);
+  const n = x.length, m = y.length;
+  if (n * m > 40000) return `<del>${esc(a)}</del> <ins>${esc(b)}</ins>`;
+  const L = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  let i = 0, j = 0, out = "";
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { out += esc(x[i]); i++; j++; }
+    else if (i < n && (j === m || L[i + 1][j] >= L[i][j + 1])) { out += `<del>${esc(x[i])}</del>`; i++; }
+    else { out += `<ins>${esc(y[j])}</ins>`; j++; }
+  }
+  return out.replace(/<\/del><del>/g, "").replace(/<\/ins><ins>/g, "");
+}
+// A field's value as readable lines, so lists and blocks compare line by line.
+function lines(field, v) {
+  if (v === null || v === undefined) return [];
+  const outcome = o => o ? `${o.verb}${o.exact ? ` "${o.exact}"` : ""}` : "";
+  const bind = b => b.text !== undefined ? b.text : `${b.name}: ${b.type} = ${b.value}`;
+  switch (field) {
+    case "trigger": return [`${v.kind} ${v.text}`];
+    case "cases": return v.map(c => `${c.id}: ${c.trigger ? `${c.trigger.kind} ${c.trigger.text}` : ""}${c.outcome ? ` → ${outcome(c.outcome)}` : ""}`);
+    case "otherwise": case "outcome": return [outcome(v)];
+    case "examples": return v.flatMap(e => [`example ${e.id}`, ...e.given.map(b => `  given ${bind(b)}`), ...(e.on ? [`  on ${e.on}`] : []), ...e.expect.map(b => `  expect ${bind(b)}`)]);
+    case "judged": return [`judged by ${v.by}`, ...v.evidence.map(e => `evidence ${e}`), ...v.across.map(a => `across ${a.kind}${a.values.length ? ": " + a.values.join(" | ") : ""}`), ...v.criteria.map(c => `criterion: ${c}`)];
+    case "facts": return v.map(f => `${f.name} ${f.args.map(a => `${a.name}: ${a.value}`).join(", ")}`);
+    case "transitions": return v.map(t => `${t.from.join(" | ")} -> ${t.to}${t.guard ? ` [${t.guard}]` : ""}`);
+    case "given": case "expect": return v.map(bind);
+    case "exempt": return v.map(e => `${e.path} because ${e.because}`);
+    default: return Array.isArray(v) ? v.map(x => typeof x === "string" ? x : JSON.stringify(x)) : [typeof v === "string" ? v : JSON.stringify(v)];
+  }
+}
+function fieldDiff(c) {
+  const a = lines(c.field, c.before), b = lines(c.field, c.after);
+  if (a.length === 1 && b.length === 1) return `<div class="lines"><div>${words(a[0], b[0])}</div></div>`;
+  const n = a.length, m = b.length;
+  const L = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const ops = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) { ops.push(["=", a[i]]); i++; j++; }
+    else if (i < n && (j === m || L[i + 1][j] >= L[i][j + 1])) { ops.push(["-", a[i]]); i++; }
+    else { ops.push(["+", b[j]]); j++; }
+  }
+  const out = [];
+  for (let k = 0; k < ops.length; k++) {
+    const [o, t] = ops[k];
+    if (o === "-" && ops[k + 1]?.[0] === "+") { out.push(`<div>${words(t, ops[k + 1][1])}</div>`); k++; }
+    else if (o === "=") out.push(`<div>${esc(t)}</div>`);
+    else out.push(`<div class="${o === "+" ? "add" : "rem"}">${esc(t)}</div>`);
+  }
+  return `<div class="lines">${out.join("") || '<div class="muted">—</div>'}</div>`;
+}
+// The rule's own fields; its cases and examples are drawn as parts.
+const RULE_FIELDS = ["trigger", "says", "does", "because", "decides", "otherwise", "judged", "facts", "watches", "rests_on"];
+function fields(item, keys) {
+  if (item.change !== "changed" || !item.was) return "";
+  return keys.filter(k => k in item.was).map(k => `<div class="field"><div class="fname">${esc(k.replace("_", " "))}</div>${fieldDiff({ field: k, before: item.was[k], after: item[k] })}</div>`).join("");
+}
+function partRow(p) {
+  const what = p.kind === "case"
+    ? `${p.trigger ? esc(p.trigger.kind) + " " : ""}${md(p.trigger?.text ?? p.title)}${p.outcome ? ` → <b>${esc(p.outcome.verb)}</b>${p.outcome.exact ? ` “${md(p.outcome.exact)}”` : ""}` : ""}`
+    : md(p.title);
+  const was = p.change === "changed" && p.was ? Object.keys(p.was).map(k => `<div class="field"><div class="fname">${esc(k)}</div>${fieldDiff({ field: k, before: p.was[k], after: p[k] })}</div>`).join("") : "";
+  return `<div class="part ${esc(p.change)}">${mark(p.change)} <span class="muted small">${esc(p.kind)}</span> <span class="ref">${esc(p.ref.split("/").pop())}</span> — <span class="ptitle">${what}</span>${was}</div>`;
+}
+function partsSheet(r) {
+  const ps = partsOf(r), moved = partsChanged(r), same = ps.length - moved.length;
+  if (!moved.length) return "";
+  return `<div style="margin-top:8px">${moved.map(partRow).join("")}${same ? `<div class="part muted small">${plural(same, "part")} unchanged</div>` : ""}</div>`;
+}
+function ruleSheet(r, reopenOf) {
+  const ro = reopenOf.get(r.ref) ?? [];
+  const body = r.change === "new" || r.change === "removed"
+    ? `${r.because ? `<p class="because">Because ${md(r.because)}.</p>` : ""}${r.rests_on?.length ? `<p class="small">Rests on ${r.rests_on.map(x => `<a data-go="#/r/${esc(x)}">${esc(short(x))}</a>`).join(", ")}</p>` : ""}${r.watches?.length ? `<p class="small">Watches ${r.watches.map(w => `<code>${esc(w)}</code>`).join(", ")}</p>` : ""}`
+    : "";
+  const tests = r.change !== "removed" ? (r.tests ?? []).filter(t => G.against.reopens.tests.includes(t)) : [];
+  return `<article class="change ${esc(r.change)}">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${mark(r.change)}<h3 style="margin:0">${sentence(r)}</h3>${r.change !== "removed" ? chip(r.state) : ""}</div>
+    <div class="small"><a data-go="#/r/${esc(r.ref)}" class="ref">${esc(r.ref)}</a>${r.change !== "removed" && r.source ? ` <span class="src">${esc(r.source.file)}:${esc(r.source.line)}</span>` : ""}</div>
+    ${body}${fields(r, RULE_FIELDS)}${partsSheet(r)}
+    ${r.change !== "removed" ? `<div class="reopens-row"><span class="muted">Re-opens:</span>${[...tests.map(t => `<span class="pill">▶ <code>${esc(t)}</code></span>`), ...ro.map(k => `<span class="pill">${esc(k)} judgement</span>`)].join("") || '<span class="muted">nothing</span>'}</div>` : ""}
+  </article>`;
+}
+function decisionSheet(d) {
+  const body = d.change === "changed" ? "" : `<p class="because">Because ${md(d.because)}.</p>${d.considered.length ? `<p class="small">Turned down: ${d.considered.map(md).join("; ")}</p>` : ""}`;
+  return `<article class="change decision ${esc(d.change)}">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${mark(d.change)}<span class="muted small">decision</span><h3 style="margin:0">${md(d.says)}</h3>${status(d.status)}</div>
+    <div class="small"><span class="ref">${esc(d.ref)}</span>${d.superseded_by ? ` · superseded by ${esc(d.superseded_by)}` : ""} · ${d.rested_on_by.length ? `rested on by ${d.rested_on_by.map(x => `<a data-go="#/r/${esc(x)}">${esc(short(x))}</a>`).join(", ")}` : "no rule rests on it"}</div>
+    ${body}${fields(d, ["status", "says", "because", "considered", "superseded_by"])}
+  </article>`;
+}
+function changesView() {
+  const a = G.against;
+  if (!a) return `<div class="empty">This graph has no change marks. Make it with <code>probata graph --against &lt;git-rev&gt;</code>.</div>`;
+  const c = a.counts, sum = k => c[k].new + c[k].changed + c[k].removed;
+  const tiles = `<div class="tiles">
+    <div class="tile new"><b>${c.rules.new}</b><span>rules new</span></div>
+    <div class="tile changed"><b>${c.rules.changed}</b><span>rules changed</span></div>
+    <div class="tile removed"><b>${c.rules.removed}</b><span>rules removed</span></div>
+    <div class="tile"><b>${sum("parts")}</b><span>cases and examples touched</span></div>
+    <div class="tile"><b>${sum("decisions")}</b><span>decisions touched</span></div>
+    <div class="tile"><b>${a.reopens.tests.length}</b><span>tests to run again</span></div>
+    <div class="tile"><b>${a.reopens.judgements.length}</b><span>judgements to make again</span></div></div>`;
+  const runner = f => G.tests.find(t => t.file === f)?.runner ?? "";
+  const reopen = `<div class="reopen"><h3>What this change re-opens</h3><div class="cols">
+    <div><strong class="small">Tests to run again</strong>${a.reopens.tests.length ? `<ul>${a.reopens.tests.map(t => `<li><code>${esc(t)}</code> <span class="muted small">${esc(runner(t))}</span></li>`).join("")}</ul>` : `<p class="muted small">None: no test cites what changed.</p>`}</div>
+    <div><strong class="small">Judgements to make again</strong>${a.reopens.judgements.length ? `<ul>${a.reopens.judgements.map(j => `<li><a data-go="#/r/${esc(j.ref)}">${esc(j.ref)}</a> <span class="pill">${esc(j.kind)}</span></li>`).join("")}</ul>` : `<p class="muted small">None.</p>`}</div>
+    </div></div>`;
+  const reopenOf = new Map();
+  for (const j of a.reopens.judgements) (reopenOf.get(j.ref) ?? reopenOf.set(j.ref, []).get(j.ref)).push(j.kind);
+  const order = { new: 0, changed: 1, removed: 2 };
+  const sheets = G.components.map(comp => {
+    const cid = comp.id;
+    const rs = rulesOf(cid), ds = (G.decisions ?? []).filter(d => d.component === cid), evs = G.events.filter(e => e.component === cid);
+    if (!rs.length && !ds.length && !evs.length && comp.change === "unchanged") return "";
+    const moved = rs.filter(r => r.change !== "unchanged").sort((x, y) => order[x.change] - order[y.change]);
+    const same = rs.filter(r => r.change === "unchanged");
+    const dmoved = ds.filter(d => d.change !== "unchanged"), dsame = ds.filter(d => d.change === "unchanged");
+    const emoved = evs.filter(e => e.change !== "unchanged");
+    const folded = [...same.map(r => `<li>${md(r.title)} <span class="ref">${esc(short(r.ref))}</span></li>`), ...dsame.map(d => `<li>decision ${esc(short(d.ref))} ${status(d.status)}</li>`)];
+    const head = `<div class="comp-head">${esc(cid)} ${mark(comp.change)}${comp.change === "changed" ? `<span class="small">${Object.keys(comp.was).map(esc).join(", ")} changed</span>` : ""}</div>`;
+    const events = emoved.length ? `<article class="change"><h3>Lifecycle events</h3>${emoved.map(e => `<div class="part ${esc(e.change)}">${mark(e.change)} <span class="ptitle">${esc(e.machine)} · ${esc(e.event)}</span>${e.change === "changed" ? fieldDiff({ field: "transitions", before: e.was.transitions, after: e.transitions }) : ""}</div>`).join("")}</article>` : "";
+    const fold = folded.length ? `<details class="folded"><summary>${plural(same.length, "rule")}${dsame.length ? ` and ${plural(dsame.length, "decision")}` : ""} unchanged</summary><ul>${folded.join("")}</ul></details>` : "";
+    return `${head}${dmoved.map(decisionSheet).join("")}${moved.map(r => ruleSheet(r, reopenOf)).join("")}${events}${fold}`;
+  }).join("");
+  return `<p class="crumbs">The working tree's specs read over <code>${esc(a.rev)}</code>: each changed spec and decision is a sheet, unchanged ones fold into one line.</p>${tiles}${reopen}${sheets}`;
+}
+
+// ---------- render ----------
+function render() {
+  if (!G) return;
+  const h = decodeURIComponent(location.hash || (marked() ? "#/changes" : "#/overview"));
+  let view, tab;
+  if (h.startsWith("#/r/")) { view = detailView(h.slice(4)); tab = "detail"; S.last = h; }
+  else if (h.startsWith("#/c/")) { view = rulesView(h.slice(4)); tab = "rules"; }
+  else if (h === "#/rules") { view = rulesView(null); tab = "rules"; }
+  else if (h === "#/detail") { view = S.last ? detailView(S.last.slice(4)) : rulesView(null); tab = S.last ? "detail" : "rules"; }
+  else if (h === "#/changes" && marked()) { view = changesView(); tab = "changes"; }
+  else { view = overview(); tab = "overview"; }
+  for (const t of ["overview", "rules", "detail", "changes"]) $("t-" + t).classList.toggle("on", t === tab);
+  $("t-detail").disabled = !S.last;
+  $("t-changes").disabled = !marked();
+  if (marked()) { const c = G.against.counts; $("t-changes").innerHTML = `Changes <span class="n">${c.rules.new + c.rules.changed + c.rules.removed + c.decisions.new + c.decisions.changed + c.decisions.removed}</span>`; }
+  $("sub").textContent = marked() ? `Marked against ${G.against.rev}` : "The specs at three zoom levels";
+  $("main").innerHTML = view;
+  scrollTo(0, 0);
+}
+const S = { last: null };
+if (window.PROBATA_GRAPH) accept(window.PROBATA_GRAPH);
+render();
+</script>
+</body>
+</html>

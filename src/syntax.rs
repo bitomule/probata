@@ -1,4 +1,7 @@
 //! Generic syntax tree: every fact is `head… ;` and every block is `head… { children }`.
+//! Three forms are written without `;` and recognised by their first tokens: a typed rule
+//! (`rule "Title": type { name: value … }`), an extension declaration (`extension name "path"`)
+//! and a component block (`component id { owns "path" … }`).
 //! It keeps comments so the formatter can reprint the file.
 
 use crate::diag::{Diagnostic, Pos};
@@ -6,6 +9,9 @@ use crate::lexer::{Comment, Tok, Token, lex};
 
 /// Marks a blank line among a statement's leading comments.
 pub const BLANK: &str = "\u{1}blank";
+
+/// The words that start an entry of a component block.
+const COMPONENT_ITEMS: &[&str] = &["owns", "exempt", "depends"];
 
 #[derive(Debug, Clone)]
 pub struct Stmt {
@@ -19,6 +25,25 @@ pub struct Stmt {
     /// Line of the `;` or the closing `}`.
     pub end_line: u32,
     /// A blank line separates it from the previous statement (or its comments do).
+    pub blank_before: bool,
+    /// The properties of a typed rule (`rule "Title": type { name: value … }`) or the settings
+    /// of an extension (`extension name "path" { name: value … }`).
+    pub props: Option<Vec<Item>>,
+    /// Written without `;`: the typed forms and what a component block holds.
+    pub bare: bool,
+}
+
+/// One entry of a property block: `name: value`.
+#[derive(Debug, Clone)]
+pub struct Item {
+    /// The property name, its words joined by one space (`back to`).
+    pub name: String,
+    pub pos: Pos,
+    /// The value's tokens: a string, a word, or a list `[…]`.
+    pub value: Vec<Token>,
+    pub leading: Vec<String>,
+    pub trailing: Option<String>,
+    pub end_line: u32,
     pub blank_before: bool,
 }
 
@@ -71,6 +96,17 @@ impl Parser {
         self.tokens.get(self.i)
     }
 
+    fn tok_at(&self, k: usize) -> Option<&Tok> {
+        self.tokens.get(self.i + k).map(|t| &t.tok)
+    }
+
+    fn word_at(&self, k: usize) -> Option<&str> {
+        match self.tok_at(k) {
+            Some(Tok::Word(w)) => Some(w),
+            _ => None,
+        }
+    }
+
     fn is_punct(&self, p: &str) -> bool {
         matches!(self.peek(), Some(Token { tok: Tok::Punct(q), .. }) if *q == p)
     }
@@ -116,6 +152,237 @@ impl Parser {
         }
     }
 
+    /// The comments left inside a block before its `}`, which is consumed. Returns its line.
+    fn close_block(&mut self, close: &Token) -> u32 {
+        let inner = self.take_leading(close.pos);
+        if !inner.is_empty() {
+            self.dangling.push((close.pos.line, inner));
+        }
+        self.i += 1;
+        close.pos.line
+    }
+
+    /// The forms written without `;`, recognised by their first tokens:
+    /// `rule "Title": type { … }`, `extension name "path" [{ … }]` and `component id { … }`.
+    fn typed_form(&mut self, leading: &[String], blank_before: bool) -> Option<Stmt> {
+        let pos = self.peek()?.pos;
+        let is_str = |t: Option<&Tok>| matches!(t, Some(Tok::Str(_)));
+        let mk = |head: Vec<Token>, end_line: u32| Stmt {
+            head,
+            body: None,
+            leading: leading.to_vec(),
+            trailing: None,
+            pos,
+            end_line,
+            blank_before,
+            props: None,
+            bare: true,
+        };
+        match self.word_at(0) {
+            Some("rule") if is_str(self.tok_at(1)) && self.tok_at(2) == Some(&Tok::Punct(":")) => {
+                let mut head = vec![];
+                while let Some(t) = self.peek().cloned() {
+                    if matches!(t.tok, Tok::Punct("{" | ";" | "}")) || head.len() == 4 {
+                        break;
+                    }
+                    head.push(t);
+                    self.i += 1;
+                }
+                let mut s = mk(head, pos.line);
+                if self.is_punct("{") {
+                    let open = self.peek().unwrap().pos;
+                    self.i += 1;
+                    let (items, close) = self.items(open);
+                    s.props = Some(items);
+                    s.end_line = close;
+                } else {
+                    self.errors.push(Diagnostic::error(pos, "P110", "a typed rule is `rule \"Title\": type { name: value … }`"));
+                    s.props = Some(vec![]);
+                }
+                s.trailing = self.take_trailing(s.end_line);
+                Some(s)
+            }
+            Some("extension") if self.word_at(1).is_some() && is_str(self.tok_at(2)) => {
+                let head = self.tokens[self.i..self.i + 3].to_vec();
+                self.i += 3;
+                let mut s = mk(head, self.tokens[self.i - 1].pos.line);
+                if self.is_punct("{") {
+                    let open = self.peek().unwrap().pos;
+                    self.i += 1;
+                    let (items, close) = self.items(open);
+                    s.props = Some(items);
+                    s.end_line = close;
+                }
+                if self.is_punct(";") {
+                    self.i += 1;
+                }
+                s.trailing = self.take_trailing(s.end_line);
+                Some(s)
+            }
+            Some("component") if self.word_at(1).is_some() && self.tok_at(2) == Some(&Tok::Punct("{")) => {
+                let head = self.tokens[self.i..self.i + 2].to_vec();
+                let open = self.tokens[self.i + 2].pos;
+                self.i += 3;
+                let mut s = mk(head, open.line);
+                let mut children: Vec<Stmt> = vec![];
+                loop {
+                    let Some(t) = self.peek().cloned() else {
+                        self.errors.push(Diagnostic::error(open, "P004", "block `{` is never closed with `}`"));
+                        break;
+                    };
+                    if t.tok == Tok::Punct("}") {
+                        s.end_line = self.close_block(&t);
+                        break;
+                    }
+                    if t.tok == Tok::Punct(";") {
+                        self.i += 1;
+                        continue;
+                    }
+                    let (lead, start) = self.take_leading_from(t.pos);
+                    let prev = children.last().map(|c| c.end_line).unwrap_or(open.line);
+                    let mut head = vec![t.clone()];
+                    self.i += 1;
+                    while let Some(n) = self.peek() {
+                        let starts = matches!(&n.tok, Tok::Word(w) if COMPONENT_ITEMS.contains(&w.as_str()));
+                        if starts || matches!(n.tok, Tok::Punct("}" | ";" | "{")) {
+                            break;
+                        }
+                        head.push(n.clone());
+                        self.i += 1;
+                    }
+                    if self.is_punct("{") {
+                        let at = self.peek().unwrap().pos;
+                        self.errors.push(Diagnostic::error(
+                            at,
+                            "P110",
+                            "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\" because \"…\"` and `depends on <component>`",
+                        ));
+                        self.i += 1;
+                    }
+                    let end_line = head.last().unwrap().pos.line;
+                    let trailing = self.take_trailing(end_line);
+                    children.push(Stmt {
+                        head,
+                        body: None,
+                        leading: lead,
+                        trailing,
+                        pos: t.pos,
+                        end_line,
+                        blank_before: start > prev + 1,
+                        props: None,
+                        bare: true,
+                    });
+                }
+                if self.is_punct(";") {
+                    self.i += 1;
+                }
+                s.body = Some(children);
+                s.trailing = self.take_trailing(s.end_line);
+                Some(s)
+            }
+            _ => None,
+        }
+    }
+
+    /// `name: value` entries up to the closing `}` (consumed).
+    /// Returns them and the line of the `}`.
+    fn items(&mut self, open: Pos) -> (Vec<Item>, u32) {
+        let mut out: Vec<Item> = vec![];
+        loop {
+            let Some(t) = self.peek().cloned() else {
+                self.errors.push(Diagnostic::error(open, "P004", "block `{` is never closed with `}`"));
+                return (out, open.line);
+            };
+            match &t.tok {
+                Tok::Punct("}") => {
+                    let close = self.close_block(&t);
+                    return (out, close);
+                }
+                Tok::Punct(";") => {
+                    self.i += 1;
+                    continue;
+                }
+                _ => {}
+            }
+            let (leading, start) = self.take_leading_from(t.pos);
+            let prev = out.last().map(|x| x.end_line).unwrap_or(open.line);
+            let blank_before = start > prev + 1;
+            // A block inside a rule (`example "name" { … }`): refused, and skipped whole.
+            if self.word_at(0) == Some("example") && matches!(self.tok_at(1), Some(Tok::Str(_))) && self.tok_at(2) == Some(&Tok::Punct("{")) {
+                let inner_open = self.tokens[self.i + 2].pos;
+                self.i += 3;
+                self.items(inner_open);
+                self.errors.push(Diagnostic::error(
+                    t.pos,
+                    "P110",
+                    "a rule holds `name: value` entries, not blocks",
+                ));
+                continue;
+            }
+            // The name is every word up to `:`.
+            let mut words = vec![];
+            while let Some(Tok::Word(w)) = self.tok_at(0) {
+                words.push(w.clone());
+                self.i += 1;
+            }
+            if words.is_empty() || self.tok_at(0) != Some(&Tok::Punct(":")) {
+                self.errors.push(Diagnostic::error(t.pos, "P110", "a property is `name: value`"));
+                // Skip the rest of the line, but never the `}` that closes the block.
+                if words.is_empty() && !matches!(t.tok, Tok::Punct("}")) {
+                    self.i += 1;
+                }
+                while let Some(n) = self.peek() {
+                    if n.pos.line != t.pos.line || n.tok == Tok::Punct("}") {
+                        break;
+                    }
+                    self.i += 1;
+                }
+                continue;
+            }
+            self.i += 1; // `:`
+            let value = self.value();
+            if value.is_empty() {
+                self.errors.push(Diagnostic::error(
+                    t.pos,
+                    "P110",
+                    format!("`{}:` needs a value: \"text\", a number, true or false, a name, or a list `[a, b]`", words.join(" ")),
+                ));
+            }
+            let end_line = value.last().map(|v| v.pos.line).unwrap_or(t.pos.line);
+            let trailing = self.take_trailing(end_line);
+            out.push(Item { name: words.join(" "), pos: t.pos, value, leading, trailing, end_line, blank_before });
+        }
+    }
+
+    /// One value: a string, a word, or a bracketed list (lists may nest).
+    fn value(&mut self) -> Vec<Token> {
+        let mut out = vec![];
+        match self.tok_at(0) {
+            Some(Tok::Str(_) | Tok::Word(_)) => {
+                out.push(self.tokens[self.i].clone());
+                self.i += 1;
+            }
+            Some(Tok::Punct("[")) => {
+                let mut depth = 0;
+                while let Some(t) = self.peek().cloned() {
+                    match t.tok {
+                        Tok::Punct("[") => depth += 1,
+                        Tok::Punct("]") => depth -= 1,
+                        Tok::Punct("{" | "}" | ";") => break,
+                        _ => {}
+                    }
+                    out.push(t);
+                    self.i += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
     /// `prev_end` is the line of the opening `{` (0 at file level).
     fn stmts(&mut self, in_block: bool, prev_end: u32) -> Vec<Stmt> {
         let mut out: Vec<Stmt> = Vec::new();
@@ -143,6 +410,10 @@ impl Parser {
             }
             let blank_before = prev_end > 0 && start_line > prev_end + 1;
             let pos = tok.pos;
+            if let Some(s) = self.typed_form(&leading, blank_before) {
+                out.push(s);
+                continue;
+            }
             let mut head = Vec::new();
             loop {
                 match self.peek().cloned() {
@@ -153,7 +424,7 @@ impl Parser {
                     Some(t) if t.tok == Tok::Punct(";") => {
                         self.i += 1;
                         let trailing = self.take_trailing(t.pos.line);
-                        out.push(Stmt { head, body: None, leading, trailing, pos, end_line: t.pos.line, blank_before });
+                        out.push(Stmt { head, body: None, leading, trailing, pos, end_line: t.pos.line, blank_before, props: None, bare: false });
                         break;
                     }
                     Some(t) if t.tok == Tok::Punct("{") => {
@@ -162,15 +433,7 @@ impl Parser {
                         let children = self.stmts(true, open_line);
                         let close = self.peek().cloned();
                         let end_line = match close {
-                            Some(c) if c.tok == Tok::Punct("}") => {
-                                // Comments left inside the block before `}`.
-                                let inner = self.take_leading(c.pos);
-                                if !inner.is_empty() {
-                                    self.dangling.push((c.pos.line, inner));
-                                }
-                                self.i += 1;
-                                c.pos.line
-                            }
+                            Some(c) if c.tok == Tok::Punct("}") => self.close_block(&c),
                             _ => {
                                 self.errors.push(Diagnostic::error(
                                     Pos { line: open_line, col: t.pos.col },
@@ -184,12 +447,12 @@ impl Parser {
                             self.i += 1;
                         }
                         let trailing = self.take_trailing(end_line);
-                        out.push(Stmt { head, body: Some(children), leading, trailing, pos, end_line, blank_before });
+                        out.push(Stmt { head, body: Some(children), leading, trailing, pos, end_line, blank_before, props: None, bare: false });
                         break;
                     }
                     Some(t) if t.tok == Tok::Punct("}") => {
                         self.errors.push(Diagnostic::error(t.pos, "P003", "fact without its closing `;` before `}`"));
-                        out.push(Stmt { head, body: None, leading, trailing: None, pos, end_line: t.pos.line, blank_before });
+                        out.push(Stmt { head, body: None, leading, trailing: None, pos, end_line: t.pos.line, blank_before, props: None, bare: false });
                         break;
                     }
                     Some(t) => {
@@ -199,5 +462,52 @@ impl Parser {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_rule_needs_no_semicolons_and_names_may_have_several_words() {
+        let src = "component x { owns \"App/\" owns not \"App/Gen/\" owns \"Lib/\" }\n\nrule \"Opens on top\": e2e {\n  session: loggedIn\n  from: \"You\"  # the tab\n  back to: \"Account\"\n  expect: [\"A\", \"B\"]\n  open: \"x://y\"\n}\n";
+        let f = parse(src);
+        assert!(f.errors.is_empty(), "{:?}", f.errors);
+        assert_eq!(f.stmts.len(), 2);
+        let comp = &f.stmts[0];
+        let heads: Vec<usize> = comp.body.as_ref().unwrap().iter().map(|s| s.head.len()).collect();
+        assert_eq!(heads, [2, 3, 2]);
+        let rule = &f.stmts[1];
+        let items = rule.props.as_ref().unwrap();
+        let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["session", "from", "back to", "expect", "open"]);
+        assert_eq!(items[1].trailing.as_deref(), Some("the tab"));
+        assert_eq!(items[3].value.len(), 5);
+    }
+
+    #[test]
+    fn an_example_block_in_a_rule_is_refused_and_skipped() {
+        let f = parse("component x;\n\nrule \"R\": unit {\n  when: \"w\"\n  example \"old\" {\n    input: \"x://y\"\n  }\n  then: \"t\"\n}\n");
+        assert_eq!(f.errors.iter().map(|e| (e.code, e.pos.line)).collect::<Vec<_>>(), [("P110", 5)]);
+        assert!(f.errors[0].message.contains("not blocks"));
+        let names: Vec<&str> = f.stmts[1].props.as_ref().unwrap().iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["when", "then"]);
+    }
+
+    #[test]
+    fn an_extension_declaration_may_carry_settings() {
+        let f = parse("component x;\n\nextension e2e \"tools/e2e\"\nextension unit \"tools/unit\" {\n  test: [\"--config=testing\"]\n}\n");
+        assert!(f.errors.is_empty(), "{:?}", f.errors);
+        assert_eq!(f.stmts.len(), 3);
+        assert!(f.stmts[1].props.is_none());
+        assert_eq!(f.stmts[2].props.as_ref().unwrap()[0].name, "test");
+    }
+
+    #[test]
+    fn a_property_without_a_colon_is_reported_and_skipped() {
+        let f = parse("component x;\n\nrule \"R\": unit {\n  when \"no colon\"\n  then: \"ok\"\n}\n");
+        assert_eq!(f.errors.iter().map(|e| (e.code, e.pos.line)).collect::<Vec<_>>(), [("P110", 4)]);
+        assert_eq!(f.stmts[1].props.as_ref().unwrap().len(), 1);
     }
 }

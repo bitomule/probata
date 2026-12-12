@@ -281,6 +281,10 @@ fn explanations(comp: &Component) -> Vec<(&str, &str, u32)> {
             out.push((s, &e.loc.file, e.loc.line));
         }
     }
+    for d in &comp.decisions {
+        let (f, l) = (d.loc.file.as_str(), d.loc.line);
+        out.extend([d.says.as_str(), d.because.as_str()].into_iter().chain(d.considered.iter().map(String::as_str)).map(|t| (t, f, l)));
+    }
     for r in &comp.rules {
         let (f, l) = (r.loc.file.as_str(), r.loc.line);
         out.extend(r.trigger.iter().map(|t| (t.text.as_str(), f, l)));
@@ -320,6 +324,7 @@ pub fn resolve_ref(model: &Model, comp: &Component, r: &str) -> Result<String, S
                 || c.rules.iter().any(|x| x.id == *id)
                 || c.machines.iter().any(|x| x.id == *id)
                 || c.extensions.iter().any(|x| x.id == *id)
+                || c.decisions.iter().any(|x| x.id == *id)
         }
         [owner, part] => {
             c.rules.iter().find(|x| x.id == *owner).is_some_and(|rl| {
@@ -470,7 +475,20 @@ fn check_dependencies(model: &Model, comp: &Component, out: &mut Vec<Diagnostic>
             err(&d.loc.file, d.loc.line, "P092", format!("there is no component `{}` (known: {})", d.component, known.join(", ")), false);
         }
     }
-    let refs = cross_refs(comp);
+    let mut refs = cross_refs(comp);
+    // `rests on other/decision` and `superseded by other/decision` need
+    // `depends on other` (one naming no component is reported by its own check).
+    let known = |l: &&crate::model::Link| l.path.split('/').next().is_some_and(|c| model.components.contains_key(c));
+    for r in &comp.rules {
+        for l in r.rests_on.iter().filter(known) {
+            refs.push((l.path.clone(), r.loc.file.clone(), l.line));
+        }
+    }
+    for d in &comp.decisions {
+        for l in d.superseded_by.iter().filter(known) {
+            refs.push((l.path.clone(), d.loc.file.clone(), l.line));
+        }
+    }
     for (name, file, line) in &refs {
         let other = name.split('/').next().unwrap_or_default();
         if other != comp.id && !comp.depends.iter().any(|d| d.component == other) {
@@ -485,8 +503,70 @@ fn check_dependencies(model: &Model, comp: &Component, out: &mut Vec<Diagnostic>
     }
 }
 
+/// The decision a `rests on` or `superseded by` names, if it names one.
+pub fn find_decision<'a>(model: &'a Model, reference: &str) -> Option<&'a crate::model::Decision> {
+    let [c, d] = reference.split('/').collect::<Vec<_>>()[..] else { return None };
+    model.components.get(c)?.decisions.iter().find(|x| x.id == d)
+}
+
+/// P095: a superseded decision names a replacement that stands (proposed or accepted). P096: a
+/// `rests on` names a decision. P097: a rule does not rest on a rejected or superseded decision.
+/// W109: a decision that stands and that no rule rests on or cites.
+fn check_decisions(model: &Model, out: &mut Vec<Diagnostic>) {
+    let diag = |out: &mut Vec<Diagnostic>, file: &str, line: u32, code: &'static str, msg: String, warn: bool| {
+        let pos = Pos { line, col: 1 };
+        let mut d = if warn { Diagnostic::warning(pos, code, msg) } else { Diagnostic::error(pos, code, msg) };
+        d.file = file.to_string();
+        out.push(d);
+    };
+    let mut cited: BTreeSet<String> = BTreeSet::new();
+    for comp in model.components.values() {
+        for (text, _, _) in explanations(comp) {
+            cited.extend(text_refs(text).iter().filter_map(|r| resolve_ref(model, comp, r).ok()));
+        }
+        for d in &comp.decisions {
+            let me = format!("{}/{}", comp.id, d.id);
+            let Some(l) = &d.superseded_by else { continue };
+            match find_decision(model, &l.path) {
+                _ if l.path == me => diag(out, &d.loc.file, l.line, "P095", format!("decision `{}` cannot be superseded by itself", d.id), false),
+                None => diag(out, &d.loc.file, l.line, "P095", format!("`superseded by {}` names no decision", l.path), false),
+                Some(n) if n.status == "superseded" || n.status == "rejected" => diag(
+                    out,
+                    &d.loc.file,
+                    l.line,
+                    "P095",
+                    format!("`{}` replaces `{}` but is {} itself: name the decision that stands now", l.path, d.id, n.status),
+                    false,
+                ),
+                Some(_) => {}
+            }
+        }
+        for r in &comp.rules {
+            for l in &r.rests_on {
+                cited.insert(l.path.clone());
+                match find_decision(model, &l.path) {
+                    None => diag(out, &r.loc.file, l.line, "P096", format!("`rests on {}` names no decision", l.path), false),
+                    Some(d) if d.status == "rejected" || d.status == "superseded" => {
+                        let instead = d.superseded_by.as_ref().map(|s| format!(": rest on `{}` instead", s.path)).unwrap_or_default();
+                        diag(out, &r.loc.file, l.line, "P097", format!("rule `{}` rests on `{}`, which is {}{instead}", r.id, l.path, d.status), false)
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    for comp in model.components.values() {
+        for d in comp.decisions.iter().filter(|d| d.status == "proposed" || d.status == "accepted") {
+            if !cited.contains(&format!("{}/{}", comp.id, d.id)) {
+                diag(out, &d.loc.file, d.loc.line, "W109", format!("decision `{}` is {} but no rule rests on it: add `rests on {};` to the rules it explains, or drop it", d.id, d.status, d.id), true);
+            }
+        }
+    }
+}
+
 pub fn check(model: &Model) -> Vec<Diagnostic> {
     let mut out = vec![];
+    check_decisions(model, &mut out);
     for comp in model.components.values() {
         check_dependencies(model, comp, &mut out);
         check_extension_uses(model, comp, &mut out);
@@ -693,6 +773,66 @@ mod tests {
         assert_eq!(got.len(), 1, "{got:?}");
         assert!(got[0].starts_with("P087@12: `across Lang` needs a capture per value") && got[0].contains("`{Lang}`"), "{got:?}");
         assert_eq!(diags(&judged("\"shots/total-{Lang}.png\"")), Vec::<String>::new());
+    }
+
+    #[test]
+    fn decisions_have_a_status_and_rules_rest_on_the_ones_that_stand() {
+        let src = "component x;\n\ndecision old-way {\n  status superseded;\n  superseded by new-way;\n  says \"Pay at once.\";\n  because \"simple\";\n}\n\ndecision new-way {\n  status accepted;\n  says \"Hold the payment.\";\n  because \"trust\";\n  considered \"pay at once\";\n}\n\ndecision maybe {\n  status proposed;\n  says \"Hold for a week.\";\n  because \"returns\";\n}\n\nrule r {\n  does \"hold\";\n  rests on new-way;\n  rests on maybe;\n}\n";
+        assert_eq!(diags(src), Vec::<String>::new());
+        // Resting on a superseded decision, or on nothing.
+        let bad = src.replace("rests on maybe;", "rests on old-way;\n  rests on nope;");
+        assert_eq!(
+            diags(&bad),
+            [
+                "P097@26: rule `r` rests on `x/old-way`, which is superseded: rest on `x/new-way` instead",
+                "P096@27: `rests on x/nope` names no decision",
+                "W109@17: decision `maybe` is proposed but no rule rests on it: add `rests on maybe;` to the rules it explains, or drop it",
+            ]
+        );
+        // Supersession: a superseded decision names a replacement that stands.
+        let src2 = src.replace("  superseded by new-way;\n", "");
+        assert!(diags(&src2).iter().any(|d| d.starts_with("P095@3: decision `old-way` is superseded: name the decision")), "{:?}", diags(&src2));
+        let src3 = src.replace("status accepted;", "status rejected;").replace("rests on new-way;\n", "");
+        assert!(diags(&src3).iter().any(|d| d.starts_with("P095@5: `x/new-way` replaces `old-way` but is rejected itself")), "{:?}", diags(&src3));
+        let src4 = src.replace("status proposed;", "status proposed;\n  superseded by new-way;");
+        assert!(diags(&src4).iter().any(|d| d.starts_with("P095@19: decision `maybe` is proposed, not superseded")), "{:?}", diags(&src4));
+        // Shape: status, says and because are required.
+        let src5 = "component x;\n\ndecision d {\n  says \"x\";\n  status maybe;\n  colour \"red\";\n}\n\nrule r {\n  does \"r\";\n  rests on d;\n}\n";
+        let got: Vec<String> = diags(src5).into_iter().map(|d| d.split(':').next().unwrap().to_string()).collect();
+        assert_eq!(got, ["P094@5", "P094@6", "P094@3", "P094@3"]);
+    }
+
+    #[test]
+    fn watches_takes_one_relative_path() {
+        let src = "component x;\n\nrule r {\n  does \"r\";\n  watches app/routes.rs;\n  watches \"app/**/*.json\";\n  watches /etc/passwd;\n  watches a b;\n}\n";
+        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        let codes: Vec<(&str, u32)> = diags.iter().map(|d| (d.code, d.pos.line)).collect();
+        assert_eq!(codes, [("P010", 7), ("P010", 8)]);
+        let w: Vec<&str> = model.components["x"].rules[0].watches.iter().map(|l| l.path.as_str()).collect();
+        assert_eq!(w, ["app/routes.rs", "app/**/*.json"]);
+    }
+
+    #[test]
+    fn every_diagnostic_code_is_documented_once() {
+        let mut in_src: BTreeSet<String> = BTreeSet::new();
+        for f in std::fs::read_dir("src").unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs")) {
+            let text = std::fs::read_to_string(f.path()).unwrap();
+            for (i, _) in text.match_indices('"') {
+                let code = text.get(i + 1..i + 5).unwrap_or_default();
+                let tail = text.get(i + 5..i + 6).unwrap_or_default();
+                if tail == "\"" && code.starts_with(['P', 'W', 'C']) && code[1..].chars().all(|c| c.is_ascii_digit()) {
+                    in_src.insert(code.to_string());
+                }
+            }
+        }
+        let doc = std::fs::read_to_string("docs/reference.md").unwrap();
+        let from = doc.find("## 15. Diagnostics").unwrap();
+        let table = &doc[from..from + doc[from..].find("\n## 16.").unwrap_or(doc.len() - from)];
+        let mut in_doc: Vec<String> = table.lines().filter_map(|l| l.strip_prefix("| `")).filter_map(|l| l.split('`').next()).map(str::to_string).collect();
+        in_doc.sort();
+        let unique: BTreeSet<String> = in_doc.iter().cloned().collect();
+        assert_eq!(unique.len(), in_doc.len(), "a code is documented twice");
+        assert_eq!(unique, in_src);
     }
 
     #[test]

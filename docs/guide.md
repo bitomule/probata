@@ -695,7 +695,7 @@ Exempt (left out of the test)
   BUILD.bazel  — build configuration
   src/checkout/generated/api.rs  — generated from the API schema
 
-examples/shop/specs/checkout.probata:48: error[C007]: `snapshot` in `checkout/refund-window` expects evidence at `**/__Snapshots__/RefundTests/*.*.png`, and no versioned file matches
+examples/shop/specs/checkout.probata:51: error[C007]: `snapshot` in `checkout/refund-window` expects evidence at `**/__Snapshots__/RefundTests/*.*.png`, and no versioned file matches
 tests/order_test.rs:9: error[C003]: `checkout/Order/refund`: machine `checkout/Order` has no event `refund` (events: cancel, deliver, pay, ship)
 tests/shipping_test.rs:9: error[C003]: `checkout/shiping-price/free-over-50`: component `checkout` has no rule `shiping-price`
 ```
@@ -790,23 +790,23 @@ test     missing tests/shipping_test.rs
 untested missing checkout/shipping-price/free-over-50
                  examples/shop/specs/checkout.probata:18
 untested missing checkout/buyer-completes-purchase
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.probata:42
 untested missing checkout/refund-window
-                 examples/shop/specs/checkout.probata:46
+                 examples/shop/specs/checkout.probata:48
 judged   missing checkout/summary-shows-total
-                 examples/shop/specs/checkout.probata:52
+                 examples/shop/specs/checkout.probata:55
                  tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.es-light.png
                  tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.it-light.png
                  tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.pt-light.png
 adequate missing checkout/Order/pay
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
                  tests/order_test.rs
 untested missing checkout/Order/ship
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/deliver
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/cancel
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 
 pending: 6 untested (its author writes the test), 2 tests to run (probata verify), 1 adequate and 1 judged to judge (probata judge)
 ```
@@ -916,15 +916,15 @@ With every test run and every judgement made, what is left is the author's:
 untested missing checkout/shipping-price/free-over-50
                  examples/shop/specs/checkout.probata:18
 untested missing checkout/buyer-completes-purchase
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.probata:42
 untested missing checkout/refund-window
-                 examples/shop/specs/checkout.probata:46
+                 examples/shop/specs/checkout.probata:48
 untested missing checkout/Order/ship
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/deliver
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/cancel
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 
 pending: 6 untested (its author writes the test), 0 tests to run (probata verify), 0 adequate and 0 judged to judge (probata judge)
 ```
@@ -990,15 +990,15 @@ adequate missing checkout/shipping-price
                  examples/shop/specs/checkout.probata:18
                  tests/shipping_test.rs
 untested missing checkout/buyer-completes-purchase
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.probata:42
 untested missing checkout/refund-window
-                 examples/shop/specs/checkout.probata:46
+                 examples/shop/specs/checkout.probata:48
 untested missing checkout/Order/ship
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/deliver
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/cancel
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 
 pending: 5 untested (its author writes the test), 1 tests to run (probata verify), 1 adequate and 0 judged to judge (probata judge)
 ```
@@ -1036,15 +1036,15 @@ test     stale   tests/order_test.rs
 test     stale   tests/shipping_test.rs
                  runner bazel
 untested missing checkout/buyer-completes-purchase
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.probata:42
 untested missing checkout/refund-window
-                 examples/shop/specs/checkout.probata:46
+                 examples/shop/specs/checkout.probata:48
 untested missing checkout/Order/ship
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/deliver
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/cancel
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 
 pending: 5 untested (its author writes the test), 2 tests to run (probata verify), 0 adequate and 0 judged to judge (probata judge)
 ```

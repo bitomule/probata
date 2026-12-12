@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""The `unit` rule type for Probata, backed by `bazel test` (probata.extension/1).
+
+A rule of type `unit` says what the code does when something happens, in plain text for its
+readers. It may add examples, also plain text: exact values go in backticks when they matter.
+
+    rule "Ignores unknown keys": unit {
+      when: "a chatbot link carries query keys it does not declare"
+      then: "the chatbot opens all the same, without them"
+      examples: ["`utm_source` and `campaign` in a link change nothing"]
+    }
+
+Its proof is the cited test passing. Its evidence is the test files that cite it
+(`// spec: <component>/<rule>`, exactly: a mark for rule `r-two` does not cite rule `r`) among the
+files the `tests` globs match. `check` checks nothing about `when`, `then` or the examples (it
+gives no findings): whether a test cites the rule is all there is to check, and Probata already
+selects only citing files as evidence. The type's adequate policy is "optional": a passing run is
+enough unless the project requires a judgement. `run` finds each test file's Bazel test targets
+with `bazel query` and runs them with `bazel test`.
+
+Settings (in the spec):
+  tests:   ["**/*Tests.swift"]   required: which files are tests
+  command: ["bazelisk"]          the program and its leading arguments
+  test:    ["--config=testing"]  extra arguments for `bazel test`, before the target
+"""
+
+import json
+import subprocess
+import sys
+
+PROTOCOL = "probata.extension/1"
+SETTINGS = {"tests", "command", "test"}
+
+
+class Refusal(Exception):
+    pass
+
+
+def texts(config, key, default):
+    v = config.get(key, default)
+    if isinstance(v, str):
+        v = [v]
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise Refusal(f"`{key}` is a list of texts")
+    return v
+
+
+def settings(config):
+    config = config or {}
+    unknown = sorted(set(config) - SETTINGS)
+    if unknown:
+        raise Refusal(f"unknown setting `{unknown[0]}`: the unit extension takes `tests`, `command` and `test`")
+    tests = texts(config, "tests", [])
+    if not tests:
+        raise Refusal("say which files are tests: `tests: [\"**/*Tests.swift\"]`")
+    return tests, texts(config, "command", ["bazelisk"]), texts(config, "test", [])
+
+
+def describe(req):
+    tests, _, _ = settings(req.get("config"))
+    return {
+        "types": [
+            {
+                "name": "unit",
+                "says": "What the code does when something happens, proved by unit tests that Bazel runs.",
+                "properties": [
+                    {"name": "when", "type": "Text", "required": True, "says": "The situation."},
+                    {"name": "then", "type": "Text", "required": True, "says": "What the code does."},
+                    {
+                        "name": "examples",
+                        "type": "[Text]",
+                        "required": False,
+                        "says": "Examples for readers, as plain text: exact values in backticks when they matter.",
+                    },
+                ],
+                "evidence": {"globs": tests},
+                "adequate": "optional",
+            }
+        ]
+    }
+
+
+def check(req):
+    """No findings: the text of a unit rule is for readers, and its proof is the cited test passing."""
+    settings(req.get("config"))
+    rule = req["rule"]
+    evidence = [ev["path"] for ev in req.get("evidence", [])]
+    return {"rule": rule["id"], "findings": [], "inputs": evidence}
+
+
+def capture(argv):
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True)
+    except OSError as e:
+        raise Refusal(f"cannot run `{argv[0]}`: {e}")
+    if p.returncode != 0:
+        raise Refusal(f"`{' '.join(argv)}` failed ({p.returncode})")
+    return p.stdout.strip()
+
+
+def targets(command, path):
+    """The Bazel test targets that hold a file: its label, then the tests in its package that depend on it."""
+    label = capture(command + ["query", path]).splitlines()[-1]
+    package = label.split(":")[0]
+    out = [l for l in capture(command + ["query", f"tests(rdeps({package}/..., {label}))"]).splitlines() if l.startswith(("//", "@"))]
+    if not out:
+        raise Refusal(f"{path}: no Bazel test target in {package} holds it")
+    return out
+
+
+def run(req):
+    _, command, test_args = settings(req.get("config"))
+    evidence = [ev["path"] for ev in req.get("evidence", [])]
+    ran, failed = [], []
+    for t in sorted({t for path in evidence for t in targets(command, path)}):
+        p = subprocess.run(command + ["test"] + test_args + [t], capture_output=True, text=True)
+        (ran if p.returncode == 0 else failed).append(t if p.returncode == 0 else f"{t} ({p.returncode}): " + "\n".join((p.stdout + p.stderr).strip().splitlines()[-5:]))
+    passed = bool(ran) and not failed
+    detail = ", ".join(ran) + " passed" if passed else "; ".join(failed) or "no test target to run"
+    return {"rule": req["rule"]["id"], "passed": passed, "detail": detail, "inputs": evidence}
+
+
+def main():
+    try:
+        req = json.loads(sys.stdin.read())
+        if req.get("protocol") != PROTOCOL:
+            raise Refusal(f"this extension speaks {PROTOCOL}")
+        handler = {"describe": describe, "check": check, "run": run}.get(req.get("request"))
+        if handler is None:
+            raise Refusal(f"unknown request `{req.get('request')}`")
+        out = handler(req)
+    except (Refusal, ValueError, KeyError) as e:
+        print(json.dumps({"protocol": PROTOCOL, "error": str(e)}))
+        return 1
+    out["protocol"] = PROTOCOL
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

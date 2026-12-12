@@ -1,0 +1,40 @@
+component chatbot-deeplink {
+  owns "App/Deeplink/"
+}
+
+extension unit "specs/extensions/unit" {
+  tests: ["App/**/Tests/*.swift"]
+  command: ["tools/fake-bazel"]
+  test: ["--config=testing"]
+}
+
+extension e2e "specs/extensions/e2e" {
+  command: ["tools/fake-mav"]
+  param udid: ["tools/booted-simulator.sh"]
+}
+
+rule "Opens the chatbot with source, sourceInfo and message": unit {
+  when: "the app opens a chatbot link with source, sourceInfo and message"
+  then: "the chatbot opens with those three values, unchanged"
+  examples: ["`myapp://chatbot?source=help_center&sourceInfo=360001&message=Hello%20World` opens with source `help_center`, sourceInfo `360001` and message `Hello World`"]
+}
+
+rule "Ignores unknown keys": unit {
+  when: "a chatbot link carries query keys it does not declare"
+  then: "the chatbot opens all the same, without them"
+  examples: ["`utm_source` and `campaign` in a link change nothing"]
+}
+
+rule "A logged-out user logs in before the chatbot opens": e2e {
+  session: loggedOut
+  open: "myapp://chatbot?source=help_center&message=Hello"
+  expect: ["Login or sign up", "Chat Support"]
+}
+
+rule "Opens on top of the current screen": e2e {
+  session: loggedIn
+  from: "You"
+  open: "myapp://chatbot?source=help_center&message=Hello"
+  expect: ["Chat Support"]
+  back to: "Account"
+}

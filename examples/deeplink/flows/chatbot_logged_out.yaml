@@ -1,0 +1,13 @@
+# spec: chatbot-deeplink/a-logged-out-user-logs-in-before-the-chatbot-opens
+name: chatbot link, logged out
+params:
+  udid: { required: true }
+steps:
+  - open: { clearState: true }
+  - wait: { text: "Home", timeout: 20s }
+  - openURL: { url: "myapp://chatbot?source=help_center&message=Hello" }
+  - wait: { text: "Login or sign up", timeout: 10s }
+  - tap: { id: "login_with_email" }
+  - type: "${params.email}"
+  - tap: { text: "Continue" }
+  - wait: { textRegex: "^Chat Support", timeout: 15s }

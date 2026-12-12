@@ -5,7 +5,8 @@
 
 use serde_json::{Value, json};
 
-use crate::model::{Binding, Component, Loc, Model, Outcome, Rule};
+use crate::changes::{self, Baseline};
+use crate::model::{Binding, Component, Decision, Loc, Model, Outcome, Rule};
 
 pub const SCHEMA: &str = "probata.views/0";
 
@@ -72,8 +73,50 @@ fn rule_view(model: &Model, comp: &Component, r: &Rule) -> Value {
             "source": source(&e.loc),
         })).collect::<Vec<_>>(),
         "judged": judged,
+        "type": r.ty,
+        "properties": if r.ty.is_some() { crate::typed::props_json(&r.props) } else { Value::Null },
         "source": source(&r.loc),
     })
+}
+
+fn decision_view(comp: &Component, d: &Decision, rested_on_by: Vec<String>) -> Value {
+    let mut v = crate::graph::decision_json(comp, d, rested_on_by);
+    let mut out = json!({ "view": "decision", "id": d.id });
+    for (k, x) in v.as_object_mut().unwrap().iter() {
+        out[k] = x.clone();
+    }
+    out
+}
+
+/// Marks a rule view, its examples and, with them, the rows of its decision table.
+fn mark_rule(v: &mut Value, old: &Model, model: &Model, reference: &str) {
+    let before = changes::find_rule(old, reference).map(|x| x.1);
+    let after = changes::find_rule(model, reference).map(|x| x.1);
+    let parts = changes::part_marks(before, after);
+    let item = |kind: &str, id: &str| parts.iter().find(|(i, k, _, _)| i == id && *k == kind).map(|p| p.3.clone()).unwrap_or(("unchanged", None));
+    for key in ["examples", "rows"] {
+        if let Some(items) = v[key].as_array_mut() {
+            for x in items.iter_mut() {
+                let (kind, id) = if key == "rows" { ("case", x["case"].as_str().unwrap_or_default().to_string()) } else { ("example", x["id"].as_str().unwrap_or_default().to_string()) };
+                changes::put(x, item(kind, &id));
+            }
+            // Removed parts, with their old content as the model held it.
+            let kind = if key == "rows" { "case" } else { "example" };
+            for (id, k, m, _) in parts.iter().filter(|p| p.1 == kind && p.3.0 == "removed") {
+                let mut x = json!({ "ref": format!("{reference}/{id}"), "kind": k, "change": "removed" });
+                x[if key == "rows" { "case" } else { "id" }] = json!(id);
+                for (f, val) in m {
+                    x[f] = val.clone();
+                }
+                items.push(x);
+            }
+        }
+    }
+    if v["view"] == json!("rule") {
+        changes::put(v, changes::rule_mark(old, model, reference));
+    } else {
+        v["change"] = changes::rule_mark(old, model, reference).0.into();
+    }
 }
 
 fn decision_table(comp: &Component, r: &Rule) -> Value {
@@ -98,7 +141,15 @@ fn decision_table(comp: &Component, r: &Rule) -> Value {
     })
 }
 
+#[cfg(test)]
 pub fn views(model: &Model, only: Option<&str>) -> Value {
+    views_against(model, only, None, None)
+}
+
+/// The views, marked against a baseline when one is given (`view --against <rev>`).
+pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>, cx: Option<&crate::verify::Context>) -> Value {
+    let old = base.map(|b| &b.model);
+    let rested = crate::graph::rested_on_by(model);
     let mut out = vec![];
     // A view is wanted when `--ref` names it, something above it (its component), or an item
     // it contains (`comp/rule/case`, `comp/Kind`, `comp/Machine/event`).
@@ -145,7 +196,7 @@ pub fn views(model: &Model, only: Option<&str>) -> Value {
                     }))
                 })
                 .collect();
-            out.push(json!({
+            let mut v = json!({
                 "view": "state-machine",
                 "ref": reference,
                 "id": m.id,
@@ -153,32 +204,110 @@ pub fn views(model: &Model, only: Option<&str>) -> Value {
                 "states": m.states.iter().map(|s| json!({ "id": s.id, "initial": s.initial, "final": s.is_final })).collect::<Vec<_>>(),
                 "edges": edges,
                 "source": source(&m.loc),
-            }));
+            });
+            if let Some(o) = old {
+                // Each edge carries the mark of its event; an event the baseline had and this one
+                // does not comes back as removed edges.
+                for e in v["edges"].as_array_mut().unwrap() {
+                    let ev = e["event"].as_str().unwrap_or_default().to_string();
+                    changes::put(e, changes::event_mark(o, model, &comp.id, &m.id, &ev));
+                }
+                if let Some(om) = changes::find_machine(o, &comp.id, &m.id) {
+                    for t in om.transitions.iter().filter(|t| !m.transitions.iter().any(|x| x.event == t.event)) {
+                        for f in &t.from {
+                            v["edges"].as_array_mut().unwrap().push(json!({ "event": t.event, "from": f, "to": t.to, "guard": t.guard, "change": "removed" }));
+                        }
+                    }
+                }
+            }
+            out.push(v);
+        }
+        for d in &comp.decisions {
+            let reference = format!("{}/{}", comp.id, d.id);
+            if !wanted(&reference, &[]) {
+                continue;
+            }
+            let mut v = decision_view(comp, d, rested.get(&reference).cloned().unwrap_or_default());
+            if let Some(o) = old {
+                changes::put(&mut v, changes::decision_mark(o, model, &reference));
+            }
+            out.push(v);
         }
         for r in &comp.rules {
             let reference = format!("{}/{}", comp.id, r.id);
             let cases: Vec<String> = r.cases.iter().map(|c| format!("{reference}/{}", c.id)).collect();
             let examples: Vec<String> = r.examples.iter().map(|e| format!("{reference}/{}", e.id)).collect();
+            let had_cases = old.and_then(|o| changes::find_rule(o, &reference)).is_some_and(|(_, x)| !x.cases.is_empty());
             if wanted(&reference, &[cases.as_slice(), examples.as_slice()].concat()) {
-                out.push(rule_view(model, comp, r));
+                let mut v = rule_view(model, comp, r);
+                if let Some(o) = old {
+                    mark_rule(&mut v, o, model, &reference);
+                }
+                out.push(v);
             }
-            if !r.cases.is_empty() && wanted(&reference, &cases) {
-                out.push(decision_table(comp, r));
+            if (!r.cases.is_empty() || had_cases) && wanted(&reference, &cases) {
+                let mut v = decision_table(comp, r);
+                if let Some(o) = old {
+                    mark_rule(&mut v, o, model, &reference);
+                }
+                out.push(v);
             }
         }
     }
+    // What the baseline had and this model does not, with its old content.
+    if let Some(o) = old {
+        let o_rested = crate::graph::rested_on_by(o);
+        for comp in o.components.values() {
+            for r in comp.rules.iter() {
+                let reference = format!("{}/{}", comp.id, r.id);
+                if changes::find_rule(model, &reference).is_some() || !wanted(&reference, &[]) {
+                    continue;
+                }
+                let mut v = rule_view(o, comp, r);
+                changes::put(&mut v, ("removed", None));
+                out.push(v);
+            }
+            for d in &comp.decisions {
+                let reference = format!("{}/{}", comp.id, d.id);
+                if changes::find_decision(model, &reference).is_some() || !wanted(&reference, &[]) {
+                    continue;
+                }
+                let mut v = decision_view(comp, d, o_rested.get(&reference).cloned().unwrap_or_default());
+                changes::put(&mut v, ("removed", None));
+                out.push(v);
+            }
+        }
+    }
+    let mut components: Vec<Value> = model.components.values().map(|c| {
+        let mut v = component_view(c);
+        if let Some(o) = old {
+            changes::put(&mut v, changes::component_mark(o, model, &c.id));
+        }
+        v
+    }).collect();
+    if let Some(o) = old {
+        for c in o.components.values().filter(|c| !model.components.contains_key(&c.id)) {
+            let mut v = component_view(c);
+            changes::put(&mut v, ("removed", None));
+            components.push(v);
+        }
+    }
+    let mut result = json!({ "schema": SCHEMA, "components": components, "views": out });
+    if let Some(b) = base {
+        result["against"] = changes::summary(b, model, cx);
+    }
+    result
+}
+
+fn component_view(c: &Component) -> Value {
     json!({
-        "schema": SCHEMA,
-        "components": model.components.values().map(|c| json!({
             "id": c.id, "files": c.files,
             "owns": c.owns.iter().map(|o| &o.path).collect::<Vec<_>>(),
             "owns_not": c.owns_not.iter().map(|o| &o.path).collect::<Vec<_>>(),
             "exempt": c.exempt.iter().map(|e| json!({ "path": e.path, "because": e.because, "source": source(&e.loc) })).collect::<Vec<_>>(),
             "depends": c.depends.iter().map(|d| &d.component).collect::<Vec<_>>(),
             "uses": c.uses.iter().map(|u| &u.component).collect::<Vec<_>>(),
-            "rules": c.rules.len(), "machines": c.machines.len(),
-        })).collect::<Vec<_>>(),
-        "views": out,
+            "rules": c.rules.len(), "machines": c.machines.len(), "decisions": c.decisions.len(),
     })
 }
 
@@ -216,5 +345,27 @@ mod tests {
         assert_eq!(c["exempt"][0]["because"], json!("prose"));
         assert_eq!(c["depends"], json!([]));
         assert_eq!(c["uses"], json!(["shots"]));
+    }
+
+    #[test]
+    fn against_a_baseline_views_carry_marks_and_keep_what_was_removed() {
+        let (before, _) = crate::analyze(&[("x.probata".into(), SRC.into())]);
+        let head = SRC.replace("refuse \"No.\";", "refuse \"Not now.\";").replace("  example e {\n    expect \"allowed\";\n  }\n", "").replace("  go: a -> b;\n", "  go: a -> b;\n  back: a -> b;\n");
+        let (after, diags) = crate::analyze(&[("x.probata".into(), head)]);
+        assert!(diags.is_empty(), "{diags:?}");
+        let base = Baseline { rev: "HEAD".into(), model: before, errors: 0 };
+        let v = views_against(&after, None, Some(&base), None);
+        let view = |name: &str| v["views"].as_array().unwrap().iter().find(|x| x["view"] == json!(name)).unwrap().clone();
+        let rule = view("rule");
+        assert_eq!(rule["change"], json!("changed"));
+        assert_eq!(rule["examples"][0]["change"], json!("removed"));
+        let table = view("decision-table");
+        assert_eq!(table["rows"][0]["change"], json!("changed"));
+        assert_eq!(table["rows"][0]["was"], json!({ "outcome": { "verb": "refuse", "exact": "No." } }));
+        let m = view("state-machine");
+        let marks: Vec<(&str, &str)> = m["edges"].as_array().unwrap().iter().map(|e| (e["event"].as_str().unwrap(), e["change"].as_str().unwrap())).collect();
+        assert_eq!(marks, [("go", "unchanged"), ("back", "new")]);
+        assert_eq!(v["components"][0]["change"], json!("unchanged"));
+        assert_eq!(v["against"]["counts"]["parts"], json!({ "new": 0, "changed": 1, "removed": 1, "unchanged": 0 }));
     }
 }

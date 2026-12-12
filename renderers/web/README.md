@@ -1,12 +1,31 @@
-# Demo web renderer
+# Demo web renderers
 
-Not part of Probata. Probata produces views as data (`probata.views/0`); this static page draws them. No server, no dependencies.
+Not part of Probata. Probata produces data; these static pages draw it. No server, no dependencies.
+
+## `index.html`: the views
 
 ```sh
-cargo run -q -- view examples > /tmp/views.json      # then drop the file on the page
+probata view examples/shop > /tmp/views.json      # then drop the file on the page
 # or, to open it already loaded:
-(printf 'window.PROBATA_VIEWS = '; cargo run -q -- view examples; printf ';') > renderers/web/views.js
+(printf 'window.PROBATA_VIEWS = '; probata view examples/shop; printf ';') > renderers/web/views.js
 open -a "Google Chrome" renderers/web/index.html
 ```
 
-`views.js` is generated and ignored by git.
+## `review.html`: levels and changes
+
+Draws `probata.graph/0`. **Map**: rules by level of `refines` (top claims first, then what refines
+them), the decisions they rest on, the tests that cite them and the runners that run those; a card
+shows its title and state, and opens to its full text. **Change review**: with a graph made with
+`--against <git-rev>`, every spec and decision is a sheet with its mark (new, changed with each
+field as it was and as it is, removed and struck), the unchanged ones fold into one line per
+component, and the tests and judgements the change re-opens come first.
+
+```sh
+probata graph examples/shop/specs --root examples/shop --against HEAD~1 > /tmp/graph.json   # drop it on the page
+# or, to open it already loaded:
+(printf 'window.PROBATA_GRAPH = '; probata graph examples/shop/specs --root examples/shop --against HEAD~1; printf ';') > renderers/web/graph.js
+open -a "Google Chrome" renderers/web/review.html
+```
+
+`sample/graph.json` is the shop's graph marked against the commit before its last spec change.
+`views.js` and `graph.js` are generated and ignored by git.

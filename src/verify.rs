@@ -13,19 +13,23 @@
 //! `probata validate` lists every item that is not valid; a validator (an agent that did not write
 //! the work, per the validation skill) runs `verify` and records judgements with `probata judge`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write as _;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::coverage::{self, path_matches};
+use crate::extension::{self, CheckResult};
 use crate::ledger::{self, JudgedEntry, Judgement, SuiteEntry};
-use crate::model::{Binding, Component, Machine, Model, Rule, Runner};
+use crate::model::{Binding, Component, ExtDecl, Machine, Model, Rule, Runner};
+use crate::typed::TypeSchema;
 
 const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp"];
 const VIDEO: &[&str] = &["mov", "mp4", "webm"];
@@ -51,6 +55,12 @@ pub fn rule_hash(rule: &Rule) -> String {
     hash(v.to_string().as_bytes())
 }
 
+/// Fingerprint of a decision's meaning: its status, texts and replacement, without locations.
+pub fn decision_hash(d: &crate::model::Decision) -> String {
+    let v = serde_json::json!({ "status": d.status, "says": d.says, "because": d.because, "considered": d.considered, "superseded_by": d.superseded_by });
+    hash(v.to_string().as_bytes())
+}
+
 fn file_hash(root: &Path, f: &str) -> String {
     std::fs::read(root.join(f)).map(|b| hash(&b)).unwrap_or_else(|_| "missing".into())
 }
@@ -59,7 +69,7 @@ fn owned(c: &Component, f: &str) -> bool {
     c.owns.iter().any(|p| path_matches(&p.path, f)) && !c.owns_not.iter().any(|p| path_matches(&p.path, f))
 }
 
-fn find_rule<'a>(model: &'a Model, reference: &str) -> Option<&'a Rule> {
+pub fn find_rule<'a>(model: &'a Model, reference: &str) -> Option<&'a Rule> {
     let (c, r) = reference.split_once('/')?;
     model.components.get(c)?.rules.iter().find(|x| x.id == r)
 }
@@ -136,24 +146,214 @@ pub struct Context<'a> {
     pub marks: BTreeMap<String, BTreeSet<String>>,
     /// Rule → the evidence files its extension facts find.
     pub found_evidence: BTreeMap<String, Vec<String>>,
+    /// The citing files some runner runs, found once: the questions below ask it per unit.
+    pub run_files: BTreeSet<String>,
+    /// The `check` answer of each typed rule, asked once per command.
+    checks: RefCell<BTreeMap<String, Result<CheckResult, String>>>,
+    /// While set, every file a fingerprint hashes is noted here: what that fingerprint rests on.
+    trace: RefCell<Option<BTreeSet<String>>>,
+    /// File hashes, kept once `memoize_hashes` is called: for commands that change nothing on disk.
+    hashes: RefCell<Option<HashMap<String, String>>>,
+    /// Component → the versioned files it owns, and rule → the files it watches, found once.
+    owned: RefCell<HashMap<String, Rc<Vec<String>>>>,
+    watched: RefCell<HashMap<String, Rc<Vec<String>>>>,
+    /// Whether `files` is sorted, as git lists it: then a pattern is looked up by bisection.
+    sorted: bool,
 }
 
+/// The versioned files and their marks (`coverage::versioned_marks`: only the files the marks
+/// cache does not answer for are read), and the evidence extensions find by name.
 pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
-    let rep = coverage::report(model, root)?;
-    let mut cites: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut marks: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut found_evidence: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for m in &rep.marks {
-        cites.entry(m.file.clone()).or_default().insert(unit_of(&m.reference));
-        marks.entry(m.file.clone()).or_default().insert(m.reference.clone());
-        if m.line == 0 {
-            found_evidence.entry(m.reference.clone()).or_default().push(m.file.clone());
+    let (files, marks) = coverage::versioned_marks(root)?;
+    crate::timing::mark("versioned files and marks");
+    let mut cx = Context::new(model, root, files);
+    for m in marks.iter().filter(|m| coverage::resolves(model, &m.reference)) {
+        cx.add_mark(m);
+    }
+    let found: Vec<coverage::Mark> = coverage::fact_evidence(model, &cx.files)
+        .into_iter()
+        .flat_map(|(c, r, _, _, fs)| fs.into_iter().map(move |p| coverage::Mark { file: p.clone(), line: 0, reference: format!("{}/{}", c.id, r.id) }))
+        .collect();
+    found.iter().for_each(|m| cx.add_mark(m));
+    cx.run_files = cx.cites.keys().filter(|f| cx.runner_for(f).is_some()).cloned().collect();
+    Ok(cx)
+}
+
+/// The context as `coverage::report` builds it, reading every versioned file: what `context` is
+/// compared with.
+#[cfg(test)]
+pub fn context_from_report<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
+    let mut cx = Context::new(model, root, coverage::git_files(root)?);
+    coverage::report(model, root)?.marks.iter().for_each(|m| cx.add_mark(m));
+    cx.run_files = cx.cites.keys().filter(|f| cx.runner_for(f).is_some()).cloned().collect();
+    Ok(cx)
+}
+
+impl<'a> Context<'a> {
+    fn new(model: &'a Model, root: &Path, files: Vec<String>) -> Self {
+        Context {
+            model,
+            root: root.to_path_buf(),
+            cites: BTreeMap::new(),
+            marks: BTreeMap::new(),
+            found_evidence: BTreeMap::new(),
+            run_files: BTreeSet::new(),
+            checks: RefCell::new(BTreeMap::new()),
+            trace: RefCell::new(None),
+            hashes: RefCell::new(None),
+            owned: RefCell::new(HashMap::new()),
+            watched: RefCell::new(HashMap::new()),
+            sorted: files.is_sorted(),
+            files,
         }
     }
-    Ok(Context { model, root: root.to_path_buf(), files: coverage::git_files(root)?, cites, marks, found_evidence })
+
+    fn add_mark(&mut self, m: &coverage::Mark) {
+        self.cites.entry(m.file.clone()).or_default().insert(unit_of(&m.reference));
+        self.marks.entry(m.file.clone()).or_default().insert(m.reference.clone());
+        if m.line == 0 {
+            self.found_evidence.entry(m.reference.clone()).or_default().push(m.file.clone());
+        }
+    }
 }
 
 impl Context<'_> {
+    /// From now on, each file is hashed once: for a command that changes nothing on disk while it runs.
+    pub fn memoize_hashes(&self) {
+        self.hashes.borrow_mut().get_or_insert_with(HashMap::new);
+    }
+
+    /// The versioned files a component owns.
+    fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
+        if let Some(v) = self.owned.borrow().get(&c.id) {
+            return v.clone();
+        }
+        let v: Rc<Vec<String>> = Rc::new(self.matching(c.owns.iter().map(|o| o.path.as_str())).into_iter().filter(|f| owned(c, f)).cloned().collect());
+        self.owned.borrow_mut().insert(c.id.clone(), v.clone());
+        v
+    }
+
+    /// The versioned files any of `patterns` match (`coverage::path_matches`), in their order.
+    /// Git lists them sorted: each pattern looks only among the paths that start with what it
+    /// fixes before its first wildcard, found by bisection.
+    fn matching<'p>(&self, patterns: impl IntoIterator<Item = &'p str>) -> Vec<&String> {
+        self.matching_at(patterns).into_iter().map(|i| &self.files[i]).collect()
+    }
+
+    fn matching_at<'p>(&self, patterns: impl IntoIterator<Item = &'p str>) -> BTreeSet<usize> {
+        let mut at: BTreeSet<usize> = BTreeSet::new();
+        for p in patterns {
+            let range = if self.sorted {
+                let fixed = &p[..p.find(['*', '?']).unwrap_or(p.len())];
+                let lo = self.files.partition_point(|f| f.as_str() < fixed);
+                lo..lo + self.files[lo..].partition_point(|f| f.starts_with(fixed))
+            } else {
+                0..self.files.len()
+            };
+            at.extend(range.filter(|i| path_matches(p, &self.files[*i])));
+        }
+        at
+    }
+
+    /// The versioned files a rule (`component/rule`) watches.
+    fn watched_by(&self, reference: &str, r: &Rule) -> Rc<Vec<String>> {
+        if let Some(v) = self.watched.borrow().get(reference) {
+            return v.clone();
+        }
+        let v: Rc<Vec<String>> = Rc::new(self.matching(r.watches.iter().map(|w| w.path.as_str())).into_iter().cloned().collect());
+        self.watched.borrow_mut().insert(reference.to_string(), v.clone());
+        v
+    }
+
+    /// The hash of a versioned file, as every fingerprint reads it.
+    fn file_hash(&self, f: &str) -> String {
+        if let Some(t) = self.trace.borrow_mut().as_mut() {
+            t.insert(f.to_string());
+        }
+        if let Some(memo) = self.hashes.borrow_mut().as_mut() {
+            return memo.entry(f.to_string()).or_insert_with(|| file_hash(&self.root, f)).clone();
+        }
+        file_hash(&self.root, f)
+    }
+
+    /// Runs `f` (a fingerprint) and returns, with its result, the files it hashed: exactly the
+    /// files whose change would change that fingerprint. `probata context` asks this to say what
+    /// a change to some files reopens, without changing them.
+    pub fn files_hashed_by<T>(&self, f: impl FnOnce() -> T) -> (T, BTreeSet<String>) {
+        let outer = self.trace.replace(Some(BTreeSet::new()));
+        let out = f();
+        let seen = self.trace.replace(outer).unwrap_or_default();
+        if let Some(t) = self.trace.borrow_mut().as_mut() {
+            t.extend(seen.iter().cloned());
+        }
+        (out, seen)
+    }
+
+    /// A rule whose type an extension offers, with its type and that extension.
+    pub fn typed_ext(&self, reference: &str) -> Option<(&Rule, &TypeSchema, &ExtDecl)> {
+        let r = find_rule(self.model, reference)?;
+        let schema = self.model.types.get(r.ty.as_deref()?)?;
+        let ext = schema.extension.as_deref()?;
+        let d = self.model.ext_decls.iter().find(|d| d.name == ext)?;
+        Some((r, schema, d))
+    }
+
+    /// A typed rule's evidence: the versioned files its type reads (its `evidence` globs) that
+    /// cite the rule or one of its examples.
+    pub fn typed_evidence(&self, reference: &str, schema: &TypeSchema) -> Vec<String> {
+        let prefix = format!("{reference}/");
+        self.marks
+            .iter()
+            .filter(|(_, ms)| ms.iter().any(|m| m == reference || m.starts_with(&prefix)))
+            .filter(|(f, _)| schema.evidence.is_empty() || schema.evidence.iter().any(|g| path_matches(g, f)))
+            .map(|(f, _)| f.clone())
+            .collect()
+    }
+
+    /// The extension's `check` of a typed rule, asked once.
+    pub fn typed_check(&self, reference: &str) -> Result<CheckResult, String> {
+        if let Some(hit) = self.checks.borrow().get(reference) {
+            return hit.clone();
+        }
+        let (r, schema, d) = self.typed_ext(reference).ok_or_else(|| format!("`{reference}` is not a rule whose type an extension offers"))?;
+        let evidence = self.typed_evidence(reference, schema);
+        let got = extension::check(d, &self.root, reference, r, &evidence, &self.files);
+        self.checks.borrow_mut().insert(reference.to_string(), got.clone());
+        got
+    }
+
+    /// A typed rule's pass holds while the rule's meaning (its properties), the files the
+    /// extension said its answer rests on (`inputs`), the component's code and the files the
+    /// rule watches stay as they were.
+    pub fn typed_fingerprint(&self, c: &Component, reference: &str, inputs: &[String]) -> String {
+        let r = find_rule(self.model, reference);
+        let mut text = format!("typed/1\n{reference}\0{}\n", r.map(rule_hash).unwrap_or_default());
+        for f in inputs {
+            text.push_str(&format!("input\0{f}\0{}\n", self.file_hash(f)));
+        }
+        for f in self.owned_files(c).iter() {
+            text.push_str(&format!("{f}\0{}\n", self.file_hash(f)));
+        }
+        for f in r.map(|r| self.watched_by(reference, r)).unwrap_or_default().iter() {
+            text.push_str(&format!("watch\0{f}\0{}\n", self.file_hash(f)));
+        }
+        hash(text.as_bytes())
+    }
+
+    /// An adequate judgement of a typed rule rests on its meaning, the decisions it rests on and
+    /// the files the extension's answer rests on.
+    pub fn typed_adequate_fingerprint(&self, reference: &str, inputs: &[String]) -> String {
+        let mut text = format!("adequate-typed/1\n{}\n", unit_hash(self.model, reference).unwrap_or_default());
+        for l in find_rule(self.model, reference).map(|r| r.rests_on.as_slice()).unwrap_or(&[]) {
+            let h = crate::types::find_decision(self.model, &l.path).map(decision_hash).unwrap_or_default();
+            text.push_str(&format!("rests on\0{}\0{h}\n", l.path));
+        }
+        for f in inputs {
+            text.push_str(&format!("{f}\0{}\n", self.file_hash(f)));
+        }
+        hash(text.as_bytes())
+    }
+
     /// The runner that runs a file, from the extensions the citing components use: the first whose
     /// `runs` globs match it. Production code and evidence that cite a rule are not tests.
     pub fn runner_for(&self, file: &str) -> Option<&Runner> {
@@ -171,7 +371,7 @@ impl Context<'_> {
 
     /// Whether a test a runner runs cites this exact reference (`component/rule/case`).
     fn tested(&self, reference: &str) -> bool {
-        self.marks.iter().any(|(f, ms)| ms.contains(reference) && self.runner_for(f).is_some())
+        self.marks.iter().any(|(f, ms)| ms.contains(reference) && self.run_files.contains(f))
     }
 
     /// The parts of a rule no test a runner runs cites by name. A judged rule's judge reads all
@@ -185,40 +385,57 @@ impl Context<'_> {
 
     /// Files that cite a unit and that some runner runs.
     pub fn tests_citing(&self, reference: &str) -> Vec<&String> {
-        self.cites.iter().filter(|(f, rs)| rs.contains(reference) && self.runner_for(f).is_some()).map(|(f, _)| f).collect()
+        self.cites.iter().filter(|(f, rs)| rs.contains(reference) && self.run_files.contains(*f)).map(|(f, _)| f).collect()
     }
 
-    /// A test file's pass for one component holds while the file, the component's code and the
-    /// meaning of the component's rules the file cites stay as they were.
+    /// A test file's pass for one component holds while the file, the component's code, the
+    /// meaning of the component's rules the file cites and the files those rules watch stay as
+    /// they were.
     pub fn test_fingerprint(&self, c: &Component, file: &str) -> String {
-        let mut text = format!("test/1\n{file}\0{}\n", file_hash(&self.root, file));
-        for f in self.files.iter().filter(|f| owned(c, f)) {
-            text.push_str(&format!("{f}\0{}\n", file_hash(&self.root, f)));
+        let mut text = format!("test/1\n{file}\0{}\n", self.file_hash(file));
+        for f in self.owned_files(c).iter() {
+            text.push_str(&format!("{f}\0{}\n", self.file_hash(f)));
         }
+        let mut watched_files: BTreeSet<String> = BTreeSet::new();
         for u in self.cites.get(file).into_iter().flatten().filter(|u| u.starts_with(&format!("{}/", c.id))) {
             if let Some(h) = unit_hash(self.model, u) {
                 text.push_str(&format!("{u}\0{h}\n"));
             }
+            if let Some(r) = find_rule(self.model, u) {
+                watched_files.extend(self.watched_by(u, r).iter().cloned());
+            }
+        }
+        for f in &watched_files {
+            text.push_str(&format!("watch\0{f}\0{}\n", self.file_hash(f)));
         }
         hash(text.as_bytes())
     }
 
-    /// An adequate judgement says the tests really check the unit: it rests on the unit's meaning
-    /// and every test file that cites it. Change either and the judgement is open again.
+    /// An adequate judgement says the tests really check the unit: it rests on the unit's meaning,
+    /// the meaning of every decision it rests on, and every test file that cites it. Change any
+    /// and the judgement is open again.
     pub fn adequate_fingerprint(&self, reference: &str) -> String {
         let mut text = format!("adequate/1\n{}\n", unit_hash(self.model, reference).unwrap_or_default());
+        // The judge reads the decisions the rule rests on: a change to one re-opens the judgement.
+        for l in find_rule(self.model, reference).map(|r| r.rests_on.as_slice()).unwrap_or(&[]) {
+            let h = crate::types::find_decision(self.model, &l.path).map(decision_hash).unwrap_or_default();
+            text.push_str(&format!("rests on\0{}\0{h}\n", l.path));
+        }
         for f in self.tests_citing(reference) {
-            text.push_str(&format!("{f}\0{}\n", file_hash(&self.root, f)));
+            text.push_str(&format!("{f}\0{}\n", self.file_hash(f)));
         }
         hash(text.as_bytes())
     }
 
     /// The files a judged rule rests on: what its `evidence` paths match (each `{Dimension}`
     /// place open) and what its extension facts find.
-    fn evidence_of(&self, reference: &str, r: &Rule) -> Vec<&String> {
+    pub fn evidence_of(&self, reference: &str, r: &Rule) -> Vec<&String> {
         let globs: Vec<String> = r.judged.iter().flat_map(|j| j.evidence.iter().map(|e| coverage::open_slots(e))).collect();
-        let found = self.found_evidence.get(reference);
-        self.files.iter().filter(|f| globs.iter().any(|g| path_matches(g, f)) || found.is_some_and(|x| x.contains(f))).collect()
+        let mut at = self.matching_at(globs.iter().map(String::as_str));
+        if let Some(found) = self.found_evidence.get(reference) {
+            at.extend(self.files.iter().enumerate().filter(|(_, f)| found.contains(f)).map(|(i, _)| i));
+        }
+        at.into_iter().map(|i| &self.files[i]).collect()
     }
 
     /// The `across` combinations of a judged rule that no evidence file covers yet.
@@ -242,7 +459,7 @@ impl Context<'_> {
                 !j.evidence.iter().any(|e| {
                     let filled = combo.iter().fold(e.clone(), |acc, (n, v)| acc.replace(&format!("{{{n}}}"), v));
                     let glob = coverage::open_slots(&filled);
-                    self.files.iter().any(|f| path_matches(&glob, f))
+                    !self.matching([glob.as_str()]).is_empty()
                 })
             })
             .map(|combo| combo.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(" "))
@@ -253,7 +470,7 @@ impl Context<'_> {
         let mut text = format!("judged/1\n{}\n", rule_hash(r));
         let mut evidence = vec![];
         for f in self.evidence_of(reference, r) {
-            let h = file_hash(&self.root, f);
+            let h = self.file_hash(f);
             text.push_str(&format!("{f}\0{h}\n"));
             evidence.push(format!("blake3:{h}"));
         }
@@ -261,13 +478,13 @@ impl Context<'_> {
     }
 
     /// The components whose rules a file cites.
-    fn components_of(&self, file: &str) -> Vec<&Component> {
+    pub fn components_of(&self, file: &str) -> Vec<&Component> {
         let ids: BTreeSet<&str> = self.cites.get(file).into_iter().flatten().filter_map(|r| r.split_once('/').map(|x| x.0)).collect();
         ids.into_iter().filter_map(|c| self.model.components.get(c)).collect()
     }
 
     /// Whether a test file has a pass at the current fingerprint for every component it cites.
-    fn test_state(&self, file: &str) -> Result<&'static str, String> {
+    pub fn test_state(&self, file: &str) -> Result<&'static str, String> {
         let mut state = "valid";
         for c in self.components_of(file) {
             let entry: SuiteEntry = ledger::read(&ledger::test_path(&self.root, &c.id, file))?;
@@ -440,7 +657,146 @@ pub fn verify(cx: &Context, opts: &VerifyOptions) -> Result<Vec<FileRun>, String
             out.push(FileRun { file: f.to_string(), passed: false, detail: format!("{detail}; log {}\n{}", log.display(), tail(&log, 12)) });
         }
     }
+    out.extend(verify_typed(cx, opts)?);
     Ok(out)
+}
+
+/// Runs the evidence of every typed rule with no pass at its current fingerprint through the
+/// rule's extension (`run`), and writes a pass for each that passes.
+fn verify_typed(cx: &Context, opts: &VerifyOptions) -> Result<Vec<FileRun>, String> {
+    let mut out = vec![];
+    for (c, reference) in units(cx.model) {
+        let Some((r, schema, d)) = cx.typed_ext(&reference) else { continue };
+        let evidence = cx.typed_evidence(&reference, schema);
+        if evidence.is_empty() {
+            continue;
+        }
+        let failed = |detail: String| FileRun { file: reference.clone(), passed: false, detail };
+        let chk = match cx.typed_check(&reference) {
+            Ok(c) => c,
+            Err(e) => {
+                out.push(failed(e));
+                continue;
+            }
+        };
+        let fp = cx.typed_fingerprint(c, &reference, &chk.inputs);
+        let path = ledger::typed_path(&cx.root, &c.id, &r.id);
+        let mut entry: SuiteEntry = ledger::read(&path)?;
+        if !opts.all && entry.passes.contains(&fp) {
+            continue;
+        }
+        let params = match extension::params(d, &cx.root) {
+            Ok(p) => p,
+            Err(e) => {
+                out.push(failed(e));
+                continue;
+            }
+        };
+        println!("▶ {} run {reference}", d.name);
+        let _ = std::io::stdout().flush();
+        match extension::run(d, &cx.root, &reference, r, &evidence, &cx.files, &params) {
+            Err(e) => out.push(failed(e)),
+            Ok(res) => {
+                if let Some(x) = res.inputs.iter().find(|i| !chk.inputs.contains(i)) {
+                    out.push(failed(format!("extension `{}` says the run rests on `{x}`, which its check did not name: rejected", d.name)));
+                } else if !res.passed {
+                    out.push(failed(res.detail));
+                } else if cx.typed_fingerprint(c, &reference, &chk.inputs) != fp {
+                    // Recomputed from disk: a file edited during the run would make the pass claim code it never saw.
+                    out.push(failed("its files changed while it ran; verify again".into()));
+                } else {
+                    ledger::add_pass(&mut entry, &fp);
+                    ledger::write(&path, &entry)?;
+                    out.push(FileRun { file: reference.clone(), passed: true, detail: res.detail });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What `validate` lists for a typed rule whose type an extension offers.
+fn validate_typed(cx: &Context, c: &Component, reference: &str, spec: &str, out: &mut Vec<Item>) -> Result<(), String> {
+    let (r, schema, d) = cx.typed_ext(reference).expect("a typed rule");
+    let evidence = cx.typed_evidence(reference, schema);
+    if evidence.is_empty() {
+        let reads = if schema.evidence.is_empty() { String::new() } else { format!(" among {}", schema.evidence.join(", ")) };
+        out.push(Item { kind: "untested", subject: reference.to_string(), state: "missing", read: vec![spec.to_string(), format!("no file{reads} cites it")] });
+        return Ok(());
+    }
+    let chk = cx.typed_check(reference)?;
+    let gaps: Vec<String> = chk.findings.iter().filter(|f| !f.covered).map(|f| format!("{}: {}", f.property, f.detail)).collect();
+    if !gaps.is_empty() {
+        let mut read = vec![spec.to_string()];
+        read.extend(gaps.iter().cloned());
+        out.push(Item { kind: "check", subject: reference.to_string(), state: "missing", read });
+    }
+    let entry: SuiteEntry = ledger::read(&ledger::typed_path(&cx.root, &c.id, &r.id))?;
+    if !entry.passes.contains(&cx.typed_fingerprint(c, reference, &chk.inputs)) {
+        let mut read = vec![format!("extension {}", d.name)];
+        read.extend(evidence.iter().cloned());
+        out.push(Item { kind: "test", subject: reference.to_string(), state: if entry.passes.is_empty() { "missing" } else { "stale" }, read });
+    }
+    // What `check` cannot decide is left to an adequate judgement, once the evidence has no gaps:
+    // required by the type's policy (or the project's), else only an `unmet` one counts.
+    let undecided = extension::undecided(r, &chk);
+    if gaps.is_empty() && !undecided.is_empty() {
+        let required = extension::adequate_required(d, schema);
+        let entry: JudgedEntry = ledger::read(&ledger::adequate_path(&cx.root, &c.id, &r.id))?;
+        let fp = cx.typed_adequate_fingerprint(reference, &chk.inputs);
+        let state = match entry.entries.iter().find(|e| e.fingerprint == fp) {
+            Some(e) if e.verdict == "met" => return Ok(()),
+            Some(_) => "unmet",
+            None if !required => return Ok(()),
+            None if entry.entries.is_empty() => "missing",
+            None => "stale",
+        };
+        let mut read = vec![spec.to_string(), format!("judge: {}", undecided.join(", "))];
+        read.extend(chk.inputs.iter().cloned());
+        out.push(Item { kind: "adequate", subject: reference.to_string(), state, read });
+    }
+    Ok(())
+}
+
+/// The state of a typed rule whose type an extension offers.
+fn status_typed(cx: &Context, c: &Component, reference: &str) -> Result<RuleStatus, String> {
+    let (r, schema, d) = cx.typed_ext(reference).expect("a typed rule");
+    let mut parts: Vec<(State, String, Option<String>)> = vec![];
+    if cx.typed_evidence(reference, schema).is_empty() {
+        parts.push((State::NotVerified, d.name.clone(), Some(format!("no file that extension `{}` reads cites it", d.name))));
+    } else {
+        let chk = cx.typed_check(reference)?;
+        let gaps: Vec<&str> = chk.findings.iter().filter(|f| !f.covered).map(|f| f.property.as_str()).collect();
+        if !gaps.is_empty() {
+            parts.push((State::NotVerified, "check".into(), Some(format!("its evidence does not cover {}", gaps.join(", ")))));
+        }
+        let entry: SuiteEntry = ledger::read(&ledger::typed_path(&cx.root, &c.id, &r.id))?;
+        parts.push(if entry.passes.contains(&cx.typed_fingerprint(c, reference, &chk.inputs)) {
+            (State::Passed, d.name.clone(), None)
+        } else if entry.passes.is_empty() {
+            (State::NotVerified, d.name.clone(), Some("its evidence has not passed yet: probata verify".into()))
+        } else {
+            (State::Stale, d.name.clone(), Some("its evidence passed before it, the rule or the code changed: probata verify".into()))
+        });
+        let undecided = extension::undecided(r, &chk);
+        if gaps.is_empty() && !undecided.is_empty() {
+            let entry: JudgedEntry = ledger::read(&ledger::adequate_path(&cx.root, &c.id, &r.id))?;
+            let part = judgement_state(
+                &entry,
+                &cx.typed_adequate_fingerprint(reference, &chk.inputs),
+                "adequate".into(),
+                format!("waiting for a validator to judge that its evidence checks {}", undecided.join(", ")),
+                "its evidence or its meaning changed since a validator judged it adequate",
+            );
+            // Optional for its type: a passing run is enough, but a judgement at the current
+            // fingerprint counts (an `unmet` one fails the rule).
+            if extension::adequate_required(d, schema) || matches!(part.0, State::Passed | State::Failed) {
+                parts.push(part);
+            }
+        }
+    }
+    let (state, why) = parts.iter().min_by_key(|p| p.0).map(|(s, _, w)| (*s, w.clone())).unwrap();
+    Ok(RuleStatus { reference: reference.to_string(), state, by: parts.into_iter().map(|p| p.1).collect(), why })
 }
 
 /// Writes a pass for a file in every component it cites, unless its files changed while it ran.
@@ -488,6 +844,24 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
     }
     let (comp, unit_id) = reference.split_once('/').unwrap();
     let (path, fingerprint, evidence, read): (PathBuf, String, Vec<String>, Vec<String>) = match a.kind.as_str() {
+        "adequate" if cx.typed_ext(reference).is_some() => {
+            let (_, schema, d) = cx.typed_ext(reference).unwrap();
+            if cx.typed_evidence(reference, schema).is_empty() {
+                return Err(format!("no file that extension `{}` reads cites `{reference}`: there is nothing to judge adequate", d.name));
+            }
+            if a.nearest_wrong.as_deref().is_none_or(|w| w.trim().is_empty()) {
+                return Err("an adequate judgement names the nearest wrong behaviour the evidence would still accept: --nearest-wrong \"…\"".into());
+            }
+            let chk = cx.typed_check(reference)?;
+            let gaps: Vec<&str> = chk.findings.iter().filter(|f| !f.covered).map(|f| f.property.as_str()).collect();
+            if !gaps.is_empty() {
+                return Err(format!("the evidence of `{reference}` does not cover {} yet (probata validate): its author completes it first", gaps.join(", ")));
+            }
+            if extension::undecided(rule.unwrap(), &chk).is_empty() {
+                return Err(format!("extension `{}` decides every property of `{reference}`: there is nothing to judge adequate", d.name));
+            }
+            (ledger::adequate_path(&cx.root, comp, unit_id), cx.typed_adequate_fingerprint(reference, &chk.inputs), vec![], chk.inputs.clone())
+        }
         "adequate" => {
             let tests = cx.tests_citing(reference);
             if tests.is_empty() {
@@ -583,13 +957,23 @@ fn judgement_state(entry: &JudgedEntry, fp: &str, name: String, waiting: String,
 }
 
 pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
+    status_where(cx, |_| true)
+}
+
+/// The status of the units `keep` accepts (by reference): only theirs are computed, so a typed
+/// rule left out asks its extension nothing.
+pub fn status_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<RuleStatus>, String> {
     let mut out = vec![];
-    for (c, reference) in units(cx.model) {
+    for (c, reference) in units(cx.model).into_iter().filter(|(_, r)| keep(r)) {
+        if cx.typed_ext(&reference).is_some() {
+            out.push(status_typed(cx, c, &reference)?);
+            continue;
+        }
         let rule = find_rule(cx.model, &reference);
         let unit_id = &reference[c.id.len() + 1..];
         let mut parts: Vec<(State, String, Option<String>)> = vec![];
         let citing: Vec<&String> = cx.cites.iter().filter(|(_, us)| us.contains(&reference)).map(|(f, _)| f).collect();
-        let run: Vec<&&String> = citing.iter().filter(|f| cx.runner_for(f).is_some()).collect();
+        let run: Vec<&&String> = citing.iter().filter(|f| cx.run_files.contains(**f)).collect();
         for f in &run {
             let entry: SuiteEntry = ledger::read(&ledger::test_path(&cx.root, &c.id, f))?;
             let fp = cx.test_fingerprint(c, f);
@@ -599,7 +983,7 @@ pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
             } else if entry.passes.is_empty() {
                 (State::NotVerified, name, Some(format!("{f} has not passed yet: probata verify")))
             } else {
-                (State::Stale, name, Some(format!("{f} passed before it, the code or the rule changed: probata verify")))
+                (State::Stale, name, Some(format!("{f} passed before it, the code, the rule or a file it watches changed: probata verify")))
             });
         }
         let untested = rule.map(|r| cx.untested_parts(&reference, r)).unwrap_or_default();
@@ -614,11 +998,11 @@ pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
                 &cx.adequate_fingerprint(&reference),
                 "adequate".into(),
                 "waiting for a validator to judge that its tests really check it".into(),
-                "its tests or its meaning changed since a validator judged them adequate",
+                "its tests, its meaning or a decision it rests on changed since a validator judged them adequate",
             ));
         }
         let judged = rule.and_then(|r| r.judged.as_ref());
-        let loose: Vec<&&String> = citing.iter().filter(|f| cx.runner_for(f).is_none()).collect();
+        let loose: Vec<&&String> = citing.iter().filter(|f| !cx.run_files.contains(**f)).collect();
         if let (true, None, Some(f)) = (parts.is_empty(), judged, loose.first()) {
             parts.push((State::NotVerified, "no runner".into(), Some(format!("{f} cites it, but no extension this component uses runs it"))));
         }
@@ -707,6 +1091,10 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
             None => c.machines.iter().find(|m| reference.starts_with(&format!("{}/{}/", c.id, m.id))).map(|m| m.loc.clone()).unwrap(),
         };
         let spec = format!("{}:{}", loc.file, loc.line);
+        if cx.typed_ext(&reference).is_some() {
+            validate_typed(cx, c, &reference, &spec, &mut out)?;
+            continue;
+        }
         let tests: Vec<String> = cx.tests_citing(&reference).into_iter().cloned().collect();
         let judged = rule.is_some_and(|r| r.judged.is_some());
         if tests.is_empty() && !judged {
@@ -740,4 +1128,340 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A git repository (files staged, nothing committed) holding `files`, in a fresh folder.
+    pub(crate) fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let base = std::env::var("TEST_TMPDIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let root = base.join(format!("probata-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (path, text) in files {
+            let p = root.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        stage(&root, &["init", "-q"]);
+        stage(&root, &["add", "-A"]);
+        root
+    }
+
+    pub(crate) fn stage(root: &Path, args: &[&str]) {
+        let ok = Command::new("git").arg("-C").arg(root).args(args).output().unwrap().status.success();
+        assert!(ok, "git {args:?}");
+    }
+
+    const TESTING: &str = "component testing;\n\nextension unit {\n  runner bazel;\n  runs \"tests/**\";\n}\n";
+
+    const SHOP: &str = "component shop;\n\ndepends on testing;\nuses testing/unit;\n\nowns src/;\n\ndecision hold-payments {\n  status accepted;\n  says \"Hold the payment until the buyer confirms.\";\n  because \"trust\";\n}\n\nrule hold {\n  rests on hold-payments;\n  does \"hold the payment until the buyer confirms\";\n  case late {\n    when \"the item is late\";\n  }\n}\n\nrule refund {\n  does \"refund within 48 hours\";\n  watches \"app/routes.rs\";\n}\n";
+
+    fn load(root: &Path) -> Model {
+        let srcs = [
+            ("testing.probata".to_string(), TESTING.to_string()),
+            ("shop.probata".to_string(), std::fs::read_to_string(root.join("shop.probata")).unwrap()),
+        ];
+        let (m, diags) = crate::analyze(&srcs);
+        assert!(diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{diags:?}");
+        m
+    }
+
+    fn items(cx: &Context) -> Vec<String> {
+        validate(cx).unwrap().iter().map(|i| format!("{} {} {}", i.kind, i.state, i.subject)).collect()
+    }
+
+    fn adequate(reference: &str, verdict: &str) -> JudgeArgs {
+        JudgeArgs { reference: reference.into(), kind: "adequate".into(), verdict: verdict.into(), reasoning: "r".into(), nearest_wrong: Some("w".into()) }
+    }
+
+    #[test]
+    fn a_decision_a_rule_rests_on_is_part_of_its_adequate_judgement() {
+        let root = repo("decisions", &[("shop.probata", SHOP), ("src/pay.rs", "fn pay() {}\n"), ("app/routes.rs", "routes\n"), ("tests/hold_test.rs", "// spec: shop/hold/late\n")]);
+        let model = load(&root);
+        let cx = context(&model, &root).unwrap();
+        let (judged_at, test) = (cx.adequate_fingerprint("shop/hold"), cx.test_fingerprint(&model.components["shop"], "tests/hold_test.rs"));
+        // The decision changes: the judge who read it must read it again; the test need not run.
+        std::fs::write(root.join("shop.probata"), SHOP.replace("because \"trust\";", "because \"buyers pay strangers\";")).unwrap();
+        let model = load(&root);
+        let cx = context(&model, &root).unwrap();
+        assert_ne!(cx.adequate_fingerprint("shop/hold"), judged_at);
+        assert_eq!(cx.test_fingerprint(&model.components["shop"], "tests/hold_test.rs"), test);
+        // Judged adequate, then the decision changes again: only that judgement is open.
+        assert!(record_pass(&cx, "tests/hold_test.rs", String::new()).unwrap().passed);
+        judge(&cx, &adequate("shop/hold", "met")).unwrap();
+        assert_eq!(items(&cx), ["untested missing shop/refund"]);
+        std::fs::write(root.join("shop.probata"), SHOP.replace("status accepted;", "status proposed;")).unwrap();
+        let model = load(&root);
+        let cx = context(&model, &root).unwrap();
+        assert_eq!(items(&cx), ["adequate stale shop/hold", "untested missing shop/refund"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_watched_file_reopens_the_tests_that_cite_the_rule() {
+        let root = repo(
+            "watches",
+            &[
+                ("shop.probata", SHOP),
+                ("src/pay.rs", "fn pay() {}\n"),
+                ("app/routes.rs", "routes\n"),
+                ("tests/refund_test.rs", "// spec: shop/refund\n"),
+                ("tests/hold_test.rs", "// spec: shop/hold/late\n"),
+            ],
+        );
+        let model = load(&root);
+        let cx = context(&model, &root).unwrap();
+        let shop = &model.components["shop"];
+        let (refund, hold) = (cx.test_fingerprint(shop, "tests/refund_test.rs"), cx.test_fingerprint(shop, "tests/hold_test.rs"));
+        std::fs::write(root.join("app/routes.rs"), "routes, one more\n").unwrap();
+        assert_ne!(cx.test_fingerprint(shop, "tests/refund_test.rs"), refund, "the watched file changed");
+        assert_eq!(cx.test_fingerprint(shop, "tests/hold_test.rs"), hold, "`hold` watches nothing");
+        // A watch is not ownership: the deletion test still finds no owner for the file.
+        let rep = coverage::report(&model, &root).unwrap();
+        let row = rep.files.iter().find(|f| f.file == "app/routes.rs").unwrap();
+        assert_eq!(row.component, None);
+        assert!(rep.problems.is_empty(), "{:?}", rep.problems.iter().map(|p| &p.message).collect::<Vec<_>>());
+        // A watch that matches nothing is C010, at its line.
+        std::fs::write(root.join("shop.probata"), SHOP.replace("app/routes.rs", "app/gone.rs")).unwrap();
+        let model = load(&root);
+        let rep = coverage::report(&model, &root).unwrap();
+        let got: Vec<(&str, u32, &str)> = rep.problems.iter().map(|p| (p.code, p.line, p.message.as_str())).collect();
+        assert_eq!(got, [("C010", 24, "`watches app/gone.rs` in `shop/refund` matches no versioned file")]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rules_without_watches_or_decisions_keep_their_meaning_hash() {
+        // `watches` and `rests on` are left out of the meaning when empty, so ledgers written
+        // before they existed stay valid.
+        let (m, _) = crate::analyze(&[("x.probata".into(), "component x;\n\nrule r {\n  does \"r\";\n}\n".into())]);
+        let v = serde_json::to_value(&m.components["x"].rules[0]).unwrap();
+        assert!(v.get("rests_on").is_none() && v.get("watches").is_none(), "{v}");
+        assert!(v.get("title").is_none() && v.get("type").is_none() && v.get("props").is_none(), "{v}");
+    }
+
+    /// The deeplink example in a fresh repository, its extensions called by absolute path.
+    pub(crate) fn deeplink_repo(name: &str) -> PathBuf {
+        fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                let rel = p.strip_prefix(base).unwrap().display().to_string();
+                if rel == "specs/extensions" || rel.starts_with(".probata") {
+                    continue;
+                }
+                if p.is_dir() {
+                    walk(&p, base, out);
+                } else {
+                    out.push((rel, std::fs::read_to_string(&p).unwrap()));
+                }
+            }
+        }
+        let example = Path::new("examples/deeplink");
+        let mut files = vec![];
+        walk(example, example, &mut files);
+        let ext = std::fs::canonicalize("extensions").unwrap();
+        for name in ["e2e", "unit"] {
+            files.push((format!("specs/extensions/{name}"), format!("#!/bin/sh\nexec python3 {}/{name}/probata-{name} \"$@\"\n", ext.display())));
+        }
+        let refs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let root = repo(name, &refs);
+        for (f, _) in files.iter().filter(|(f, _)| f.starts_with("tools/") || f.starts_with("specs/extensions/")) {
+            std::fs::set_permissions(root.join(f), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        root
+    }
+
+    fn deeplink_model(root: &Path) -> Model {
+        let srcs = [("specs/chatbot-deeplink.probata".to_string(), std::fs::read_to_string(root.join("specs/chatbot-deeplink.probata")).unwrap())];
+        let (m, diags) = crate::analyze_at(&srcs, root);
+        assert!(diags.is_empty(), "{diags:?}");
+        m
+    }
+
+    const SUITE: &str = "component suite;\n\nextension unit {\n  runner bazel;\n  runs \"tests/**\";\n}\n";
+
+    const MONO_SHOP: &str = "component shop;\n\ndepends on suite;\nuses suite/unit;\n\nowns src/shop/;\nowns not src/shop/gen/;\n\ndecision hold-payments {\n  status accepted;\n  says \"Hold the payment until the buyer confirms.\";\n  because \"trust\";\n}\n\nrule hold {\n  rests on hold-payments;\n  does \"hold the payment until the buyer confirms\";\n  case late {\n    when \"the item is late\";\n  }\n}\n\nrule refund {\n  does \"refund within 48 hours\";\n  watches \"app/routes.rs\";\n}\n\nrule looks {\n  says \"The receipt looks right.\";\n  judged by capture;\n  criteria { \"it looks right\"; }\n  evidence \"shots/shop-*.png\";\n}\n";
+
+    const MONO_PAY: &str = "component pay;\n\ndepends on suite;\nuses suite/unit;\n\nowns src/pay/;\n\nrule charge {\n  does \"charge the card once\";\n  watches \"src/shop/a000.rs\";\n}\n";
+
+    /// The deeplink example (typed rules, extensions) inside a larger repository: two more
+    /// components with hundreds of files, tests that cite across components, a mark with no space,
+    /// one in a symlink, one in a binary file, one in production code, one naming nothing, a
+    /// judged rule with evidence and a rule watching another component's file.
+    pub(crate) fn monorepo(name: &str) -> PathBuf {
+        let root = deeplink_repo(name);
+        let mut files: Vec<(String, String)> = vec![
+            ("specs/suite.probata".into(), SUITE.into()),
+            ("specs/shop.probata".into(), MONO_SHOP.into()),
+            ("specs/pay.probata".into(), MONO_PAY.into()),
+            ("src/shop/gen/api.rs".into(), "// generated\n".into()),
+            ("src/pay/cites.rs".into(), "// spec: shop/hold\nfn cites() {}\n".into()),
+            ("app/routes.rs".into(), "routes\n".into()),
+            ("tests/hold_test.rs".into(), "// spec: shop/hold/late\n".into()),
+            ("tests/refund_test.rs".into(), "# spec: shop/refund\n// spec: pay/charge\n".into()),
+            ("tests/tight_test.rs".into(), "//spec:pay/charge\n".into()),
+            ("tests/unknown_test.rs".into(), "// spec: nobody/rule\n".into()),
+            ("data.bin".into(), "// spec: shop/hold\n\0".into()),
+            ("shots/shop-light.png".into(), "png\n".into()),
+            ("docs/notes.txt".into(), "notes\n".into()),
+        ];
+        files.extend((0..150).map(|i| (format!("src/shop/a{i:03}.rs"), format!("fn a{i}() {{}}\n"))));
+        files.extend((0..150).map(|i| (format!("src/pay/b{i:03}.rs"), format!("fn b{i}() {{}}\n"))));
+        for (f, text) in &files {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), text).unwrap();
+        }
+        std::os::unix::fs::symlink("hold_test.rs", root.join("tests/link_test.rs")).unwrap();
+        stage(&root, &["add", "-A"]);
+        root
+    }
+
+    pub(crate) fn monorepo_model(root: &Path) -> crate::Workspace {
+        let ws = crate::load(&[root.join("specs")], root);
+        assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
+        ws
+    }
+
+    /// What `context` reads through the marks cache is what reading every file finds.
+    fn same_as_reading_every_file(model: &Model, root: &Path) -> BTreeMap<String, BTreeSet<String>> {
+        let (a, b) = (context(model, root).unwrap(), context_from_report(model, root).unwrap());
+        assert_eq!(a.files, b.files);
+        assert_eq!(a.cites, b.cites);
+        assert_eq!(a.marks, b.marks);
+        assert_eq!(a.found_evidence, b.found_evidence);
+        assert_eq!(a.run_files, b.run_files);
+        a.marks
+    }
+
+    #[test]
+    fn the_marks_cache_finds_what_reading_every_file_finds() {
+        let root = monorepo("marks-cache");
+        let ws = monorepo_model(&root);
+        // Cold: hundreds of new blobs, one `git grep` says which to read.
+        let marks = same_as_reading_every_file(&ws.model, &root);
+        assert!(root.join(".git/probata/marks-1").is_file());
+        assert_eq!(marks["tests/link_test.rs"], BTreeSet::from(["shop/hold/late".to_string()]), "a symlink is read");
+        assert_eq!(marks["tests/tight_test.rs"], BTreeSet::from(["pay/charge".to_string()]));
+        assert!(!marks.contains_key("data.bin") && !marks.contains_key("tests/unknown_test.rs"));
+        // Warm: every blob is known.
+        same_as_reading_every_file(&ws.model, &root);
+        // Edits not staged are read from disk: a mark added, a mark removed, a file deleted.
+        std::fs::write(root.join("src/pay/b001.rs"), "// spec: pay/charge\n").unwrap();
+        std::fs::write(root.join("tests/hold_test.rs"), "fn none() {}\n").unwrap();
+        std::fs::remove_file(root.join("src/pay/cites.rs")).unwrap();
+        let marks = same_as_reading_every_file(&ws.model, &root);
+        assert!(marks.contains_key("src/pay/b001.rs") && !marks.contains_key("tests/hold_test.rs") && !marks.contains_key("src/pay/cites.rs"));
+        // A staged file the cache has never seen: a few new blobs are read one by one.
+        std::fs::write(root.join("tests/new_test.rs"), "// spec: shop/refund\n").unwrap();
+        stage(&root, &["add", "-A"]);
+        assert!(same_as_reading_every_file(&ws.model, &root).contains_key("tests/new_test.rs"));
+        // A cache that is not one is read as nothing known.
+        std::fs::write(root.join(".git/probata/marks-1"), "garbage\n\0\t:\n").unwrap();
+        same_as_reading_every_file(&ws.model, &root);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn typed_rules_are_checked_run_and_judged_through_their_extensions() {
+        let root = deeplink_repo("deeplink-typed");
+        let model = deeplink_model(&root);
+        let cx = context(&model, &root).unwrap();
+        let (unit1, unit2, e2e1, e2e2) = (
+            "chatbot-deeplink/opens-the-chatbot-with-source-sourceinfo-and-message",
+            "chatbot-deeplink/ignores-unknown-keys",
+            "chatbot-deeplink/a-logged-out-user-logs-in-before-the-chatbot-opens",
+            "chatbot-deeplink/opens-on-top-of-the-current-screen",
+        );
+        let pending = |cx: &Context| items(cx);
+        // Nothing about a unit rule's text is checked: its proof is its cited test passing.
+        assert_eq!(
+            pending(&cx),
+            [
+                format!("test missing {unit1}"),
+                format!("test missing {unit2}"),
+                format!("test missing {e2e1}"),
+                format!("check missing {e2e2}"),
+                format!("test missing {e2e2}"),
+            ]
+        );
+        let gaps: Vec<String> = validate(&cx).unwrap().into_iter().filter(|i| i.kind == "check").map(|i| i.read[1].clone()).collect();
+        assert!(gaps.len() == 1 && gaps[0].starts_with("back to: nothing closes what opened"), "{gaps:?}");
+        // Run every rule's evidence through its extension: each pass goes to the ledger.
+        let runs = verify(&cx, &VerifyOptions { all: false }).unwrap();
+        assert_eq!(runs.iter().filter(|r| r.passed).count(), 4, "{:?}", runs.iter().map(|r| &r.detail).collect::<Vec<_>>());
+        let cx = context(&model, &root).unwrap();
+        // `unit` leaves every property undecided, but its adequate policy is optional: a pass is enough.
+        assert_eq!(pending(&cx), [format!("check missing {e2e2}")]);
+        let state = |cx: &Context, r: &str| status(cx).unwrap().into_iter().find(|s| s.reference == r).unwrap().state;
+        assert_eq!((state(&cx, unit1), state(&cx, unit2)), (State::Passed, State::Passed));
+        // A judgement may still be recorded, and counts: `unmet` fails the rule.
+        judge(&cx, &adequate(unit2, "unmet")).unwrap();
+        assert_eq!(pending(&cx), [format!("adequate unmet {unit2}"), format!("check missing {e2e2}")]);
+        assert_eq!(state(&cx, unit2), State::Failed);
+        // No adequate judgement where check decides every property, nor while a gap is open.
+        let e = judge(&cx, &adequate(e2e1, "met")).unwrap_err();
+        assert!(e.contains("decides every property"), "{e}");
+        let e = judge(&cx, &adequate(e2e2, "met")).unwrap_err();
+        assert!(e.contains("does not cover back to"), "{e}");
+        // The author completes the flow: the gap closes, and its run is stale (its input changed).
+        let flow = root.join("flows/chatbot_on_top.yaml");
+        let text = std::fs::read_to_string(&flow).unwrap() + "  - tap: { id: \"close\" }\n  - wait: { text: \"Account\" }\n";
+        std::fs::write(&flow, text).unwrap();
+        let cx = context(&model, &root).unwrap();
+        assert_eq!(pending(&cx), [format!("adequate unmet {unit2}"), format!("test stale {e2e2}")]);
+        // A unit rule's examples are part of its meaning: reword one and that rule's test reopens, and no other's.
+        let spec = root.join("specs/chatbot-deeplink.probata");
+        let text = std::fs::read_to_string(&spec).unwrap().replace("change nothing", "are ignored");
+        std::fs::write(&spec, text).unwrap();
+        let model = deeplink_model(&root);
+        let cx = context(&model, &root).unwrap();
+        let now = pending(&cx);
+        assert!(now.contains(&format!("test stale {unit2}")) && !now.iter().any(|p| p.ends_with(unit1) && p.starts_with("test")), "{now:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_project_may_require_the_adequate_judgement_a_type_leaves_optional() {
+        let root = deeplink_repo("deeplink-required");
+        let spec = root.join("specs/chatbot-deeplink.probata");
+        let text = std::fs::read_to_string(&spec).unwrap().replacen("  test: [\"--config=testing\"]\n", "  test: [\"--config=testing\"]\n  adequate: required\n", 1);
+        std::fs::write(&spec, text).unwrap();
+        let model = deeplink_model(&root);
+        // Probata reads the setting: the extension never sees it (it refuses settings it does not know).
+        verify(&context(&model, &root).unwrap(), &VerifyOptions { all: false }).unwrap();
+        let cx = context(&model, &root).unwrap();
+        let (unit1, unit2) = ("chatbot-deeplink/opens-the-chatbot-with-source-sourceinfo-and-message", "chatbot-deeplink/ignores-unknown-keys");
+        assert_eq!(items(&cx), [format!("adequate missing {unit1}"), format!("adequate missing {unit2}"), "check missing chatbot-deeplink/opens-on-top-of-the-current-screen".to_string()]);
+        let item = validate(&cx).unwrap().into_iter().find(|i| i.kind == "adequate").unwrap();
+        assert_eq!(item.read[1], "judge: when, then, examples");
+        judge(&cx, &adequate(unit2, "met")).unwrap();
+        let s = status(&cx).unwrap().into_iter().find(|s| s.reference == unit1).unwrap();
+        assert_eq!(s.state, State::NotVerified);
+        assert_eq!(items(&cx)[..1], [format!("adequate missing {unit1}")]);
+        // Any other value is P117: the setting can only add the requirement.
+        let text = std::fs::read_to_string(&spec).unwrap().replace("adequate: required", "adequate: optional");
+        let (_, diags) = crate::analyze_at(&[("specs/chatbot-deeplink.probata".to_string(), text)], &root);
+        assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["P117"], "{diags:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_run_that_rests_on_what_check_did_not_name_is_rejected() {
+        let root = deeplink_repo("deeplink-overclaim");
+        // An e2e extension whose run claims an input its check never named.
+        let ext = std::fs::canonicalize("extensions/e2e/probata-e2e").unwrap();
+        let wrapper = format!(
+            "#!/bin/sh\nreq=$(cat)\ncase \"$req\" in\n  *'\"request\":\"run\"'*) echo '{{\"protocol\":\"probata.extension/1\",\"rule\":\"chatbot-deeplink/a-logged-out-user-logs-in-before-the-chatbot-opens\",\"passed\":true,\"inputs\":[\"tools/fake-mav\"]}}' ;;\n  *) printf '%s' \"$req\" | python3 {} ;;\nesac\n",
+            ext.display()
+        );
+        std::fs::write(root.join("specs/extensions/e2e"), wrapper).unwrap();
+        let model = deeplink_model(&root);
+        let cx = context(&model, &root).unwrap();
+        let runs = verify(&cx, &VerifyOptions { all: false }).unwrap();
+        let r = runs.iter().find(|r| r.file.ends_with("a-logged-out-user-logs-in-before-the-chatbot-opens")).unwrap();
+        assert!(!r.passed && r.detail.contains("which its check did not name: rejected"), "{}", r.detail);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

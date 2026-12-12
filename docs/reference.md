@@ -11,6 +11,7 @@ Contents:
 3. [Names and references](#3-names-and-references)
 4. [Top-level declarations](#4-top-level-declarations)
 5. [Rules](#5-rules)
+   - 5a. [Typed rules](#5a-typed-rules)
 6. [Machines](#6-machines)
 7. [Types and literals](#7-types-and-literals)
 8. [Namespaces and resolution](#8-namespaces-and-resolution)
@@ -21,11 +22,14 @@ Contents:
 13. [Views JSON (`probata.views/0`)](#13-views-json-probataviews0)
 14. [Ledger](#14-ledger)
 15. [Diagnostics](#15-diagnostics)
+16. [Graph JSON (`probata.graph/0`)](#16-graph-json-probatagraph0)
+17. [Change marks (`--against`)](#17-change-marks---against)
 
 ## 1. Files and components
 
 - A spec file has the extension `.probata`.
-- Its first statement is `component <id>;`. Everything in the file belongs to that component.
+- Its first statement is `component <id>;`, or the block form `component <id> { … }` (§4), which
+  also holds the component's ownership. Everything in the file belongs to that component.
   Another `component` statement later in the file is an error (`P021`); a file whose first
   statement is something else is an error (`P020`), and so is a file with no statements at all.
 - Several files may declare the same component. They are merged into one component, in the order
@@ -108,7 +112,7 @@ A term is there to be cited: a term that no `[[…]]` names is warning `W107`.
 
 | Name | Rule | Used for |
 |---|---|---|
-| kebab-case ID | Starts with `a`–`z`; only `a`–`z`, `0`–`9` and `-`; no trailing `-`; no `--`. | components, terms, rules, cases, examples, states, events, extensions, extension facts, kind values |
+| kebab-case ID | Starts with `a`–`z`; only `a`–`z`, `0`–`9` and `-`; no trailing `-`; no `--`. | components, terms, rules, decisions, cases, examples, states, events, extensions, extension facts, kind values |
 | type name | Starts with `A`–`Z`; only ASCII letters and digits. | kinds, machines |
 
 A name that breaks its rule is `P011`. A kind value also may not be `none`, `true` or `false`,
@@ -119,13 +123,13 @@ References:
 
 | Reference | Names |
 |---|---|
-| `component/id` | A rule, term, kind, machine or extension of a component (`checkout/shipping-price`, `task-life/Phase`). |
+| `component/id` | A rule, term, kind, machine, extension or decision of a component (`checkout/shipping-price`, `task-life/Phase`). |
 | `component/rule/part` | A case or an example of a rule (`checkout/shipping-price/heavy`). |
 | `component/Machine/event` | The transitions of a machine that share an event (`checkout/Order/pay`). |
 | `component/Kind` | A kind of another component, wherever a type or kind is expected (`across app/Lang;`). |
 
 Inside its own component, a reference may leave out the component: `shipping-price/heavy`,
-`Order/pay`. That short form is accepted in `[[…]]` (§2) and wherever a kind is named; a
+`Order/pay`. That short form is accepted in `[[…]]` (§2), in `rests on` and `superseded by`, and wherever a kind is named; a
 `spec:` mark (§11), `view --ref` and `judge` always take the full form.
 
 `spec:` marks accept `component/rule`, `component/rule/part` and `component/Machine/event`.
@@ -134,7 +138,8 @@ Inside its own component, a reference may leave out the component: `shipping-pri
 ## 4. Top-level declarations
 
 After `component`, a file holds any number of the declarations below, in any order: `depends on`,
-`uses`, `extension`, `owns`, `exempt`, `term`, `kind`, `rule` and `machine`. Any other
+`uses`, `extension` (in either form), `owns`, `exempt`, `term`, `kind`, `rule` (in either form),
+`machine` and `decision`. Any other
 keyword is `P016`. `shape` is not part of the language (`P018`): nothing would check a shape's
 fields, so it would only restate the code. Name the values a rule decides with a `kind`, and the
 exact ones in its examples.
@@ -145,7 +150,51 @@ exact ones in its examples.
 component checkout;
 ```
 
-Exactly two tokens: the keyword and a kebab-case ID.
+Exactly two tokens: the keyword and a kebab-case ID. Or the block form, written without `;`,
+which holds what the component owns, leaves out and depends on:
+
+```probata
+component chatbot-deeplink {
+  owns "App/Deeplink/"
+  owns not "App/Deeplink/Generated/"
+  exempt "App/Deeplink/README.md" because "prose"
+  depends on app
+}
+```
+
+Each entry starts with `owns`, `exempt` or `depends` and means what the statement of the same
+name means (below); anything else in the block is `P110`.
+
+### `extension <name> "<path>"`
+
+```probata
+extension e2e "specs/extensions/e2e" {
+  command: ["tools/mav"]
+  param udid: ["scripts/booted-simulator.sh"]
+  timeout: "30min"
+}
+```
+
+Declares an extension: an executable that speaks `probata.extension/1`
+([the protocol](extension-protocol.md)) and offers rule types (§5a). Written without `;`; the
+settings block is optional.
+
+- The name is kebab-case. Declarations share one namespace across every file: declaring a name
+  twice is `P117`.
+- The path is relative to the root (`--root`; for `check`, the one folder given, else the working
+  directory), without `.` or `..` (`P117`). The extension runs with the root as its working
+  directory.
+- Settings are `name: value` properties (§5a), sent to the extension as `config` in every
+  request, except three that Probata reads: `timeout: "<duration>"` (`s`, `min` or `h`) limits
+  `run` (an hour by default); `param <name>: ["program", "arg"…]` runs that command from the root
+  before a `run` and sends its trimmed output as `params.<name>`; and `adequate: required` asks for
+  an adequate judgement of every rule of the extension's types, even where a type's policy makes it
+  optional (§5a). `adequate` takes no other value (`P117`).
+- `check` asks every declared extension to `describe` its types. One that cannot is `P118`; a type
+  that another extension, or Probata itself (`judge`, `person`), already offers is `P117`.
+
+This form is distinct from the older `extension <id> { … }` block below, which declares typed facts
+and runners inside the language and stays supported for rules written in the older form.
 
 ### `depends on`
 
@@ -156,8 +205,9 @@ depends on app;
 Exactly `depends on <component>;`. A component may cite the kinds, rules, extensions and
 other parts of another component only if it declares `depends on` that component. Citing one
 without it is `P091`; the message names the line to add. Citations are: a `component/Kind` type
-(extension fact fields, typed bindings, `decides`, `across`), `uses component/extension`, and a
-`[[component/…]]` reference in a text.
+(extension fact fields, typed bindings, `decides`, `across`), `uses component/extension`,
+`rests on component/decision`, `superseded by component/decision`, and a `[[component/…]]`
+reference in a text.
 
 - Any other form, a component that depends on itself, or the same `depends on` twice is `P090`.
 - A component that does not exist is `P092`; the message lists the known ones.
@@ -308,13 +358,46 @@ only by `decides` must have every value decided by some case or `otherwise`; a v
 decides is also `W108`. A kind used as a type or by `across` is a domain, and all its values are in
 play.
 
+### `decision`
+
+```probata
+decision hold-payments {
+  status accepted;
+  says "The shop holds the buyer's payment until the buyer confirms the item arrived as described.";
+  because "a buyer pays a stranger only when someone else holds the money";
+  considered "pay the seller at once and refund through a dispute";
+}
+```
+
+A decision is the reason behind several rules, written once, with its status. Rules cite the
+decisions they rest on with `rests on` (§5). Each fact earns its place:
+
+| Fact | Count | Why it is there |
+|---|---|---|
+| `status proposed;` `accepted` `rejected` `superseded` | exactly one | What the decision is worth now: a rule may rest on a proposed or accepted one, never on a rejected or superseded one (`P097`). |
+| `says "…";` | exactly one | What was decided: what a judge reads when it judges a rule that rests on it. |
+| `because "…";` | exactly one | Why: the part of a decision that a rule's own `because` would otherwise repeat. |
+| `considered "…";` | any | An alternative weighed and turned down, so the next reader does not propose it again unknowing. |
+| `superseded by <decision>;` | one, only when `superseded` | The decision that replaces it: the rules resting on this one are told where to go. Local, or `component/decision` with `depends on`. |
+
+- A decision without a status, `says` or `because`, with a status other than the four, with a
+  fact repeated or with any other fact is `P094`.
+- A `superseded` decision without `superseded by`, `superseded by` on a decision that is not
+  superseded, or a replacement that names no decision, the decision itself, or a decision that is
+  rejected or superseded itself, is `P095`.
+- A decision that is proposed or accepted and that no rule rests on (and no text cites as
+  `[[decision]]`) is warning `W109`. Rejected and superseded decisions stay as history.
+- Decisions share the component's namespace with terms, kinds, rules and machines (`P070`), and
+  `[[decision]]` in a text names one.
+- The meaning of every decision a rule rests on is part of that rule's adequate judgement (§14).
+
 ### `rule` and `machine`
 
 See §5 and §6.
 
 ### The `<id> { … }` form
 
-`term`, `kind`, `rule`, `machine`, `extension`, `fact`, `case` and `example` all take exactly one name and a
+`term`, `kind`, `rule`, `machine`, `decision`, `extension`, `fact`, `case` and `example` all take exactly one name and a
 block. Missing the name, adding extra words, or ending with `;` instead of a block is `P012`.
 
 ## 5. Rules
@@ -341,6 +424,8 @@ Facts may appear in any order, except that no `case` may follow `otherwise`.
 | `evidence` | `evidence <path or glob>;` | any | One word or quoted string. Otherwise `P051`. A path with `{Kind}` places must be quoted (see Judgement). |
 | `across` | `across <Kind>;` or `across <Kind>: a \| b;` | one per kind (`P084`) | Otherwise `P052`. |
 | `criteria` | `criteria { "…"; "…"; }` | — | Each item is one quoted text (`P053`). |
+| `rests on` | `rests on <decision>;` or `rests on <component>/<decision>;` | any | A decision (§4) this rule follows. It must name a decision (`P096`) that is proposed or accepted (`P097`); another component's needs `depends on` (`P091`). A repeat or any other form is `P096`. |
+| `watches` | `watches <path or glob>;` | any | A versioned file the rule depends on without its component owning it. See Watched files below. One word or quoted string, relative to the coverage root, without `.` or `..` (`P010`); a repeat is ignored. |
 | extension fact | `<fact> field: value, field: value;` | any | A fact of an extension the component uses. See below. |
 
 Each text fact (`when`, `while`, `if`, `does`, `says`, `because`, `on`, and `says` in a term
@@ -479,6 +564,22 @@ A rule states a fact of an extension its component uses (§4) as the fact's name
 
 `coverage` turns each use into evidence (§12).
 
+### Watched files
+
+```probata
+rule shipping-price {
+  does "charge shipping by the parcel's weight and the basket's total";
+  watches src/legacy/coupons.rs;
+}
+```
+
+`watches <path>;` names versioned files the rule depends on without its component owning them: a
+registry, a shared table, code of another team. The path is a file, a folder ending in `/` or a
+glob, as in `owns`. Every test file that cites the rule (or one of its parts) rests on the files it
+watches too: editing one re-opens those tests (§14). A watch never counts as ownership, so the
+deletion test (§12) is unchanged, and a file may be watched by any number of rules. A watch that
+matches no versioned file is `C010`.
+
 ### Judgement
 
 `judged by capture`, `judged by video`, `judged by agent` or `judged by person` marks a rule that
@@ -517,6 +618,107 @@ the number of values of each dimension. `check` does not look at the file system
 
 Evidence that an extension fact of the rule finds (§12) counts as the rule's evidence too, so an
 `evidence` line that names the same files is redundant: `coverage` reports it as `C009`.
+
+## 5a. Typed rules
+
+```probata
+rule "A logged-out user logs in before the chatbot opens": e2e {
+  session: loggedOut
+  open: "myapp://chatbot?source=help_center&message=Hello"
+  expect: ["Login or sign up", "Chat Support"]
+}
+```
+
+A rule's type is what proves it. `rule "<Title>": <type> { <property>: <value> … }`, written
+without `;`; braces delimit the body and whitespace carries no meaning.
+
+- **The title is the rule.** Its id is the title's slug: lowercase ASCII letters and digits, every
+  other run of characters one `-` (`"Opens the chatbot with source, sourceInfo and message"` →
+  `opens-the-chatbot-with-source-sourceinfo-and-message`). `spec:` marks cite that id
+  (`spec: chatbot-deeplink/a-logged-out-user-logs-in-before-the-chatbot-opens`), and it shares the
+  component's namespace with every other declaration (`P070`). A title with no letter or digit is
+  `P110`.
+- **The type** is a built-in one (`judge`, `person`, below) or one a declared extension offers
+  (§4). Any other is `P111`.
+- **Properties** say what is claimed and under which conditions, never how: there are no steps.
+  A property is `<name>: <value>`; the name is every word up to the colon, so it may have several
+  (`back to: "Account"`). Each property appears once (`P116`).
+- **Values**: `"text"`, whole numbers (`2`), `true` / `false`, a bare name (an enum member, like
+  `loggedOut`), and lists `[a, b]` of any of these. Anything else is `P110`, and so is a block
+  (`example "…" { … }`) inside a rule: a rule holds `name: value` entries only.
+- **Domain values are text.** The core has no link, date or money type: a link is `"text"`, and
+  the extension whose type needs it to be a link checks it in `check` (the `e2e` extension does
+  for `open`). Examples are text for readers too, with exact values in backticks when they
+  matter; nothing checks them (decision 35).
+
+```probata
+rule "Opens the chatbot with source, sourceInfo and message": unit {
+  when: "the app opens a chatbot link with source, sourceInfo and message"
+  then: "the chatbot opens with those three values, unchanged"
+  examples: ["`myapp://chatbot?source=help_center&sourceInfo=360001&message=Hello%20World` opens with source `help_center`, sourceInfo `360001` and message `Hello World`"]
+}
+```
+
+### Type checking
+
+A type lists its properties, each with a value type and whether it is required. `check`
+type-checks every typed rule against it:
+
+| Value type | Accepts |
+|---|---|
+| `Text` | `"text"` |
+| `Bool` | `true`, `false` |
+| `Int` | a whole number |
+| `[T]` | a list whose items are each a `T` |
+| `enum{a, b}` | one of the bare names listed |
+
+There is no other value type. A `describe` that offers one (`Url`, `example{…}`, …) is refused
+whole (`P118`, "… is not a property type").
+
+A property the type does not have is `P112` (the message lists the ones it has), a missing required
+one `P113`, a value of the wrong type `P114`, a name that is not a member of the enum `P115`.
+
+### Built-in types
+
+Two types need no extension. Each asks for a judgement (`probata judge … --kind judged`), like a
+rule with `judged by` (§5).
+
+| Type | Property | Value | Required | |
+|---|---|---|---|---|
+| `judge` | `looks at` | `Text` | yes | What the agent judging it looks at. |
+| | `evidence` | `[Text]` | yes | Versioned files or globs it reads. |
+| | `criteria` | `[Text]` | yes | What must hold for the rule to be met. |
+| `person` | `looks at` | `Text` | yes | What the person looks at. |
+| | `across` | `[Text]` | no | Each variant they look at it in. |
+| | `criteria` | `[Text]` | no | What must hold. |
+
+### Verifying a typed rule
+
+For a rule whose type an extension offers ([the protocol](extension-protocol.md)):
+
+- Its **evidence** is every versioned file that matches the type's evidence globs and cites the rule
+  with a `spec:` mark. None is `untested`.
+- **`check`**: the extension says, property by property, whether that evidence covers what the
+  rule claims. A property it reports as not covered is a `check` item of `validate`: a gap the
+  author closes, no agent needed.
+- **`run`**: `verify` asks the extension to run the evidence; a pass goes to the ledger at the
+  fingerprint of the rule's meaning (its properties), the files `check` said its answer rests on
+  (`inputs`), the component's code and its watched files (§14).
+- **`adequate`**: only for what `check` cannot decide, the properties no finding
+  names, and only once `check` reports no gap. Whether it is needed is the type's policy, declared
+  by its extension (`"adequate": "required"` or `"optional"`; required when absent):
+  - `required`: the rule passes only with a `met` judgement at the current fingerprint.
+  - `optional`: a passing run is enough; `validate` lists no `adequate` item and `status` waits for
+    none. A judgement may still be recorded (`probata judge --kind adequate`) and counts: `met` keeps
+    the pass, `unmet` fails the rule.
+
+  `unit` is optional: its proof is the cited test passing. Its extension checks nothing about
+  `when`, `then` or `examples` (a test's assertions vary too much, in names, matcher libraries and
+  languages, to check), so they stay undecided; that a test cites the rule is what makes it
+  tested. `e2e` is optional too: its `check`
+  decides every property, so nothing is left to judge. A project requires the judgement for every
+  type of an extension with `adequate: required` in its declaration (§4). Mutation testing is the
+  intended mechanical way for an extension to decide adequacy in the future; none does yet.
 
 ## 6. Machines
 
@@ -651,7 +853,9 @@ model, and formatting twice gives the same result.
 ```text
 probata check [paths…]
 probata fmt [--check] [paths…]
-probata view [paths…] [--ref reference]
+probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
+probata graph [specs…] [--root dir] [--against git-rev]
+probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
 probata validate [specs…] [--root dir] [--json]
 probata verify [specs…] [--root dir] [--all]
@@ -674,8 +878,14 @@ Any other first argument, or none, prints the usage to stderr and exits `2`.
 
 ### `check`
 
+```text
+probata check [paths…] [--root dir]
+```
+
 Reads every file, builds the model, and runs all checks: syntax, structure, names, machines,
-namespaces, kinds, types and literals. Prints every diagnostic as
+namespaces, kinds, types and literals. It asks each declared extension (§4) to `describe` its types
+and type-checks every typed rule against them (§5a); extension paths start at `--root`, by default
+the one folder given, else the working directory. Prints every diagnostic as
 
 ```text
 <file>:<line>:<col>: error[<code>]: <message>
@@ -715,11 +925,63 @@ the reference names, that sit under it, or that contain it:
   glossary.
 - `--ref checkout/Order` or `--ref checkout/Order/pay` (a machine or one of its events) keeps the
   state-machine view.
+- `--ref checkout/hold-payments` (a decision) keeps its decision view.
+
+With `--against <git-rev>`, every component, rule, case, example, event edge and decision is marked
+against the specs at that revision (§17), removed items come back with their old content, and the
+object carries an `against` summary. `--root` (default `.`) is where git tracks the files, to say
+which tests the change re-opens.
 
 | Exit | When |
 |---|---|
 | 0 | The JSON was printed. |
 | 1 | `check` would report an error (the errors go to stderr), or no view matches. |
+| 2 | `--against` names no revision git knows, or `git` cannot be run. |
+
+### `graph`
+
+```text
+probata graph [specs…] [--root dir] [--against git-rev]
+```
+
+Prints the spec graph as JSON (§16): every component, every rule with the decisions it rests on,
+its parts, the files it
+watches, the tests that cite it and its state; every decision with its status; every machine
+event; and every test with its runner and state. Reads the specs (default: the root). States and
+tests come from the same code as `status`, over the files git tracks under `--root` (default `.`);
+when the root is not inside a git repository they are `null` and no test is listed. With
+`--against <git-rev>`, every item is marked against the specs at that revision (§17).
+`renderers/web/review.html` draws it: the map of levels, and the change review.
+
+| Exit | When |
+|---|---|
+| 0 | The JSON was printed. |
+| 1 | A spec has an error (the errors go to stderr), or a ledger file cannot be read. |
+| 2 | `--against` names no revision git knows, or `git` cannot be run. |
+
+### `context`
+
+```text
+probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
+```
+
+What applies to some code before working on it, for an agent, an editor or a CI job: the
+components that own the given paths (and the rules of other components that watch or cite them),
+a named component, or what changed since the merge-base with `<base-rev>` (default: the upstream,
+else `main`). For each: its rules with their key properties, how each is proven (its type and the
+evidence that cites it) and its state (from the same code as `status`; `null` outside git), the
+decisions they rest on, the rule titles of the components it depends on, and, for paths, what a
+change to those files reopens (test passes, typed runs, checks and judgements whose fingerprints
+hash them, computed without changing anything). Files no spec covers are listed. Specs are the
+`.probata` files given, or `--specs dir` (default: the root). `--json` prints
+`probata.context/0`, normative in [context.md](context.md). No hooks: integration is the
+integrator's.
+
+| Exit | When |
+|---|---|
+| 0 | The context was printed. |
+| 1 | A spec has an error, an unknown `--component`, or a ledger file cannot be read. |
+| 2 | Usage error (no scope, or more than one), `--changed` outside git, or a revision git does not know. |
 
 ### `coverage`
 
@@ -742,7 +1004,7 @@ probata validate [specs…] [--root dir] [--json]
 ```
 
 Lists every item that is not valid at the current fingerprints (§14), as one round of work. It
-never runs anything. Reads the specs (default: the root) and measures the files git tracks under
+never runs a test. Reads the specs (default: the root) and measures the files git tracks under
 `--root` (default `.`), like `coverage`.
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
@@ -752,10 +1014,44 @@ conditions goes untested. A prose example needs no citation. There are four kind
 
 | Kind | Subject | Valid when | What to read |
 |---|---|---|---|
-| `untested` | A unit no test a runner runs cites, and that is not judged; or a part (`component/rule/part`) of a rule no such test cites by name. | A test a runner runs cites it. Its author writes that test: no validator can. | The rule or machine (`file:line`). |
+| `untested` | A unit no test a runner runs cites, and that is not judged; or a part (`component/rule/part`) of a rule that is not judged and that no such test cites by name. | A test a runner runs cites it. Its author writes that test: no validator can. | The rule or machine (`file:line`). |
 | `test` | A test file: it cites a unit and a runner (§4) runs it. | The ledger holds a pass at its current fingerprint, for every component whose units it cites. | `runner bazel` or `runner mav`. |
 | `adequate` | A unit that some test file cites, with no untested part. | Its latest judgement at the current fingerprint is `met`. | The rule or machine (`file:line`) and every test file that cites the unit. |
 | `judged` | A rule with `judged by`. | Its latest judgement at the current fingerprint is `met`. | The rule (`file:line`) and its evidence: every versioned file its `evidence` paths match (each `{Kind}` place open) and every file its extension facts find. |
+
+A rule whose type an extension offers (§5a) has its own items, all with the rule as subject, and
+validate asks its extension to `check` it (it reads the evidence; it runs no test):
+
+| Kind | Valid when | What to read |
+|---|---|---|
+| `untested` | A file among the type's evidence globs cites it. | The rule (`file:line`) and the globs. |
+| `check` | Every finding the extension's `check` returns is covered. | The rule (`file:line`), then `property: detail` for each gap. |
+| `test` | The ledger holds a pass of its `run` at its current fingerprint. | `extension <name>` and its evidence. |
+| `adequate` | Only when `check` reports no gap and leaves a property undecided, and the type's policy (or the declaration's `adequate: required`) requires a judgement: its latest judgement at the current fingerprint is `met`. Under an optional policy, listed only when that judgement is `unmet`. | The rule, `judge: <the undecided properties>`, and the files `check` said its answer rests on. |
+
+When there is a `check` item, the count line also says how many evidence gaps there are. On
+`examples/deeplink`, before anything ran (one flow step missing; both `unit` rules and the `e2e`
+rules make the adequate judgement optional, so none is pending):
+
+```text
+test     missing chatbot-deeplink/opens-the-chatbot-with-source-sourceinfo-and-message
+                 extension unit
+                 App/Deeplink/Tests/ChatbotDeeplinkTests.swift
+test     missing chatbot-deeplink/ignores-unknown-keys
+                 extension unit
+                 App/Deeplink/Tests/ChatbotDeeplinkTests.swift
+test     missing chatbot-deeplink/a-logged-out-user-logs-in-before-the-chatbot-opens
+                 extension e2e
+                 flows/chatbot_logged_out.yaml
+check    missing chatbot-deeplink/opens-on-top-of-the-current-screen
+                 examples/deeplink/specs/chatbot-deeplink.probata:34
+                 back to: nothing closes what opened after the last expected text, so "Account" is never checked (flows/chatbot_on_top.yaml)
+test     missing chatbot-deeplink/opens-on-top-of-the-current-screen
+                 extension e2e
+                 flows/chatbot_on_top.yaml
+
+pending: 0 untested (its author writes the test), 1 evidence gaps (its author completes the evidence), 4 tests to run (probata verify), 0 adequate and 0 judged to judge (probata judge)
+```
 
 A rule with an untested part is not offered as `adequate` yet: the author writes the missing test
 first. Each item is in one state: `missing` (nothing recorded yet), `stale` (recorded, but not at
@@ -771,23 +1067,23 @@ test     missing tests/shipping_test.rs
 untested missing checkout/shipping-price/free-over-50
                  examples/shop/specs/checkout.probata:18
 untested missing checkout/buyer-completes-purchase
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.probata:42
 untested missing checkout/refund-window
-                 examples/shop/specs/checkout.probata:46
+                 examples/shop/specs/checkout.probata:48
 judged   missing checkout/summary-shows-total
-                 examples/shop/specs/checkout.probata:52
+                 examples/shop/specs/checkout.probata:55
                  tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.es-light.png
                  tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.it-light.png
                  tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.pt-light.png
 adequate missing checkout/Order/pay
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
                  tests/order_test.rs
 untested missing checkout/Order/ship
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/deliver
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 untested missing checkout/Order/cancel
-                 examples/shop/specs/checkout.probata:33
+                 examples/shop/specs/checkout.probata:34
 
 pending: 6 untested (its author writes the test), 2 tests to run (probata verify), 1 adequate and 1 judged to judge (probata judge)
 ```
@@ -842,8 +1138,20 @@ passes when every target that holds it passes.
 Commands run with the root as their working directory, without a shell, with standard input
 closed, and with their standard output and error written to a log under `<root>/.probata/runs/`
 (the target or the flow path, with `/` and `:` as `_`), replaced on every run. `verify` creates
-`<root>/.probata/.gitignore` with `runs/` when it does not exist, so logs are never committed. When
-nothing is pending it prints `nothing to run: every test that cites a rule passed at its current
+`<root>/.probata/.gitignore` with `runs/` when it does not exist, so logs are never committed.
+
+Then every typed rule whose type an extension offers (§5a), with evidence and no pass at its
+current fingerprint, is run through its extension: Probata resolves its `param` settings, prints
+`▶ <extension> run <component/rule>` and sends `run` ([the protocol](extension-protocol.md)). A pass
+is written only when the answer says `passed`, names only `inputs` that its `check` named
+(otherwise the run is rejected), and the fingerprint did not change while it ran:
+
+```text
+▶ e2e run chatbot-deeplink/a-logged-out-user-logs-in-before-the-chatbot-opens
+✓ chatbot-deeplink/a-logged-out-user-logs-in-before-the-chatbot-opens  flows/chatbot_logged_out.yaml passed
+```
+
+When nothing is pending it prints `nothing to run: every test that cites a rule passed at its current
 fingerprint (or no extension runs them)`.
 
 | Exit | When |
@@ -863,8 +1171,8 @@ Records a validator's judgement of a unit: a rule, `component/rule`, or a machin
 arguments after the verdict are spec paths (default: the root).
 
 - `--kind adequate` judges that the test files citing the unit really check it. It rests on the
-  unit's meaning and those files. It needs `--nearest-wrong`: the closest broken behaviour the tests
-  would still accept. Rules and events alike are judged adequate.
+  unit's meaning, the decisions it rests on and those files. It needs `--nearest-wrong`: the closest broken behaviour the tests would still accept.
+  Rules and events alike are judged adequate.
 - `--kind judged` judges a rule with `judged by` (§5) against its criteria. It rests on the rule's
   meaning and its evidence now: the files git tracks under the root that its `evidence` paths match
   (each `{Kind}` place open), and the files its extension facts find. It stores the hash of each.
@@ -881,8 +1189,12 @@ A judgement is refused when:
   is neither `adequate` nor `judged`, or `--reasoning` is missing or empty;
 - `adequate`: no test file that a runner runs cites the unit; a case or typed example of the rule
   is cited by no such test (`no test cites <part> yet: an adequate judgement covers the whole
-  rule`); or `--nearest-wrong` is missing or empty;
-- `judged`: the unit is not a rule with `judged by`; the rule has `across` and some combination of
+  rule`); or `--nearest-wrong` is missing or empty. For a typed rule whose type an extension
+  offers (§5a): no evidence cites it; its `check` reports a gap (`the evidence of r does not cover
+  p yet`); or its `check` decides every property (`extension e decides every property of r:
+  there is nothing to judge adequate`). A type whose policy makes the judgement optional still
+  accepts one;
+- `judged`: the unit is not a rule with `judged by` (or of type `judge` or `person`); the rule has `across` and some combination of
   values has no evidence file (`evidence_required: … no evidence file covers Lang=es Theme=light,
   …`): each `{Kind}` place is filled with each value in turn; the rule is judged by `capture`,
   `video` or `agent` and its evidence holds no versioned file (`evidence_required`); or a `capture`
@@ -1047,6 +1359,8 @@ taken relative to the root.
   line that declares it).
 - Every `exempt` path must match at least one versioned file (`C004`).
 - A file both owned and exempt is `C005`: use `owns not` or drop the exemption.
+- A rule's `watches` (§5) is not ownership: a watched file keeps its owner, or none. Every
+  `watches` path must match at least one versioned file (`C010`, reported at its line).
 
 ### Evidence found by extensions
 
@@ -1123,8 +1437,8 @@ for their rule, but not in the deletion test.
 
 A mark found by an extension has `"line": 0`. `cites` lists each reference once, in order of first
 appearance. A problem's `severity` is `error` or `warning`; `line` is `0` in a problem that has no
-line (`C002`, `C005`). `C001`, `C004` and `C007` point at the spec file and line of the declaration
-or use, with the spec path as given on the command line.
+line (`C002`, `C005`). `C001`, `C004`, `C007` and `C010` point at the spec file and line of the
+declaration or use, with the spec path as given on the command line.
 
 ## 13. Views JSON (`probata.views/0`)
 
@@ -1139,7 +1453,7 @@ or use, with the spec path as given on the command line.
       "owns": ["src/checkout/"], "owns_not": ["src/checkout/generated/"],
       "exempt": [ { "path": "src/checkout/generated/", "because": "generated from the API schema", "source": { … } } ],
       "depends": ["app", "testing"], "uses": ["testing/snapshot-testing"],
-      "rules": 4, "machines": 1
+      "rules": 4, "machines": 1, "decisions": 1
     }
   ],
   "views": [ … ]
@@ -1148,11 +1462,13 @@ or use, with the spec path as given on the command line.
 
 `components` lists every component (sorted by ID), with its files, its `owns` and `owns not` paths,
 its exemptions, the components it depends on, the extensions it uses (as written), and the number
-of rules and machines. It is not filtered by `--ref`.
+of rules, machines and decisions. It is not filtered by `--ref`.
 
 `views` holds, for each component in ID order: its glossary (if it has terms), its vocabulary (if it
-has kinds), one state-machine view per machine, and for each rule its rule view followed
-by its decision table (if it has cases). Every item that comes from a spec carries `source`:
+has kinds), one state-machine view per machine, one decision view per decision, and for each rule
+its rule view followed by its decision table (if it has cases). With `--against`, every component,
+rule view, decision table row, example, state-machine edge and decision view carries a change mark,
+and removed rules and decisions follow (§17). Every item that comes from a spec carries `source`:
 `{ "file": "…", "line": N }`, so a client can go back to the text. Fields that are absent in the
 spec are `null` (single values) or `[]` (lists).
 
@@ -1197,11 +1513,26 @@ spec are `null` (single values) or `[]` (lists).
 | `cases` | list of case references, `comp/rule/case`, in order |
 | `examples` | `[{ "ref": "comp/rule/example", "id", "given": [..], "on": text or null, "expect": [..], "source" }]`. Each binding is `{ "text" }` (prose) or `{ "name", "type", "value" }` (typed, value as written). |
 | `judged` | `null`, or `{ "by", "evidence": [..], "criteria": [..], "matrix": [{ "kind", "values": [..] }], "expected_captures" }` |
+| `type`, `properties` | A typed rule's type and its properties, name → value as written; `null` for a rule in the older form. |
 | `source` | |
 
 In `matrix`, `across Kind;` lists every value of the kind and `across Kind: a | b;` only the chosen
 ones. `expected_captures` is the product of the number of values per dimension, or `null` when the
 rule has no `across`.
+
+### `decision`
+
+| Field | Value |
+|---|---|
+| `view` | `"decision"` |
+| `ref` | `comp/decision` |
+| `id`, `component` | |
+| `status` | `proposed`, `accepted`, `rejected` or `superseded` |
+| `says`, `because` | texts |
+| `considered` | list of texts |
+| `superseded_by` | `comp/decision` or `null` |
+| `rested_on_by` | the rules that rest on it, `comp/rule` |
+| `source` | |
 
 ### `decision-table`
 
@@ -1229,6 +1560,7 @@ there is no database. `<root>/.probata/runs/` holds run logs and the reasoning o
 
 ```text
 .probata/ledger/<component>/tests/<test file path, with / as __>.json
+.probata/ledger/<component>/passes/<rule>.json        (a typed rule's runs, §5a)
 .probata/ledger/<component>/adequate/<rule>.json
 .probata/ledger/<component>/adequate/<Machine>/<event>.json
 .probata/ledger/<component>/judged/<rule>.json
@@ -1266,22 +1598,30 @@ A test file that cites units of several components has a file under each of them
 
 Fingerprints are the first 32 hex digits of a BLAKE3 hash. A rule's meaning is hashed over its
 model without source locations, so moving a rule, reformatting the file or editing a `#` comment
-keeps it, and changing any of its texts, cases, examples, judgement or extension facts changes it.
+keeps it, and changing any of its texts, cases, examples, judgement, extension facts, `watches`
+or `rests on` changes it. A rule with neither hashes as it did before those facts existed.
 An event's meaning is hashed over its transitions (sources, target and guard). A file is hashed
 over its bytes. Only files git tracks count.
 
 - A **test file's fingerprint**, for one component, covers the test file; every versioned file the
-  component owns (`owns` minus `owns not`); and the meaning of every rule and event of that
-  component the file cites.
-- An **adequate judgement's fingerprint** covers the unit's meaning and every test file that cites
-  it.
+  component owns (`owns` minus `owns not`); the meaning of every rule and event of that component
+  the file cites; and every versioned file those rules `watch` (§5).
+- An **adequate judgement's fingerprint** covers the unit's meaning, the meaning of every decision it
+  rests on (its status, texts and replacement), and every test
+  file that cites it.
 - A **judged judgement's fingerprint** covers the rule's meaning and every file of its evidence
   (§10, `judge`).
+- A **typed rule's pass** (§5a) covers the rule's meaning (its title, type and properties), every
+  file its extension's `check` named in `inputs`, every versioned file its component owns, and every
+  file it watches. Its **adequate judgement** covers its meaning, the decisions it rests on and
+  those `inputs`.
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
 A change to one component's code, tests or rules re-opens that component's items; every other item
 stays valid. A change to the code re-opens the tests, not the adequate judgement; a change to a
-test re-opens it and the adequate judgements of the units it cites.
+test re-opens it and the adequate judgements of the units it cites; a change to a watched file
+re-opens the tests that cite a rule watching it; a change to a decision re-opens the adequate
+judgements of the rules that rest on it, not their tests.
 
 ### States
 
@@ -1289,18 +1629,22 @@ test re-opens it and the adequate judgements of the units it cites.
 
 - Every test file that cites the unit and that a runner runs: **passed** when its current
   fingerprint is in `passes`; **not verified** when `passes` is empty (`f has not passed yet`);
-  **stale** otherwise (`f passed before it, the code or the rule changed`).
+  **stale** otherwise (`f passed before it, the code, the rule or a file it watches changed`).
 - For a rule that is not judged, its cases and typed examples that no such file cites by name:
   **not verified**, `parts` (`no test cites <part>, …`).
 - When such a file exists, the adequate judgement: the entry at its current fingerprint gives
   **passed** for `met` and **failed** for `unmet`; with no entry at that fingerprint it is **not
   verified** when the file is empty (`waiting for a validator to judge that its tests really check
-  it`), **stale** otherwise (`its tests or its meaning changed since a validator judged them
-  adequate`).
+  it`), **stale** otherwise (`its tests, its meaning or a decision it rests on changed since a
+  validator judged them adequate`).
 - A unit that is not judged, when files cite it but no runner runs any of them: **not verified**,
   `no runner` (`f cites it, but no extension this component uses runs it`).
 - A judged rule: the same as the adequate judgement, with the judged judgement (`waiting for a
   validator to judge it (<judge>)`, `judged before the rule or its evidence changed`).
+- A typed rule whose type an extension offers: **not verified** when no evidence cites it or when
+  `check` reports a gap (`check`: `its evidence does not cover <properties>`); its pass as for a
+  test file, named after the extension; and, when `check` leaves a property undecided, its adequate
+  judgement as above.
 
 | State | Mark | JSON |
 |---|---|---|
@@ -1348,7 +1692,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P002` | `}` without a matching `{` | A stray closing brace. |
 | `P003` | fact without its closing `;` | A fact is not ended by `;` before the end of the file or before `}`. |
 | `P004` | block `{` is never closed with `}` | A block runs to the end of the file. |
-| `P010` | `kw` takes one quoted text / `owns` takes one path / paths are relative… | A text fact without exactly one quoted string; an `owns` or `owns not` without exactly one path; an `owns`, `owns not` or `exempt` path that is absolute or has a `.` or `..` segment. |
+| `P010` | `kw` takes one quoted text / `owns` takes one path / `watches` takes one path / paths are relative… | A text fact without exactly one quoted string; an `owns`, `owns not` or `watches` without exactly one path; an `owns`, `owns not`, `exempt` or `watches` path that is absolute or has a `.` or `..` segment. |
 | `P011` | `x` is not a valid … name / `v` is not a valid value of kind `K` / `v` cannot be a value of kind `K` | A component, term, rule, case, example, state, event, extension or extension fact that is not kebab-case; a kind or machine that is not a type name; a kind value that is not kebab-case or is `none`, `true` or `false`. |
 | `P012` | expected `kw <id> { … }` | A `term`, `kind`, `rule`, `machine`, `extension`, `fact`, `case` or `example` without exactly one name and a block. |
 | `P013` | a `term` only holds… / a `kind` lists one value per fact / a case holds a trigger and, in a rule that `decides`, one outcome / an example holds `given`, `on` and `expect` / `x` is not a rule fact / a rule fact starts with a keyword | A fact that does not belong in its block. In a rule, a fact with an unknown keyword that is not written like an extension fact. |
@@ -1400,10 +1744,23 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P091` | `c/Name` belongs to `c`: add `depends on c;` to `comp` | A citation of another component without `depends on` it. |
 | `P092` | there is no component `c` (known: …) | `depends on` names no component. |
 | `P093` | `[[r]]` names nothing declared in `comp` | A `[[reference]]` in a text that resolves to nothing. |
+| `P094` | decision `d` needs `status …` / needs `says` and `because` / expected one `status proposed;`… / one `says` per decision / a decision holds `status`, `says`, `because`, `considered` and `superseded by` | A malformed decision (§4). |
+| `P095` | decision `d` is superseded: name the decision that replaces it / decision `d` is accepted, not superseded / `superseded by x` names no decision / cannot be superseded by itself / `x` replaces `d` but is rejected itself / expected one `superseded by <decision>;` | A supersession that does not hold: a superseded decision must name a replacement that stands, and only a superseded one names one. |
+| `P096` | expected `rests on <decision>;` / `rests on c/d` names no decision / `rests on d` is already declared | A malformed, unknown or repeated `rests on`. |
+| `P097` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead / … which is rejected | A rule resting on a decision that no longer stands. |
 | `P100` | an extension holds `says`, `fact <name> { … }`, `evidence "…";` and a `runner` with its settings / a fact field is `name: Type;` / `x` is a core fact of rules / fact `x` is declared twice / evidence `p` uses `{f}`, which no fact has / `evidence` in an extension is one quoted pattern | A malformed extension. |
 | `P101` | `x` is not a rule fact here: … / `x` is declared by several extensions used here | A rule states a fact no used extension declares, or one several declare. |
 | `P102` | `x` has no field `f` / `f` is given twice / `x` needs `f: T` | An extension fact with an unknown, repeated or missing field. |
 | `P103` | expected `uses <extension>;` or `uses <component>/<extension>;` / `uses e` is already declared / there is no extension `e` (known: …) | A malformed, repeated or unknown `uses`. |
+| `P110` | a typed rule is `rule "Title": type { name: value … }` / a property is `name: value` / `p:` needs a value / `p` has a value that is not "text", a number, true or false, a name, or a list / a component block holds `owns`, `owns not`, `exempt` and `depends on` / a rule holds `name: value` entries, not blocks / needs a title with letters or digits | A malformed typed rule, property, value or component block, or a block written in a rule (§5a). |
+| `P111` | unknown rule type `t` (known: …) | A typed rule whose type is neither built in nor offered by a declared extension. |
+| `P112` | a `t` rule has no property `p` (it has …) | A property its type does not have. |
+| `P113` | a `t` rule needs `p: T`: … | A required property is missing. |
+| `P114` | `p` is T, and a text was written | A value of the wrong type. |
+| `P115` | `v` is not a value of `p` (a, b) | A name that is not a member of the property's `enum{…}`. |
+| `P116` | `p` is given twice in rule `r` | A property given twice. |
+| `P117` | an extension is declared as `extension <name> "<path>"` / not a valid extension name / an extension's path is relative to the root / extension `e` is already declared / `adequate` of extension `e` can only be `required` / extension `e` offers type `t`, which … already offers | A malformed or repeated extension declaration, an `adequate` setting other than `required`, or two that offer the same type (§4). |
+| `P118` | extension `e` (path) cannot describe its types: … / … `T` is not a property type … | Its `describe` failed: it did not start, timed out, exited non-zero, or answered with something that is not a valid `probata.extension/1` response, such as a property type the core does not have (`Url`, `example{…}`). |
 | `P104` | expected `runner bazel;` or `runner mav;`, once per extension / `k` configures a runner: declare `runner …;` first / `command` is the program and its leading arguments, each quoted / `runs` is one quoted glob / `param <name> "program" "arg"…;` gives a mav flow parameter the output of a command / `timeout` is a duration / extension `e` has a runner but no `runs "…";` | A malformed runner (§4). |
 
 ### Warnings (`W`)
@@ -1418,6 +1775,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `W106` | `depends on c` is never used | A dependency nothing in the component cites. |
 | `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
 | `W108` | kind `K` is used by nothing / kind `K`: no rule decides `v` | A kind no rule decides and no example, extension fact or `across` takes; or, for a kind used only by `decides`, a value no case or `otherwise` decides. |
+| `W109` | decision `d` is proposed but no rule rests on it | A decision that stands and that no rule rests on and no text cites. |
 
 ### Coverage problems (`C`)
 
@@ -1431,8 +1789,138 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `C007` | `fact` in `comp/rule` expects evidence at `pattern`, and no versioned file matches | An extension fact whose evidence is missing. Error. |
 | `C008` | `spec: x` has `c`, which no reference has | A mark with characters no reference has; it is not read. Warning. |
 | `C009` | `evidence p` in `comp/rule` names f, which its extension fact already finds | A judged rule's own `evidence` repeats a file its extension facts find; that evidence already counts. Error. |
+| `C010` | `watches p` in `comp/rule` matches no versioned file | A rule watches a path that matches nothing git tracks under the root, so the tests citing it would rest on nothing. Error. |
 
 Positions: syntax and structure errors carry the exact line and column. `P070`, the dependency and
-reference checks (`P090`–`P093`), the extension use checks (`P101`–`P103`), the type checks
+reference checks (`P090`–`P093`), the decision checks of `P095` that need the whole model,
+`P096` and `P097` (at the line of the `rests on`), `W109` (at the decision's first line), the extension use checks (`P101`–`P103`), the type checks
 (`P082`–`P087`), the unused checks `W107` and `W108`, and the machine checks `P066`–`P068`, `W104` and `W105` point at column 1 of the
 line involved (for `W104` and `W105`, the machine's first line).
+
+## 16. Graph JSON (`probata.graph/0`)
+
+`probata graph` (§10) prints one JSON object. It is the specs as one graph, for clients that draw
+them at several zoom levels (an overview per component, a short explanation per rule, full detail on
+demand) instead of as text: components, rules and their parts, the decisions rules rest on, machine
+events, the tests that cite them and the runners that run those tests, with every state.
+
+```text
+{
+  "schema": "probata.graph/0",
+  "components": [
+    { "id": "checkout", "depends": ["app", "testing"], "uses": ["testing/snapshot-testing", "testing/bazel-tests"],
+      "owns": ["src/checkout/"], "owns_not": ["src/checkout/generated/"],
+      "exempt": [ { "path": "BUILD.bazel", "because": "build configuration" } ],
+      "source": { "file": "examples/shop/specs/checkout.probata", "line": 1 } }
+  ],
+  "rules": [
+    {
+      "ref": "checkout/refund-window",
+      "component": "checkout",
+      "title": "let the buyer ask for a refund within 48 hours of delivery",
+      "trigger": null,                               // or { "kind": "when" | "while" | "if", "text" }
+      "does": ["let the buyer ask for a refund within 48 hours of delivery"],
+      "says": null,
+      "because": "after that the payment has reached the seller",
+      "decides": null, "otherwise": null, "judged": null, "facts": [ { "name": "snapshot", "args": [ … ] } ],
+      "rests_on": [],
+      "watches": [],
+      "parts": [],
+      "source": { "file": "examples/shop/specs/checkout.probata", "line": 48 },
+      "tests": [],
+      "state": "not-verified",                       // passed, failed, stale, not-verified, or null
+      "why": "no test cites it and it is not judged"
+    }
+  ],
+  "decisions": [
+    { "ref": "checkout/hold-payments", "component": "checkout", "status": "accepted",
+      "says": "…", "because": "…", "considered": ["…"], "superseded_by": null,
+      "rested_on_by": ["checkout/buyer-completes-purchase", "checkout/refund-window"], "source": { … } }
+  ],
+  "machines": [
+    { "ref": "checkout/Order", "component": "checkout", "id": "Order",
+      "states": [ { "id": "placed", "initial": true, "final": false }, … ], "source": { … } }
+  ],
+  "events": [
+    { "ref": "checkout/Order/pay", "component": "checkout", "machine": "Order", "event": "pay",
+      "transitions": [ { "from": ["placed"], "to": "paid", "guard": null } ],
+      "tests": ["tests/order_test.rs"], "state": "not-verified", "why": "…" }
+  ],
+  "tests": [
+    { "file": "tests/order_test.rs", "runner": "bazel", "state": "missing", "cites": ["checkout/Order/pay"] }
+  ]
+}
+```
+
+| Field | Value |
+|---|---|
+| `components` | Every component, sorted by ID: the components it depends on, the extensions it uses, its `owns`, `owns not` and `exempt` paths, and where it is first declared (`source`, or `null`). |
+| `rules[].type`, `properties` | A typed rule's type and its properties (name → value as written; `null` for a rule in the older form). |
+| `rules[].decides`, `otherwise`, `judged`, `facts` | As in the model: the kind as written; `{ "verb", "exact" }`; `{ "by", "evidence", "across": [{ "kind", "values" }], "criteria" }`; `[{ "name", "args": [{ "name", "value" }] }]`. `null` or `[]` when absent. |
+| `rules[].rests_on` | The decisions the rule rests on, `component/decision`; their status is in `decisions`. |
+| `machines` | Every machine with its states (`initial`, `final`), for drawing it; its events are in `events`. |
+| `decisions` | Every decision: its status, texts, alternatives considered, replacement, and the rules that rest on it. |
+| `rules[].title` | What a reader sees first: the rule's `says`, else its first `does`, else its trigger's text, else its ID. |
+| `rules[].watches` | The rule's `watches` paths, as written. |
+| `rules[].parts` | Its cases (`kind: "case"`, titled by their trigger, with their `trigger` and `outcome`) and examples (`kind: "example"`, titled by their `on`, else their first prose `expect`, else their ID, with their `given`, `on` and `expect`), in order. |
+| `rules[].tests`, `events[].tests` | The test files that cite the unit or one of its parts. A test is a file a runner runs, or a file with a mark that no component owns and no extension found as evidence; production code that carries a mark is not listed. |
+| `state`, `why` | As `probata status --json` gives them (§10, §14). |
+| `tests[]` | Every test file: its `runner` (`bazel`, `mav`, or `null` when no extension runs it), its `state` as `validate` sees it (`valid`, `missing`, `stale`, or `null` without a runner), and the units it `cites` (`component/rule`, `component/Machine/event`). |
+
+When the root is not inside a git repository, every `state` and `why` is `null` and `tests` lists
+nothing. Every rule and event appears once, in model order; absent single values are `null`, absent
+lists `[]`.
+
+## 17. Change marks (`--against`)
+
+A change to the specs is read over a baseline: `probata view --against <git-rev>` and `probata graph
+--against <git-rev>` read the `.probata` files under the same spec paths at that revision (with
+`git ls-tree` and `git show <rev>:<path>` from the current directory; nothing is checked out) and
+mark every item of their output against them. A client then draws each spec and decision as a sheet
+with its mark, folds what did not change, and shows what each changed item held before.
+
+| Mark | Meaning |
+|---|---|
+| `"change": "new"` | The baseline has no item with this reference. |
+| `"change": "changed"` | Its meaning differs. `"was"` holds the previous value of exactly the fields that changed, as the model holds them (`null` for a field the item lacked). |
+| `"change": "removed"` | The baseline had it and the working tree does not. It is kept, with its old content. |
+| `"change": "unchanged"` | Same meaning. |
+
+Items are compared by meaning (§14), never by layout: moving a rule, reformatting it or editing a
+comment leaves it `unchanged`.
+
+| Item | Compared over | Marked in |
+|---|---|---|
+| component | `depends`, `uses`, `owns`, `owns_not`, `exempt` | `components[]` of both outputs |
+| rule | its meaning: `trigger`, `does`, `says`, `because`, `decides`, `cases`, `otherwise`, `examples`, `judged`, `facts`, `watches`, `rests_on`; a typed rule's `title`, `type` and `props` | `rules[]` (graph); the `rule` view and its `decision-table` (views) |
+| case, example | a case's `trigger` and `outcome`; an example's `given`, `on` and `expect` | `rules[].parts[]` (graph); `decision-table` rows and `rule` view examples (views) |
+| event | its `transitions` | `events[]` (graph); each edge of the `state-machine` view |
+| decision | `status`, `says`, `because`, `considered`, `superseded_by` | `decisions[]` (graph); the `decision` view (views) |
+
+A removed rule or decision keeps its old content (in the graph, with `tests` empty and `state` and
+`why` `null`); a removed part follows the current parts of its rule; a removed event comes back as
+its old edges. Both outputs gain a top-level `against`:
+
+```text
+"against": {
+  "rev": "HEAD~1",
+  "counts": {
+    "components": { "new": 0, "changed": 0, "removed": 0, "unchanged": 3 },
+    "rules":      { "new": 0, "changed": 1, "removed": 0, "unchanged": 4 },
+    "parts":      { … }, "events": { … }, "decisions": { … }
+  },
+  "reopens": {
+    "tests": ["tests/shipping_test.rs"],
+    "judgements": [ { "ref": "checkout/shipping-price", "kind": "adequate" } ]
+  }
+}
+```
+
+`reopens` says what the change opens again in validation, in the working tree (§14): for each rule
+that is new or changed, the test files a runner runs that cite it, its adequate judgement (when it
+has tests) and its judged judgement; for each event new or changed, its
+tests and adequate judgement; for each decision new, changed or removed, the adequate judgement of
+every rule that rests on it. Without a git repository at the root, it is empty.
+
+The specs at the revision may have errors: they are compared as far as they can be read, with a
+note on stderr. A revision git does not know exits `2`.

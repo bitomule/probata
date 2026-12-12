@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""The `e2e` rule type for Probata, backed by mav (probata.extension/1).
+
+A rule of type `e2e` says what a user sees in the running app when a link opens. The link is
+written in the rule itself (`open`, text to Probata):
+
+    rule "A logged-out user logs in before the chatbot opens": e2e {
+      session: loggedOut
+      open: "myapp://chatbot?message=Hello"
+      expect: ["Log in", "Chat Support"]
+    }
+
+Its evidence is a mav flow (a YAML file) with a `# spec: <component>/<rule>` mark. `check` reads
+the flow and says, property by property, whether it does what the rule claims (`open` must also be
+an absolute link with a scheme, and the one the flow opens); `run` runs it with `mav run`. Settings (in the spec): `command: ["mav"]`, the program and its leading arguments.
+
+Python 3 standard library only: the flow is read with the small YAML reader below, which knows the
+subset mav flows use (block maps and lists, flow maps and lists, quoted and plain scalars).
+"""
+
+import json
+import re
+import subprocess
+import sys
+
+PROTOCOL = "probata.extension/1"
+SETTINGS = {"command"}
+
+
+class Refusal(Exception):
+    pass
+
+
+# ---------- a small YAML reader ----------
+
+def _strip_comment(line):
+    out, quote = [], None
+    for i, c in enumerate(line):
+        if quote:
+            if c == quote and not (quote == '"' and i > 0 and line[i - 1] == "\\"):
+                quote = None
+        elif c in "\"'":
+            quote = c
+        elif c == "#" and (i == 0 or line[i - 1] in " \t"):
+            break
+        out.append(c)
+    return "".join(out).rstrip()
+
+
+def _depth(text):
+    depth, quote = 0, None
+    for i, c in enumerate(text):
+        if quote:
+            if c == quote and not (quote == '"' and text[i - 1] == "\\"):
+                quote = None
+        elif c in "\"'":
+            quote = c
+        elif c in "[{":
+            depth += 1
+        elif c in "]}":
+            depth -= 1
+    return depth
+
+
+def _lines(text):
+    out = []
+    for raw in text.splitlines():
+        line = _strip_comment(raw)
+        if not line.strip() or line.strip() == "---":
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if out and _depth(out[-1][1]) > 0:
+            out[-1] = (out[-1][0], out[-1][1] + " " + line.strip())
+            continue
+        out.append((indent, line.strip()))
+    return out
+
+
+def _scalar(s):
+    s = s.strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), s[1:-1])
+    if len(s) >= 2 and s[0] == "'" and s[-1] == "'":
+        return s[1:-1].replace("''", "'")
+    if s in ("true", "True"):
+        return True
+    if s in ("false", "False"):
+        return False
+    if s in ("null", "~", ""):
+        return None
+    if re.fullmatch(r"-?\d+", s):
+        return int(s)
+    return s
+
+
+class _Flow:
+    """Flow collections: `{a: b, c: [d, "e"]}`."""
+
+    def __init__(self, s):
+        self.s, self.i = s, 0
+
+    def ws(self):
+        while self.i < len(self.s) and self.s[self.i] in " \t":
+            self.i += 1
+
+    def value(self):
+        self.ws()
+        c = self.s[self.i] if self.i < len(self.s) else ""
+        if c == "{":
+            self.i += 1
+            out = {}
+            while True:
+                self.ws()
+                if self.s[self.i] == "}":
+                    self.i += 1
+                    return out
+                key = self.atom(":")
+                if self.s[self.i] != ":":
+                    raise Refusal(f"expected `:` in `{self.s}`")
+                self.i += 1
+                out[str(key)] = self.value()
+                self.ws()
+                if self.s[self.i] == ",":
+                    self.i += 1
+        if c == "[":
+            self.i += 1
+            out = []
+            while True:
+                self.ws()
+                if self.s[self.i] == "]":
+                    self.i += 1
+                    return out
+                out.append(self.value())
+                self.ws()
+                if self.s[self.i] == ",":
+                    self.i += 1
+        return self.atom(",]}")
+
+    def atom(self, stops):
+        self.ws()
+        if self.i < len(self.s) and self.s[self.i] in "\"'":
+            q, start = self.s[self.i], self.i
+            self.i += 1
+            while self.i < len(self.s) and not (self.s[self.i] == q and self.s[self.i - 1] != "\\"):
+                self.i += 1
+            self.i += 1
+            return _scalar(self.s[start:self.i])
+        start = self.i
+        while self.i < len(self.s) and self.s[self.i] not in stops:
+            self.i += 1
+        return _scalar(self.s[start:self.i])
+
+
+def _value(s):
+    s = s.strip()
+    if s.startswith("{") or s.startswith("["):
+        try:
+            return _Flow(s).value()
+        except IndexError:
+            raise Refusal(f"unclosed `{s[0]}` in `{s}`")
+    return _scalar(s)
+
+
+def _split_key(text):
+    quote, depth = None, 0
+    for i, c in enumerate(text):
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "\"'":
+            quote = c
+        elif c in "[{":
+            depth += 1
+        elif c in "]}":
+            depth -= 1
+        elif c == ":" and depth == 0 and (i + 1 == len(text) or text[i + 1] == " "):
+            return _scalar(text[:i]), text[i + 1:].strip()
+    return None
+
+
+def _block(lines, i, indent):
+    if lines[i][1].startswith("- ") or lines[i][1] == "-":
+        out = []
+        while i < len(lines) and lines[i][0] == indent and (lines[i][1].startswith("- ") or lines[i][1] == "-"):
+            rest = lines[i][1][1:].strip()
+            if not rest:
+                i += 1
+                if i < len(lines) and lines[i][0] > indent:
+                    item, i = _block(lines, i, lines[i][0])
+                else:
+                    item = None
+            elif _split_key(rest) and not rest.startswith(("{", "[", '"', "'")):
+                lines[i] = (indent + 2, rest)
+                item, i = _block(lines, i, indent + 2)
+            else:
+                item, i = _value(rest), i + 1
+            out.append(item)
+        return out, i
+    out = {}
+    while i < len(lines) and lines[i][0] == indent:
+        kv = _split_key(lines[i][1])
+        if kv is None:
+            raise Refusal(f"line `{lines[i][1]}` is not `key: value`")
+        key, rest = kv
+        i += 1
+        if rest:
+            out[str(key)] = _value(rest)
+        elif i < len(lines) and lines[i][0] > indent:
+            out[str(key)], i = _block(lines, i, lines[i][0])
+        elif i < len(lines) and lines[i][0] == indent and lines[i][1].startswith("-"):
+            out[str(key)], i = _block(lines, i, indent)
+        else:
+            out[str(key)] = None
+    return out, i
+
+
+def load_yaml(text):
+    lines = _lines(text)
+    if not lines:
+        return None
+    value, i = _block(lines, 0, lines[0][0])
+    if i != len(lines):
+        raise Refusal(f"cannot read the line `{lines[i][1]}`")
+    return value
+
+
+# ---------- reading a flow ----------
+
+def steps_of(flow):
+    """[(action, params)]: each step's first key, and its value as a dict."""
+    if not isinstance(flow, dict) or not isinstance(flow.get("steps"), list):
+        raise Refusal("a mav flow has a `steps:` list")
+    out = []
+    for s in flow["steps"]:
+        if not isinstance(s, dict) or not s:
+            continue
+        action = next(iter(s))
+        v = s[action]
+        out.append((action, v if isinstance(v, dict) else {"_": v}))
+    return out
+
+
+def text_of(params):
+    """The text a step targets: `text`, `_` (scalar form) or `where.text`."""
+    where = params.get("where") if isinstance(params.get("where"), dict) else {}
+    for v in (params.get("text"), params.get("_"), where.get("text")):
+        if isinstance(v, str):
+            return v
+    return None
+
+
+def waits_for(params, text):
+    where = params.get("where") if isinstance(params.get("where"), dict) else {}
+    if text_of(params) == text or params.get("id") == text or where.get("id") == text:
+        return True
+    for rx in (params.get("textRegex"), where.get("textRegex")):
+        if isinstance(rx, str):
+            try:
+                if re.search(rx, text):
+                    return True
+            except re.error:
+                pass
+    return False
+
+
+def has_token(params):
+    for a in params.get("args") or []:
+        if isinstance(a, str) and a.lstrip("-").split("=")[0] == "AuthToken":
+            return True
+    return False
+
+
+URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:.")
+
+
+def link_problem(url):
+    """Why `open` is not an absolute link with a scheme, if it is not."""
+    if not isinstance(url, str) or not URL_SCHEME.match(url):
+        return f"`{url}` is not an absolute link: it has no scheme (`https:`, `myapp:`…)"
+    if any(c.isspace() for c in url):
+        return f"`{url}` is not a link: it holds a space, encode it (`%20`)"
+    return None
+
+
+def check_flow(props, steps):
+    """{property: (covered, detail)} for one flow."""
+    found = {}
+    url = props.get("open")
+    opens = [i for i, (a, p) in enumerate(steps) if a == "openURL"]
+    at = next((i for i in opens if p_url(steps[i][1]) == url), None)
+    problem = link_problem(url)
+    if problem:
+        found["open"] = (False, problem)
+    elif at is not None:
+        found["open"] = (True, f"step {at + 1} opens {url}")
+    elif opens:
+        found["open"] = (False, f"the flow opens {p_url(steps[opens[0]][1])}, not {url}")
+    else:
+        found["open"] = (False, "the flow has no `openURL` step")
+    pivot = at if at is not None else (opens[0] if opens else len(steps))
+
+    launches = [i for i, (a, _) in enumerate(steps[:pivot]) if a == "open"]
+    if "session" in props:
+        want = props["session"] == "loggedIn"
+        if not launches:
+            found["session"] = (False, "no `open` step launches the app before the link opens")
+        else:
+            logged = has_token(steps[launches[-1]][1])
+            if logged == want:
+                found["session"] = (True, "the app is launched " + ("with" if logged else "without") + " an AuthToken")
+            elif want:
+                found["session"] = (False, "the app is launched without an AuthToken: the user is logged out")
+            else:
+                found["session"] = (False, "the app is launched with an AuthToken: the user is logged in")
+
+    if "from" in props:
+        start = launches[-1] + 1 if launches else 0
+        tap = next((i for i in range(start, pivot) if steps[i][0] == "tap" and text_of(steps[i][1]) == props["from"]), None)
+        found["from"] = (True, f"step {tap + 1} taps \"{props['from']}\"") if tap is not None else (False, f"no tap on \"{props['from']}\" before the link opens")
+
+    last = None
+    if "expect" in props:
+        j, missing = pivot + 1, None
+        for text in props["expect"]:
+            k = next((i for i in range(j, len(steps)) if steps[i][0] == "wait" and waits_for(steps[i][1], text)), None)
+            if k is None:
+                missing = text
+                break
+            last, j = k, k + 1
+        if missing is None:
+            found["expect"] = (True, "waits for " + ", then ".join(f"\"{t}\"" for t in props["expect"]))
+        else:
+            found["expect"] = (False, f"no wait for \"{missing}\" after the link opens" + (", in this order" if last is not None else ""))
+            last = None
+
+    if "back to" in props:
+        target = props["back to"]
+        after = last if last is not None else pivot
+        close = next((i for i in range(after + 1, len(steps)) if steps[i][0] == "tap"), None)
+        back = None if close is None else next((i for i in range(close + 1, len(steps)) if steps[i][0] == "wait" and waits_for(steps[i][1], target)), None)
+        if back is not None:
+            found["back to"] = (True, f"step {close + 1} closes it and step {back + 1} waits for \"{target}\"")
+        elif close is None:
+            found["back to"] = (False, f"nothing closes what opened after the last expected text, so \"{target}\" is never checked")
+        else:
+            found["back to"] = (False, f"after the close at step {close + 1}, no wait for \"{target}\"")
+    return found
+
+
+def p_url(params):
+    v = params.get("url", params.get("_"))
+    return v if isinstance(v, str) else None
+
+
+# ---------- requests ----------
+
+def settings(config):
+    unknown = sorted(set(config or {}) - SETTINGS)
+    if unknown:
+        raise Refusal(f"unknown setting `{unknown[0]}`: the e2e extension takes `command`")
+    command = (config or {}).get("command", ["mav"])
+    if isinstance(command, str):
+        command = [command]
+    if not command or not all(isinstance(c, str) for c in command):
+        raise Refusal("`command` is the program and its leading arguments: [\"mav\"]")
+    return command
+
+
+def describe(req):
+    settings(req.get("config"))
+    return {
+        "types": [
+            {
+                "name": "e2e",
+                "says": "What a user sees in the running app when a link opens, checked by a mav flow.",
+                "properties": [
+                    {"name": "session", "type": "enum{loggedIn, loggedOut}", "required": True, "says": "Whether the user is logged in when the link opens."},
+                    {"name": "from", "type": "Text", "required": False, "says": "A tab or screen label tapped before the link opens."},
+                    {"name": "open", "type": "Text", "required": True, "says": "The link that opens: absolute, with a scheme."},
+                    {"name": "expect", "type": "[Text]", "required": True, "says": "Texts that must appear, in this order."},
+                    {"name": "back to", "type": "Text", "required": False, "says": "After closing what opened, this must be visible again."},
+                ],
+                "evidence": {"globs": ["**/*.yaml"]},
+                # `check` decides every property, so there is nothing left to judge adequate.
+                "adequate": "optional",
+            }
+        ]
+    }
+
+
+def flow_text(ev):
+    if ev.get("content") is not None:
+        return ev["content"]
+    with open(ev["path"], encoding="utf-8") as f:
+        return f.read()
+
+
+def check(req):
+    settings(req.get("config"))
+    rule = req["rule"]
+    props = rule["properties"]
+    best, inputs = None, []
+    for ev in req.get("evidence", []):
+        inputs.append(ev["path"])
+        try:
+            found = check_flow(props, steps_of(load_yaml(flow_text(ev))))
+        except Refusal as e:
+            found = {p: (False, f"{ev['path']} cannot be read as a mav flow: {e}") for p in props}
+        score = sum(1 for c, _ in found.values() if c)
+        if best is None or score > best[0]:
+            best = (score, ev["path"], found)
+    findings = []
+    if best is not None:
+        _, path, found = best
+        for prop in props:
+            if prop in found:
+                covered, detail = found[prop]
+                findings.append({"property": prop, "covered": covered, "detail": f"{detail} ({path})"})
+    return {"rule": rule["id"], "findings": findings, "inputs": inputs}
+
+
+def run(req):
+    command = settings(req.get("config"))
+    params = req.get("params") or {}
+    results, inputs, passed = [], [], True
+    for ev in req.get("evidence", []):
+        argv = command + ["run", ev["path"]] + [f"--param={k}={v}" for k, v in sorted(params.items())]
+        inputs.append(ev["path"])
+        try:
+            p = subprocess.run(argv, capture_output=True, text=True)
+        except OSError as e:
+            raise Refusal(f"cannot run `{argv[0]}`: {e}")
+        if p.returncode == 0:
+            results.append(f"{ev['path']} passed")
+        else:
+            passed = False
+            tail = "\n".join((p.stdout + p.stderr).strip().splitlines()[-5:])
+            results.append(f"{ev['path']} failed ({p.returncode}): {tail}")
+    return {"rule": req["rule"]["id"], "passed": passed and bool(inputs), "detail": "; ".join(results) or "no flow to run", "inputs": inputs}
+
+
+def main():
+    try:
+        req = json.loads(sys.stdin.read())
+        if req.get("protocol") != PROTOCOL:
+            raise Refusal(f"this extension speaks {PROTOCOL}")
+        handler = {"describe": describe, "check": check, "run": run}.get(req.get("request"))
+        if handler is None:
+            raise Refusal(f"unknown request `{req.get('request')}`")
+        out = handler(req)
+    except (Refusal, ValueError, KeyError) as e:
+        print(json.dumps({"protocol": PROTOCOL, "error": str(e)}))
+        return 1
+    out["protocol"] = PROTOCOL
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

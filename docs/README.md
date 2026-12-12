@@ -18,6 +18,12 @@ hands views out as JSON; it never draws.
   `status`, `merge-ledger`, `register-merge-driver`, `lsp`), `spec:` marks, coverage, the views
   JSON (`probata.views/0`), the ledger, its fingerprints and how branches join it, and every
   diagnostic code.
+- [Extension protocol](extension-protocol.md): `probata.extension/1`, normative: how an
+  executable offers rule types (`describe`), says whether a rule's evidence covers it (`check`) and
+  runs it (`run`), and what Probata refuses.
+- [Context](context.md): `probata.context/0`, normative: what `probata context` reports for some
+  code (rules, how each is proven, states, decisions, contracts, what a change reopens) and how an
+  agent tool, an editor panel or a CI comment uses it.
 - [Validation skill](../skills/probata-validation/SKILL.md): how an agent who did not write the
   work validates it against its specs.
 
