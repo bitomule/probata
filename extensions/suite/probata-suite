@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Run the project's existing test command once for a batch of method checks."""
+
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+PROTOCOL = "probata.methods/1"
+REPORT_LIMIT = 16 * 1024 * 1024
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def matches(pattern, path):
+    # A slash delimits one component. A complete ** component spans zero or more.
+    parts = pattern.split("/")
+    regex = "".join(
+        "(?:[^/]+/)*" if p == "**" else re.escape(p).replace(r"\*", "[^/]*") + "/"
+        for p in parts
+    )
+    return re.fullmatch(regex, path + "/") is not None
+
+
+def resolve(req):
+    config, checks, method = req["config"], req["checks"], req["method"]
+    require(isinstance(config, dict) and not set(config) - {"command", "tests"},
+            "suite settings are command and optional tests")
+    command = config["command"]
+    require(isinstance(command, list) and command and all(isinstance(s, str) for s in command)
+            and command[0].strip(), "command must be an argument list starting with a program")
+    globs = config.get("tests", ["**"])
+    require(isinstance(globs, list) and globs and all(isinstance(g, str) and g for g in globs),
+            "tests must be a non-empty list of globs")
+    require(isinstance(checks, list) and checks, "suite needs at least one check")
+    ids = []
+    for check in checks:
+        require(check["id"] == f'{check["rule"]}[{method}]', "check id does not match rule and method")
+        ids.append(check["id"])
+        files = check["files"]
+        require(isinstance(files, list) and files, f'{check["id"]}: no files')
+        for path in files:
+            require(isinstance(path, str) and path and not Path(path).is_absolute()
+                    and ".." not in Path(path).parts and Path(path).is_file(),
+                    f"{path}: expected a project file")
+            require(any(matches(g, path) for g in globs), f"{path}: outside this suite's tests")
+    require(len(set(ids)) == len(ids), "duplicate check id")
+    return {"id": "suite", "satisfies": sorted(ids), "inputs": [], "payload": {}}
+
+
+def case_name(lines, link):
+    """Allow an explicit JUnit name or read a simple declaration next to the mark."""
+    line = link["line"]
+    require(type(line) is int and 1 <= line <= len(lines), "invalid marker line")
+    explicit = re.search(r"\]\s+junit:\s*(.+)", lines[line - 1])
+    if explicit:
+        return explicit.group(1).strip()
+    for source in lines[line:]:
+        text = source.strip()
+        text = re.sub(r"^@\w+\s+", "", text)
+        if not text or text.startswith(("#", "//", "@")):
+            continue
+        decl = re.match(r"(?:(?:pub|async|private|public|static)\s+)*(?:def|fn|func)\s+(\w+)\s*\(", text)
+        if decl:
+            return decl.group(1)
+        call = re.match(r"""(?:it|test)\(\s*(['"])(.+?)\1\s*,""", text)
+        if call:
+            return call.group(2)
+        break
+    raise ValueError(f"{link['file']}:{line}: put a test declaration below the mark or append junit: NAME")
+
+
+def expected_cases(checks):
+    source, expected = {}, {}
+    for check in checks:
+        links = check["links"]
+        require(isinstance(links, list) and {l["file"] for l in links} == set(check["files"]),
+                f'{check["id"]}: JUnit needs marker locations for every file')
+        names = set()
+        for link in links:
+            path = link["file"]
+            if path not in source:
+                source[path] = Path(path).read_text(encoding="utf-8").splitlines()
+            names.add((path, case_name(source[path], link)))
+        expected[check["id"]] = sorted(names)
+    return expected
+
+
+def parse_report(path):
+    require(path.is_file() and not path.is_symlink(), "the command did not produce a JUnit report")
+    with path.open("rb") as f:
+        xml = f.read(REPORT_LIMIT + 1)
+    require(len(xml) <= REPORT_LIMIT, "JUnit report exceeds 16 MiB")
+    text = xml.decode("utf-8-sig")
+    require("<!DOCTYPE" not in text, "unexpected JUnit document type")
+    root = ET.fromstring(text)
+    for element in root.iter():
+        element.tag = element.tag.rsplit("}", 1)[-1]
+    require(root.tag in ("testsuite", "testsuites"), "expected a JUnit testsuite or testsuites")
+    cases = []
+    for case in root.iter("testcase"):
+        name = case.get("name")
+        require(name, "unnamed JUnit testcase")
+        cls = case.get("classname", "")
+        problems = {n.tag for n in case if n.tag in ("failure", "error", "skipped")}
+        if case.get("status", "").lower() in ("skipped", "disabled", "notrun", "failed", "error"):
+            problems.add("not passed")
+        cases.append((name, cls, case.get("file"), problems))
+    require(cases, "no JUnit testcases in report")
+    return cases
+
+
+def outcome(cases, expected, sources):
+    failures = []
+    for path, name in expected:
+        matches = [(n, cls, f, problems) for n, cls, f, problems in cases
+                   if (not f or Path(f) == Path(path)) and
+                   (n == name or n.endswith(("." + name, "::" + name)) or (cls and cls + "." + n == name))]
+        if not matches:
+            failures.append(f"{name} missing")
+        elif (len({(n, cls, f) for n, cls, f, _ in matches}) > 1
+              or (len(sources[name]) > 1 and not matches[0][2])):
+            failures.append(f"{name} ambiguous")
+        elif any(problems for _, _, _, problems in matches):
+            failures.append(f"{name} failed or skipped")
+    if failures:
+        return False, "JUnit: " + ", ".join(failures)
+    return True, "JUnit passed: " + ", ".join(name for _, name in expected)
+
+
+def run(req, task):
+    require(req["task"] == task, "task differs from the resolved suite")
+    command = req["config"]["command"]
+    junit = any("{junit}" in arg for arg in command)
+    expected = expected_cases(req["checks"]) if junit else {}
+    sources = {}
+    for links in expected.values():
+        for path, name in links:
+            sources.setdefault(name, set()).add(path)
+    with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as log:
+        report = Path(work) / "results.xml"
+        argv = [arg.replace("{junit}", str(report)) for arg in command]
+        result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        code = result.returncode
+        if code:
+            log.seek(max(0, log.tell() - 1536))
+            print(log.read().decode("utf-8", "replace"), file=sys.stderr)
+        cases = parse_report(report) if junit else []
+    # A failed runner is not an authoritative source of passes. Exit 1 accompanied
+    # by actual failing cases is the supported partial-results convention.
+    partial = code == 1 and any(p & {"failure", "error"} for _, _, _, p in cases)
+    for cid in task["satisfies"]:
+        if code and not partial:
+            passed, detail = False, f"suite exited {code}, individual passes not established"
+        elif junit:
+            passed, detail = outcome(cases, expected[cid], sources)
+        else:
+            passed, detail = True, "suite passed (exit 0, no per-test report)"
+        yield {"id": cid, "passed": passed, "detail": detail, "artifacts": []}
+
+
+def main():
+    try:
+        req = json.load(sys.stdin)
+        require(req["protocol"] == PROTOCOL, f"expected {PROTOCOL}")
+        require(req["request"] in ("resolve", "run"), "expected resolve or run")
+        task = resolve(req)
+        reply = {"tasks": [task]} if req["request"] == "resolve" else {"results": list(run(req, task))}
+    except (ValueError, KeyError, TypeError, OSError, ET.ParseError) as error:
+        print(json.dumps({"protocol": PROTOCOL, "error": str(error)}))
+        return 1
+    print(json.dumps({"protocol": PROTOCOL, **reply}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,143 @@
+component clients {
+  owns "src/lsp.rs"
+  owns "editors/"
+  owns "renderers/"
+  owns "skills/"
+  owns "docs/contracts/clients.md"
+}
+
+rule "Authors can edit specs and follow references in their editor" {
+  rule "Editor registration" {
+    when: "VS Code reads the extension manifest"
+    then: "Register .probata, the language client, grammar, hash comments, brackets and qualified words. Expose path and roots settings. Default to two spaces and format on save."
+    verify: [cli]
+  }
+
+  rule "Editor experience" {
+    when: "A person opens a workspace with the installed extension"
+    then: "Check binary selection, highlighting, live cross-file feedback, formatting and startup error guidance using the VS Code walkthrough in docs/contracts/clients.md."
+    verify: [manual]
+  }
+
+  rule "Highlight method rules" {
+    when: "VS Code loads the grammar for titled rules, runners and architecture decisions"
+    then: "Recognise declarations and colon fields, distinguish methods in verify lists, and delimit triple-quoted decision bodies."
+    verify: [cli]
+  }
+
+  rule "Edits and diagnostics stay in the right workspace" {
+    rule "Language server session" {
+      when: "A client starts probata lsp over standard input and output"
+      then: "Exchange framed JSON-RPC messages. Advertise full text sync, formatting, hover, definitions and completion with the triggers in docs/contracts/clients.md. Reply null to unsupported requests and exit cleanly after shutdown."
+      verify: [cli]
+    }
+
+    rule "Independent spec workspaces" {
+      when: "Two nested roots define the same term and an unsaved file opens outside them"
+      then: "Resolve each term in the most specific containing root. Analyze the outside buffer in its own folder. Closing an editor restores the disk version or drops an unsaved file."
+      verify: [cli]
+    }
+
+    rule "Fresh diagnostics" {
+      when: "A client opens, changes, saves or closes a file or reports a watched file change"
+      then: "Publish current diagnostics per URI with source, severity, code, message and a zero-based range. Use the last full replacement. Clear obsolete errors even when the file disappears."
+      verify: [cli]
+    }
+
+    rule "UTF16 editor positions" {
+      when: "An editor sends a position after characters outside the Unicode basic multilingual plane"
+      then: "Count UTF-16 code units for incoming completion and hover positions, the bounds of diagnostics and the end of a formatting edit, preserving the parser's own character indexing internally."
+      verify: [cli]
+    }
+
+    rule "Editor formatting" {
+      when: "A client requests formatting for an open buffer"
+      then: "Return one whole-document edit in canonical layout without writing to disk. Return null on parse errors."
+      verify: [cli]
+    }
+
+    rule "Method rules in the editor" {
+      when: "The workspace is specified by rootUri and a titled rule uses a declared method"
+      then: "Check it without requiring legacy facts and format its when, then and verify fields without losing the method."
+      verify: [cli]
+    }
+  }
+
+  rule "Authors can discover valid fields and jump to their definitions" {
+    rule "Navigate symbols" {
+      when: "A reader points at a local or qualified name in a spec"
+      then: "Return Markdown describing the named declaration and a file location at the start of its defining line. Include case outcomes and transition guards. Return null for unknown names."
+      verify: [cli]
+    }
+
+    rule "Contextual completion" {
+      when: "A developer requests completion within a classic spec"
+      then: "Use the enclosing block and current field to suggest keywords, dependencies, kinds, outcomes, states and reference targets as defined in docs/contracts/clients.md. Ignore braces in comments and strings."
+      verify: [cli]
+    }
+
+    rule "Extension completion" {
+      when: "A spec uses a fact declared by another component"
+      then: "Suggest qualified extensions after uses. Offer their facts inside rules, unused fields with colons and valid boolean or kind values for the active field."
+      verify: [cli]
+    }
+
+    rule "Complete project methods" {
+      when: "A developer writes a titled method rule in a project with declarations in other files"
+      then: "Offer the remaining when, then and verify fields. Inside verify offer declared methods absent from the preceding list. Resolve each method to its declaration even if a rule has the same name. Hovering the rule title shows the condition, outcome and required methods."
+      verify: [cli]
+    }
+  }
+}
+
+rule "Reviewers can inspect changes and their evidence offline" {
+  rule "Offline renderer inputs" {
+    when: "A reader downloads the standalone web clients"
+    then: "Provide a local file picker, drop target and optional companion script for views or graph data as appropriate. Bundle a marked graph with consistent component and test links. Require no remote scripts."
+    verify: [cli]
+  }
+
+  rule "Read a component offline" {
+    when: "A reader opens the views page with the shop example"
+    then: "Check component navigation, first-match tables, examples, evidence, vocabulary and legible state transitions against the views walkthrough in docs/contracts/clients.md."
+    verify: [manual]
+  }
+
+  rule "Review a change offline" {
+    when: "A reviewer opens the bundled marked graph"
+    then: "Check the three zoom levels, state labels, reopened work and before and after differences against the review walkthrough in docs/contracts/clients.md."
+    verify: [manual]
+  }
+
+  rule "Read architecture decisions" {
+    when: "A new ADR replaces a decision"
+    then: "Complete title, body and supersedes independently of braces in multiline text. Navigate to the superseded decision. Offer rests on with local or dependency references to standing decisions. Show titles, bodies and replacement references on the offline pages."
+    verify: [cli]
+  }
+
+  rule "Read method contracts" {
+    when: "A reader opens a titled rule in the views or review page"
+    then: "Show the human title, condition, outcome and ordered verification methods. In review detail, show earlier values for changed properties and distinguish manual reminders from tests."
+    verify: [cli]
+  }
+
+  rule "Inspect method evidence" {
+    when: "A reviewer opens a rule whose tests share a file with another rule"
+    then: "Show only that rule's evidence under the matching method. Include file, lines, runner, execution state and any artifact paths, digests and availability. Identify missing links separately from manual checks and render paths as text."
+    verify: [cli]
+  }
+}
+
+rule "A second agent can challenge the evidence before accepting a rule" {
+  rule "Validation skill interface" {
+    when: "An agent loads the probata-validation skill"
+    then: "Provide discovery metadata, instructions for all seven validation item kinds and command templates for both kinds of judgement between initial and final validation."
+    verify: [cli]
+  }
+
+  rule "Independent evidence review" {
+    when: "An agent uses the skill on a rule covered by complementary methods and a manual reminder"
+    then: "Check that the agent keeps authoring and validation separate, challenges the combined assertions, records a single justified verdict for the rule and relays the manual reminder without claiming a pass."
+    verify: [manual]
+  }
+}

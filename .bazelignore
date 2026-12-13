@@ -1,4 +1,4 @@
 .bazel-links
 target
-editors/vscode
+editors/vscode/node_modules
 .claude

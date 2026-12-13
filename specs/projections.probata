@@ -1,0 +1,96 @@
+component projections {
+  owns "src/context.rs"
+  owns "src/graph.rs"
+  owns "src/view.rs"
+  owns "src/changes.rs"
+}
+
+rule "Developers can trace a file to its rules and tests" {
+  rule "Account for tracked text" {
+    when: "A developer asks which files the specs cover"
+    then: "Count tracked files, but list only readable text outside specs. Show ownership after exclusions, exemption reasons, citations and lines. Ignore untracked files."
+    verify: [cli]
+  }
+
+  rule "Trace the exact citation" {
+    when: "A tracked file cites a method, a rule, a case and a machine event"
+    then: "Return the file, line, reference and optional method for each rule citation. Count only direct marks on each case and event. Ignore lookalikes outside comments."
+    verify: [cli]
+  }
+
+  rule "Diagnose broken citations" {
+    when: "A mark contains invalid characters or names a missing rule"
+    then: "Warn with C008 for invalid characters and fail coverage with C003 for an unresolved reference. Locate both at the offending lines and keep valid marks."
+    verify: [cli]
+  }
+
+  rule "Explain the scope of a file" {
+    when: "The selected files include owned code, a watched file and a file without any spec"
+    then: "List every rule of the owner, only affected rules of the watcher, their decisions and dependencies, and the uncovered files. Distinguish ownership from watching."
+    verify: [cli]
+  }
+
+  rule "Find the proof from a test" {
+    when: "A test names one method of a rule that requires two"
+    then: "Show the cited rule, both required methods, the test path and its current status in context. Include its sibling rules only when selecting the whole component."
+    verify: [cli]
+  }
+
+  rule "Inspect shared method evidence" {
+    when: "Two methods use the same test file with different runners"
+    then: "Expose each method with its own runner, lines and execution state in graph. Changing the rule reopens that file once and one joint review in both comparison outputs."
+    verify: [cli]
+  }
+}
+
+rule "Reviewers can explore behavior and see what changed" {
+  rule "Connect the graph" {
+    when: "A client opens the graph of a Git project"
+    then: "Connect rules to test files and decisions in both directions. Keep method requirements and source locations on the rules. Show the same verification state and explanation as status."
+    verify: [cli]
+  }
+
+  rule "Zoom in on a rule" {
+    when: "A client selects a rule reference in view"
+    then: "Keep the component overview and show only the selected rule and its decision table if it has cases. Preserve properties, first-match order, fallback and source locations."
+    verify: [cli]
+  }
+
+  rule "Draw machine transitions" {
+    when: "A machine event moves a record from its initial state to a final state"
+    then: "Group the transition under the event reference in graph. Show the same transition in view with its source line and the initial and final states."
+    verify: [cli]
+  }
+
+  rule "Reviewers can see which changes invalidate earlier results" {
+    rule "Scope changes from the merge base" {
+      when: "A developer asks for changed context against a branch that has diverged"
+      then: "Include changes on the current branch since the common ancestor and staged and unstaged edits. Exclude changes unique to the other branch and untracked files. Reject an unknown revision."
+      verify: [cli]
+    }
+
+    rule "Compare rule meanings" {
+      when: "A developer opens graph or view against a Git revision"
+      then: "Distinguish new, changed, removed and unchanged rules with matching counts. Ignore layout edits, retain removed content and report old values only for changed fields. Leave the working tree and index intact."
+      verify: [cli]
+    }
+
+    rule "Compare parts and decisions" {
+      when: "A case condition and a decision change in an existing component"
+      then: "Mark the changed case and decision in both graph and view with their previous fields. Count each change once and leave unrelated machine events unchanged."
+      verify: [cli]
+    }
+
+    rule "Explain method invalidation" {
+      when: "Two methods have passed and their joint review is current"
+      then: "Show in context which runs a shared test, a runner executable or its input would reopen. Reopen review for test or executable edits and preserve it for input-only edits."
+      verify: [cli]
+    }
+
+    rule "Compare runner configuration" {
+      when: "A runner setting changes without editing any rule"
+      then: "List affected tests under reopens. Reopen joint review for test selection changes but preserve it for a timeout change alone."
+      verify: [cli]
+    }
+  }
+}

@@ -1,0 +1,30 @@
+component verification {
+  owns "src/methods.rs"
+  owns "src/reviews.rs"
+}
+
+rule "Reviewers can distinguish current results from work still to do" {
+  rule "Only requested results count" {
+    when: "A runner returns results for a batch of checks"
+    then: "Reject the whole response if a check appears twice or was never requested. A missing result leaves that check pending even if it passed earlier."
+    verify: [cli]
+  }
+
+  rule "Verify current inputs" {
+    when: "A runner needs a tracked input and a rule to produce a result"
+    then: "Report an unreadable project if the required input is missing on disk. Refuse to credit a run if the rule changes during execution."
+    verify: [cli]
+  }
+
+  rule "Review the selected tests" {
+    when: "A developer changes which suite a method runs"
+    then: "Rerun the affected checks and require a fresh adequacy review, even if the marked files stayed the same."
+    verify: [cli]
+  }
+
+  rule "Manual checks are reminders" {
+    when: "A rule requires only manual verification"
+    then: "Show the reminder without blocking automated validation or strict status. Never record a pass in the ledger."
+    verify: [cli]
+  }
+}

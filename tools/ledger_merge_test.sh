@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# spec: protocol/merge-parallel-work [cli]
 # Two branches verify the same suite and judge the same rule in parallel; git merges them through
 # `probata merge-ledger` with no conflict, keeping both passes, and `unmet` wins on one fingerprint.
 set -euo pipefail
@@ -13,7 +14,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 "$probata" register-merge-driver "$probata" >/dev/null
 grep -qx '.probata/ledger/\*\* merge=probata-ledger' .gitattributes || fail ".gitattributes does not route the ledger"
-[ "$(git config merge.probata-ledger.driver)" = "$probata merge-ledger %O %A %B %P" ] || fail "driver not registered"
+[ "$(git config --local merge.probata-ledger.driver)" = "$probata merge-ledger %O %A %B %P" ] || fail "driver not registered"
 
 mkdir -p .probata/ledger/c/tests .probata/ledger/c/judged
 suite=.probata/ledger/c/tests/tests__shipping_test.rs.json
@@ -45,6 +46,7 @@ git checkout -qb c main
 printf 'not json\n' > "$suite"
 git commit -qam "c breaks the ledger"
 if git merge -q --no-edit a 2>/dev/null; then fail "an unreadable ledger was merged"; fi
+git diff --name-only --diff-filter=U | grep -Fxq "$suite" || fail "expected an unresolved suite"
 git merge --abort
 
 echo "ok: no conflicts, both passes kept, unmet wins, unreadable side refused"

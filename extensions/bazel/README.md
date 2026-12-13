@@ -1,0 +1,107 @@
+# Bazel runner for Probata methods
+
+Install this folder as extensions/bazel. The versioned extension.json declares
+the bazel/test capability. Use `method unit uses bazel/test;` in a spec.
+The adapter discovers direct test sources, filegroups and Rust test crates.
+A test wrapper can opt in to discovering data files with the Bazel tag
+`probata-data-tests`. The host asks the evidence operation to assess the
+observed summaries before crediting checks. The remaining examples describe
+the legacy direct runner interface.
+
+## Discover test targets
+
+A project with ordinary test rules needs no mapping table. Given a mark
+for a declared method, the runner uses Bazel's own graph to find the test
+targets that list the marked file in `srcs`.
+
+```probata
+component testing;
+method cli;
+
+runner cli "extensions/bazel/probata-bazel" {
+  selectors: ["**/BUILD.bazel", "MODULE.bazel*"]
+}
+```
+
+Discovery issues one `bazel query` per resolution for all `*_test` rules and
+filegroups under `//...`. It follows nested filegroups across packages and
+collects every source target for each linked file. A file can be a test
+script for one target and a fixture for another. Ordinary `data` dependencies
+never select a target.
+
+Some wrappers execute tests supplied in `data`. Name only wrappers that
+actually run those files. For example, Probata's shell harness executes
+the Python tests in the `extensions` filegroup. Other targets also receive
+that group as fixtures. This declaration selects the harness for those
+files while ordinary shell tests still use their own `srcs`.
+
+```probata
+runner cli "extensions/bazel/probata-bazel" {
+  data: ["//:extensions_test"]
+  selectors: ["**/BUILD.bazel", "MODULE.bazel*", "tools/extensions_test.sh"]
+}
+```
+
+A source match takes priority over all wrappers. If no source matches,
+every named wrapper containing the file in its data is required. Discovery
+fails if the query fails, a wrapper is unknown or any marked file remains
+unmapped. Before testing, the runner repeats resolution and rejects a
+changed task. No build or test runs during resolution.
+
+## Explicit mappings
+
+Use `targets` to skip discovery entirely. This is useful for generated
+sources, separate crate targets, or configuration-dependent `select()`
+branches. A plain query sees possible branches before configuration.
+For example, Probata compiles its Rust tests from a binary crate.
+
+```probata
+method unit;
+
+runner unit "extensions/bazel/probata-bazel" {
+  targets: ["//:probata_test"]
+}
+```
+
+A list of concrete test labels is a shared suite. Every check requires
+every listed target. For multiple suites, supply pairs of exact file
+paths or directories ending in `/` and concrete labels. Every marked file
+must match at least one row. All matching rows apply.
+
+```probata
+runner cli "extensions/bazel/probata-bazel" {
+  targets: [
+    ["tools/fmt_contract.sh", "//:fmt_contract_test"],
+    ["tests/", "//:integration_test"]
+  ]
+}
+```
+
+Choose one runner per method. Combining `data` with `targets` is an error.
+Patterns and suite aliases may expand to labels with different names,
+so they cannot supply the required per-target summaries.
+
+## Execution and evidence
+
+- `command: ["bazelisk"]` sets the program and startup arguments for both
+  queries and tests. `test: ["--config=testing"]` supplies test flags only.
+  Declare BUILD files and other files that choose which tests run in
+  `selectors`. Changes to these files also reopen the joint review. Use
+  `inputs` for helpers and fixtures that only affect execution. Discovery
+  runs during verification. The host uses fingerprints
+  to decide whether verification is necessary before it queries Bazel.
+- One `bazel test` runs the sorted union of all targets needed by the batch.
+  Bazel handles caching and parallel execution.
+- The extension reads the Build Event Protocol JSON report for that invocation.
+  Every target required by a check needs a `PASSED` summary. Cached successes
+  count. Missing, skipped and flaky results do not count as passes.
+- Exit 3 with a reported test failure allows unrelated checks to pass if all
+  their targets passed. If two checks depend on the failing target, neither
+  receives a pass. A broken or incomplete report, a mismatched exit code or
+  an infrastructure failure rejects the run.
+- A target result proves that its suite passed. It cannot establish that an
+  individual assertion ran or that a test correctly covers its rule. A reviewer
+  still needs to check wrappers, test filters and assertions.
+
+Run the protocol tests with `python3 -B extensions/bazel/test_bazel.py`.
+They use a local fake Bazel executable and require no Bazel installation.

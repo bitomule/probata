@@ -1,5 +1,13 @@
 # Extensions
 
+## Project methods (`probata.methods/1`)
+
+A rule names methods and tests link themselves with a method annotation.
+[Suite](suite/README.md) runs one command per batch with optional JUnit results.
+[Bazel](bazel/README.md) maps linked files to targets and reads build events.
+See the [wire contract](../docs/method-protocol.md) for both executables.
+The type providers below use a separate interface.
+
 ## Executables that offer rule types (`probata.extension/1`)
 
 | Folder | Type | Evidence | `check` decides | `run` |

@@ -10,6 +10,7 @@ pub fn tok(t: &Tok) -> String {
     match t {
         Tok::Word(w) => w.clone(),
         Tok::Str(s) => quote(s),
+        Tok::Raw(s) => format!("\"\"\"{s}\"\"\""),
         Tok::Punct(p) => p.to_string(),
     }
 }

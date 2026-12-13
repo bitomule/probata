@@ -84,6 +84,11 @@
   .box.mk-new { border-color: var(--ok); } .box.mk-changed { border-color: var(--warn); } .box.mk-removed { border-color: var(--bad); text-decoration: line-through; opacity: .7; }
   .box .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; background: currentColor; }
   .sec { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 12px 0 5px; }
+  .adr, .proof { overflow-wrap: anywhere; }
+  .adr { white-space: pre-wrap; }
+  .proof { border-left: 3px solid var(--line); padding: 4px 12px; margin: 12px 0; }
+  .proof summary { cursor: pointer; }
+  .proof code { white-space: normal; }
   .mini { border-collapse: collapse; font-size: 12.5px; width: 100%; }
   .mini td, .mini th { border-bottom: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
   .mini th { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
@@ -180,7 +185,7 @@ const md = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\[\[([^
 const short = r => String(r).split("/").slice(1).join("/") || r;
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-const STATE = { "passed": ["✓", "proven"], "failed": ["✗", "failed"], "stale": ["⟳", "stale"], "not-verified": ["·", "not proven yet"] };
+const STATE = { manual: ["○", "manual reminder"], incomplete: ["…", "incomplete"], "passed": ["✓", "proven"], "failed": ["✗", "failed"], "stale": ["⟳", "stale"], "not-verified": ["·", "not proven yet"] };
 const chip = st => st ? `<span class="chip s-${esc(st)}">${STATE[st]?.[0] ?? ""} ${STATE[st]?.[1] ?? esc(st)}</span>` : "";
 const MARK = { new: "＋ new", changed: "± changed", removed: "− removed" };
 const mark = c => MARK[c] ? `<span class="chip m-${c}">${MARK[c]}</span>` : "";
@@ -222,7 +227,35 @@ addEventListener("hashchange", render);
 
 // ---------- words a person reads ----------
 // One sentence per rule: the trigger, then what happens; a statement is its own sentence.
+const required = r => !r.type && Array.isArray(r.properties?.verify) ? r.properties.verify : [];
+function methodEvidence(r, tests) {
+  return required(r).map(method => {
+    const heading = `<b>${esc(method)}</b>`;
+    if (method === "manual") return `<div class="proof">${heading} · Check by hand. No verdict is recorded.</div>`;
+    const proofs = tests.flatMap(t => (t.methods ?? [])
+      .filter(m => m.rule === r.ref && m.method === method)
+      .map(m => {
+        const lines = (m.lines ?? []).map(esc).join(", ");
+        const artifacts = (m.artifacts ?? []).map(a => `<details>
+          <summary><code>${esc(a.path ?? "path unavailable")}</code> · ${a.available === true ? "available" : "unavailable"}</summary>
+          <code>${esc(a.digest)}</code></details>`).join("");
+        const state = m.state === "valid" ? "test passed" : m.state === "unmet" ? "test failed" : esc(m.state);
+        return `<p><code>${esc(t.file)}${lines ? ":" + lines : ""}</code> · ${state}<br>
+          <span class="small">${esc(m.runner ?? "no runner")}</span></p>${artifacts}`;
+      }));
+    return `<div class="proof">${heading}${proofs.join("") || "<p>No linked test for this method.</p>"}</div>`;
+  }).join("");
+}
+
+function adrText(d) {
+  const links = [d.supersedes && `Supersedes ${esc(d.supersedes)}`,
+    d.superseded_by && `Superseded by ${esc(d.superseded_by)}`].filter(Boolean);
+  return `<div class="small">${links.join(" · ")}</div><p class="adr">${md(d.body)}</p>`;
+}
+
 function sentence(r) {
+  if (required(r).length) return `<strong>${esc(r.title)}</strong><br>
+    <b>When</b> ${md(r.properties.when)} <b>then</b> ${md(r.properties.then)}`;
   const what = r.says ?? (r.does?.length ? r.does.join("; ") : r.title);
   if (r.trigger) return `<b>${esc(cap(r.trigger.kind))} ${md(r.trigger.text)}</b> → ${md(what)}`;
   return md(cap(what));
@@ -315,7 +348,7 @@ function overview() {
 // ---------- zoom 2: rules, one sentence each ----------
 function ruleLine(r) {
   const ps = partsOf(r), moved = partsChanged(r);
-  const tests = r.tests?.length ? plural(r.tests.length, "test") : "no test";
+  const tests = required(r).length ? `Verify · ${required(r).map(esc).join(", ")}` : r.tests?.length ? plural(r.tests.length, "test") : "no test";
   const ds = (r.rests_on ?? []).map(x => (G.decisions ?? []).find(d => d.ref === x)).filter(Boolean);
   return `<article class="rule mk-${esc(r.change ?? "")}" data-go="#/r/${esc(r.ref)}">
     <div class="say">${sentence(r)}</div>
@@ -334,7 +367,7 @@ function rulesView(cid) {
     const ms = machines.map(m => `<article class="rule"><div class="say"><b>${esc(m.id)}</b> moves through ${m.states.map(s => esc(s.id)).join(" → ")}</div>
       <div style="margin-top:6px">${machineSvg(m, events.filter(e => e.machine === m.id && live(e)))}</div>
       <div class="meta">${events.filter(e => e.machine === m.id).map(e => `<span class="pill">${esc(e.event)} ${STATE[e.state]?.[0] ?? ""}</span>${mark(e.change)}`).join("")}</div></article>`).join("");
-    const ds = decisions.map(d => `<article class="rule mk-${esc(d.change ?? "")}"><div class="say">${status(d.status)} ${md(d.says)}</div><div class="why">because ${md(d.because)}${d.considered.length ? `; turned down: ${d.considered.map(md).join("; ")}` : ""}</div><div class="meta">${mark(d.change)}<span>${d.rested_on_by.length ? `${plural(d.rested_on_by.length, "rule")} rest on it` : "no rule rests on it"}</span></div></article>`).join("");
+    const ds = decisions.map(d => `<article class="rule mk-${esc(d.change ?? "")}"><div class="say">${status(d.status)} ${md(d.title ?? d.says)}</div>${d.adr ? adrText(d) : `<div class="why">because ${md(d.because)}${d.considered.length ? `; turned down: ${d.considered.map(md).join("; ")}` : ""}</div>`}<div class="meta">${mark(d.change)}<span>${d.rested_on_by.length ? `${plural(d.rested_on_by.length, "rule")} rest on it` : "no rule rests on it"}</span></div></article>`).join("");
     return `<h2 class="comp-head" style="font-size:14px">${esc(id)} ${mark(G.components.find(c => c.id === id)?.change)}</h2>${rules.map(ruleLine).join("")}${ms}${ds ? `<div class="sec">Decisions</div>${ds}` : ""}`;
   }).join("");
   return `<p class="crumbs"><a data-go="#/overview">Overview</a> › ${cid ? esc(cid) : "all components"} — each rule in one sentence; open one for its detail.</p>${body}`;
@@ -360,9 +393,11 @@ function detailView(ref) {
     out.push(`<h3>Example ${esc(e.ref.split("/").pop())} ${mark(e.change)}</h3><table class="mini">${rows.map(([k, b]) => `<tr><th style="width:70px">${k}</th><td>${bindingCell(b)}</td></tr>`).join("")}</table>`);
   }
   const ds = (r.rests_on ?? []).map(x => (G.decisions ?? []).find(d => d.ref === x) ?? { ref: x, status: "?", says: x, because: "" });
-  if (ds.length) out.push(`<h3>Rests on</h3>${ds.map(d => `<p>${status(d.status)} ${md(d.says)}<br><span class="because">because ${md(d.because)}</span></p>`).join("")}`);
+  if (ds.length) out.push(`<h3>Rests on</h3>${ds.map(d => `<p>${status(d.status)} ${md(d.title ?? d.says)}</p>${d.adr ? adrText(d) : `<span class="because">because ${md(d.because)}</span>`}`).join("")}`);
   const tests = (r.tests ?? []).map(f => G.tests.find(t => t.file === f) ?? { file: f, runner: null, state: null });
-  out.push(`<h3>Proven by</h3>${tests.length ? `<table class="mini"><tr><th>Test</th><th>Runner</th><th>State</th></tr>${tests.map(t => `<tr><td><code>${esc(t.file)}</code></td><td>${esc(t.runner ?? "no runner")}</td><td>${t.runner ? chip(TEST_STATE[t.state]) : ""}</td></tr>`).join("")}</table>` : `<p class="muted">${r.judged ? `Judged by ${esc(r.judged.by)}.` : "No test cites it yet."}</p>`}`);
+  if (required(r).length) {
+    out.push(`<h3>Verification</h3>${methodEvidence(r, tests)}`);
+  } else out.push(`<h3>Proven by</h3>${tests.length ? `<table class="mini"><tr><th>Test</th><th>Runner</th><th>State</th></tr>${tests.map(t => `<tr><td><code>${esc(t.file)}</code></td><td>${esc(t.runner ?? "no runner")}</td><td>${t.runner ? chip(TEST_STATE[t.state]) : ""}</td></tr>`).join("")}</table>` : `<p class="muted">${r.judged ? `Judged by ${esc(r.judged.by)}.` : "No test cites it yet."}</p>`}`);
   if (r.judged) out.push(`<h3>Judged by ${esc(r.judged.by)}</h3><ul>${r.judged.criteria.map(c => `<li>${md(c)}</li>`).join("")}</ul><p class="small">Evidence: ${r.judged.evidence.map(e => `<code>${esc(e)}</code>`).join(", ") || "—"}${r.judged.across.map(a => ` · across ${esc(a.kind)}${a.values.length ? ": " + a.values.map(esc).join(", ") : ""}`).join("")}</p>`);
   if (r.facts?.length) out.push(`<h3>Facts from extensions</h3><ul>${r.facts.map(f => `<li><b>${esc(f.name)}</b> ${f.args.map(a => `${esc(a.name)}: <code>${esc(a.value)}</code>`).join(", ")}</li>`).join("")}</ul>`);
   if (r.watches?.length) out.push(`<h3>Watches</h3><p class="small">Its tests run again when these change: ${r.watches.map(w => `<code>${esc(w)}</code>`).join(", ")}</p>`);
@@ -427,10 +462,18 @@ function fieldDiff(c) {
   return `<div class="lines">${out.join("") || '<div class="muted">—</div>'}</div>`;
 }
 // The rule's own fields; its cases and examples are drawn as parts.
-const RULE_FIELDS = ["trigger", "says", "does", "because", "decides", "otherwise", "judged", "facts", "watches", "rests_on"];
+const RULE_FIELDS = ["title", "trigger", "says", "does", "because", "decides", "otherwise", "judged", "facts", "watches", "rests_on"];
 function fields(item, keys) {
   if (item.change !== "changed" || !item.was) return "";
-  return keys.filter(k => k in item.was).map(k => `<div class="field"><div class="fname">${esc(k.replace("_", " "))}</div>${fieldDiff({ field: k, before: item.was[k], after: item[k] })}</div>`).join("");
+  let props = "";
+  if (item.was.props || item.was.properties) {
+    const before = item.was.properties ?? Object.fromEntries(item.was.props.map(p => [p.name, p.value]));
+    const after = item.properties ?? {};
+    props = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+      .filter(k => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
+      .map(k => `<div class="field"><div class="fname">${esc(k)}</div>${fieldDiff({field:"property", before:before[k], after:after[k]})}</div>`).join("");
+  }
+  return props + keys.filter(k => k in item.was && !(k === "rests_on" && item.was.props)).map(k => `<div class="field"><div class="fname">${esc(k.replace("_", " "))}</div>${fieldDiff({ field: k, before: item.was[k], after: item[k] })}</div>`).join("");
 }
 function partRow(p) {
   const what = p.kind === "case"
@@ -453,16 +496,16 @@ function ruleSheet(r, reopenOf) {
   return `<article class="change ${esc(r.change)}">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${mark(r.change)}<h3 style="margin:0">${sentence(r)}</h3>${r.change !== "removed" ? chip(r.state) : ""}</div>
     <div class="small"><a data-go="#/r/${esc(r.ref)}" class="ref">${esc(r.ref)}</a>${r.change !== "removed" && r.source ? ` <span class="src">${esc(r.source.file)}:${esc(r.source.line)}</span>` : ""}</div>
-    ${body}${fields(r, RULE_FIELDS)}${partsSheet(r)}
+    ${required(r).length ? `<p class="small">Verify · ${required(r).map(esc).join(", ")}</p>` : ""}${body}${fields(r, RULE_FIELDS)}${partsSheet(r)}
     ${r.change !== "removed" ? `<div class="reopens-row"><span class="muted">Re-opens:</span>${[...tests.map(t => `<span class="pill">▶ <code>${esc(t)}</code></span>`), ...ro.map(k => `<span class="pill">${esc(k)} judgement</span>`)].join("") || '<span class="muted">nothing</span>'}</div>` : ""}
   </article>`;
 }
 function decisionSheet(d) {
-  const body = d.change === "changed" ? "" : `<p class="because">Because ${md(d.because)}.</p>${d.considered.length ? `<p class="small">Turned down: ${d.considered.map(md).join("; ")}</p>` : ""}`;
+  const body = d.adr ? adrText(d) : d.change === "changed" ? "" : `<p class="because">Because ${md(d.because)}.</p>${d.considered.length ? `<p class="small">Turned down: ${d.considered.map(md).join("; ")}</p>` : ""}`;
   return `<article class="change decision ${esc(d.change)}">
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${mark(d.change)}<span class="muted small">decision</span><h3 style="margin:0">${md(d.says)}</h3>${status(d.status)}</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${mark(d.change)}<span class="muted small">decision</span><h3 style="margin:0">${md(d.title ?? d.says)}</h3>${status(d.status)}</div>
     <div class="small"><span class="ref">${esc(d.ref)}</span>${d.superseded_by ? ` · superseded by ${esc(d.superseded_by)}` : ""} · ${d.rested_on_by.length ? `rested on by ${d.rested_on_by.map(x => `<a data-go="#/r/${esc(x)}">${esc(short(x))}</a>`).join(", ")}` : "no rule rests on it"}</div>
-    ${body}${fields(d, ["status", "says", "because", "considered", "superseded_by"])}
+    ${body}${fields(d, d.adr ? ["status", "says", "because", "supersedes", "superseded_by"] : ["status", "says", "because", "considered", "superseded_by"])}
   </article>`;
 }
 function changesView() {

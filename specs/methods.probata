@@ -1,0 +1,5 @@
+component testing;
+
+method unit uses bazel/test;
+method cli uses bazel/test;
+method manual;

@@ -64,7 +64,8 @@ pub fn judged_path(root: &Path, component: &str, rule: &str) -> PathBuf {
 
 pub fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T, String> {
     match std::fs::read_to_string(path) {
-        Err(_) => Ok(T::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
         Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{}: not a ledger entry Probata can read: {e}", path.display())),
     }
 }
@@ -72,7 +73,8 @@ pub fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T, Stri
 pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(value).unwrap() + "\n";
-    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Newest of each side in turn (ours first), each key once, at most KEEP.
@@ -101,8 +103,8 @@ pub fn join_judged(ours: &JudgedEntry, theirs: &JudgedEntry) -> JudgedEntry {
     // The same fingerprint judged both ways: unmet wins, and the evidence of both is kept.
     for e in &mut entries {
         for other in ours.entries.iter().chain(&theirs.entries).filter(|o| o.fingerprint == e.fingerprint) {
-            if other.verdict == "unmet" {
-                e.verdict = "unmet".into();
+            if other.verdict == "unmet" || (other.verdict == "incomplete" && e.verdict == "met") {
+                e.verdict.clone_from(&other.verdict);
             }
             for ev in &other.evidence {
                 if !e.evidence.contains(ev) {
@@ -180,6 +182,7 @@ mod tests {
         SuiteEntry { format: 1, passes: p.iter().map(|x| x.to_string()).collect() }
     }
 
+    // spec: ledger/keep-recent-passes-from-both-branches [unit]
     #[test]
     fn suites_join_alternating_newest_first_and_keep_eight() {
         assert_eq!(join_suites(&s(&["a2", "a1", "base"]), &s(&["b1", "base"])).passes, ["a2", "b1", "a1", "base"]);
@@ -188,12 +191,14 @@ mod tests {
         assert_eq!(join_suites(&s(&m), &s(&[])).passes.len(), KEEP);
     }
 
+    // spec: ledger/keep-recent-passes-from-both-branches [unit]
     #[test]
     fn joining_with_itself_changes_nothing() {
         let a = s(&["a", "b"]);
         assert_eq!(join_suites(&a, &a), a);
     }
 
+    // spec: ledger/a-rejection-survives-a-conflicting-approval [unit]
     #[test]
     fn on_the_same_fingerprint_unmet_wins() {
         let j = |v: &str, e: &str| JudgedEntry { format: 1, entries: vec![Judgement { fingerprint: "f".into(), verdict: v.into(), evidence: vec![e.into()] }] };
@@ -201,8 +206,14 @@ mod tests {
         assert_eq!(joined.entries.len(), 1);
         assert_eq!(joined.entries[0].verdict, "unmet");
         assert_eq!(joined.entries[0].evidence, ["blake3:1", "blake3:2"]);
+        for (weak, strong) in [("met", "incomplete"), ("incomplete", "unmet")] {
+            let (a, b) = (j(weak, "a"), j(strong, "b"));
+            assert_eq!(join_judged(&a, &b).entries[0].verdict, strong);
+            assert_eq!(join_judged(&b, &a).entries[0].verdict, strong);
+        }
     }
 
+    // spec: ledger/refuse-unknown-ledger-fields [unit]
     #[test]
     fn unknown_fields_are_not_a_ledger_entry() {
         assert!(serde_json::from_str::<SuiteEntry>(r#"{"format":1,"passes":[],"note":"x"}"#).is_err());

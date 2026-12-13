@@ -1,0 +1,113 @@
+component language {
+  owns "src/lexer.rs"
+  owns "src/diag.rs"
+  owns "src/render.rs"
+}
+
+rule "Authors can combine declarations and locate invalid inputs" {
+  rule "Read tokens and locate errors" {
+    when: "Text contains punctuation, escapes, Unicode or comments"
+    then: "Keep quoted text literal, recognize arrows and clock times, and report unclosed quotes or unmatched delimiters at one-based character locations with stable error codes."
+    verify: [cli]
+  }
+
+  rule "Assemble component declarations" {
+    when: "A project splits a component across files"
+    then: "Require one leading component per file, merge ownership and declarations in file order and enforce valid names, paths and distinct identifiers across declaration kinds."
+    verify: [cli]
+  }
+
+  rule "Resolve vocabulary and references" {
+    when: "Classic explanations or bindings cite local or external declarations"
+    then: "Resolve terms, kinds and named parts after reading all files. Require dependencies for external names and warn on unused vocabulary or dependencies."
+    verify: [cli]
+  }
+
+  rule "Check method rule shape" {
+    when: "A titled rule declares its verification methods"
+    then: "Require exactly one nonblank when and then plus a nonempty list of declared method names. Reject extra properties, malformed lists, repeated declarations and invalid runner settings."
+    verify: [cli]
+  }
+
+  rule "Check typed properties" {
+    when: "A typed rule uses a built-in or extension schema"
+    then: "Validate required and allowed fields and recursive property types, distinguish enum names from text, retain typed values, and reject unusable schemas and name collisions."
+    verify: [cli]
+  }
+
+  rule "Check extension facts" {
+    when: "A component declares or uses a classic extension"
+    then: "Resolve each fact through one used extension, check its fields, defaults, evidence placeholders and runner settings and diagnose missing, ambiguous or invalid arguments."
+    verify: [cli]
+  }
+
+  rule "Print canonical syntax" {
+    when: "A developer formats a spec combining blocks, property lists, comments and facts"
+    then: "Use two-space indentation, canonical punctuation and escaping, one fact or property per line and single blank lines between blocks. Preserve attached comments and meaning. Leave files with syntax errors untouched."
+    verify: [cli]
+  }
+}
+
+rule "Authors can describe decisions, examples and state changes in classic specs" {
+  rule "Keep classic rule conditions" {
+    when: "A classic rule groups actions, named conditions and examples"
+    then: "Keep triggers and actions in declaration order. Require a statement or action, unique part names, one trigger per case, and an expectation per example."
+    verify: [cli]
+  }
+
+  rule "Preserve ordered decision tables" {
+    when: "A classic rule decides a kind"
+    then: "Keep first-match order and exact text. Require cases with valid outcomes, at least one exact output, and a final fallback if supplied. Warn when the fallback is missing."
+    verify: [cli]
+  }
+
+  rule "Type example values" {
+    when: "Examples bind values with or without a type annotation"
+    then: "Infer unambiguous types and check explicit types recursively, including kinds, optional values and lists. Reject wrong units, invalid times, unknown types and ambiguous inference."
+    verify: [cli]
+  }
+
+  rule "Link standing decisions" {
+    when: "A classic decision records a choice, its reason and alternatives"
+    then: "Validate status and replacement links. Resolve each rule's support to a proposed or accepted decision and retain both directions of the link."
+    verify: [cli]
+  }
+
+  rule "Build judgement matrices" {
+    when: "A rule delegates inspection to a judge or person"
+    then: "Keep criteria and evidence, check required fields by judge and expand declared dimensions into a capture count. Reject unknown variants and missing evidence placeholders."
+    verify: [cli]
+  }
+
+  rule "Validate machine transitions" {
+    when: "A machine declares states and guarded transitions"
+    then: "Expand each source separately. Require an initial state, known endpoints, distinct event-source-guard triples and no exits from final states. Warn on unreachable states and nonfinal dead ends."
+    verify: [cli]
+  }
+}
+
+rule "Replacing a decision preserves the original and its history" {
+  rule "Keep ADR prose intact" {
+    when: "A human records an architecture decision with a stable identifier, title and Markdown body"
+    then: "Require a nonblank title and body, parse typed metadata, preserve multiline prose through formatting and expose it in view and graph. Keep classic decision output compatible."
+    verify: [cli]
+  }
+
+  rule "Append decision replacements" {
+    when: "A new ADR supersedes an earlier ADR or standing classic decision"
+    then: "Derive immediate successor links and effective status without changing old files. Resolve chains across files and components regardless of file order. Reject missing targets, self-links, cycles and competing replacements."
+    verify: [cli]
+  }
+
+  rule "Explain method rules with decisions" {
+    when: "A titled method rule lists decisions it rests on"
+    then: "Resolve a nonempty list of distinct decision references. Require dependencies for external decisions, reject inactive or unknown decisions, and expose the rule title and links to clients."
+    verify: [cli]
+  }
+
+  rule "Protect committed ADRs" {
+    when: "A contributor checks the current specs against a Git revision"
+    then: "Report P125 when an ADR disappears or its title, body or predecessor changes. Accept formatting edits and newly appended successors without treating derived status changes as edits."
+    verify: [cli]
+  }
+}

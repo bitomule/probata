@@ -144,6 +144,10 @@ pub fn rule_meaning(r: &Rule) -> Fields {
 
 pub fn decision_meaning(d: &Decision) -> Fields {
     let mut m = Fields::new();
+    if d.adr {
+        m.insert("adr".into(), json!(true));
+        m.insert("supersedes".into(), json!(d.supersedes.as_ref().map(|l| &l.path)));
+    }
     m.insert("status".into(), json!(d.status));
     m.insert("says".into(), json!(d.says));
     m.insert("because".into(), json!(d.because));
@@ -320,13 +324,48 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
             count("parts", pc);
         }
         if change == "unchanged" {
+            if let (Some(cx),Some(ar)) = (cx,a) {
+                if ar.methods().is_some() {
+                    let decision_changed = ar.rests_on.iter().any(|l|decision_mark(before,after,&l.path).0 != "unchanged");
+                    for (method,locations) in cx.method_links.get(&r).into_iter().flatten() {
+                        let settings = |model: &Model| model.runners.get(method).map(|d| {
+                            (d.path.clone(),crate::typed::props_json(&d.settings))
+                        });
+                        let old = settings(before);
+                        let new = settings(after);
+                        if old == new && !decision_changed { continue; }
+                        if new.is_some() {
+                            tests.extend(locations.iter().map(|l|l.rsplit_once(':').unwrap().0.to_owned()));
+                        }
+                        let selection = |runner: Option<(String,Value)>| runner.map(|(p,mut v)| {
+                            v.as_object_mut().unwrap().remove("inputs");
+                            v.as_object_mut().unwrap().remove("timeout");
+                            (p,v)
+                        });
+                        if decision_changed || selection(old)!=selection(new) {
+                            judgements.insert((r.clone(),"adequate"));
+                        }
+                    }
+                }
+            }
             continue;
         }
         // Its tests (their fingerprint holds its meaning) and its own judgements.
         if let (Some(cx), Some(ar)) = (cx, a) {
-            tests.extend(cx.tests_citing(&r).into_iter().cloned());
-            if has_adequate(cx, &r) {
-                judgements.insert((r.clone(), "adequate"));
+            if ar.methods().is_some() {
+                // Method links can share a file across runners. Report each affected file
+                // once, and one joint review for the whole rule.
+                for (method, locations) in cx.method_links.get(&r).into_iter().flatten() {
+                    if cx.model.runners.contains_key(method) {
+                        tests.extend(locations.iter().map(|l| l.rsplit_once(':').expect("file:line").0.to_owned()));
+                        judgements.insert((r.clone(), "adequate"));
+                    }
+                }
+            } else {
+                tests.extend(cx.tests_citing(&r).into_iter().cloned());
+                if has_adequate(cx, &r) {
+                    judgements.insert((r.clone(), "adequate"));
+                }
             }
             if ar.judged.is_some() {
                 judgements.insert((r.clone(), "judged"));

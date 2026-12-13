@@ -37,6 +37,55 @@ Contents:
 - When the tool is given a folder, it reads every `.probata` file under it, recursively, skipping
   folders whose name starts with `.`, and folders named `target` or `node_modules`.
 
+When no spec paths are given, CLI commands use the project's `specs/` directory
+if it exists. Otherwise they search the project root. Explicit paths take precedence.
+The test index still covers the full Git project under the chosen root.
+
+### Project verification methods (pilot)
+
+```probata
+component formatting {
+  owns "src/fmt.rs"
+}
+
+method unit;
+method cli;
+
+rule "Formatting is stable" {
+  when: "A developer formats a valid spec twice"
+  then: "The second run leaves the file byte for byte as it was after the first run."
+  verify: [unit, cli]
+}
+```
+
+A method can be declared once anywhere in the loaded specs. No executable is needed.
+A titled rule without a type requires non-empty `when` and `then` texts and a non-empty
+`verify` list. All listed methods are required. The title supplies the same slug as in §5a.
+
+A test comment such as `// spec: formatting/formatting-is-stable [unit]` supplies
+one link. The bracketed method must match exactly. A bare reference supplies no method.
+Only Git-tracked files count. Use `git add -N` to include a new test without staging its contents.
+
+`probata validate` reports each rule and method pair once, with each matching location.
+In JSON, `method` names the method, `kind: untested` means the link is missing and
+`kind: unrun` means it exists but execution evidence is missing. Both are pending
+(exit 1). With a configured runner, `test` names a pending execution and
+`adequate` names the joint review after all automated methods pass. The reserved
+method `manual` must be declared and gives a nonblocking reminder. A project can
+bind a runner with `runner cli "path/to/executable" { command: ["make", "test"] }`.
+See the [method protocol](method-protocol.md) and [runtime contract](contracts/runtime.md)
+for execution, staleness and review. For method rules, those sections extend the
+classic and typed command descriptions below.
+
+### Decision records and CI
+
+See [architecture decision records](contracts/language.md#append-only-architecture-decision-records).
+The optional `probata check --against REV` reports P125 when an existing ADR
+is removed or edited. Use a new record with `supersedes` to revise a decision.
+See [CI exchange](method-protocol.md) for `verify --report NEW_FILE` and
+`verify --import TRUSTED_FILE`. The latter imports method results without test
+execution. For runner discovery see [Bazel](../extensions/bazel/README.md).
+
 ## 2. Lexical rules
 
 ### Whitespace and statements
@@ -213,7 +262,9 @@ reference in a text.
 - A component that does not exist is `P092`; the message lists the known ones.
 - A `depends on` that nothing in the component cites is warning `W106`.
 
-Dependencies need not be acyclic.
+Dependencies need not be acyclic. This declaration grants permission to
+reference another component in a specification. It establishes no permission
+or prohibition on imports in the implementation. See [boundaries](boundaries.md).
 
 ### `extension`
 
@@ -866,7 +917,7 @@ probata register-merge-driver [program] [--root dir]
 probata lsp
 ```
 
-Paths default to `.`. Folders are searched for `.probata` files as described in §1. Under
+Spec paths default to `specs/` if present, otherwise the project root. Folders are searched for `.probata` files as described in §1. Under
 `bazel run`, the tool changes to the directory where the command was typed
 (`BUILD_WORKING_DIRECTORY`), so relative paths are the user's:
 
@@ -947,7 +998,7 @@ probata graph [specs…] [--root dir] [--against git-rev]
 Prints the spec graph as JSON (§16): every component, every rule with the decisions it rests on,
 its parts, the files it
 watches, the tests that cite it and its state; every decision with its status; every machine
-event; and every test with its runner and state. Reads the specs (default: the root). States and
+event; and every test with its runner and state. Reads the specs (default `specs/` if present, otherwise the root). States and
 tests come from the same code as `status`, over the files git tracks under `--root` (default `.`);
 when the root is not inside a git repository they are `null` and no test is listed. With
 `--against <git-rev>`, every item is marked against the specs at that revision (§17).
@@ -973,7 +1024,7 @@ evidence that cites it) and its state (from the same code as `status`; `null` ou
 decisions they rest on, the rule titles of the components it depends on, and, for paths, what a
 change to those files reopens (test passes, typed runs, checks and judgements whose fingerprints
 hash them, computed without changing anything). Files no spec covers are listed. Specs are the
-`.probata` files given, or `--specs dir` (default: the root). `--json` prints
+`.probata` files given, or `--specs dir` (default `specs/` if present, otherwise the root). `--json` prints
 `probata.context/0`, normative in [context.md](context.md). No hooks: integration is the
 integrator's.
 
@@ -985,7 +1036,7 @@ integrator's.
 
 ### `coverage`
 
-Reads the specs (default: the root), then measures the files git tracks under `--root` (default
+Reads the specs (default `specs/` if present, otherwise the root), then measures the files git tracks under `--root` (default
 `.`). Prints the report described in §12, or, with `--json`, the report as JSON.
 
 | Exit | When |
@@ -1004,7 +1055,7 @@ probata validate [specs…] [--root dir] [--json]
 ```
 
 Lists every item that is not valid at the current fingerprints (§14), as one round of work. It
-never runs a test. Reads the specs (default: the root) and measures the files git tracks under
+never runs a test. Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
 `--root` (default `.`), like `coverage`.
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
@@ -1110,7 +1161,7 @@ probata verify [specs…] [--root dir] [--all]
 ```
 
 Runs every test file (§4, runners) that has no pass at its current fingerprint (§14) through its
-runner, and writes a pass for each one that passes. Reads the specs (default: the root) and
+runner, and writes a pass for each one that passes. Reads the specs (default `specs/` if present, otherwise the root) and
 measures the files git tracks under `--root` (default `.`), like `coverage`.
 
 | Option | Meaning |
@@ -1168,7 +1219,7 @@ probata judge <component/unit> <met|unmet> --kind adequate|judged --reasoning TE
 
 Records a validator's judgement of a unit: a rule, `component/rule`, or a machine event,
 `component/Machine/event`, always in full form. The verdict is `met` or `unmet`. Positional
-arguments after the verdict are spec paths (default: the root).
+arguments after the verdict are spec paths (default `specs/` if present, otherwise the root).
 
 - `--kind adequate` judges that the test files citing the unit really check it. It rests on the
   unit's meaning, the decisions it rests on and those files. It needs `--nearest-wrong`: the closest broken behaviour the tests would still accept.
@@ -1761,6 +1812,8 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P116` | `p` is given twice in rule `r` | A property given twice. |
 | `P117` | an extension is declared as `extension <name> "<path>"` / not a valid extension name / an extension's path is relative to the root / extension `e` is already declared / `adequate` of extension `e` can only be `required` / extension `e` offers type `t`, which … already offers | A malformed or repeated extension declaration, an `adequate` setting other than `required`, or two that offer the same type (§4). |
 | `P118` | extension `e` (path) cannot describe its types: … / … `T` is not a property type … | Its `describe` failed: it did not start, timed out, exited non-zero, or answered with something that is not a valid `probata.extension/1` response, such as a property type the core does not have (`Url`, `example{…}`). |
+| `P119` | invalid method declaration or verification list | Methods need unique kebab-case names. Each verify list names one or more distinct declared methods. |
+| `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with supersedes. |
 | `P104` | expected `runner bazel;` or `runner mav;`, once per extension / `k` configures a runner: declare `runner …;` first / `command` is the program and its leading arguments, each quoted / `runs` is one quoted glob / `param <name> "program" "arg"…;` gives a mav flow parameter the output of a command / `timeout` is a duration / extension `e` has a runner but no `runs "…";` | A malformed runner (§4). |
 
 ### Warnings (`W`)
@@ -1790,6 +1843,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `C008` | `spec: x` has `c`, which no reference has | A mark with characters no reference has; it is not read. Warning. |
 | `C009` | `evidence p` in `comp/rule` names f, which its extension fact already finds | A judged rule's own `evidence` repeats a file its extension facts find; that evidence already counts. Error. |
 | `C010` | `watches p` in `comp/rule` matches no versioned file | A rule watches a path that matches nothing git tracks under the root, so the tests citing it would rest on nothing. Error. |
+| `C011` | Invalid implementation link | A production annotation must name a declared component or rule. |
 
 Positions: syntax and structure errors carry the exact line and column. `P070`, the dependency and
 reference checks (`P090`–`P093`), the decision checks of `P095` that need the whole model,

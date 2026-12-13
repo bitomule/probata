@@ -1,0 +1,61 @@
+component adapters {
+  owns "extensions/bazel/probata-bazel"
+  owns "extensions/bazel/extension.json"
+  owns "src/methods/package.rs"
+  owns "extensions/e2e/"
+  owns "extensions/unit/"
+}
+
+rule "Projects can choose how to run each kind of check" {
+  rule "Bind methods to installed capabilities" {
+    when: "A method names a capability before installing its extension"
+    then: "Allow the specification and show unrun until installation. Reject an unknown capability in an installed package. Resolve, run and assess the raw evidence through the package before accepting a result."
+    verify: [cli]
+  }
+
+  rule "A shared Bazel run credits only checks whose targets passed" {
+    rule "Discover test sources" {
+      when: "A Bazel method leaves its targets unspecified"
+      then: "Query test sources once per resolution, follow nested filegroups and collect every matching source target for each linked file. Prefer sources over data and consider data only for explicitly named test wrappers."
+      verify: [cli]
+    }
+
+    rule "Reject incomplete discovery" {
+      when: "The query fails, a linked file has no eligible test, or a target changes after resolution"
+      then: "Refuse the request before running tests. Explicit target mappings continue to work without a query."
+      verify: [cli]
+    }
+
+    rule "Require a complete mapping" {
+      when: "A linked file matches no configured Bazel target or the supplied task no longer matches"
+      then: "Refuse the request before starting the build."
+      verify: [cli]
+    }
+
+    rule "Batch overlapping targets" {
+      when: "Many checks share Bazel targets"
+      then: "Run the union once. Credit a check only when every required target has a passing summary. Isolate unrelated failures on a reported test failure."
+      verify: [cli]
+    }
+
+    rule "Reject uncertain builds" {
+      when: "Bazel omits a summary or the report contradicts the process result"
+      then: "Never infer a pass from an exit code alone. Reject ambiguous execution evidence."
+      verify: [cli]
+    }
+  }
+
+  rule "Projects can still run typed unit checks and deep links" {
+    rule "Expose typed unit checks" {
+      when: "An older project requests the unit type"
+      then: "Describe required when and then texts, optional examples, test globs and optional adequacy. Validate settings and delegate execution to Bazel."
+      verify: [cli]
+    }
+
+    rule "Read typed flows" {
+      when: "A typed e2e rule describes a deep link"
+      then: "Read flow syntax, check each declared property against the flow and report missing actions. Delegate execution to mav."
+      verify: [cli]
+    }
+  }
+}

@@ -1,0 +1,543 @@
+//! Project methods. Evaluation is local. Only verify invokes the method executables.
+//! A check is one (rule, method) pair. A task may cover several checks, and
+//! adequacy is a single review of the union of a rule's linked tests.
+use crate::coverage::path_matches;
+use crate::extension;
+use crate::ledger::{self, JudgedEntry, Judgement};
+use crate::model::{Component, ExtDecl, Model, Rule};
+use crate::verify::{self, Context, FileRun, Item, RuleStatus, State};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub(crate) mod report;
+pub(crate) mod package;
+
+const PROTOCOL: &str = "probata.methods/1";
+fn digest(v: Value) -> String {
+    blake3::hash(v.to_string().as_bytes()).to_hex()[..32].to_string()
+}
+
+fn relative(p: &str) -> bool {
+    p.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+fn selectors(d: &ExtDecl) -> Result<Vec<String>, String> {
+    let mut config = crate::typed::props_json(&d.settings);
+    serde_json::from_value(config.as_object_mut().unwrap().remove("selectors").unwrap_or(json!([])))
+        .map_err(|_| "selectors must be a list of project paths".into())
+}
+
+fn settings(d: &ExtDecl) -> Result<(Value, Vec<String>, Duration), String> {
+    let mut config = crate::typed::props_json(&d.settings);
+    let obj = config.as_object_mut().unwrap();
+    obj.remove("selectors");
+    let mut inputs: Vec<String> = serde_json::from_value(obj.remove("inputs").unwrap_or(json!([])))
+        .map_err(|_| "inputs must be a list of project paths")?;
+    inputs.extend(selectors(d)?);
+    if inputs
+        .iter()
+        .any(|p| !relative(p.trim_end_matches('/')) || p.starts_with('/'))
+    {
+        return Err("inputs must be relative to the project root".into());
+    }
+    let timeout = match obj.remove("timeout") {
+        None => extension::RUN,
+        Some(t) => Duration::from_secs(
+            t.as_str()
+                .and_then(crate::model::duration_secs)
+                .filter(|s| *s > 0)
+                .ok_or("timeout must be a positive duration such as 10min")?,
+        ),
+    };
+    Ok((config, inputs, timeout))
+}
+
+pub fn check_runner(model: &Model, d: &ExtDecl) -> Result<(), String> {
+    if !model.methods.contains_key(&d.name) || d.name == "manual" {
+        return Err(format!("runner `{}` needs a declared automated method", d.name));
+    }
+    settings(d).map(|_| ())
+}
+
+#[derive(Serialize, Clone)]
+struct Link {
+    file: String,
+    line: u32,
+}
+#[derive(Serialize, Clone)]
+struct Check {
+    id: String,
+    rule: String,
+    files: BTreeSet<String>,
+    #[serde(skip)]
+    review_files: BTreeSet<String>,
+    links: Vec<Link>,
+    #[serde(skip)]
+    fp: String,
+    #[serde(skip)]
+    path: PathBuf,
+    #[serde(skip)]
+    inputs: BTreeSet<String>,
+}
+
+fn read_entry(path: &Path) -> Result<JudgedEntry, String> {
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(JudgedEntry::default());
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let entry: JudgedEntry = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    if entry.format != ledger::FORMAT
+        || entry
+            .entries
+            .iter()
+            .any(|j| !matches!(j.verdict.as_str(), "met" | "unmet" | "incomplete"))
+    {
+        return Err(format!("invalid method ledger: {}", path.display()));
+    }
+    Ok(entry)
+}
+fn state(path: &Path, fp: &str) -> Result<&'static str, String> {
+    let entry = read_entry(path)?;
+    Ok(
+        match entry.entries.iter().find(|j| j.fingerprint == fp).map(|j| j.verdict.as_str()) {
+            Some("met") => "valid",
+            Some("unmet") => "unmet",
+            Some(_) => "incomplete",
+            None if entry.entries.is_empty() => "missing",
+            None => "stale",
+        },
+    )
+}
+
+pub struct Evaluation {
+    pub items: Vec<Item>,
+    pub status: RuleStatus,
+    pub review: Option<(String, Vec<String>)>,
+    checks: Vec<(String, Check, bool)>,
+}
+
+impl Evaluation {
+    /// State of a single declared method, independent of the joint review.
+    pub(crate) fn method_state(&self, method: &str) -> &'static str {
+        self.items.iter().find(|i| i.method.as_deref() == Some(method)).map_or("valid", |i| i.state)
+    }
+
+    /// The exact hashed inputs of each runnable method. Keep the execution protocol private.
+    pub(crate) fn runs(&self) -> impl Iterator<Item = (&str, &str, &BTreeSet<String>, &BTreeSet<String>)> {
+        self.checks.iter().map(|(method, check, _)| (method.as_str(), check.id.as_str(), &check.review_files, &check.inputs))
+    }
+}
+
+/// A runner or shared input can reopen checks outside the selected files' owners.
+pub(crate) fn affected_runners(model: &Model, given: &BTreeSet<String>) -> Result<BTreeSet<String>, String> {
+    let mut affected = BTreeSet::new();
+    for (name, runner) in &model.runners {
+        let (_, patterns, _) = settings(runner)?;
+        if given.contains(&runner.path) || patterns.iter().any(|p| given.iter().any(|f| path_matches(p, f))) {
+            affected.insert(name.clone());
+        }
+    }
+    Ok(affected)
+}
+
+pub fn scope(c:&Component,r:&Rule)->BTreeSet<String>{
+    let mut paths:BTreeSet<_>=c.scopes.iter().cloned().collect();
+    let mut cur=Some(r);
+    for _ in 0..=c.rules.len() {
+        let Some(node)=cur else{break};
+        paths.extend(node.scopes.iter().cloned());
+        cur=node.parent.as_ref().and_then(|id|c.rules.iter().find(|x|format!("{}/{}",c.id,x.id)==*id));
+    }
+    paths
+}
+
+pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, String> {
+    let reference = format!("{}/{}", c.id, r.id);
+    let spec = format!("{}:{}", r.loc.file, r.loc.line);
+    let names: Vec<_> = r.methods().expect("method rule").collect();
+    let mut items = vec![];
+    let mut checks = vec![];
+    let mut review_inputs = BTreeMap::new();
+    let mut selection = BTreeMap::new();
+    let mut read = vec![spec.clone()];
+    let mut meaning = verify::rule_hash(r);
+    if !r.rests_on.is_empty() {
+        let decisions: Vec<_> = r.rests_on.iter().map(|l| {
+            crate::types::find_decision(cx.model, &l.path).map(verify::decision_hash)
+        }).collect();
+        meaning = digest(json!([meaning, decisions]));
+    }
+    for &method in &names {
+        let mut item = Item {
+            method: Some(method.into()),
+            kind: "untested",
+            subject: reference.clone(),
+            state: "missing",
+            read: vec![spec.clone()],
+        };
+        if method == "manual" {
+            item.kind = "manual";
+            item.state = "advice";
+            item.read
+                .push(crate::typed::props_json(&r.props)["then"].as_str().unwrap_or_default().into());
+            items.push(item);
+            continue;
+        }
+        let Some(locations) = cx.method_links.get(&reference).and_then(|m| m.get(method)) else {
+            items.push(item);
+            continue;
+        };
+        item.read = locations.clone();
+        let Some(d) = cx.model.runners.get(method) else {
+            item.kind = "unrun";
+            items.push(item);
+            continue;
+        };
+        let links: Vec<_> = locations
+            .iter()
+            .map(|loc| {
+                let (f, line) = loc.rsplit_once(':').expect("file:line");
+                Link {
+                    file: f.into(),
+                    line: line.parse().expect("line number"),
+                }
+            })
+            .collect();
+        let files: BTreeSet<_> = links.iter().map(|l| l.file.clone()).collect();
+        let mut inputs = files.clone();
+        inputs.extend(cx.owned_files(c).iter().cloned());
+        if let Some(mapped)=cx.implementations.get(&reference){inputs.extend(mapped.iter().cloned());}
+        for path in scope(c,r) {
+            let matched:Vec<_>=cx.files.iter().filter(|f|path_matches(&path,f)).cloned().collect();
+            if matched.is_empty(){return Err(format!("unmatched scope {path} on {reference}"))}
+            inputs.extend(matched);
+        }
+        let (_, patterns, _) = settings(d)?;
+        for pattern in patterns {
+            let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).cloned().collect();
+            if matched.is_empty() {
+                return Err(format!("runner {method}: input `{pattern}` matches no tracked file"));
+            }
+            inputs.extend(matched);
+        }
+        let package=cx.model.packages.get(method);
+        if let Some(pkg)=package {
+            // Keep unknown inputs shared. An explicit mapping can isolate a file
+            // unless it participates in target selection or this rule needs it.
+            let mapped = cx.implementations.contains_key(&reference);
+            inputs.extend(cx.files.iter().filter(|f|!f.starts_with(".probata/") && !f.ends_with(".probata") &&
+                (!mapped || !cx.assigned.contains(*f) || pkg.selectors.iter().any(|p|path_matches(p,f)))).cloned());
+            inputs.extend(pkg.files().into_iter().cloned());
+        }
+        inputs.insert(d.path.clone());
+        let hashes: BTreeMap<_, _> = inputs.iter().map(|f| (f, cx.file_hash(f))).collect();
+        if let Some((file, _)) = hashes.iter().find(|(_, h)| h.as_str() == "missing") {
+            return Err(format!("runner {method}: missing or unreadable input {file}"));
+        }
+        let id = format!("{reference}[{method}]");
+        let config = crate::typed::props_json(&d.settings);
+        let config=package.map_or(config,|p|json!({"uses":p.uses}));
+        let fp = digest(json!([PROTOCOL, id, meaning, d.path, config, hashes]));
+        selection.insert(method, json!([d.path, settings(d)?.0, cx.file_hash(&d.path)]));
+        read.push(format!("[{method}] runner {}:{}", d.loc.file, d.loc.line));
+        let path = cx
+            .root
+            .join(".probata/ledger")
+            .join(&c.id)
+            .join("methods")
+            .join(&r.id)
+            .join(format!("{method}.json"));
+        let current = state(&path, &fp)?;
+        if current != "valid" {
+            item.kind = "test";
+            item.state = current;
+            items.push(item);
+        }
+        let mut review_files = files.clone();
+        if let Some(pkg)=package {
+            review_files.extend(pkg.files().into_iter().cloned());
+            selection.insert(method,json!([pkg.uses,pkg.run]));
+            // No host knowledge of an adapter's build files.
+            review_files.extend(inputs.iter().filter(|p|pkg.selectors.iter().any(|pattern|path_matches(pattern,p))).cloned());
+        }
+        for pattern in selectors(d)? {
+            review_files.extend(inputs.iter().filter(|f| path_matches(&pattern, f)).cloned());
+        }
+        for f in &review_files {
+            review_inputs.insert(f.clone(), cx.file_hash(f));
+        }
+        read.extend(locations.iter().map(|l| format!("[{method}] {l}")));
+        checks.push((
+            method.to_owned(),
+            Check {
+                id,
+                rule: reference.clone(),
+                files,
+                review_files,
+                links,
+                fp,
+                path,
+                inputs,
+            },
+            current == "valid",
+        ));
+    }
+    let mut review = None;
+    if !checks.is_empty() && items.iter().all(|i| i.kind == "manual") {
+        let fp = digest(json!(["method-review/1", reference, meaning, selection, review_inputs]));
+        let current = state(&ledger::adequate_path(&cx.root, &c.id, &r.id), &fp)?;
+        if current != "valid" {
+            items.push(Item {
+                method: None,
+                kind: "adequate",
+                subject: reference.clone(),
+                state: current,
+                read: read.clone(),
+            });
+        }
+        review = Some((fp, read));
+    }
+    let (state, why) = items
+        .iter()
+        .map(|i| {
+            let state = match i.state {
+                "unmet" => State::Failed,
+                "stale" => State::Stale,
+                "advice" => State::Manual,
+                _ => State::NotVerified,
+            };
+            (
+                state,
+                Some(
+                    format!("{} {} {}", i.method.as_deref().unwrap_or(""), i.kind, i.state)
+                        .trim()
+                        .to_owned(),
+                ),
+            )
+        })
+        .min_by_key(|p| p.0)
+        .unwrap_or((State::Passed, None));
+    let mut by: Vec<_> = names.iter().map(|s| s.to_string()).collect();
+    if review.is_some() {
+        by.push("adequate".into());
+    }
+    Ok(Evaluation {
+        items,
+        checks,
+        review,
+        status: RuleStatus {
+            reference,
+            state,
+            why,
+            by,
+        },
+    })
+}
+
+fn evaluations(cx: &Context) -> Result<Vec<Evaluation>, String> {
+    cx.model
+        .components
+        .values()
+        .flat_map(|c| c.rules.iter().filter(|r| r.methods().is_some()).map(|r| evaluate(cx, c, r)))
+        .collect()
+}
+pub fn remaining(cx: &Context) -> Result<Vec<Item>, String> {
+    let mut items:Vec<_>=evaluations(cx)?.into_iter().flat_map(|e| e.items).collect();
+    for c in cx.model.components.values(){
+        for r in c.rules.iter().filter(|r| r.has_children){
+            let review=crate::reviews::composition(cx,c,r)?;
+            if review.state!="met"{
+                items.push(Item{method:None,kind:"composition",subject:format!("{}/{}",c.id,r.id),state:review.state,read:review.read});
+            }
+        }
+    }
+    Ok(items)
+}
+
+#[derive(Deserialize, Serialize)]
+struct Task {
+    id: String,
+    satisfies: Vec<String>,
+    #[serde(default)]
+    inputs: Vec<String>,
+    payload: Value,
+}
+#[derive(Deserialize)]
+struct Report {
+    id: String,
+    passed: bool,
+    detail: String,
+    #[serde(default)]
+    artifacts: Vec<String>,
+}
+
+fn call<T: serde::de::DeserializeOwned>(
+    cx: &Context,
+    d: &ExtDecl,
+    checks: &[Check],
+    task: Option<&Task>,
+) -> Result<Vec<T>, String> {
+    let (config, _, timeout) = settings(d)?;
+    let mut req = json!({"protocol":PROTOCOL,"request":if task.is_some(){"run"}else{"resolve"},"config":config,"method":d.name,"checks":checks});
+    if let Some(t) = task {
+        req["task"] = json!(t);
+    }
+    let package=cx.model.packages.get(&d.name);
+    let mut exe=extension::exe(d,&cx.root);
+    if let Some(pkg)=package {
+        req["uses"]=json!(pkg.uses);
+        if task.is_none(){exe=cx.root.join(&pkg.resolve).canonicalize().map_err(|e|e.to_string())?;}
+    }
+    let mut response = extension::call(
+        &exe,
+        &cx.root,
+        &req,
+        timeout,
+    )?;
+    if let (Some(pkg),Some(_))=(package,task) {
+        req["request"]=json!("evidence");
+        req["evidence"]=response.get_mut("evidence").ok_or("missing execution evidence")?.take();
+        let executable=cx.root.join(&pkg.evidence).canonicalize().map_err(|e|e.to_string())?;
+        response=extension::call(&executable,&cx.root,&req,timeout)?;
+    }
+    let key = if task.is_some() { "results" } else { "tasks" };
+    serde_json::from_value(response[key].take()).map_err(|e| format!("invalid {key}: {e}"))
+}
+
+fn plan(cx: &Context, d: &ExtDecl, checks: &[Check]) -> Result<Vec<Task>, String> {
+    let tasks: Vec<Task> = call(cx, d, checks, None)?;
+    let mut ids = BTreeSet::new();
+    let mut remaining: BTreeSet<_> = checks.iter().map(|c| &c.id).collect();
+    for t in &tasks {
+        if t.id.trim().is_empty() || !ids.insert(&t.id) || t.satisfies.is_empty() {
+            return Err("tasks need unique ids and nonempty satisfies".into());
+        }
+        for id in &t.satisfies {
+            if !remaining.remove(id) {
+                return Err(format!("unexpected or repeated check {id}"));
+            }
+            let check = checks.iter().find(|c| c.id == *id).unwrap();
+            if let Some(f) = t.inputs.iter().find(|p| !check.inputs.contains(*p)) {
+                return Err(format!("declare `{f}` in runner inputs for {id}"));
+            }
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(format!("unplanned checks: {remaining:?}"));
+    }
+    Ok(tasks)
+}
+
+fn record(c: &Check, verdict: &str, evidence: Vec<String>) -> Result<(), String> {
+    let mut entry = read_entry(&c.path)?;
+    ledger::add_judgement(
+        &mut entry,
+        Judgement {
+            fingerprint: c.fp.clone(),
+            verdict: verdict.into(),
+            evidence,
+        },
+    );
+    ledger::write(&c.path, &entry)
+}
+
+fn run(cx: &Context, d: &ExtDecl, checks: &[Check], task: &Task, ws: &crate::Workspace) -> Result<Vec<FileRun>, String> {
+    ws.ensure_current()?;
+    println!("▶ {} / {} ({} checks)", d.name, task.id, checks.len());
+    let reports: Vec<Report> = call(cx, d, checks, Some(task))?;
+    let mut seen = BTreeSet::new();
+    let mut results = vec![];
+    for report in &reports {
+        if !seen.insert(&report.id) || !checks.iter().any(|c| c.id == report.id) {
+            return Err(format!("unexpected or repeated result {}", report.id));
+        }
+    }
+    let store = report::prepare(&cx.root, &reports)?;
+    // A changed file or newly introduced link must not receive credit for the previous run.
+    ws.ensure_current()?;
+    let fresh = verify::context(cx.model, &cx.root)?;
+    fresh.memoize_hashes();
+    let now: BTreeMap<_, _> = evaluations(&fresh)?
+        .into_iter()
+        .flat_map(|e| e.checks)
+        .map(|(_, c, _)| (c.id, c.fp))
+        .collect();
+    for c in checks {
+        if now.get(&c.id) != Some(&c.fp) {
+            return Err(format!("inputs changed during verification of {}", c.id));
+        }
+    }
+    for c in checks {
+        let r = reports.iter().find(|r| r.id == c.id);
+        let passed = r.is_some_and(|r| r.passed);
+        let detail = r
+            .map(|r| r.detail.clone())
+            .unwrap_or_else(|| "extension omitted result".into());
+        if let Some(r) = r {
+            store(c, r)?;
+        }
+        results.push(FileRun {
+            file: c.id.clone(),
+            passed,
+            detail,
+        });
+    }
+    Ok(results)
+}
+
+pub fn execute(cx: &Context, all: bool, ws: &crate::Workspace) -> Result<Vec<FileRun>, String> {
+    // A previous delivery must not masquerade as the outcome of an interrupted run.
+    let dir = cx.root.join(".probata/runs");
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(&ignore, "*\n").map_err(|e| e.to_string())?;
+    }
+    let latest = dir.join("results.json");
+    if latest.try_exists().map_err(|e|e.to_string())? {
+        std::fs::remove_file(latest).map_err(|e|e.to_string())?;
+    }
+    let mut groups: BTreeMap<String, Vec<Check>> = BTreeMap::new();
+    for (name, c, valid) in evaluations(cx)?.into_iter().flat_map(|e| e.checks) {
+        if all || !valid {
+            groups.entry(name).or_default().push(c);
+        }
+    }
+    let mut out = vec![];
+    for (name, checks) in groups {
+        ws.ensure_current()?;
+        let d = &cx.model.runners[&name];
+        // An interrupted recheck must not leave the previous green result active.
+        for c in &checks {
+            if matches!(state(&c.path, &c.fp)?, "valid" | "unmet") {
+                record(c, "incomplete", vec![])?;
+            }
+        }
+        let tasks = match plan(cx, d, &checks) {
+            Ok(t) => t,
+            Err(e) => {
+                out.push(FileRun {
+                    file: name,
+                    passed: false,
+                    detail: e,
+                });
+                continue;
+            }
+        };
+        for task in tasks {
+            let subset: Vec<_> = checks.iter().filter(|c| task.satisfies.contains(&c.id)).cloned().collect();
+            match run(cx, d, &subset, &task, ws) {
+                Ok(rows) => out.extend(rows),
+                Err(e) => out.push(FileRun {
+                    file: format!("{name}/{}", task.id),
+                    passed: false,
+                    detail: e,
+                }),
+            }
+        }
+    }
+    Ok(out)
+}

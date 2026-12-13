@@ -142,6 +142,7 @@ struct Reopen {
 
 fn state_word(s: State) -> &'static str {
     match s {
+        State::Manual => "manual",
         State::Passed => "passed",
         State::Failed => "failed",
         State::Stale => "stale",
@@ -192,7 +193,43 @@ fn reopens(cx: &Context, given: &BTreeSet<String>, typed_in: &BTreeSet<String>, 
             out.push(Reopen { component: c.id.clone(), kind: "test", subject: f.clone(), rules, state: pass_state(&entry, &fp), because, findings: None });
         }
     }
-    for (c, reference) in verify::units(cx.model).into_iter().filter(|(c, _)| asked(c)) {
+    let affected = crate::methods::affected_runners(cx.model, given)?;
+    for (c, reference) in verify::units(cx.model) {
+        if let Some(rule) = verify::find_rule(cx.model, &reference).filter(|r| r.methods().is_some()) {
+            let Some(links) = cx.method_links.get(&reference) else { continue };
+            if !asked(c) && !links.keys().any(|method| affected.contains(method)) {
+                continue;
+            }
+            let evaluation = crate::methods::evaluate(cx, c, rule)?;
+            let mut review_files = BTreeSet::new();
+            for (method, id, files, inputs) in evaluation.runs() {
+                review_files.extend(files.iter().cloned());
+                review_files.insert(cx.model.runners[method].path.clone());
+                let because = hit(inputs);
+                if !because.is_empty() {
+                    let state = match evaluation.method_state(method) {
+                        "valid" => "passed",
+                        "unmet" => "failed",
+                        "stale" => "stale",
+                        _ => "not-verified",
+                    };
+                    out.push(Reopen { component: c.id.clone(), kind: "run", subject: id.into(), rules: vec![reference.clone()], state, because, findings: None });
+                }
+            }
+            let because = hit(&review_files);
+            if !because.is_empty() && evaluation.review.is_some() {
+                // An outstanding manual reminder can coexist with a passing joint review.
+                let state = match evaluation.status.state {
+                    State::Manual => "passed",
+                    other => state_word(other),
+                };
+                out.push(Reopen { component: c.id.clone(), kind: "adequate", subject: reference.clone(), rules: vec![reference], state, because, findings: None });
+            }
+            continue;
+        }
+        if !asked(c) {
+            continue;
+        }
         let unit_id = &reference[c.id.len() + 1..];
         if let Some((r, schema, _)) = cx.typed_ext(&reference) {
             if !typed_in.contains(&c.id) {
@@ -259,7 +296,7 @@ fn reopens(cx: &Context, given: &BTreeSet<String>, typed_in: &BTreeSet<String>, 
 /// A rule's key properties: a typed rule's own; for the older forms, its trigger, `does`, `says`,
 /// `decides`, case titles, `otherwise` and judgement. Examples are listed apart.
 fn properties(comp: &Component, r: &Rule) -> Value {
-    if r.ty.is_some() {
+    if r.title.is_some() {
         let mut p = crate::typed::props_json(&r.props);
         if let Some(m) = p.as_object_mut() {
             m.remove("examples");
@@ -296,6 +333,9 @@ fn examples(r: &Rule) -> Vec<String> {
 
 /// How a rule is proven: its type (`unit`, `e2e`, an extension's), `judged by …` or `test`.
 fn proof_type(r: &Rule) -> String {
+    if let Some(methods) = r.methods() {
+        return methods.collect::<Vec<_>>().join(" + ");
+    }
     match (&r.ty, &r.judged) {
         (Some(t), _) => t.clone(),
         (None, Some(j)) => format!("judged by {}", j.by),
@@ -350,7 +390,9 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
     for f in &given {
         let mut l = FileLinks { owner: model.components.values().find(|c| owns(c, f)).map(|c| c.id.clone()), ..Default::default() };
         for c in model.components.values() {
-            for r in c.rules.iter().filter(|r| r.watches.iter().any(|w| path_matches(&w.path, f))) {
+            for r in c.rules.iter().filter(|r| r.watches.iter().any(|w| path_matches(&w.path, f))
+                    || crate::methods::scope(c,r).iter().any(|p|path_matches(p,f))
+                    || cx.is_some_and(|cx|cx.implementations.get(&format!("{}/{}",c.id,r.id)).is_some_and(|set|set.contains(f)))) {
                 l.watched_by.push(format!("{}/{}", c.id, r.id));
             }
         }
@@ -671,7 +713,7 @@ mod tests {
             ("src/gen/api.rs", "// generated\n"),
             ("app/routes.rs", "routes\n"),
             ("docs/notes.txt", "notes\n"),
-            ("tests/hold_test.rs", "// spec: shop/hold/late\n"),
+            ("tests/hold_test.rs", concat!("// ", "spec: shop/hold/late\n")),
         ];
         for (path, text) in files {
             let p = root.join(path);

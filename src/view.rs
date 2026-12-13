@@ -53,7 +53,7 @@ fn rule_view(model: &Model, comp: &Component, r: &Rule) -> Value {
             "expected_captures": if j.across.is_empty() { Value::Null } else { json!(captures) },
         })
     });
-    json!({
+    let mut v = json!({
         "view": "rule",
         "ref": reference,
         "id": r.id,
@@ -74,9 +74,13 @@ fn rule_view(model: &Model, comp: &Component, r: &Rule) -> Value {
         })).collect::<Vec<_>>(),
         "judged": judged,
         "type": r.ty,
-        "properties": if r.ty.is_some() { crate::typed::props_json(&r.props) } else { Value::Null },
+        "properties": if r.title.is_some() { crate::typed::props_json(&r.props) } else { Value::Null },
         "source": source(&r.loc),
-    })
+    });
+    if let Some(title) = &r.title {
+        v["title"] = json!(title);
+    }
+    v
 }
 
 fn decision_view(comp: &Component, d: &Decision, rested_on_by: Vec<String>) -> Value {

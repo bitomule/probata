@@ -1,3 +1,4 @@
+# spec: adapters/read-typed-flows [cli]
 """Tests of the e2e extension: its flow reader, `check` on the deeplink example's two flows, and
 its protocol answers. Run: python3 extensions/e2e/test_e2e.py"""
 

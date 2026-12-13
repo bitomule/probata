@@ -8,6 +8,8 @@ pub enum Tok {
     Word(String),
     /// A quoted string, unescaped.
     Str(String),
+    /// Literal ADR body between triple quotes, including any line breaks.
+    Raw(String),
     /// One of `; { } [ ] , : | = ->`.
     Punct(&'static str),
 }
@@ -52,7 +54,6 @@ pub fn lex(src: &str) -> Lexed {
             if chars[i] == '\n' {
                 line += 1;
                 col = 1;
-                line_has_token = false;
             } else {
                 col += 1;
             }
@@ -64,6 +65,9 @@ pub fn lex(src: &str) -> Lexed {
         let c = chars[i];
         let pos = Pos { line, col };
         if c.is_whitespace() {
+            if c == '\n' {
+                line_has_token = false;
+            }
             bump!();
             continue;
         }
@@ -79,6 +83,25 @@ pub fn lex(src: &str) -> Lexed {
             continue;
         }
         line_has_token = true;
+        if c == '"' && chars[i..].starts_with(&['"'; 3]) {
+            for _ in 0..3 {
+                bump!();
+            }
+            let start = i;
+            while i < chars.len() && !chars[i..].starts_with(&['"'; 3]) {
+                bump!();
+            }
+            let text = chars[start..i].iter().collect();
+            if i == chars.len() {
+                errors.push(Diagnostic::error(pos, "P001", "unterminated ADR body: close it with three double quotes"));
+            } else {
+                for _ in 0..3 {
+                    bump!();
+                }
+            }
+            tokens.push(Token { tok: Tok::Raw(text), pos });
+            continue;
+        }
         if c == '"' {
             bump!();
             let mut s = String::new();

@@ -11,7 +11,7 @@ use crate::lexer::{Comment, Tok, Token, lex};
 pub const BLANK: &str = "\u{1}blank";
 
 /// The words that start an entry of a component block.
-const COMPONENT_ITEMS: &[&str] = &["owns", "exempt", "depends"];
+const COMPONENT_ITEMS: &[&str] = &["owns", "exempt", "depends", "scope"];
 
 #[derive(Debug, Clone)]
 pub struct Stmt {
@@ -145,6 +145,12 @@ impl Parser {
     fn take_trailing(&mut self, line: u32) -> Option<String> {
         match self.comments.get(self.ci) {
             Some(c) if c.pos.line == line && !c.own_line => {
+                // A compact line can contain several properties, facts or a closing
+                // brace. Only its last item owns the comment. Ignore optional ";".
+                let next = self.tokens[self.i..].iter().find(|t| t.tok != Tok::Punct(";"));
+                if next.is_some_and(|t| t.pos < c.pos) {
+                    return None;
+                }
                 self.ci += 1;
                 Some(c.text.clone())
             }
@@ -179,7 +185,7 @@ impl Parser {
             bare: true,
         };
         match self.word_at(0) {
-            Some("rule") if is_str(self.tok_at(1)) && self.tok_at(2) == Some(&Tok::Punct(":")) => {
+            Some("rule") if is_str(self.tok_at(1)) && matches!(self.tok_at(2), Some(Tok::Punct(":" | "{"))) => {
                 let mut head = vec![];
                 while let Some(t) = self.peek().cloned() {
                     if matches!(t.tok, Tok::Punct("{" | ";" | "}")) || head.len() == 4 {
@@ -192,7 +198,9 @@ impl Parser {
                 if self.is_punct("{") {
                     let open = self.peek().unwrap().pos;
                     self.i += 1;
-                    let (items, close) = self.items(open);
+                    let mut children = Vec::new();
+                    let (items, close) = self.read_items(open, Some(&mut children));
+                    if !children.is_empty() { s.body = Some(children); }
                     s.props = Some(items);
                     s.end_line = close;
                 } else {
@@ -202,7 +210,17 @@ impl Parser {
                 s.trailing = self.take_trailing(s.end_line);
                 Some(s)
             }
-            Some("extension") if self.word_at(1).is_some() && is_str(self.tok_at(2)) => {
+            Some("adr") if self.word_at(1).is_some() && self.tok_at(2) == Some(&Tok::Punct("{")) => {
+                let mut s = mk(self.tokens[self.i..self.i + 2].to_vec(), pos.line);
+                let open = self.tokens[self.i + 2].pos;
+                self.i += 3;
+                let (items, close) = self.items(open);
+                s.props = Some(items);
+                s.end_line = close;
+                s.trailing = self.take_trailing(close);
+                Some(s)
+            }
+            Some("extension" | "runner") if self.word_at(1).is_some() && is_str(self.tok_at(2)) => {
                 let head = self.tokens[self.i..self.i + 3].to_vec();
                 self.i += 3;
                 let mut s = mk(head, self.tokens[self.i - 1].pos.line);
@@ -287,6 +305,10 @@ impl Parser {
     /// `name: value` entries up to the closing `}` (consumed).
     /// Returns them and the line of the `}`.
     fn items(&mut self, open: Pos) -> (Vec<Item>, u32) {
+        self.read_items(open, None)
+    }
+
+    fn read_items(&mut self, open: Pos, mut children: Option<&mut Vec<Stmt>>) -> (Vec<Item>, u32) {
         let mut out: Vec<Item> = vec![];
         loop {
             let Some(t) = self.peek().cloned() else {
@@ -307,6 +329,27 @@ impl Parser {
             let (leading, start) = self.take_leading_from(t.pos);
             let prev = out.last().map(|x| x.end_line).unwrap_or(open.line);
             let blank_before = start > prev + 1;
+            if let Some(kids) = children.as_deref_mut() {
+                if self.word_at(0)==Some("scope") && matches!(self.tok_at(1),Some(Tok::Str(_))) {
+                    if kids.iter().any(|k|k.keyword()==Some("rule")) || !out.is_empty() {
+                        self.errors.push(Diagnostic::error(t.pos,"P110","put scope before properties and child rules"));
+                    }
+                    let head=self.tokens[self.i..self.i+2].to_vec();
+                    let end_line=head[1].pos.line;
+                    self.i+=2;
+                    kids.push(Stmt{head,body:None,leading,trailing:self.take_trailing(end_line),pos:t.pos,end_line,blank_before,props:None,bare:true});
+                    continue;
+                }
+                if self.word_at(0) == Some("rule") && matches!(self.tok_at(1), Some(Tok::Str(_))) {
+                    if let Some(child) = self.typed_form(&leading, blank_before) {
+                        kids.push(child);
+                        continue;
+                    }
+                }
+                if kids.iter().any(|s|s.keyword()==Some("rule")) {
+                    self.errors.push(Diagnostic::error(t.pos, "P110", "write properties before child rules"));
+                }
+            }
             // A block inside a rule (`example "name" { … }`): refused, and skipped whole.
             if self.word_at(0) == Some("example") && matches!(self.tok_at(1), Some(Tok::Str(_))) && self.tok_at(2) == Some(&Tok::Punct("{")) {
                 let inner_open = self.tokens[self.i + 2].pos;
@@ -348,7 +391,10 @@ impl Parser {
                     format!("`{}:` needs a value: \"text\", a number, true or false, a name, or a list `[a, b]`", words.join(" ")),
                 ));
             }
-            let end_line = value.last().map(|v| v.pos.line).unwrap_or(t.pos.line);
+            let end_line = value.last().map_or(t.pos.line, |v| match &v.tok {
+                Tok::Raw(s) => v.pos.line + s.matches('\n').count() as u32,
+                _ => v.pos.line,
+            });
             let trailing = self.take_trailing(end_line);
             out.push(Item { name: words.join(" "), pos: t.pos, value, leading, trailing, end_line, blank_before });
         }
@@ -358,7 +404,7 @@ impl Parser {
     fn value(&mut self) -> Vec<Token> {
         let mut out = vec![];
         match self.tok_at(0) {
-            Some(Tok::Str(_) | Tok::Word(_)) => {
+            Some(Tok::Str(_) | Tok::Raw(_) | Tok::Word(_)) => {
                 out.push(self.tokens[self.i].clone());
                 self.i += 1;
             }
@@ -504,6 +550,7 @@ mod tests {
         assert_eq!(f.stmts[2].props.as_ref().unwrap()[0].name, "test");
     }
 
+    // spec: language/report-errors-after-a-missing-colon [unit]
     #[test]
     fn a_property_without_a_colon_is_reported_and_skipped() {
         let f = parse("component x;\n\nrule \"R\": unit {\n  when \"no colon\"\n  then: \"ok\"\n}\n");

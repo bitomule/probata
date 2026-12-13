@@ -11,7 +11,7 @@ readers. It may add examples, also plain text: exact values go in backticks when
     }
 
 Its proof is the cited test passing. Its evidence is the test files that cite it
-(`// spec: <component>/<rule>`, exactly: a mark for rule `r-two` does not cite rule `r`) among the
+(`spec: <component>/<rule>` comment, exactly: a mark for rule `r-two` does not cite rule `r`) among the
 files the `tests` globs match. `check` checks nothing about `when`, `then` or the examples (it
 gives no findings): whether a test cites the rule is all there is to check, and Probata already
 selects only citing files as evidence. The type's adequate policy is "optional": a passing run is

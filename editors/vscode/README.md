@@ -7,6 +7,10 @@ completion (keywords per block, the verbs of a rule's `decides` kind, kinds and 
 hover and go to definition (terms, kinds, rules, cases, examples, machines, states and
 transitions).
 
+Titled rules complete their `when:`, `then:` and `verify:` fields. Inside the list, completion
+offers remaining project methods. Hover a title for the complete rule or jump from a method
+to its declaration. Use `rests on:` to reference standing decisions. ADRs support `title:`, `body:` and `supersedes:` with multiline text.
+
 ## Install (local, from this repo)
 
 Build the server, package the extension as a `.vsix`, and install it:
@@ -25,5 +29,5 @@ install the `.vsix` instead, and package and install it again after changing the
 
 | Setting | Meaning |
 |---|---|
-| `probata.path` | The `probata` binary. Empty: the open workspace's `.bazel-links/bazel-bin/probata`, then `probata` on `PATH`. To use the extension in another repository, point it at the built binary. |
+| `probata.path` | The `probata` binary. Empty: the open workspace's `.bazel-links/bazel-bin/probata`, then `~/.local/bin/probata`, then `probata` on `PATH`. To use the extension in another repository, point it at the built binary. |
 | `probata.roots` | Folders, relative to the workspace, that are independent spec workspaces, each checked on its own. Empty: the whole workspace is one. In this repository: `["examples/shop", "extensions"]`. |

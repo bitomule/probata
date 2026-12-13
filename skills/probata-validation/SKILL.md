@@ -1,100 +1,66 @@
 ---
 name: probata-validation
-description: How to validate work against its Probata specs — list what is not valid with `probata validate`, send what no test cites back to its author, run the pending tests with `probata verify`, judge whether the tests of each rule and machine event really check it (adequate) and whether each judged rule holds on its evidence (judged), and record each judgement with `probata judge`. Use it when you are asked to validate a change against its specs, before a pull request whose specs changed, or when `probata validate` is not clean. Meant for an agent that did not write the work.
+description: Validate a change against Probata specs as an independent reviewer. Use when asked to assess coverage or evidence, before a pull request involving specs, or when probata validate reports pending items. Run pending checks, inspect what they prove together, record judgements and report manual reminders.
 ---
 
-# Validating work against its specs
+# Validate work against its specs
 
-Validation is one round over one list. `probata validate` names every item that is not valid at
-the current fingerprints; you take the whole list, resolve every item, and record what you found.
-The specs are the source of truth: where the code, a comment or a plan disagrees with a rule, the
-rule wins.
+Use this skill as an independent reviewer. If you wrote the change, disclose it and hand the review to someone else. Probata does not enforce reviewer identity. The spec defines the expected behaviour. Never edit code, tests or specs during validation. Never edit the ledger by hand. Read the actual assertions and open the evidence before judging.
 
-**Be independent.** Validation is worth something only when it is done by someone who did not
-write the work. If you wrote the change you are validating, say so to the person and ask them to
-have another agent or a person validate it. Probata does not check who judged; that honesty is
-yours.
+## Read the work list
 
-## What you never do
+Run `probata validate` at the project root. Add `--json` for structured items. The default scope is `specs/` when present, otherwise the project itself. For another scope, pass the same explicit spec paths and `--root <dir>` to each command. Validation runs no tests. It can ask typed extensions to inspect evidence. Exit 0 means no automated work or judgements pending, 1 means pending, and 2 means validation could not read or check the project. In the last case, report the error and stop.
 
-- Change code, tests or specs while validating. When something fails or is not adequate, report it;
-  the author fixes it, and you validate again.
-- Edit `.probata/ledger/` by hand. Only `probata verify` and `probata judge` write it.
-- Judge without reading. Every judgement names what you read in `--reasoning`.
+Read each item's subject, optional method, state and `read` list. A missing result has no current evidence, a stale one needs another run or review, and an unmet judgement requires investigation.
 
-## 1. List the round
+| Kind | Action |
+| --- | --- |
+| `untested` | Return the missing citation to the author with its spec location and method if present. For method rules each automated method needs its own mark in a Git-tracked file. For older rules check named cases and typed examples too. Prose examples only illustrate the rule. |
+| `unrun` | A test cites the method but the project has no runner for it. Report the method and test location to the author. |
+| `check` | A typed extension found an evidence gap. Report the property and finding to the author. A judgement cannot close the gap. |
+| `test` | Run pending work as described below. |
+| `composition` | Read the parent and all direct child contracts. Identify any missing promise. A green child test alone cannot establish composition. |
+| `adequate` | Review whether the linked evidence proves the rule or machine event. |
+| `judged` | Decide whether the observed evidence meets every stated criterion. |
+| `manual` | Relay the reminder and its acceptance condition to the person. No verdict or ledger entry is required. Report it even when validation is clean. |
 
-```sh
-probata validate [specs] [--root <dir>]      # exit 0 clean, 1 pending, 2 unreadable
-```
+## Run pending tests
 
-What a test proves is a **unit**: a rule (`component/rule`) or a machine event
-(`component/Machine/event`). Each item has a kind, a state (`missing`, `stale`, `unmet`) and what
-to read:
+Run `probata verify` once for the selected scope and wait for completion. Runners may batch checks. Use `--all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Method rules can cause exit 1 even when all tests passed because an adequacy review is still pending. Conversely, success with older runners can leave judgements outstanding. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
 
-- `untested`: a unit no test cites (and no judge reads), or a case or typed example of a rule that
-  no test cites by name (`component/rule/part`). This is the author's work, not yours: only a test
-  that cites it can close it.
-- `test`: a test file that cites a unit and has no pass at its current fingerprint.
-- `adequate`: a rule or event whose tests pass but nobody has judged that they really check it. A
-  rule with an `untested` part is not offered yet.
-- `judged`: a rule judged by capture, video, agent or person, waiting for its judgement.
+## Review composition
 
-## Send the untested items back
-
-List every `untested` item in your report as work for the author: the unit or part, and the spec
-line. Do not write the tests yourself, and do not judge around them: `probata judge --kind
-adequate` refuses a rule while a part is untested. A prose example (only `given "…"`/`expect "…"`)
-is an illustration, not evidence: it needs no test, and it never makes a test adequate on its own.
-
-## 2. Run the tests
+Inspect `probata graph` and the implementation links in `probata coverage --json`.
+Check whether shared inputs, build configuration and runtime dependencies are
+represented. Return missing associations to the author. A production link
+never counts as a test. Review each parent against its direct children.
 
 ```sh
-probata verify [specs] [--root <dir>]
+probata judge <reference> <met|unmet> --kind composition --reasoning "<which child covers each promise>" --nearest-wrong "<plausible omission>"
 ```
 
-It runs every pending test through the runner of its extension (Bazel finds the test target and
-reuses a cached result; mav runs the flow on a simulator) and writes a pass only for what passed.
-Start it and wait for it to end; a real-app flow can take minutes. When something fails, read its
-log under `.probata/runs/`, stop, and report: the work goes back to its author.
+## Review adequacy
 
-## 3. Judge each adequate item
+For each `adequate` item, read its full spec and every listed test, including the runner selection and the cited lines. For a rule with `verify: [unit, e2e]` wait until both methods pass. Assess the evidence together. The methods may complement each other. Record one judgement per rule, even if a suite covers many rules.
 
-For each rule or event listed `adequate`: read it (a rule's `does`, `says`, cases, examples and
-`because`; an event's transitions and guards in its machine) and every test file listed with it.
-Ask: if the code broke this rule or event, would one of these tests fail?
+Check the trigger and outcome against assertions, boundaries and plausible counterexamples. A free-shipping test with a basket of €60 alone would accept free shipping for every basket. For older rules include cases, typed examples and exact text. For a machine event inspect every source state, guard and destination. For a typed extension inspect the properties listed for review and the input files it read.
 
-- **met** when the tests check what the rule says, including each case, each typed example and
-  each exact text; for an event, each of its transitions (every source state, and the guard).
-- **unmet** when a case, a limit or an exact text is not checked, or a test passes whatever the
-  code does.
-
-Always name the nearest wrong behaviour the tests would still accept:
+Use `met` if the evidence supports the entire obligation and `unmet` if a relevant error would pass undetected. Explain what you inspected and the nearest wrong behaviour still accepted, including any limit outside the rule's scope. Replace the placeholders below with the actual reference, verdict and findings.
 
 ```sh
-probata judge <component/rule | component/Machine/event> met|unmet --kind adequate \
-  --reasoning "what you read and why it holds or not" \
-  --nearest-wrong "the closest broken behaviour these tests would still let through"
+probata judge <component/rule|component/Machine/event> <met|unmet> --kind adequate \
+  --reasoning "what I read and why" \
+  --nearest-wrong "closest wrong behaviour still accepted"
 ```
 
-## 4. Judge each judged item
+## Inspect judged evidence
 
-Look at its evidence (the files listed: captures, videos, documents, including the files its
-extension facts find), read its `criteria`, and decide whether every criterion holds in each of
-them. A rule judged `across` languages, themes or another kind has one capture per combination;
-open every one:
+For a `judged` item read the criteria and open every listed file, including evidence discovered by extension facts. Inspect an image for a capture, a video for a video judgement, and every combination for `across` axes such as theme and language. If evidence is missing or inaccessible, report the gap. Record `unmet` if a criterion fails and `met` only if all hold everywhere.
 
 ```sh
-probata judge <component/rule> met|unmet --kind judged --reasoning "what you looked at and why"
+probata judge <component/rule> <met|unmet> --kind judged --reasoning "what I observed and why"
 ```
 
-A capture judgement needs an image among the evidence and a video judgement a video, and a rule
-judged `across` needs a file for every combination of values; Probata refuses otherwise. Do not judge evidence you did not open.
+## Close the round
 
-## 5. Close the round
-
-Run `probata validate` again. When only `untested` items are left, your part is done: report them
-to the author. Clean means every item holds: commit `.probata/ledger/` with the
-work (it holds fingerprints only; your reasoning stays in `.probata/runs/judgements.jsonl`). If
-anything is `unmet`, `untested` or a test failed, report each one with its reasoning; do not commit a
-partial validation as if it were complete.
+Run `probata validate` again. Report unresolved items by reference with findings and next steps for the author. List manual reminders separately. A clean result says nothing about whether someone has performed them. Keep the generated `.probata/ledger/` with the reviewed change according to the project's workflow. Keep local reasoning in `.probata/runs/judgements.jsonl` out of version control.

@@ -1,0 +1,29 @@
+component suites {
+  owns "extensions/suite/probata-suite"
+}
+
+rule "One suite run provides separate evidence for each rule" {
+  rule "Run the suite once" {
+    when: "Several pending rules share one suite command"
+    then: "Validation lists the pending tests without running them. Verification runs the suite once and reuses the result while the inputs are unchanged."
+    verify: [cli]
+  }
+
+  rule "Keep individual JUnit results" {
+    when: "A forced rerun exits 1 and its JUnit report records a failure for one rule and a pass for another"
+    then: "Replace the earlier pass for the failing rule and keep the other rule verified. A successful retry restores the failed rule if its review is still current."
+    verify: [cli]
+  }
+
+  rule "Review each rule separately" {
+    when: "The same suite supplies evidence for several rules"
+    then: "Wait for passing tests before accepting a review. Require an adequate judgement for each rule. A rejection blocks that rule until its evidence is approved."
+    verify: [cli]
+  }
+
+  rule "Distinguish test changes from suite settings" {
+    when: "Two verified rules share a test file and a suite setting"
+    then: "Changing the setting reopens execution for both rules and preserves their reviews. Changing the test file also reopens both reviews."
+    verify: [cli]
+  }
+}

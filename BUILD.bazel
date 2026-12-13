@@ -10,7 +10,7 @@ rust_binary(
     srcs = glob(["src/**/*.rs"]),
     crate_root = "src/main.rs",
     edition = "2024",
-    version = "0.1.0",
+    version = "0.2.0",
     deps = all_crate_deps(normal = True),
 )
 
@@ -43,6 +43,7 @@ filegroup(
 # The e2e and unit extensions: their own tests, Python 3 standard library only.
 sh_test(
     name = "extensions_test",
+    tags = ["probata-data-tests"],
     size = "small",
     srcs = ["tools/extensions_test.sh"],
     data = [
@@ -72,4 +73,96 @@ sh_test(
         ":probata",
         "//examples/shop:specs",
     ] + glob(["examples/**/*.probata"], allow_empty = True),
+)
+
+sh_test(
+    name = "fmt_contract_test",
+    size = "small",
+    srcs = ["tools/fmt_contract.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "methods_test",
+    size = "small",
+    srcs = ["tools/methods_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [
+        ":probata",
+        "specs/formatting.probata",
+        "src/fmt.rs",
+        "tools/fmt_contract.sh",
+    ],
+)
+
+sh_test(
+    name = "dogfood_test",
+    size = "small",
+    srcs = ["tools/dogfood_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "suite_integration_test",
+    size = "small",
+    srcs = ["tools/suite_integration_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata", "extensions/suite/probata-suite"],
+)
+
+sh_test(
+    name = "method_safety_test",
+    size = "small",
+    srcs = ["tools/method_safety_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "language_contract_test",
+    size = "small",
+    srcs = ["tools/language_contract_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "runtime_contract_test",
+    size = "small",
+    srcs = ["tools/runtime_contract_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "clients_contract_test",
+    size = "small",
+    srcs = ["tools/clients_contract_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"] + glob(["editors/**", "renderers/**", "skills/**"]),
+)
+
+sh_test(
+    name = "projections_contract_test",
+    size = "small",
+    srcs = ["tools/projections_contract_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "packaging_test",
+    size = "small",
+    srcs = ["tools/packaging_test.sh"],
+    data = ["install.sh", "tools/make_vsix.py", "editors/vscode/package.json"],
+)
+
+sh_test(
+    name = "protocol_test",
+    size = "medium",
+    srcs = ["tools/protocol_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
 )

@@ -92,10 +92,11 @@ pub fn call(exe: &Path, root: &Path, request: &Value, timeout: Duration) -> Resu
     if let Some(e) = v.get("error") {
         return Err(format!("failed: {}", e.as_str().unwrap_or(&e.to_string())));
     }
+    let expected = request.get("protocol").and_then(Value::as_str).unwrap_or(PROTOCOL);
     match v.get("protocol").and_then(Value::as_str) {
-        Some(PROTOCOL) => Ok(v),
-        Some(p) => Err(format!("it speaks `{p}`, not `{PROTOCOL}`")),
-        None => Err(format!("its response has no `protocol` (`{PROTOCOL}`)")),
+        Some(p) if p == expected => Ok(v),
+        Some(p) => Err(format!("it speaks `{p}`, not `{expected}`")),
+        None => Err(format!("its response has no `protocol` (`{expected}`)")),
     }
 }
 
@@ -191,7 +192,7 @@ pub fn schemas(ext: &str, v: &Value) -> Result<Vec<TypeSchema>, String> {
 /// Fills `model.types` with the built-in types and those of every declared extension, then
 /// type-checks every typed rule. `root` is where extension paths start.
 pub fn resolve(model: &mut Model, root: &Path) -> Vec<Diagnostic> {
-    let mut out = vec![];
+    let mut out = crate::methods::package::load(model,root);
     let mut types: BTreeMap<String, TypeSchema> = typed::builtins().into_iter().map(|t| (t.name.clone(), t)).collect();
     for d in &model.ext_decls {
         let at = |code: &'static str, msg: String| {

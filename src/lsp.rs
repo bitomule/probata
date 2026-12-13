@@ -15,7 +15,7 @@ use crate::diag::Severity;
 use crate::model::{Component, JUDGES, Loc, Model};
 use crate::types::BUILTINS;
 
-const TOP: &[&str] = &["component", "depends", "uses", "term", "kind", "rule", "machine", "decision", "extension", "owns", "exempt"];
+const TOP: &[&str] = &["component", "depends", "uses", "term", "kind", "rule", "machine", "decision", "adr", "extension", "method", "runner", "owns", "exempt"];
 const RULE: &[&str] = &[
     "when", "while", "if", "does", "says", "because", "decides", "case", "otherwise", "example", "judged",
     "evidence", "across", "criteria", "watches", "rests",
@@ -79,6 +79,20 @@ fn line_of(text: &str, line: u32) -> &str {
     text.lines().nth(line as usize).unwrap_or("")
 }
 
+// The parser counts Unicode scalars, while LSP defaults to UTF-16 code units.
+fn scalar_column(line: &str, units: u32) -> u32 {
+    let mut left = units as usize;
+    line.chars().take_while(|c| {
+        if c.len_utf16() > left { return false; }
+        left -= c.len_utf16();
+        true
+    }).count() as u32
+}
+
+fn utf16_column(line: &str, col: u32) -> u32 {
+    line.chars().take(col as usize).map(|c| c.len_utf16() as u32).sum()
+}
+
 fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/')
 }
@@ -101,11 +115,24 @@ fn word_at(text: &str, line: u32, col: u32) -> Option<String> {
 /// Text before the cursor with strings and comments blanked, so braces inside them do not count.
 fn code_before(text: &str, line: u32, col: u32) -> String {
     let mut out = String::new();
+    let mut multiline = false;
     for (i, l) in text.lines().enumerate() {
         let l: String = if i as u32 == line { l.chars().take(col as usize).collect() } else { l.to_string() };
         let mut in_str = false;
         let mut esc = false;
-        for c in l.chars() {
+        let mut chars = l.chars();
+        while let Some(c) = chars.next() {
+            if !in_str && c == '"' && chars.as_str().starts_with("\"\"") {
+                chars.next();
+                chars.next();
+                multiline = !multiline;
+                out.push('"');
+                continue;
+            }
+            if multiline {
+                out.push(' ');
+                continue;
+            }
             if in_str {
                 out.push(if c == '"' && !esc { in_str = false; '"' } else { ' ' });
                 esc = c == '\\' && !esc;
@@ -231,6 +258,18 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
     }
     if let Some(r) = c.rules.iter().find(|x| x.id == local) {
         let mut md = format!("**rule** `{}/{}`\n\n", c.id, r.id);
+        if let Some(title) = &r.title {
+            md.push_str(title);
+            if let Some(methods) = r.methods() {
+                let props = crate::typed::props_json(&r.props);
+                for key in ["when", "then"] {
+                    if let Some(value) = props[key].as_str() {
+                        md.push_str(&format!("\n\n**{key}** {value}"));
+                    }
+                }
+                md.push_str(&format!("\n\n**verify** {}", methods.collect::<Vec<_>>().join(", ")));
+            }
+        }
         if let Some(t) = &r.trigger {
             md.push_str(&format!("*{} {}*, ", t.kind, t.text));
         }
@@ -245,6 +284,9 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
         }
         return Some((md, r.loc.clone()));
     }
+    if let Some(d) = c.decisions.iter().find(|x| x.id == local) {
+        return Some((format!("**decision** `{}/{}` ({})\n\n{}", c.id, d.id, d.status, d.says), d.loc.clone()));
+    }
     // A machine state.
     for m in &c.machines {
         if let Some(s) = m.states.iter().find(|s| s.id == local) {
@@ -252,6 +294,34 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
         }
     }
     None
+}
+
+// Only resolve methods in method slots: a rule and a method can share the same name.
+fn in_verify_list(code: &str) -> Option<&str> {
+    let (prefix, items) = code.rsplit_once('[')?;
+    let owner = prefix.trim_end().strip_suffix(':')?.split_whitespace().last()?;
+    (owner == "verify" && !items.contains(']')).then_some(items)
+}
+
+fn symbol_at(model: &Model, comp: &str, path: &Path, text: &str, line: u32, col: u32) -> Option<(String, Loc)> {
+    let prefix = code_before(text, line, col);
+    let current = prefix.rsplit([';', '{', '}']).next()?.trim_start();
+    if current.starts_with("rule \"") && current.matches('"').count() == 1 {
+        let rule = model.components.get(comp)?.rules.iter().find(|r| r.loc.line == line + 1 && r.title.is_some()
+            && Path::new(&r.loc.file) == path)?;
+        return describe(model, comp, &rule.id);
+    }
+    let word = word_at(text, line, col)?;
+    if in_verify_list(&prefix).is_some() || matches!(current.split_whitespace().next(), Some("runner" | "method")) {
+        let loc = model.methods.get(&word)?;
+        let detail = match (word.as_str(), model.runners.get(&word)) {
+            ("manual", _) => "Manual reminder. No recorded verdict.".to_string(),
+            (_, Some(runner)) => format!("Runner: `{}`", runner.path),
+            _ => "No runner configured.".to_string(),
+        };
+        return Some((format!("**method** `{word}`\n\n{detail}"), loc.clone()));
+    }
+    describe(model, comp, &word)
 }
 
 /// Everything a `[[…]]` reference can name from `comp`: local names bare, others qualified.
@@ -337,8 +407,11 @@ impl Server {
             let text = sources.iter().find(|(n, _)| *n == d.file).map(|(_, t)| t.as_str()).unwrap_or("");
             let line = d.pos.line.saturating_sub(1);
             let col = d.pos.col.saturating_sub(1);
-            let len = line_of(text, line).chars().count() as u32;
+            let row = line_of(text, line);
+            let len = row.chars().count() as u32;
             let end = if d.pos.col <= 1 { len } else { (col + 1).max(word_at(text, line, col).map_or(col + 1, |w| col + w.chars().count() as u32)) };
+            let col = utf16_column(row, col);
+            let end = utf16_column(row, end);
             by_file.entry(p).or_default().push(json!({
                 "range": { "start": { "line": line, "character": col }, "end": { "line": line, "character": end.max(col + 1) } },
                 "severity": if d.severity == Severity::Error { 1 } else { 2 },
@@ -381,6 +454,43 @@ impl Server {
         let raw: String = line_of(text, line).chars().take(col as usize).collect();
         if raw.rfind("[[").is_some_and(|o| raw.rfind("]]").is_none_or(|c| c < o)) {
             return to_items(reference_targets(model, &comp));
+        }
+        // Unlike classic facts, properties need no semicolon between them.
+        let head = stack.last().map(|h| h.join(" ")).unwrap_or_default();
+        let method_rule = head.starts_with("rule \"") && head.ends_with('"');
+        if method_rule || head.starts_with("adr ") {
+            let code = code_before(text, line, col);
+            let body = code.rsplit('{').next().unwrap_or("");
+            if method_rule && let Some(items) = in_verify_list(body) {
+                let used: BTreeSet<_> = items.split(',').map(str::trim).collect();
+                return to_items(model.methods.keys().filter(|n| !used.contains(n.as_str()))
+                    .map(|n| (n.clone(), "verification method".into())).collect());
+            }
+            if body.matches('"').count() % 2 != 0 { return vec![]; }
+            let mut keys = if method_rule { vec!["when", "then", "verify"] } else { vec!["title", "body", "supersedes"] };
+            if method_rule {
+                let mut decisions = vec![];
+                for c in model.components.values() {
+                    let local = c.id == comp;
+                    if !local && !model.components.get(&comp).is_some_and(|here| here.depends.iter().any(|d| d.component == c.id)) {
+                        continue;
+                    }
+                    for d in c.decisions.iter().filter(|d| matches!(d.status.as_str(), "accepted" | "proposed")) {
+                        let id = if local { d.id.clone() } else { format!("{}/{}", c.id, d.id) };
+                        decisions.push((format!("\"{id}\""), d.says.clone()));
+                    }
+                }
+                if let Some((before, after)) = body.rsplit_once('[')
+                    && before.trim_end().strip_suffix(':').is_some_and(|s| s.trim_end().ends_with("rests on"))
+                    && !after.contains(']')
+                {
+                    return to_items(decisions);
+                }
+                if !decisions.is_empty() { keys.push("rests on"); }
+            }
+            return to_items(keys.into_iter().filter(|key| {
+                !body.match_indices(':').any(|(i, _)| body[..i].trim_end().ends_with(*key))
+            }).map(|key| (format!("{key}:"), "keyword".into())).collect());
         }
         // The extensions this component uses (from the model, or the `uses` lines typed so far).
         let used: Vec<&crate::model::Extension> = {
@@ -504,6 +614,7 @@ impl Server {
         let path = p["textDocument"]["uri"].as_str().and_then(uri_to_path);
         let (line, col) = (p["position"]["line"].as_u64().unwrap_or(0) as u32, p["position"]["character"].as_u64().unwrap_or(0) as u32);
         let text = path.as_ref().and_then(|p| self.text(p)).unwrap_or_default();
+        let col = scalar_column(line_of(&text, line), col);
         let comp = component_of(&text).unwrap_or_default();
         let empty = Model::default();
         let model = path.as_ref().and_then(|p| self.model_for(p)).unwrap_or(&empty);
@@ -512,18 +623,19 @@ impl Server {
                 let parsed = crate::syntax::parse(&text);
                 if parsed.errors.is_empty() {
                     let out = crate::fmt::format(&parsed);
-                    let lines = text.lines().count() as u32 + 1;
-                    json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": lines, "character": 0 } }, "newText": out }])
+                    let lines = text.bytes().filter(|&b| b == b'\n').count();
+                    let end = text.rsplit('\n').next().unwrap_or("").encode_utf16().count();
+                    json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": lines, "character": end } }, "newText": out }])
                 } else {
                     Value::Null
                 }
             }
             "textDocument/completion" => json!({ "isIncomplete": false, "items": self.completion(model, &text, line, col) }),
-            "textDocument/hover" => match word_at(&text, line, col).and_then(|w| describe(model, &comp, &w)) {
+            "textDocument/hover" => match path.as_deref().and_then(|file| symbol_at(model, &comp, file, &text, line, col)) {
                 Some((md, _)) => json!({ "contents": { "kind": "markdown", "value": md } }),
                 None => Value::Null,
             },
-            "textDocument/definition" => match word_at(&text, line, col).and_then(|w| describe(model, &comp, &w)) {
+            "textDocument/definition" => match path.as_deref().and_then(|file| symbol_at(model, &comp, file, &text, line, col)) {
                 Some((_, loc)) => {
                     let l = loc.line.saturating_sub(1);
                     json!({ "uri": path_to_uri(Path::new(&loc.file)), "range": { "start": { "line": l, "character": 0 }, "end": { "line": l, "character": 0 } } })
@@ -542,7 +654,7 @@ pub fn run() -> Result<(), Box<dyn Error + Sync + Send>> {
     let caps = json!({
         "textDocumentSync": { "openClose": true, "change": 1, "save": true },
         "documentFormattingProvider": true,
-        "completionProvider": { "triggerCharacters": [" ", ":", "|", "/"] },
+        "completionProvider": { "triggerCharacters": [" ", ":", "|", "/", "[", ","] },
         "hoverProvider": true,
         "definitionProvider": true,
     });

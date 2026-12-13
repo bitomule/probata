@@ -77,14 +77,14 @@ pub fn rule_json(comp: &Component, r: &Rule) -> Value {
         "rests_on": r.rests_on.iter().map(|l| &l.path).collect::<Vec<_>>(),
         "watches": r.watches.iter().map(|l| &l.path).collect::<Vec<_>>(),
         "type": r.ty,
-        "properties": if r.ty.is_some() { crate::typed::props_json(&r.props) } else { Value::Null },
+        "properties": if r.title.is_some() { crate::typed::props_json(&r.props) } else { Value::Null },
         "parts": parts(&reference, None, Some(r), false),
         "source": source(&r.loc),
     })
 }
 
 pub fn decision_json(comp: &Component, d: &Decision, rested_on_by: Vec<String>) -> Value {
-    json!({
+    let mut v = json!({
         "ref": format!("{}/{}", comp.id, d.id),
         "component": comp.id,
         "status": d.status,
@@ -94,7 +94,15 @@ pub fn decision_json(comp: &Component, d: &Decision, rested_on_by: Vec<String>) 
         "superseded_by": d.superseded_by.as_ref().map(|l| &l.path),
         "rested_on_by": rested_on_by,
         "source": source(&d.loc),
-    })
+    });
+    if d.adr {
+        v["adr"] = json!(true);
+        v["id"] = json!(d.id);
+        v["title"] = json!(d.says);
+        v["body"] = json!(d.because);
+        v["supersedes"] = json!(d.supersedes.as_ref().map(|l| &l.path));
+    }
+    v
 }
 
 fn component_json(c: &Component) -> Value {
@@ -137,13 +145,49 @@ fn is_test(cx: &Context, file: &str) -> bool {
 /// states are `null` and no test is known. With a baseline, every item carries its change mark.
 pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Result<Value, String> {
     let rested = rested_on_by(model);
-    let states: BTreeMap<String, verify::RuleStatus> = match cx {
-        Some(cx) => verify::status(cx)?.into_iter().map(|r| (r.reference.clone(), r)).collect(),
-        None => BTreeMap::new(),
-    };
+    let records=cx.map(crate::reviews::history).unwrap_or_default();
+    let mut adequacy=BTreeMap::new();
+    let mut states = BTreeMap::new();
+    let mut artifact_cache = BTreeMap::new();
+    let mut method_tests: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    if let Some(cx) = cx {
+        // A single file can participate in several methods with different runners and states.
+        cx.memoize_hashes();
+        for status in verify::status(cx)? {
+            states.insert(status.reference.clone(), status);
+        }
+        for (reference, methods) in &cx.method_links {
+            let (c, rule) = changes::find_rule(model, reference).expect("resolved method reference");
+            let evaluation = crate::methods::evaluate(cx, c, rule)?;
+            for (method, locations) in methods.iter().filter(|(m, _)| m.as_str() != "manual") {
+                let mut lines: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+                for location in locations {
+                    let (file, line) = location.rsplit_once(':').expect("file:line");
+                    lines.entry(file).or_default().push(line.parse().expect("line number"));
+                }
+                let runner = model.runners.get(method).map(|d| &d.path);
+                let artifacts = evaluation.artifacts(&cx.root, method, &mut artifact_cache)?;
+                for (file, numbers) in lines {
+                    let mut link = json!({
+                        "rule": reference, "method": method, "lines": numbers,
+                        "runner": runner, "state": evaluation.method_state(method),
+                    });
+                    if !artifacts.is_empty() { link["artifacts"] = json!(artifacts); }
+                    method_tests.entry(file.into()).or_default().push(link);
+                }
+            }
+            if let Some((fp,_))=evaluation.review {
+                let verdict=match evaluation.items.iter().find(|i|i.kind=="adequate").map(|i|i.state) {
+                    None=>Some("met"),Some("unmet")=>Some("unmet"),_=>None
+                };
+                adequacy.insert(reference.clone(),(fp,verdict));
+            }
+        }
+    }
+    let test_file = |cx: &Context, f: &str| method_tests.contains_key(f) || is_test(cx, f);
     let tests_of = |unit: &str| -> Vec<String> {
         let Some(cx) = cx else { return vec![] };
-        cx.cites.iter().filter(|(f, us)| us.contains(unit) && is_test(cx, f)).map(|(f, _)| f.clone()).collect()
+        cx.cites.iter().filter(|(f, us)| us.contains(unit) && test_file(cx, f)).map(|(f, _)| f.clone()).collect()
     };
     let state = |unit: &str| match states.get(unit) {
         Some(s) => (json!(s.state), json!(s.why)),
@@ -160,10 +204,35 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
         for r in &c.rules {
             let reference = format!("{}/{}", c.id, r.id);
             let mut v = rule_json(c, r);
+            if let Some(files)=cx.and_then(|cx|cx.implementations.get(&reference)){
+                v["implementation_files"]=json!(files);
+            }
+            let patterns=crate::methods::scope(c,r);
+            if !patterns.is_empty(){
+                v["scope"]=json!(patterns);
+                v["scope_local"]=json!(r.scopes);
+                if let Some(cx)=cx {
+                    let files:Vec<_>=cx.files.iter().filter(|f|patterns.iter().any(|p|path_matches(p,f))).collect();
+                    v["scope_files"]=json!(files);
+                }
+            }
             let (s, why) = state(&reference);
             v["tests"] = json!(tests_of(&reference));
             v["state"] = s;
             v["why"] = why;
+            if let Some(parent) = &r.parent { v["parent"] = json!(parent); }
+            if r.has_children {
+                v["composition"]=json!("unreviewed");
+                if let Some(cx)=cx {
+                    let review=crate::reviews::composition(cx,c,r)?;
+                    v["composition"]=json!(review.state);
+                    crate::reviews::attach(&mut v,&records,"composition",Some(&review.fingerprint),Some(review.state));
+                }
+            }
+            if r.methods().is_some() {
+                let info=adequacy.get(&reference);
+                crate::reviews::attach(&mut v,&records,"adequate",info.map(|x|x.0.as_str()),info.and_then(|x|x.1));
+            }
             if let Some(o) = old {
                 let before = changes::find_rule(o, &reference).map(|x| x.1);
                 v["parts"] = json!(parts(&reference, before, Some(r), true));
@@ -241,13 +310,17 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
     }
     let mut tests = vec![];
     if let Some(cx) = cx {
-        for (f, units) in cx.cites.iter().filter(|(f, _)| is_test(cx, f)) {
+        for (f, units) in cx.cites.iter().filter(|(f, _)| test_file(cx, f)) {
             let runner = cx.runner_for(f);
             let st = match runner {
                 Some(_) => json!(cx.test_state(f)?),
                 None => Value::Null,
             };
-            tests.push(json!({ "file": f, "runner": runner.map(|r| r.kind.clone()), "state": st, "cites": units }));
+            let mut test = json!({ "file": f, "runner": runner.map(|r| r.kind.clone()), "state": st, "cites": units });
+            if let Some(methods) = method_tests.get(f) {
+                test["methods"] = json!(methods);
+            }
+            tests.push(test);
         }
     }
     let mut out = json!({
@@ -341,5 +414,32 @@ mod tests {
         let gone = graph(&base.model, None, Some(&Baseline { rev: "HEAD".into(), model: after, errors: 0 })).unwrap();
         assert_eq!(rule(&gone, "x/extra")["change"], json!("removed"));
         assert_eq!(rule(&gone, "x/extra")["does"], json!(["x"]));
+    }
+}
+
+#[cfg(test)]
+mod nested_tests {
+    #[test]
+    fn child_references_are_component_scoped() {
+        let src = r#"component x;
+method unit;
+rule "Parent" {
+  rule "Middle" {
+    rule "Leaf" {
+      when: "input"
+      then: "output"
+      verify: [unit]
+    }
+  }
+}"#;
+        let (m, d) = crate::analyze(&[("x.probata".into(), src.into())]);
+        assert!(d.is_empty(), "{d:?}");
+        let g = super::graph(&m, None, None).unwrap();
+        let rules = &g["rules"];
+        assert_eq!(rules[2]["ref"], "x/leaf");
+        assert_eq!(rules[2]["parent"], "x/middle");
+        assert_eq!(rules[1]["parent"], "x/parent");
+        assert_eq!(rules[0]["composition"], "unreviewed");
+        assert!(rules[0]["tests"].as_array().unwrap().is_empty());
     }
 }

@@ -1,32 +1,52 @@
 # Probata
 
-An open spec language. Rules with their reason, linked to the tests that prove them, and a ledger
-of what verified them that knows when it no longer holds.
+Write living specs that people can edit and agents can implement. Follow a rule from
+a component overview down to the actual tests, their results and a review of what
+they prove. Clients control the workflow around the engine.
 
-```
-rule shipping-price {
-  does "charge shipping by the parcel's weight and the basket's total";
-  because "heavy parcels cost the carrier more, and free shipping over 50 € lifts the basket";
-  decides Shipping;
-  case heavy {
-    when "the parcel weighs over 30 kg";
-    charge "12 €";
-  }
-  otherwise charge "4.99 €";
+```probata
+component formatting;
+method unit uses bazel/test;
+method cli uses bazel/test;
+
+rule "Formatting is stable" {
+  when: "A developer formats a valid spec twice"
+  then: "The second run leaves the file byte for byte as it was after the first run."
+  verify: [unit, cli]
 }
 ```
 
-```
-// spec: checkout/shipping-price/heavy      ← a test says which rule it proves
-```
+A test links itself with a comment such as `// spec: formatting/formatting-is-stable [unit]`.
+The project chooses how to run each method. The rule stays readable before any code exists.
 
-Probata is an engine: it parses and type-checks specs, formats them, measures which code no spec
-answers for, runs the tests that cite a rule and keeps passes and judgements that go stale when the
-rule, its tests or its code change, and hands views out as data: the specs as one graph to draw at
-several zoom levels, each item marked against a git revision when a spec changes. It never draws; editors
-and other clients do.
+> **v0, a prototype.** The method protocol is a draft. Classic and typed rules still work.
 
-> **v0, a prototype.** It works end to end and is meant to be tried, not relied on yet.
+Read the [design principles](docs/principles.md), [boundaries](docs/boundaries.md)
+and [reconstruction procedure](docs/contracts/rebuild.md).
+
+## Try 0.2.0 in a Git project
+
+Download the [release](https://github.com/bitomule/probata/releases/tag/v0.2.0)
+for Apple Silicon, or build from source with `cargo build --release --locked`.
+Run the executable at the root of your Git project. Keep the spec files under
+`specs/`. Start with `probata check` and `probata validate`. Check the
+[implementation links guide](docs/impact.md) for a complete example.
+
+A production file can carry a standalone comment such as
+`// implements: formatting/formatting-is-stable`. A separate test uses
+`// spec: formatting/formatting-is-stable [unit]`. The first identifies
+what should be rechecked. Only the second can supply test evidence.
+The reference index lives in Git's local metadata and can be rebuilt.
+Use `probata context --json path/to/file` to inspect impact.
+
+## Validate Probata's own specs
+
+At the repository root run `probata validate`. It discovers [the specs](specs/),
+links from Git-tracked tests and pending work. `probata verify` runs batches
+through [installed capabilities](specs/methods.probata) and publishes the local report in `.probata/runs/results.json`. Media stay with the tool that produced them. When all methods for
+a rule pass, a reviewer checks their combined adequacy. Manual reminders stay visible.
+See [how to reconstruct the project](docs/contracts/rebuild.md) and
+[the method protocol](docs/method-protocol.md). The tutorial below uses the classic syntax.
 
 ## Try it in 5 minutes
 

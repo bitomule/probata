@@ -57,7 +57,8 @@ pub fn rule_hash(rule: &Rule) -> String {
 
 /// Fingerprint of a decision's meaning: its status, texts and replacement, without locations.
 pub fn decision_hash(d: &crate::model::Decision) -> String {
-    let v = serde_json::json!({ "status": d.status, "says": d.says, "because": d.because, "considered": d.considered, "superseded_by": d.superseded_by });
+    let mut v = serde_json::json!({ "status": d.status, "says": d.says, "because": d.because, "considered": d.considered, "superseded_by": d.superseded_by });
+    if d.adr { v["supersedes"] = serde_json::json!(d.supersedes.as_ref().map(|l| &l.path)); }
     hash(v.to_string().as_bytes())
 }
 
@@ -144,6 +145,10 @@ pub struct Context<'a> {
     pub cites: BTreeMap<String, BTreeSet<String>>,
     /// File → exactly what it cites, parts included (`component/rule/case`).
     pub marks: BTreeMap<String, BTreeSet<String>>,
+    /// Rule → method → locations of explicit test links.
+    pub implementations: crate::impact::Index,
+    pub assigned: BTreeSet<String>,
+    pub method_links: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// Rule → the evidence files its extension facts find.
     pub found_evidence: BTreeMap<String, Vec<String>>,
     /// The citing files some runner runs, found once: the questions below ask it per unit.
@@ -167,12 +172,19 @@ pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String>
     let (files, marks) = coverage::versioned_marks(root)?;
     crate::timing::mark("versioned files and marks");
     let mut cx = Context::new(model, root, files);
-    for m in marks.iter().filter(|m| coverage::resolves(model, &m.reference)) {
-        cx.add_mark(m);
+    let exempt: Vec<_> = model.components.values().flat_map(|c| &c.exempt).collect();
+    let mut direct=crate::impact::Index::new();
+    for m in marks.iter().filter(|m| !exempt.iter().any(|e| path_matches(&e.path, &m.file))) {
+        if m.method.as_deref()==Some(crate::impact::IMPLEMENTATION) {
+            crate::impact::resolve(model,m)?;
+            direct.entry(m.reference.clone()).or_default().insert(m.file.clone());
+        } else if coverage::resolves(model,&m.reference) {cx.add_mark(m);}
     }
+    cx.implementations = crate::impact::expand(model, &direct);
+    cx.assigned = cx.implementations.values().flatten().cloned().collect();
     let found: Vec<coverage::Mark> = coverage::fact_evidence(model, &cx.files)
         .into_iter()
-        .flat_map(|(c, r, _, _, fs)| fs.into_iter().map(move |p| coverage::Mark { file: p.clone(), line: 0, reference: format!("{}/{}", c.id, r.id) }))
+        .flat_map(|(c, r, _, _, fs)| fs.into_iter().map(move |p| coverage::Mark { method: None, file: p.clone(), line: 0, reference: format!("{}/{}", c.id, r.id) }))
         .collect();
     found.iter().for_each(|m| cx.add_mark(m));
     cx.run_files = cx.cites.keys().filter(|f| cx.runner_for(f).is_some()).cloned().collect();
@@ -196,6 +208,9 @@ impl<'a> Context<'a> {
             root: root.to_path_buf(),
             cites: BTreeMap::new(),
             marks: BTreeMap::new(),
+            implementations: Default::default(),
+            assigned: BTreeSet::new(),
+            method_links: BTreeMap::new(),
             found_evidence: BTreeMap::new(),
             run_files: BTreeSet::new(),
             checks: RefCell::new(BTreeMap::new()),
@@ -209,6 +224,11 @@ impl<'a> Context<'a> {
     }
 
     fn add_mark(&mut self, m: &coverage::Mark) {
+        if let Some(mut methods) = find_rule(self.model, &m.reference).and_then(Rule::methods) {
+            let Some(method) = m.method.as_ref().filter(|name| methods.any(|n| n == name.as_str())) else { return };
+            self.method_links.entry(m.reference.clone()).or_default()
+                .entry(method.clone()).or_default().push(format!("{}:{}", m.file, m.line));
+        }
         self.cites.entry(m.file.clone()).or_default().insert(unit_of(&m.reference));
         self.marks.entry(m.file.clone()).or_default().insert(m.reference.clone());
         if m.line == 0 {
@@ -224,7 +244,7 @@ impl Context<'_> {
     }
 
     /// The versioned files a component owns.
-    fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
+    pub(crate) fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
         if let Some(v) = self.owned.borrow().get(&c.id) {
             return v.clone();
         }
@@ -260,13 +280,15 @@ impl Context<'_> {
         if let Some(v) = self.watched.borrow().get(reference) {
             return v.clone();
         }
-        let v: Rc<Vec<String>> = Rc::new(self.matching(r.watches.iter().map(|w| w.path.as_str())).into_iter().cloned().collect());
+        let mut files:BTreeSet<_>=self.matching(r.watches.iter().map(|w| w.path.as_str())).into_iter().cloned().collect();
+        if let Some(links)=self.implementations.get(reference){files.extend(links.iter().cloned());}
+        let v:Rc<Vec<String>>=Rc::new(files.into_iter().collect());
         self.watched.borrow_mut().insert(reference.to_string(), v.clone());
         v
     }
 
     /// The hash of a versioned file, as every fingerprint reads it.
-    fn file_hash(&self, f: &str) -> String {
+    pub(crate) fn file_hash(&self, f: &str) -> String {
         if let Some(t) = self.trace.borrow_mut().as_mut() {
             t.insert(f.to_string());
         }
@@ -357,7 +379,7 @@ impl Context<'_> {
     /// The runner that runs a file, from the extensions the citing components use: the first whose
     /// `runs` globs match it. Production code and evidence that cite a rule are not tests.
     pub fn runner_for(&self, file: &str) -> Option<&Runner> {
-        let comps: BTreeSet<&str> = self.cites.get(file)?.iter().filter_map(|r| r.split_once('/').map(|x| x.0)).collect();
+        let comps: BTreeSet<&str> = self.cites.get(file)?.iter().filter(|r| find_rule(self.model, r).and_then(Rule::methods).is_none()).filter_map(|r| r.split_once('/').map(|x| x.0)).collect();
         let mut runners: Vec<&Runner> = vec![];
         for c in comps.iter().filter_map(|c| self.model.components.get(*c)) {
             for u in &c.uses {
@@ -468,6 +490,9 @@ impl Context<'_> {
 
     pub fn judged_fingerprint(&self, reference: &str, r: &Rule) -> (String, Vec<String>) {
         let mut text = format!("judged/1\n{}\n", rule_hash(r));
+        for file in self.watched_by(reference,r).iter(){
+            text.push_str(&format!("{file}\0{}\n",self.file_hash(file)));
+        }
         let mut evidence = vec![];
         for f in self.evidence_of(reference, r) {
             let h = self.file_hash(f);
@@ -479,7 +504,7 @@ impl Context<'_> {
 
     /// The components whose rules a file cites.
     pub fn components_of(&self, file: &str) -> Vec<&Component> {
-        let ids: BTreeSet<&str> = self.cites.get(file).into_iter().flatten().filter_map(|r| r.split_once('/').map(|x| x.0)).collect();
+        let ids: BTreeSet<&str> = self.cites.get(file).into_iter().flatten().filter(|r| find_rule(self.model, r).and_then(Rule::methods).is_none()).filter_map(|r| r.split_once('/').map(|x| x.0)).collect();
         ids.into_iter().filter_map(|c| self.model.components.get(c)).collect()
     }
 
@@ -721,7 +746,7 @@ fn validate_typed(cx: &Context, c: &Component, reference: &str, spec: &str, out:
     let evidence = cx.typed_evidence(reference, schema);
     if evidence.is_empty() {
         let reads = if schema.evidence.is_empty() { String::new() } else { format!(" among {}", schema.evidence.join(", ")) };
-        out.push(Item { kind: "untested", subject: reference.to_string(), state: "missing", read: vec![spec.to_string(), format!("no file{reads} cites it")] });
+        out.push(Item { method: None, kind: "untested", subject: reference.to_string(), state: "missing", read: vec![spec.to_string(), format!("no file{reads} cites it")] });
         return Ok(());
     }
     let chk = cx.typed_check(reference)?;
@@ -729,13 +754,13 @@ fn validate_typed(cx: &Context, c: &Component, reference: &str, spec: &str, out:
     if !gaps.is_empty() {
         let mut read = vec![spec.to_string()];
         read.extend(gaps.iter().cloned());
-        out.push(Item { kind: "check", subject: reference.to_string(), state: "missing", read });
+        out.push(Item { method: None, kind: "check", subject: reference.to_string(), state: "missing", read });
     }
     let entry: SuiteEntry = ledger::read(&ledger::typed_path(&cx.root, &c.id, &r.id))?;
     if !entry.passes.contains(&cx.typed_fingerprint(c, reference, &chk.inputs)) {
         let mut read = vec![format!("extension {}", d.name)];
         read.extend(evidence.iter().cloned());
-        out.push(Item { kind: "test", subject: reference.to_string(), state: if entry.passes.is_empty() { "missing" } else { "stale" }, read });
+        out.push(Item { method: None, kind: "test", subject: reference.to_string(), state: if entry.passes.is_empty() { "missing" } else { "stale" }, read });
     }
     // What `check` cannot decide is left to an adequate judgement, once the evidence has no gaps:
     // required by the type's policy (or the project's), else only an `unmet` one counts.
@@ -753,7 +778,7 @@ fn validate_typed(cx: &Context, c: &Component, reference: &str, spec: &str, out:
         };
         let mut read = vec![spec.to_string(), format!("judge: {}", undecided.join(", "))];
         read.extend(chk.inputs.iter().cloned());
-        out.push(Item { kind: "adequate", subject: reference.to_string(), state, read });
+        out.push(Item { method: None, kind: "adequate", subject: reference.to_string(), state, read });
     }
     Ok(())
 }
@@ -844,6 +869,20 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
     }
     let (comp, unit_id) = reference.split_once('/').unwrap();
     let (path, fingerprint, evidence, read): (PathBuf, String, Vec<String>, Vec<String>) = match a.kind.as_str() {
+        "composition" => {
+            let parent = rule.filter(|r| r.has_children).ok_or("composition requires a parent rule")?;
+            if a.nearest_wrong.as_deref().is_none_or(|s|s.trim().is_empty()) {return Err("describe a possible gap with --nearest-wrong".into())}
+            let review=crate::reviews::composition(cx,&cx.model.components[comp],parent)?;
+            (review.path,review.fingerprint,vec![],review.read)
+        }
+        "adequate" if rule.is_some_and(|r| r.methods().is_some()) => {
+            if a.nearest_wrong.as_deref().is_none_or(|w| w.trim().is_empty()) {
+                return Err("name the nearest wrong behaviour with --nearest-wrong".into());
+            }
+            let review = crate::methods::evaluate(cx, &cx.model.components[comp], rule.unwrap())?
+                .review.ok_or("every automated method must pass before a joint review")?;
+            (ledger::adequate_path(&cx.root, comp, unit_id), review.0, vec![], review.1)
+        }
         "adequate" if cx.typed_ext(reference).is_some() => {
             let (_, schema, d) = cx.typed_ext(reference).unwrap();
             if cx.typed_evidence(reference, schema).is_empty() {
@@ -905,8 +944,9 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
             let (fp, ev) = cx.judged_fingerprint(reference, rule);
             (ledger::judged_path(&cx.root, comp, unit_id), fp, ev, files.into_iter().cloned().collect())
         }
-        k => return Err(format!("`{k}` is not a kind of judgement: adequate or judged")),
+        k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition or judged")),
     };
+    let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry: JudgedEntry = ledger::read(&path)?;
     ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence });
     ledger::write(&path, &entry)?;
@@ -918,7 +958,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
     }
     let record = serde_json::json!({
         "kind": a.kind, "rule": reference, "fingerprint": fingerprint, "verdict": a.verdict,
-        "reasoning": a.reasoning, "nearest_wrong": a.nearest_wrong, "read": read,
+        "sources": sources, "reasoning": a.reasoning, "nearest_wrong": a.nearest_wrong, "read": read,
         "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
     });
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(runs.join("judgements.jsonl")).map_err(|e| e.to_string())?;
@@ -934,6 +974,7 @@ pub enum State {
     Failed,
     Stale,
     NotVerified,
+    Manual,
     Passed,
 }
 
@@ -964,7 +1005,16 @@ pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
 /// rule left out asks its extension nothing.
 pub fn status_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<RuleStatus>, String> {
     let mut out = vec![];
-    for (c, reference) in units(cx.model).into_iter().filter(|(_, r)| keep(r)) {
+    let nested=cx.model.components.values().any(|c|c.rules.iter().any(|r|r.has_children));
+    for (c, reference) in units(cx.model).into_iter().filter(|(_, r)| nested || keep(r)) {
+        if find_rule(cx.model, &reference).is_some_and(|r| r.has_children && r.props.is_empty()) {
+            out.push(RuleStatus { reference, state: State::Passed, by: vec![], why: None });
+            continue;
+        }
+        if let Some(rule) = find_rule(cx.model, &reference).filter(|r| r.methods().is_some()) {
+            out.push(crate::methods::evaluate(cx, c, rule)?.status);
+            continue;
+        }
         if cx.typed_ext(&reference).is_some() {
             out.push(status_typed(cx, c, &reference)?);
             continue;
@@ -1023,6 +1073,8 @@ pub fn status_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<Rul
         };
         out.push(RuleStatus { reference, state, by: parts.into_iter().map(|p| p.1).collect(), why });
     }
+    crate::reviews::aggregate(cx,&mut out)?;
+    if nested {out.retain(|row| keep(&row.reference));}
     Ok(out)
 }
 
@@ -1032,6 +1084,7 @@ pub fn print_status(rows: &[RuleStatus]) {
     sorted.sort_by(|a, b| (a.state, &a.reference).cmp(&(b.state, &b.reference)));
     for r in sorted {
         let (mark, label) = match r.state {
+            State::Manual => ("!", "manual"),
             State::Passed => ("✓", "passed"),
             State::Failed => ("✗", "failed"),
             State::Stale => ("⟳", "stale"),
@@ -1042,6 +1095,9 @@ pub fn print_status(rows: &[RuleStatus]) {
         println!("{mark} {:w$}  {label}{by}{why}", r.reference);
     }
     let n = |s: State| rows.iter().filter(|r| r.state == s).count();
+    if n(State::Manual) > 0 {
+        println!("{} manual checks", n(State::Manual));
+    }
     println!(
         "\n{} rules and events: {} passed, {} failed, {} stale, {} not verified",
         rows.len(),
@@ -1057,6 +1113,8 @@ pub fn print_status(rows: &[RuleStatus]) {
 /// One thing a validation round has to do.
 #[derive(Debug, Serialize)]
 pub struct Item {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
     /// test, adequate or judged.
     pub kind: &'static str,
     /// A test file, or a rule.
@@ -1079,7 +1137,7 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
         if let Some(r) = cx.runner_for(f) {
             let state = cx.test_state(f)?;
             if state != "valid" {
-                out.push(Item { kind: "test", subject: f.clone(), state, read: vec![format!("runner {}", r.kind)] });
+                out.push(Item { method: None, kind: "test", subject: f.clone(), state, read: vec![format!("runner {}", r.kind)] });
             }
         }
     }
@@ -1091,6 +1149,17 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
             None => c.machines.iter().find(|m| reference.starts_with(&format!("{}/{}/", c.id, m.id))).map(|m| m.loc.clone()).unwrap(),
         };
         let spec = format!("{}:{}", loc.file, loc.line);
+        if let Some(parent) = rule.filter(|r| r.has_children) {
+            let review = crate::reviews::composition(cx,c,parent)?;
+            if review.state != "met" {
+                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read });
+            }
+            if parent.props.is_empty() { continue; }
+        }
+        if let Some(rule) = rule.filter(|r| r.methods().is_some()) {
+            out.extend(crate::methods::evaluate(cx, c, rule)?.items);
+            continue;
+        }
         if cx.typed_ext(&reference).is_some() {
             validate_typed(cx, c, &reference, &spec, &mut out)?;
             continue;
@@ -1098,12 +1167,12 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
         let tests: Vec<String> = cx.tests_citing(&reference).into_iter().cloned().collect();
         let judged = rule.is_some_and(|r| r.judged.is_some());
         if tests.is_empty() && !judged {
-            out.push(Item { kind: "untested", subject: reference.clone(), state: "missing", read: vec![spec.clone()] });
+            out.push(Item { method: None, kind: "untested", subject: reference.clone(), state: "missing", read: vec![spec.clone()] });
             continue;
         }
         let untested = rule.map(|r| cx.untested_parts(&reference, r)).unwrap_or_default();
         for p in &untested {
-            out.push(Item { kind: "untested", subject: p.clone(), state: "missing", read: vec![spec.clone()] });
+            out.push(Item { method: None, kind: "untested", subject: p.clone(), state: "missing", read: vec![spec.clone()] });
         }
         let mut check = |kind: &'static str, path: PathBuf, fp: String, files: Vec<String>| -> Result<(), String> {
             let entry: JudgedEntry = ledger::read(&path)?;
@@ -1115,7 +1184,7 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
             };
             let mut read = vec![spec.clone()];
             read.extend(files);
-            out.push(Item { kind, subject: reference.clone(), state, read });
+            out.push(Item { method: None, kind, subject: reference.clone(), state, read });
             Ok(())
         };
         // A rule with an untested part is not ready to be judged adequate: the author goes first.
@@ -1178,7 +1247,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_decision_a_rule_rests_on_is_part_of_its_adequate_judgement() {
-        let root = repo("decisions", &[("shop.probata", SHOP), ("src/pay.rs", "fn pay() {}\n"), ("app/routes.rs", "routes\n"), ("tests/hold_test.rs", "// spec: shop/hold/late\n")]);
+        let root = repo("decisions", &[("shop.probata", SHOP), ("src/pay.rs", "fn pay() {}\n"), ("app/routes.rs", "routes\n"), ("tests/hold_test.rs", concat!("// ", "spec: shop/hold/late\n"))]);
         let model = load(&root);
         let cx = context(&model, &root).unwrap();
         let (judged_at, test) = (cx.adequate_fingerprint("shop/hold"), cx.test_fingerprint(&model.components["shop"], "tests/hold_test.rs"));
@@ -1207,8 +1276,8 @@ pub(crate) mod tests {
                 ("shop.probata", SHOP),
                 ("src/pay.rs", "fn pay() {}\n"),
                 ("app/routes.rs", "routes\n"),
-                ("tests/refund_test.rs", "// spec: shop/refund\n"),
-                ("tests/hold_test.rs", "// spec: shop/hold/late\n"),
+                ("tests/refund_test.rs", concat!("// ", "spec: shop/refund\n")),
+                ("tests/hold_test.rs", concat!("// ", "spec: shop/hold/late\n")),
             ],
         );
         let model = load(&root);
@@ -1297,13 +1366,13 @@ pub(crate) mod tests {
             ("specs/shop.probata".into(), MONO_SHOP.into()),
             ("specs/pay.probata".into(), MONO_PAY.into()),
             ("src/shop/gen/api.rs".into(), "// generated\n".into()),
-            ("src/pay/cites.rs".into(), "// spec: shop/hold\nfn cites() {}\n".into()),
+            ("src/pay/cites.rs".into(), concat!("// ", "spec: shop/hold\nfn cites() {}\n").into()),
             ("app/routes.rs".into(), "routes\n".into()),
-            ("tests/hold_test.rs".into(), "// spec: shop/hold/late\n".into()),
-            ("tests/refund_test.rs".into(), "# spec: shop/refund\n// spec: pay/charge\n".into()),
-            ("tests/tight_test.rs".into(), "//spec:pay/charge\n".into()),
-            ("tests/unknown_test.rs".into(), "// spec: nobody/rule\n".into()),
-            ("data.bin".into(), "// spec: shop/hold\n\0".into()),
+            ("tests/hold_test.rs".into(), concat!("// ", "spec: shop/hold/late\n").into()),
+            ("tests/refund_test.rs".into(), concat!("# ", "spec: shop/refund\n// ", "spec: pay/charge\n").into()),
+            ("tests/tight_test.rs".into(), concat!("//", "spec:pay/charge\n").into()),
+            ("tests/unknown_test.rs".into(), concat!("// ", "spec: nobody/rule\n").into()),
+            ("data.bin".into(), concat!("// ", "spec: shop/hold\n\0").into()),
             ("shots/shop-light.png".into(), "png\n".into()),
             ("docs/notes.txt".into(), "notes\n".into()),
         ];
@@ -1341,24 +1410,24 @@ pub(crate) mod tests {
         let ws = monorepo_model(&root);
         // Cold: hundreds of new blobs, one `git grep` says which to read.
         let marks = same_as_reading_every_file(&ws.model, &root);
-        assert!(root.join(".git/probata/marks-1").is_file());
+        assert!(root.join(".git/probata/marks-3").is_file());
         assert_eq!(marks["tests/link_test.rs"], BTreeSet::from(["shop/hold/late".to_string()]), "a symlink is read");
         assert_eq!(marks["tests/tight_test.rs"], BTreeSet::from(["pay/charge".to_string()]));
         assert!(!marks.contains_key("data.bin") && !marks.contains_key("tests/unknown_test.rs"));
         // Warm: every blob is known.
         same_as_reading_every_file(&ws.model, &root);
         // Edits not staged are read from disk: a mark added, a mark removed, a file deleted.
-        std::fs::write(root.join("src/pay/b001.rs"), "// spec: pay/charge\n").unwrap();
+        std::fs::write(root.join("src/pay/b001.rs"), concat!("// ", "spec: pay/charge\n")).unwrap();
         std::fs::write(root.join("tests/hold_test.rs"), "fn none() {}\n").unwrap();
         std::fs::remove_file(root.join("src/pay/cites.rs")).unwrap();
         let marks = same_as_reading_every_file(&ws.model, &root);
         assert!(marks.contains_key("src/pay/b001.rs") && !marks.contains_key("tests/hold_test.rs") && !marks.contains_key("src/pay/cites.rs"));
         // A staged file the cache has never seen: a few new blobs are read one by one.
-        std::fs::write(root.join("tests/new_test.rs"), "// spec: shop/refund\n").unwrap();
+        std::fs::write(root.join("tests/new_test.rs"), concat!("// ", "spec: shop/refund\n")).unwrap();
         stage(&root, &["add", "-A"]);
         assert!(same_as_reading_every_file(&ws.model, &root).contains_key("tests/new_test.rs"));
         // A cache that is not one is read as nothing known.
-        std::fs::write(root.join(".git/probata/marks-1"), "garbage\n\0\t:\n").unwrap();
+        std::fs::write(root.join(".git/probata/marks-3"), "garbage\n\0\t:\n").unwrap();
         same_as_reading_every_file(&ws.model, &root);
         let _ = std::fs::remove_dir_all(&root);
     }

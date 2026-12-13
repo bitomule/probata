@@ -1,3 +1,4 @@
+# spec: adapters/expose-typed-unit-checks [cli]
 """Tests of the unit extension: `describe` of its type and its adequate policy, `check` (no
 findings: a unit rule's text is for readers), `run` through Bazel (a fake one), and its protocol
 answers. Run: python3 extensions/unit/test_unit.py"""
@@ -46,7 +47,7 @@ class Describe(unittest.TestCase):
 class Check(unittest.TestCase):
     def test_nothing_about_the_text_is_checked(self):
         # `when`, `then` and the examples are for readers: the proof is the cited test passing.
-        test = 'final class T: QuickSpec {\n  // spec: c/r\n  it("works") { expect(1).to(equal(2)) }\n}\n'
+        test = 'final class T: QuickSpec {\n  // ' 'spec: c/r\n  it("works") { expect(1).to(equal(2)) }\n}\n'
         code, out = ask({"request": "check", "config": CONFIG, "rule": rule(), "evidence": [{"path": "T.swift", "content": test}]})
         self.assertEqual(code, 0, out)
         self.assertEqual((out["rule"], out["findings"], out["inputs"]), (ID, [], ["T.swift"]))

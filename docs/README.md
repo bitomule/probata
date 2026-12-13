@@ -1,5 +1,12 @@
 # Probata documentation
 
+For version 0.2, see [implementation links and scopes](impact.md).
+
+Start with the [principles and deletion inventory](principles.md) and
+[boundary design](boundaries.md). See the [reconstruction map](contracts/rebuild.md) for Probata's own
+specs, the [method protocol](method-protocol.md) for batched execution and
+the [runtime contract](contracts/runtime.md) for evidence and joint review.
+
 Probata is an open spec language and a spec engine: rules with their reason, typed vocabularies,
 state machines, and links from code and tests. The reference tool, `probata`, parses, checks,
 formats, measures coverage, runs the tests that cite a rule and keeps what verified each rule, and

@@ -1,0 +1,149 @@
+# Rebuilding the read commands
+
+An editor can start with one file, follow a rule into the graph, open its
+source in a focused view and compare the edited rule with a commit. All
+four queries read the same model. Coverage answers a separate inventory
+question, including broken references that the other commands discard.
+
+Start with [the executable examples](../../tools/projections_contract_test.sh)
+and [the rules](../../specs/projections.probata). The [language reference](../reference.md)
+specifies the full JSON shapes in §§12, 13, 16 and 17. The [context protocol](../context.md)
+defines field order within lists, scope and text output. The additions below
+cover project methods. JSON object key order is immaterial.
+
+## Inputs and common conventions
+
+Load specs from explicit arguments, otherwise from `specs/` if present or
+the root itself. Keep root-relative paths for Git files. Preserve declaration
+paths as loaded for `source.file`, which may start with `./`. A source location
+has a **one-based line** for the declaration header. Consumers needing full
+column ranges must consult the source. A view row points to its case, a
+machine edge to its transition, and a test citation to its own comment line.
+
+Resolve components and links before projecting. Reject invalid specs with
+exit 1. On success return 0 and emit one JSON document for `graph`, `view`,
+and the `--json` variants of `coverage` and `context`. Keep diagnostics on
+stderr. The read commands never execute test suites or write ledger records.
+An extension may supply a read-only evidence check. Outside Git, graph and
+context omit live proof information using the nulls and empty arrays defined
+in their schemas. Coverage and Git comparisons need a repository.
+
+## Coverage
+
+1. List Git-tracked paths under the root. Count them all in `versioned_files`.
+   Inspect current working bytes, including unstaged edits. Omit spec files,
+   unreadable text, NUL-containing files and files over 4 MiB from the line
+   inventory. Count a final unterminated line. A cache may reuse marks for
+   unchanged blobs. Preserve the method and line in each cache entry.
+2. Apply each component's ownership patterns minus its exclusions. Preserve
+   exemptions separately with their reason. Watching a file conveys no
+   ownership. Follow §12 for conflicts and extension-discovered evidence.
+3. Scan comment marks as specified in §11. A bracketed method after a
+   reference belongs to that mark. Store file, line, exact reference and
+   method when present. Keep the two directions of this relation. A part
+   contributes to its parent rule's citations, but marking a parent never
+   increments a child's count. Group transitions by event.
+4. Emit the valid subset alongside problems. Invalid reference characters
+   yield warning C008. A well-formed unresolved reference yields C003.
+   Any coverage error gives exit 1, warnings alone leave exit 0. See §15
+   for the other codes. Failure to enumerate Git files gives exit 2.
+
+## Scope and proof
+
+`context --json` selects exactly one scope. Reject missing or combined
+scopes with exit 2. A named component lists its whole contract. Paths expand
+folders into tracked files and deduplicate them in sorted order. For
+`--changed REV`, start at the merge base of HEAD and REV and compare to
+the working tree. Include current-branch commits, staged and unstaged
+changes. Ignore untracked files. Use the upstream or fall back to main
+when no revision is supplied. Unknown revisions give exit 2.
+
+For each selected file collect ownership, watchers, citations, declared
+components and judged evidence. A file with none of these links is
+uncovered. Include every rule of an owner or a component declared in a
+selected spec. For other components include only touched rules, promoting
+a case reference to its parent. Attach the decisions those rules rely on
+and the public rule names and titles of each dependency. Compute status
+from the same evidence as `status --json`. A method rule exposes its
+requirements under `properties.verify`, including methods with missing tests.
+Its `proof.evidence` lists linked files, so the presence of a path alone
+cannot establish that every method has passed.
+
+## Overview and detail
+
+`graph` emits `probata.graph/0`. Use qualified references as stable join keys.
+Emit one rule per reference and retain edges in both directions for decisions
+and tests. Group transitions under `component/Machine/event`. Show the same
+state and explanation as status. For titled rules expose the title and
+properties, including the ordered method list.
+
+`view` emits `probata.views/0`. Preserve the whole component index when
+filtering `views` by `--ref`. Emit a rule followed by its decision table if
+it has cases. Keep first-match row order and a separate fallback. Expand
+a transition with multiple source states to one edge per source. Keep
+initial and final flags on states. A selection with no matching view exits 1.
+
+## Comparing revisions
+
+`graph --against REV` and `view --against REV` compare the working specs to
+the named revision itself. Read Git objects for the corresponding spec
+paths without checking them out. Preserve HEAD, the index and local edits.
+Reject unknown revisions with exit 2. If a baseline has spec errors, warn
+and compare the recoverable model.
+
+Join the union of qualified identities at each level defined in §17.
+Insertions are new, deletions keep their old content with a removed mark,
+and equal semantic values are unchanged even after source moves or comments.
+For changed entries put only prior values of differing model fields in
+`was`. The entire ordered `props` list is one such field. Compare parts
+and decisions independently of their containing rule or component. Apply
+the same marks to both outputs. Count domain objects once even when they
+produce multiple views. Report affected tests and reviews in
+`against.reopens` separately from the semantic counts.
+
+## Project method evidence
+
+For a declared method, a valid explicit link counts even when the file is
+owned. A file can serve several rules and methods. Preserve the existing
+`tests[].runner` and `state` fields for file-based extensions. For explicit
+automated links, attach a `methods` array to the graph test file. Group by
+rule and method, sort by their names and collect the one-based lines for
+that pair. The runner is its project-relative executable path or null.
+States are `valid`, `missing`, `stale`, `unmet` or `incomplete`. A missing
+runner gives `missing`. These states describe execution alone. The rule's
+own state also depends on the joint review.
+
+```json
+{
+  "file": "test.py",
+  "runner": null,
+  "state": null,
+  "cites": ["shop/take-payment"],
+  "methods": [
+    {"rule": "shop/take-payment", "method": "cli", "lines": [3], "runner": "other-runner", "state": "valid"},
+    {"rule": "shop/take-payment", "method": "unit", "lines": [2], "runner": "runner", "state": "valid"}
+  ]
+}
+```
+
+For context, intersect the selected paths with each configured method
+check's actual hashed inputs, even when a shared input lies outside all
+owners. Report each match as a `run` with subject `component/rule[method]`
+and the matching files under `because`. For a reviewable rule, report a
+single `adequate` item if the paths touch a linked test or executable.
+An extra input alone affects execution. A change to a rule's meaning in
+`--against` lists the linked files with configured runners once each and
+one joint review. Manual reminders introduce no automated run.
+
+Changes to runner settings alone reopen the tests mapped to the changed
+method, even when the rule's wording is unchanged. Timeout and shared
+input settings alone preserve review. Selection changes reopen the joint
+review. Changes to a linked ADR reopen both execution and review.
+
+When evidence exists, each entry in `tests[].methods[]` can include
+`artifacts` with objects containing path, digest and available. Paths come
+from an ignored local index keyed by execution fingerprint. A digest can have
+a null path on another checkout. Available requires a readable regular file
+inside the project whose bytes still match. Compute the digest once per path
+per graph request. Never open a file from untrusted JSON without independent
+validation in the client.

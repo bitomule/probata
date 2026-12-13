@@ -17,7 +17,7 @@ pub fn format(file: &File) -> String {
     let mut out = String::new();
     let mut prev_was_block = false;
     for (i, s) in file.stmts.iter().enumerate() {
-        let is_block = s.body.is_some() || s.props.as_ref().is_some_and(|p| !p.is_empty() || s.keyword() == Some("rule"));
+        let is_block = s.body.is_some() || s.props.as_ref().is_some_and(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr")));
         if i > 0 && (s.blank_before || is_block || prev_was_block) {
             out.push('\n');
         }
@@ -60,9 +60,19 @@ fn stmt(file: &File, s: &Stmt, depth: usize, out: &mut String) {
     let head = render::join(&s.head);
     let inner_dangling = file.dangling.iter().find(|(l, _)| *l == s.end_line && *l != 0).map(|(_, c)| c);
     // A typed rule, or an extension with settings: `head {`, one `name: value` per line, `}`.
-    if let Some(items) = s.props.as_ref().filter(|p| !p.is_empty() || s.keyword() == Some("rule")) {
+    if let Some(items) = s.props.as_ref().filter(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr"))) {
         out.push_str(&format!("{ind}{head} {{\n"));
+        let mut scopes = false;
+        for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("scope")) {
+            scopes=true;
+            stmt(file,child,depth+1,out);
+        }
+        if scopes && !items.is_empty() {out.push('\n');}
         props(items, depth + 1, out);
+        for (i, child) in s.body.iter().flatten().filter(|x|x.keyword()!=Some("scope")).enumerate() {
+            if i > 0 || scopes || !items.is_empty() { out.push('\n'); }
+            stmt(file, child, depth + 1, out);
+        }
         if let Some(cs) = inner_dangling {
             for c in cs {
                 out.push_str(&format!("{}{}\n", pad(depth + 1), comment(c)));
@@ -158,6 +168,7 @@ mod tests {
     }
 
     #[test]
+    // spec: formatting/formatting-is-stable [unit]
     fn idempotent_and_meaning_preserving_on_examples() {
         // Relative to the working directory: the package root under Bazel's runfiles.
         let dir = std::path::PathBuf::from("examples");

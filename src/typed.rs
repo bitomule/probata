@@ -251,9 +251,18 @@ pub fn builtin_judgement(ty: &str, props: &[Prop]) -> Option<crate::model::Judge
 /// Type-checks every typed rule of the model against the schema of its type.
 pub fn check(model: &Model) -> Vec<Diagnostic> {
     let mut out = vec![];
+    for d in model.runners.values() {
+        if let Err(message) = crate::methods::check_runner(model, d) {
+            err(&mut out, &d.loc.file, d.loc.line, "P119", message);
+        }
+    }
     for comp in model.components.values() {
-        for r in comp.rules.iter().filter(|r| r.ty.is_some()) {
-            check_rule(model, r, &mut out);
+        for r in &comp.rules {
+            if r.ty.is_some() {
+                check_rule(model, r, &mut out);
+            } else if r.title.is_some() {
+                check_methods(model, r, &mut out);
+            }
         }
     }
     out
@@ -263,6 +272,51 @@ fn err(out: &mut Vec<Diagnostic>, file: &str, line: u32, code: &'static str, msg
     let mut d = Diagnostic::error(Pos { line, col: 1 }, code, msg);
     d.file = file.to_string();
     out.push(d);
+}
+
+impl Rule {
+    /// Only titled rules without a type use project methods.
+    pub fn methods(&self) -> Option<impl Iterator<Item = &str>> {
+        if self.title.is_none() || self.ty.is_some() {
+            return None;
+        }
+        let PValue::List(names) = &self.props.iter().find(|p| p.name == "verify")?.value else { return None };
+        Some(names.iter().filter_map(|v| match v {
+            PValue::Name(n) => Some(n.as_str()),
+            _ => None,
+        }))
+    }
+}
+
+fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
+    let file = &r.loc.file;
+    if r.has_children && r.props.is_empty() { return; }
+    for key in ["when", "then", "verify"] {
+        if !r.props.iter().any(|p| p.name == key) {
+            err(out, file, r.loc.line, "P113", format!("rule `{}` needs `{key}`", r.id));
+        }
+    }
+    for p in &r.props {
+        match (p.name.as_str(), &p.value) {
+            ("when" | "then", PValue::Text(s)) if !s.trim().is_empty() => {}
+            ("rests on", _) => {} // Parsed into rule links and checked alongside classic rules.
+            ("when" | "then", _) => err(out, file, p.line, "P114", format!("`{}` needs non-empty text", p.name)),
+            ("verify", PValue::List(names)) if !names.is_empty() => {
+                let mut seen = std::collections::BTreeSet::new();
+                for name in names {
+                    let message = match name {
+                        PValue::Name(n) if !model.methods.contains_key(n) => format!("unknown verification method `{n}`: declare `method {n};`"),
+                        PValue::Name(n) if !seen.insert(n) => format!("repeated verification method `{n}`"),
+                        PValue::Name(_) => continue,
+                        _ => "verify expects unquoted method names".into(),
+                    };
+                    err(out, file, p.line, "P119", message);
+                }
+            }
+            ("verify", _) => err(out, file, p.line, "P119", "verify needs a non-empty list of method names".into()),
+            _ => err(out, file, p.line, "P112", format!("unknown property `{}`: expected when, then, verify or rests on", p.name)),
+        }
+    }
 }
 
 fn check_rule(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
@@ -309,6 +363,7 @@ fn value(name: &str, ty: &PType, v: &PValue, file: &str, line: u32, out: &mut Ve
 mod tests {
     use super::*;
 
+    // spec: language/titles-yield-readable-references [unit]
     #[test]
     fn titles_slug_into_ids() {
         assert_eq!(slug("A logged-out user logs in before the chatbot opens"), "a-logged-out-user-logs-in-before-the-chatbot-opens");

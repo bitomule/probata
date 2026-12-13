@@ -10,7 +10,7 @@ written in the rule itself (`open`, text to Probata):
       expect: ["Log in", "Chat Support"]
     }
 
-Its evidence is a mav flow (a YAML file) with a `# spec: <component>/<rule>` mark. `check` reads
+Its evidence is a mav flow (a YAML file) with a `spec: <component>/<rule>` comment mark. `check` reads
 the flow and says, property by property, whether it does what the rule claims (`open` must also be
 an absolute link with a scheme, and the one the flow opens); `run` runs it with `mav run`. Settings (in the spec): `command: ["mav"]`, the program and its leading arguments.
 

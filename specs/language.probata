@@ -1,0 +1,32 @@
+component language {
+  owns "src/syntax.rs"
+  owns "src/typed.rs"
+  owns "src/model.rs"
+  owns "src/types.rs"
+}
+
+rule "Authors can reuse methods across files and find naming mistakes" {
+  rule "Titles yield readable references" {
+    when: "A developer writes a rule title containing ASCII letters or digits"
+    then: "Use the component and the title as its reference. Lowercase ASCII letters, preserve digits and separate runs of alphanumeric characters with one hyphen."
+    verify: [unit, cli]
+  }
+
+  rule "Duplicate names identify both declarations" {
+    when: "Two declarations in one component share the same rule identifier"
+    then: "Reject the later declaration with P070 and point to the earlier one, even across files."
+    verify: [unit, cli]
+  }
+
+  rule "Report errors after a missing colon" {
+    when: "An author omits the colon between a property name and its value"
+    then: "Report P110 at that line and continue checking the following properties in the rule."
+    verify: [unit, cli]
+  }
+
+  rule "Resolve methods across files" {
+    when: "A rule lists methods declared elsewhere in the loaded specs"
+    then: "Accept each declared method regardless of file order. Reject unknown or repeated names in the list with P119."
+    verify: [cli]
+  }
+}

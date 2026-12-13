@@ -18,6 +18,15 @@ pub struct Loc {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Model {
+    /// Method names are shared across the loaded specs, independent of installed runners.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub methods: BTreeMap<String, Loc>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub runners: BTreeMap<String, ExtDecl>,
+    #[serde(skip)]
+    pub bindings: BTreeMap<String,String>,
+    #[serde(skip)]
+    pub packages: BTreeMap<String,crate::methods::package::Package>,
     pub components: BTreeMap<String, Component>,
     /// Extensions declared with `extension <name> "<path>"`, in any file: one namespace.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -40,6 +49,7 @@ pub struct ExtDecl {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Component {
+    #[serde(skip)] pub scopes: Vec<String>,
     pub id: String,
     pub files: Vec<String>,
     /// Where the component is first declared (`component <id>;` of its first file).
@@ -66,6 +76,9 @@ pub struct Component {
 /// A decision a rule rests on, with its status: the reason behind several rules, written once.
 #[derive(Debug, Serialize)]
 pub struct Decision {
+    /// ADRs keep a forward declaration on the replacement. Status and reverse links are derived.
+    pub adr: bool,
+    pub supersedes: Option<Link>,
     pub id: String,
     /// proposed, accepted, rejected or superseded.
     pub status: String,
@@ -175,8 +188,8 @@ pub fn duration_secs(w: &str) -> Option<u64> {
     let n: u64 = n.parse().ok()?;
     match unit {
         "s" => Some(n),
-        "min" => Some(n * 60),
-        "h" => Some(n * 3600),
+        "min" => n.checked_mul(60),
+        "h" => n.checked_mul(3600),
         _ => None,
     }
 }
@@ -309,6 +322,9 @@ pub struct Across {
 
 #[derive(Debug, Serialize)]
 pub struct Rule {
+    #[serde(skip)] pub scopes: Vec<String>,
+    pub parent: Option<String>,
+    pub has_children: bool,
     pub id: String,
     pub trigger: Option<Trigger>,
     pub does: Vec<String>,
@@ -492,7 +508,7 @@ impl<'a> Builder<'a> {
         // `component id { owns "…" … }`: the block holds ownership, exemptions and dependencies.
         for s in first.body.iter().flatten() {
             match s.keyword() {
-                Some("owns" | "exempt" | "depends") => self.top(&mut comp, s),
+                Some("owns" | "exempt" | "depends" | "scope") => self.top(&mut comp, s),
                 _ => self.err(s.pos, "P110", "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\" because \"…\"` and `depends on <component>`"),
             }
         }
@@ -502,9 +518,20 @@ impl<'a> Builder<'a> {
         self.model.components.insert(comp.id.clone(), comp);
     }
 
+    fn scope(&mut self, paths:&mut Vec<String>, s:&Stmt) {
+        if let [_,Token{tok:Tok::Str(p),..}]=s.head.as_slice(){
+            if !p.trim().is_empty() && !p.starts_with('/') && !p.split('/').any(|x| x==".." || x==".") && !paths.contains(p) {
+                paths.push(p.clone());
+                return;
+            }
+        }
+        self.err(s.pos,"P010","scope needs a distinct nonempty quoted relative path or pattern");
+    }
+
     fn top(&mut self, comp: &mut Component, s: &Stmt) {
         match s.keyword() {
             Some("component") => self.err(s.pos, "P021", "one `component` per file, on its first line"),
+            Some("scope") => self.scope(&mut comp.scopes,s),
             Some("owns") => {
                 let negated = word(s.head.get(1)) == Some("not");
                 let at = if negated { 2 } else { 1 };
@@ -533,7 +560,20 @@ impl<'a> Builder<'a> {
                 }
                 _ => self.err(s.pos, "P103", "expected `uses <extension>;` or `uses <component>/<extension>;`"),
             },
-            Some("extension") if s.bare => self.ext_decl(s),
+            Some("method") => {
+                let name = word(s.head.get(1)).unwrap_or_default();
+                let binding = word(s.head.get(3)).filter(|u|s.head.len()==4 && name!="manual"
+                    && word(s.head.get(2))==Some("uses") && u.split('/').count()==2 && u.split('/').all(is_kebab));
+                if (s.head.len()!=2 && binding.is_none()) || s.body.is_some() || !is_kebab(name) || matches!(name, "true" | "false") {
+                    self.err(s.pos, "P119", "declare a verification method with `method <kebab-case-name>;`");
+                } else if let Some(first) = self.model.methods.get(name) {
+                    self.err(s.pos, "P119", format!("method `{name}` already declared at {}:{}", first.file, first.line));
+                } else {
+                    self.model.methods.insert(name.into(), self.loc(s));
+                    if let Some(uses)=binding {self.model.bindings.insert(name.into(),uses.into());}
+                }
+            }
+            Some("extension" | "runner") if s.bare => self.ext_decl(s),
             Some("extension") => {
                 let Some(id) = self.block_id(s, false) else { return };
                 let mut ext = Extension { id: id.clone(), says: None, facts: vec![], evidence: vec![], runner: None, loc: self.loc(s) };
@@ -700,8 +740,14 @@ impl<'a> Builder<'a> {
                 "`shape` is not part of Probata: nothing checks a shape's fields, so it would only restate the code. Name the values a rule decides with a `kind`, and the exact ones in its examples",
             ),
             Some("rule") if s.props.is_some() => {
-                if let Some(r) = self.typed_rule(s) {
+                if let Some(r) = self.typed_rule(s, &comp.id) {
+                    let parent = format!("{}/{}", comp.id, r.id);
                     comp.rules.push(r);
+                    for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("rule")) {
+                        let index = comp.rules.len();
+                        self.top(comp, child);
+                        if let Some(r) = comp.rules.get_mut(index) { r.parent = Some(parent.clone()); }
+                    }
                 }
             }
             Some("rule") => {
@@ -720,6 +766,11 @@ impl<'a> Builder<'a> {
                     comp.machines.push(m);
                 }
             }
+            Some("adr") => {
+                if let Some(d) = self.adr(s, &comp.id) {
+                    comp.decisions.push(d);
+                }
+            }
             Some("decision") => {
                 if let Some(mut d) = self.decision(s) {
                     if let Some(l) = d.superseded_by.as_mut().filter(|l| !l.path.contains('/')) {
@@ -731,7 +782,7 @@ impl<'a> Builder<'a> {
             Some(k) => self.err(
                 s.pos,
                 "P016",
-                format!("unknown declaration `{k}`: expected term, kind, rule, machine, decision, extension, uses, owns, exempt or depends on"),
+                format!("unknown declaration `{k}`: expected term, kind, rule, machine, decision, adr, method, runner, extension, uses, owns, exempt or depends on"),
             ),
             None => self.err(s.pos, "P016", "a declaration starts with a keyword"),
         }
@@ -759,9 +810,10 @@ impl<'a> Builder<'a> {
     }
 
     /// `rule "Title": type { name: value … }`.
-    fn typed_rule(&mut self, s: &Stmt) -> Option<Rule> {
+    fn typed_rule(&mut self, s: &Stmt, component: &str) -> Option<Rule> {
         let (title, ty) = match s.head.as_slice() {
-            [_, Token { tok: Tok::Str(t), .. }, Token { tok: Tok::Punct(":"), .. }, Token { tok: Tok::Word(ty), .. }] => (t.clone(), ty.clone()),
+            [_, Token { tok: Tok::Str(t), .. }, Token { tok: Tok::Punct(":"), .. }, Token { tok: Tok::Word(ty), .. }] => (t.clone(), Some(ty.clone())),
+            [_, Token { tok: Tok::Str(t), .. }] => (t.clone(), None),
             _ => {
                 self.err(s.pos, "P110", "a typed rule is `rule \"Title\": type { name: value … }`");
                 return None;
@@ -773,8 +825,37 @@ impl<'a> Builder<'a> {
             return None;
         }
         let props = self.props(s.props.as_deref().unwrap_or_default(), &format!("rule `{id}`"));
-        let judged = crate::typed::builtin_judgement(&ty, &props);
+        let mut rests_on: Vec<Link> = vec![];
+        if ty.is_none() {
+            use crate::typed::PValue;
+            for prop in props.iter().filter(|p| p.name == "rests on") {
+                let pos = Pos { line: prop.line, col: 1 };
+                match &prop.value {
+                    PValue::List(items) if !items.is_empty() => {
+                        for value in items {
+                            let PValue::Text(target) = value else {
+                                self.err(pos, "P096", "rests on expects quoted decision identifiers");
+                                continue;
+                            };
+                            let path = if target.contains('/') { target.clone() } else { format!("{component}/{target}") };
+                            if rests_on.iter().any(|l| l.path == path) {
+                                self.err(pos, "P096", format!("repeated decision `{path}`"));
+                            } else {
+                                rests_on.push(Link { path, line: prop.line });
+                            }
+                        }
+                    }
+                    _ => self.err(pos, "P096", "rests on expects a nonempty list of quoted decision identifiers"),
+                }
+            }
+        }
+        let judged = ty.as_deref().and_then(|name| crate::typed::builtin_judgement(name, &props));
+        let mut scopes=vec![];
+        for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("scope")) {self.scope(&mut scopes,child);}
         Some(Rule {
+            scopes,
+            parent: None,
+            has_children: s.body.iter().flatten().any(|x|x.keyword()==Some("rule")),
             id,
             trigger: None,
             does: vec![],
@@ -788,9 +869,9 @@ impl<'a> Builder<'a> {
             judged,
             facts: vec![],
             watches: vec![],
-            rests_on: vec![],
+            rests_on,
             title: Some(title),
-            ty: Some(ty),
+            ty,
             props,
             loc: self.loc(s),
         })
@@ -806,6 +887,15 @@ impl<'a> Builder<'a> {
         }
         if path.is_empty() || path.starts_with('/') || path.split('/').any(|seg| seg == ".." || seg == ".") {
             return self.err(s.pos, "P117", format!("`{path}`: an extension's path is relative to the root, without `.` or `..`"));
+        }
+        if s.keyword() == Some("runner") {
+            if self.model.runners.contains_key(name) {
+                return self.err(s.pos, "P119", format!("duplicate runner for `{name}`"));
+            }
+            let settings = self.props(s.props.as_deref().unwrap_or_default(), &format!("runner `{name}`"));
+            let decl = ExtDecl { name: name.into(), path: path.into(), settings, loc: self.loc(s) };
+            self.model.runners.insert(name.into(), decl);
+            return;
         }
         if let Some(prev) = self.model.ext_decls.iter().find(|d| d.name == name) {
             let at = format!("{}:{}", prev.loc.file, prev.loc.line);
@@ -893,6 +983,9 @@ impl<'a> Builder<'a> {
     fn rule(&mut self, s: &Stmt) -> Option<Rule> {
         let id = self.block_id(s, false)?;
         let mut r = Rule {
+            scopes:vec![],
+            parent: None,
+            has_children: false,
             id: id.clone(),
             trigger: None,
             does: vec![],
@@ -1162,9 +1255,45 @@ impl<'a> Builder<'a> {
     }
 
     /// `decision <id> { status …; says "…"; because "…"; considered "…"; superseded by <id>; }`
+    fn adr(&mut self, s: &Stmt, component: &str) -> Option<Decision> {
+        let (Some(id), Some(items)) = (word(s.head.get(1)), &s.props) else {
+            self.err(s.pos, "P094", "expected an ADR with an identifier and a property block");
+            return None;
+        };
+        if !is_kebab(id) {
+            self.err(s.head[1].pos, "P011", "an ADR identifier must be kebab-case");
+        }
+        let mut d = Decision {
+            id: id.into(), adr: true, status: "accepted".into(), supersedes: None, superseded_by: None,
+            says: String::new(), because: String::new(), considered: vec![], loc: self.loc(s),
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for item in items {
+            if !seen.insert(&item.name) {
+                self.err(item.pos, "P116", format!("duplicate ADR property `{}`", item.name));
+                continue;
+            }
+            let value = item.value.first().map(|t| &t.tok);
+            match (item.name.as_str(), value) {
+                ("title", Some(Tok::Str(text))) => d.says = text.clone(),
+                ("body", Some(Tok::Raw(text) | Tok::Str(text))) => d.because = text.clone(),
+                ("supersedes", Some(Tok::Str(target))) if target.split('/').count() <= 2 && target.split('/').all(is_kebab) => {
+                    let path = if target.contains('/') { target.clone() } else { format!("{component}/{target}") };
+                    d.supersedes = Some(Link { path, line: item.pos.line });
+                }
+                ("supersedes", _) => self.err(item.pos, "P095", "supersedes expects one quoted decision identifier"),
+                _ => self.err(item.pos, "P094", "an ADR holds title, body and optional supersedes as text"),
+            }
+        }
+        if d.says.trim().is_empty() || d.because.trim().is_empty() {
+            self.err(s.pos, "P094", format!("ADR `{id}` requires a nonblank title and body"));
+        }
+        Some(d)
+    }
+
     fn decision(&mut self, s: &Stmt) -> Option<Decision> {
         let id = self.block_id(s, false)?;
-        let mut d = Decision { id: id.clone(), status: String::new(), superseded_by: None, says: String::new(), because: String::new(), considered: vec![], loc: self.loc(s) };
+        let mut d = Decision { adr: false, supersedes: None, id: id.clone(), status: String::new(), superseded_by: None, says: String::new(), because: String::new(), considered: vec![], loc: self.loc(s) };
         let (mut says, mut because) = (None, None);
         for c in s.body.iter().flatten() {
             match c.keyword() {
@@ -1378,6 +1507,7 @@ mod tests {
         diags.iter().map(|d| format!("{}@{}: {}", d.code, d.pos.line, d.message)).collect()
     }
 
+    // spec: language/duplicate-names-identify-both-declarations [unit]
     #[test]
     fn duplicate_id_reports_the_later_declaration() {
         let src = "component x;\n\nterm plan {\n  says \"A plan.\";\n}\n\nrule plan {\n  does \"make a [[plan]]\";\n}\n";

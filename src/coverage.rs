@@ -94,13 +94,15 @@ fn fill(pattern: &str, args: &[crate::model::Arg]) -> String {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Mark {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
     pub file: String,
     pub line: u32,
     #[serde(rename = "ref")]
     pub reference: String,
 }
 
-/// `// spec: comp/rule` or `# spec: comp/rule/case`, in any language's comment.
+/// A comment opener followed by a spec mark for a rule or one of its parts.
 #[cfg(test)]
 pub fn marks_in(file: &str, text: &str) -> Vec<Mark> {
     scan_marks(file, text).0
@@ -138,7 +140,12 @@ pub fn scan_marks(file: &str, text: &str) -> (Vec<Mark>, Vec<(u32, String)>) {
                 ));
                 continue;
             }
-            out.push(Mark { file: file.to_string(), line: i as u32 + 1, reference: word.to_string() });
+            let method = rest.split_whitespace().nth(1)
+                .and_then(|s| s.trim_end_matches("*/").trim_end_matches("-->").strip_prefix('['))
+                .and_then(|s| s.strip_suffix(']'))
+                .filter(|s| crate::model::is_kebab(s))
+                .map(str::to_owned);
+            out.push(Mark { method, file: file.to_string(), line: i as u32 + 1, reference: word.to_string() });
         }
     }
     (out, bad)
@@ -179,6 +186,8 @@ pub struct FileCoverage {
     pub component: Option<String>,
     /// Rules (or cases) the file cites.
     pub cites: Vec<String>,
+    #[serde(skip_serializing_if="Vec::is_empty")]
+    pub implements: Vec<String>,
     /// Left out of the deletion test, with the reason given.
     pub exempt: Option<String>,
 }
@@ -223,7 +232,7 @@ impl Report {
     pub fn tiers(&self) -> [(usize, usize); 3] {
         let mut t = [(0, 0); 3];
         for f in self.files.iter().filter(|f| f.exempt.is_none()) {
-            let i = if !f.cites.is_empty() { 0 } else if f.component.is_some() { 1 } else { 2 };
+            let i = if !f.cites.is_empty() || !f.implements.is_empty() { 0 } else if f.component.is_some() { 1 } else { 2 };
             t[i].0 += 1;
             t[i].1 += f.lines;
         }
@@ -348,7 +357,10 @@ fn scan_file(root: &Path, f: &str) -> Option<Vec<Mark>> {
     if bytes.len() > 4 << 20 || bytes.contains(&0) {
         return Some(vec![]);
     }
-    Some(scan_marks(f, &String::from_utf8_lossy(&bytes)).0)
+    let text=String::from_utf8_lossy(&bytes);
+    let mut marks=scan_marks(f,&text).0;
+    marks.extend(crate::impact::scan(f,&text));
+    Some(marks)
 }
 
 /// Whether a reference names something declared: the marks `report` keeps.
@@ -378,7 +390,7 @@ pub fn fact_evidence<'m, 'f>(model: &'m Model, files: &'f [String]) -> Vec<(&'m 
 
 /// The versioned files under `root`, as `git_files` lists them, and every mark in them, unresolved:
 /// what `report` finds, without reading every file. Marks depend only on a file's content, so they
-/// are kept per git blob id in a cache under the git directory (`probata/marks-1`, shared by every
+/// are kept per git blob id in a cache under the git directory (`probata/marks-3`, shared by every
 /// worktree). A file is read only when the cache does not know its blob, when it differs from the
 /// index (`git diff-files`), or when it is a link or a conflicted path. When many blobs are new
 /// (the first run, a large pull), one `git grep -l spec:` says which of them can hold a mark.
@@ -402,20 +414,22 @@ pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> 
     for entry in staged.split('\0').filter(|e| !e.is_empty()) {
         let Some((meta, path)) = entry.split_once('\t') else { continue };
         let fields: Vec<&str> = meta.split(' ').collect();
+        if fields.get(2)!=Some(&"0"){return Err(format!("unresolved git conflict in {path}"))}
         let cacheable = matches!(fields.as_slice(), [mode, _, "0"] if mode.starts_with("100"));
         files.push(path.to_string());
-        // A path listed twice is in conflict: read it.
+
         blob.entry(path).and_modify(|b| *b = None).or_insert(cacheable.then(|| fields[1]));
     }
     let modified: HashSet<&str> = modified.split('\0').filter(|s| !s.is_empty()).collect();
-    let cache_path = common.map(|d| root.join(d.trim()).join("probata/marks-1"));
+    let cache_path = common.map(|d| root.join(d.trim()).join("probata/marks-3"));
     let mut cache = cache_path.as_deref().map(read_marks_cache).unwrap_or_default();
     let (mut marks, mut unknown) = (vec![], vec![]);
     let mut seen = HashSet::new();
     for f in files.iter().filter(|f| seen.insert(f.as_str())) {
+        if f.ends_with(".probata") { continue; }
         match blob[f.as_str()] {
             Some(sha) if !modified.contains(f.as_str()) => match cache.get(sha) {
-                Some(ms) => marks.extend(ms.iter().map(|(line, r)| Mark { file: f.clone(), line: *line, reference: r.clone() })),
+                Some(ms) => marks.extend(ms.iter().map(|(line, r, method)| Mark { method: method.clone(), file: f.clone(), line: *line, reference: r.clone() })),
                 None => unknown.push((f, sha.to_string())),
             },
             _ => marks.extend(scan_file(root, f).unwrap_or_default()),
@@ -426,7 +440,7 @@ pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> 
     }
     // Many new blobs: one `git grep` (git reads them in parallel) says which can hold a mark.
     let with_spec: Option<HashSet<String>> = if unknown.len() > 256 {
-        let out = Command::new("git").arg("-C").arg(root).args(["grep", "-l", "-z", "-F", "-e", "spec:"]).output().ok();
+        let out = Command::new("git").arg("-C").arg(root).args(["grep", "-l", "-z", "-F", "-e", "spec:", "-e", "implements:"]).output().ok();
         // Exit 1: no file holds it. Anything else: read every new blob.
         out.filter(|o| matches!(o.status.code(), Some(0 | 1))).map(|o| String::from_utf8_lossy(&o.stdout).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect())
     } else {
@@ -436,7 +450,7 @@ pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> 
         let found = if with_spec.as_ref().is_some_and(|w| !w.contains(f)) { Some(vec![]) } else { scan_file(root, f) };
         // A file that cannot be read now is not remembered as holding nothing.
         let Some(found) = found else { continue };
-        cache.insert(sha, found.iter().map(|m| (m.line, m.reference.clone())).collect());
+        cache.insert(sha, found.iter().map(|m| (m.line, m.reference.clone(), m.method.clone())).collect());
         marks.extend(found);
     }
     if let Some(p) = &cache_path {
@@ -445,14 +459,24 @@ pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> 
     Ok((files, marks))
 }
 
-/// `<blob>\t<line>:<reference>…` per line; a blob alone holds no mark. Missing or unreadable: empty.
-fn read_marks_cache(path: &Path) -> HashMap<String, Vec<(u32, String)>> {
+type MarksCache = HashMap<String, Vec<(u32, String, Option<String>)>>;
+
+/// `<blob>\t<line>:<reference>[:<method>]…` per line; a blob alone holds no mark. Missing or unreadable: empty.
+fn read_marks_cache(path: &Path) -> MarksCache {
     let Ok(text) = std::fs::read_to_string(path) else { return HashMap::new() };
+    let Some((sum,text))=text.split_once('\n') else{return HashMap::new()};
+    if blake3::hash(text.as_bytes()).to_hex().as_str()!=sum{return HashMap::new()}
     text.lines()
         .filter_map(|l| {
             let mut it = l.split('\t');
             let sha = it.next().filter(|s| !s.is_empty())?.to_string();
-            let ms = it.filter_map(|m| m.split_once(':')).filter_map(|(n, r)| Some((n.parse().ok()?, r.to_string()))).collect();
+            let ms = it.filter_map(|m| m.split_once(':')).filter_map(|(n, r)| {
+                let (reference, method) = match r.split_once(':') {
+                    Some((reference, method)) => (reference, Some(method.to_string())),
+                    None => (r, None),
+                };
+                Some((n.parse().ok()?, reference.to_string(), method))
+            }).collect();
             Some((sha, ms))
         })
         .collect()
@@ -460,17 +484,22 @@ fn read_marks_cache(path: &Path) -> HashMap<String, Vec<(u32, String)>> {
 
 /// Written whole, through a temporary file, so a reader never sees half of it. Best effort: a
 /// cache that cannot be written is read from the files again next time.
-fn write_marks_cache(path: &Path, cache: &HashMap<String, Vec<(u32, String)>>) {
+fn write_marks_cache(path: &Path, cache: &MarksCache) {
     let mut text = String::with_capacity(cache.len() * 48);
     for (sha, ms) in cache {
         text.push_str(sha);
-        for (line, r) in ms {
+        for (line, r, method) in ms {
             text.push_str(&format!("\t{line}:{r}"));
+            if let Some(name) = method {
+                text.push(':');
+                text.push_str(name);
+            }
         }
         text.push('\n');
     }
+    let text=format!("{}\n{text}",blake3::hash(text.as_bytes()).to_hex());
     let Some(dir) = path.parent() else { return };
-    let tmp = dir.join(format!("marks-1.{}.tmp", std::process::id()));
+    let tmp = dir.join(format!("marks-3.{}.tmp", std::process::id()));
     if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -534,7 +563,17 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
                 format!("owned by `{c}` and exempt at once: use `owns not` or drop the exemption"),
             ));
         }
-        file_rows.push(FileCoverage { file: f.clone(), lines: text.lines().count(), component, cites, exempt });
+        let mut implements=vec![];
+        if exempt.is_none(){
+            for m in crate::impact::scan(f,&text){
+                match crate::impact::resolve(model,&m){
+                    Ok(())=>implements.push(m.reference),
+                    Err(msg)=>problems.push(Problem::error(f.clone(),m.line,"C011",msg)),
+                }
+            }
+        }
+        dedupe(&mut implements);
+        file_rows.push(FileCoverage { implements, file: f.clone(), lines: text.lines().count(), component, cites, exempt });
     }
 
     // Evidence found by extensions: each use of an extension fact fills `{field}` in the
@@ -549,7 +588,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
             ));
         }
         for p in found {
-            marks.push(Mark { file: p.clone(), line: 0, reference: format!("{}/{}", c.id, r.id) });
+            marks.push(Mark { method: None, file: p.clone(), line: 0, reference: format!("{}/{}", c.id, r.id) });
         }
     }
 
@@ -686,9 +725,9 @@ pub fn print(rep: &Report) {
             .iter()
             .filter(|f| f.exempt.is_none())
             .filter(|f| match i {
-                0 => !f.cites.is_empty(),
-                1 => f.cites.is_empty() && f.component.is_some(),
-                _ => f.cites.is_empty() && f.component.is_none(),
+                0 => !f.cites.is_empty() || !f.implements.is_empty(),
+                1 => f.cites.is_empty() && f.implements.is_empty() && f.component.is_some(),
+                _ => f.cites.is_empty() && f.implements.is_empty() && f.component.is_none(),
             })
             .map(|f| f.file.as_str())
             .collect();
@@ -754,7 +793,7 @@ mod tests {
 
     #[test]
     fn rust_doc_comments_hold_marks_and_bad_marks_are_reported() {
-        let text = "//! spec: a/b\n/// spec: a/b/c\n#! spec: no/no\n// spec: x/Order/pay.\n// spec: a/b_c\n";
+        let text = concat!("//! ", "spec: a/b\n/// ", "spec: a/b/c\n#! ", "spec: no/no\n// ", "spec: x/Order/pay.\n// ", "spec: a/b_c\n");
         let (marks, bad) = scan_marks("f", text);
         let refs: Vec<String> = marks.into_iter().map(|m| m.reference).collect();
         assert_eq!(refs, ["a/b", "a/b/c", "x/Order/pay"]);
@@ -787,7 +826,8 @@ mod tests {
 
     #[test]
     fn marks_only_in_comments() {
-        let text = "// spec: a/b\nlet spec: Spec = x;\n    # spec: a/b/c-d\n/* spec: x/y */\nprint(\"spec: no/no\")\n";
+        // Build sample marks at runtime so this source file cannot cite its own fixtures.
+        let text = concat!("// ", "spec: a/b\nlet spec: Spec = x;\n    # ", "spec: a/b/c-d\n/* ", "spec: x/y */\nprint(\"spec: no/no\")\n");
         let refs: Vec<String> = marks_in("f", text).into_iter().map(|m| m.reference).collect();
         assert_eq!(refs, ["a/b", "a/b/c-d", "x/y"]);
     }

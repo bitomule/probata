@@ -281,7 +281,8 @@ fn explanations(comp: &Component) -> Vec<(&str, &str, u32)> {
             out.push((s, &e.loc.file, e.loc.line));
         }
     }
-    for d in &comp.decisions {
+    for d in comp.decisions.iter().filter(|d| !d.adr) {
+        // ADR bodies are opaque Markdown, including code samples with [[brackets]].
         let (f, l) = (d.loc.file.as_str(), d.loc.line);
         out.extend([d.says.as_str(), d.because.as_str()].into_iter().chain(d.considered.iter().map(String::as_str)).map(|t| (t, f, l)));
     }
@@ -485,7 +486,10 @@ fn check_dependencies(model: &Model, comp: &Component, out: &mut Vec<Diagnostic>
         }
     }
     for d in &comp.decisions {
-        for l in d.superseded_by.iter().filter(known) {
+        // An inferred reverse edge places no new dependency on the old file.
+        let me = format!("{}/{}", comp.id, d.id);
+        let explicit = d.superseded_by.iter().filter(|l| !derived_link(model, &me, &l.path));
+        for l in d.supersedes.iter().chain(explicit).filter(known) {
             refs.push((l.path.clone(), d.loc.file.clone(), l.line));
         }
     }
@@ -509,8 +513,74 @@ pub fn find_decision<'a>(model: &'a Model, reference: &str) -> Option<&'a crate:
     model.components.get(c)?.decisions.iter().find(|x| x.id == d)
 }
 
-/// P095: a superseded decision names a replacement that stands (proposed or accepted). P096: a
-/// `rests on` names a decision. P097: a rule does not rest on a rejected or superseded decision.
+/// Resolve append-only replacements after all files have loaded. Store immediate
+/// successors, so a client can follow the whole history without editing old ADRs.
+pub fn resolve_adrs(model: &mut Model) -> Vec<Diagnostic> {
+    let mut out = vec![];
+    let mut successors = BTreeMap::new();
+    for comp in model.components.values() {
+        for d in &comp.decisions {
+            let Some(link) = &d.supersedes else { continue };
+            let me = format!("{}/{}", comp.id, d.id);
+            let mut reject = |msg: String| {
+                let mut error = Diagnostic::error(Pos { line: link.line, col: 1 }, "P095", msg);
+                error.file = d.loc.file.clone();
+                out.push(error);
+            };
+            let old = &link.path;
+            match find_decision(model, old) {
+                None => reject(format!("ADR `{me}` supersedes unknown decision `{old}`")),
+                Some(_) if *old == me => reject(format!("ADR `{me}` cannot supersede itself")),
+                Some(prior) if prior.status == "rejected" || prior.status == "superseded" => {
+                    reject(format!("ADR `{me}` cannot supersede `{old}` because it is already {}", prior.status));
+                }
+                Some(_) => {
+                    if let Some(first) = successors.get(old) {
+                        reject(format!("ADR `{me}` conflicts with `{first}`: both replace `{old}`"));
+                    } else {
+                        successors.insert(old.clone(), me);
+                    }
+                }
+            }
+        }
+    }
+    let mut visited = BTreeSet::new();
+    for start in successors.keys() {
+        let mut current = start;
+        let mut chain = BTreeSet::new();
+        while let Some(next) = successors.get(current) {
+            if !chain.insert(current) {
+                let d = find_decision(model, current).unwrap();
+                let mut error = Diagnostic::error(Pos { line: d.loc.line, col: 1 }, "P095",
+                    format!("cyclic ADR replacement at `{current}`"));
+                error.file = d.loc.file.clone();
+                out.push(error);
+                break;
+            }
+            if !visited.insert(current) {
+                break;
+            }
+            current = next;
+        }
+    }
+    for comp in model.components.values_mut() {
+        for d in &mut comp.decisions {
+            if let Some(path) = successors.remove(&format!("{}/{}", comp.id, d.id)) {
+                d.status = "superseded".into();
+                d.superseded_by = Some(crate::model::Link { path, line: d.loc.line });
+            }
+        }
+    }
+    out
+}
+
+fn derived_link(model: &Model, prior: &str, target: &str) -> bool {
+    find_decision(model, target).and_then(|next| next.supersedes.as_ref())
+        .is_some_and(|link| link.path == prior)
+}
+
+/// Classic replacements must stand unless retired later by an append-only ADR.
+/// A rule can only rest on a standing decision (P096 and P097).
 /// W109: a decision that stands and that no rule rests on or cites.
 fn check_decisions(model: &Model, out: &mut Vec<Diagnostic>) {
     let diag = |out: &mut Vec<Diagnostic>, file: &str, line: u32, code: &'static str, msg: String, warn: bool| {
@@ -527,9 +597,13 @@ fn check_decisions(model: &Model, out: &mut Vec<Diagnostic>) {
         for d in &comp.decisions {
             let me = format!("{}/{}", comp.id, d.id);
             let Some(l) = &d.superseded_by else { continue };
+            if derived_link(model, &me, &l.path) {
+                continue;
+            }
             match find_decision(model, &l.path) {
                 _ if l.path == me => diag(out, &d.loc.file, l.line, "P095", format!("decision `{}` cannot be superseded by itself", d.id), false),
                 None => diag(out, &d.loc.file, l.line, "P095", format!("`superseded by {}` names no decision", l.path), false),
+                Some(n) if n.superseded_by.as_ref().is_some_and(|link| derived_link(model, &l.path, &link.path)) => {}
                 Some(n) if n.status == "superseded" || n.status == "rejected" => diag(
                     out,
                     &d.loc.file,
@@ -557,7 +631,7 @@ fn check_decisions(model: &Model, out: &mut Vec<Diagnostic>) {
     }
     for comp in model.components.values() {
         for d in comp.decisions.iter().filter(|d| d.status == "proposed" || d.status == "accepted") {
-            if !cited.contains(&format!("{}/{}", comp.id, d.id)) {
+            if !d.adr && !cited.contains(&format!("{}/{}", comp.id, d.id)) {
                 diag(out, &d.loc.file, d.loc.line, "W109", format!("decision `{}` is {} but no rule rests on it: add `rests on {};` to the rules it explains, or drop it", d.id, d.status, d.id), true);
             }
         }

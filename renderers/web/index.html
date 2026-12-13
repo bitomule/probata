@@ -29,6 +29,8 @@
   nav a.on { background: var(--verb-bg); color: var(--accent); font-weight: 600; }
   nav small { color: var(--muted); }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; }
+  .card { overflow-wrap: anywhere; }
+  .adr { white-space: pre-wrap; }
   .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   .ref { font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: var(--accent); }
   h2 { margin: 2px 0 10px; font-size: 17px; }
@@ -72,9 +74,15 @@ function binding(b) {
 
 function rule(v) {
   const trig = v.trigger ? `<span class="trigger">${cap(v.trigger.kind)} ${md(v.trigger.text)},</span> ` : "";
-  const body = v.says
+  const p = v.properties;
+  const body = !v.type && Array.isArray(p?.verify)
+    ? `<p><b>When</b> ${md(p.when)}</p><p><b>Then</b> ${md(p.then)}</p>
+       <div><b>Verify</b> ${p.verify.map(m => `<span class="chip">${esc(m)}${m === "manual" ? " · reminder" : ""}</span>`).join("")}</div>`
+    : p ? Object.entries(p).map(([k, value]) => `<p><b>${esc(k)}</b> ${md(typeof value === "string" ? value : JSON.stringify(value))}</p>`).join("")
+    : v.says
     ? `<p>${md(v.says)}</p>`
     : (v.does.length === 1 ? `<p>${trig}${md(v.does[0])}.</p>` : `<p>${trig}</p><ul>${v.does.map(d => `<li>${md(d)}</li>`).join("")}</ul>`);
+  const support = Array.isArray(p?.["rests on"]) ? `<p>Rests on ${p["rests on"].map(x => `<code>${esc(x)}</code>`).join(", ")}</p>` : "";
   const because = v.because ? `<p class="because">Because ${md(v.because)}.</p>` : "";
   const ex = v.examples.length ? `<div class="kind" style="margin-top:12px">Examples</div>` + v.examples.map(e => `
       <p><span class="ref">${esc(e.id)}</span><br>
@@ -89,8 +97,8 @@ function rule(v) {
       <ul>${j.criteria.map(c => `<li>${md(c)}</li>`).join("")}</ul>`;
   }
   const decides = v.decides ? `<p>Decides with <span class="verb">${esc(v.decides)}</span> in ${v.cases.length} cases, first match wins (table below).</p>` : "";
-  return `<div class="card"><div class="kind">Rule</div><div class="ref">${esc(v.ref)}</div><h2>${esc(v.id.replaceAll("-", " "))}</h2>
-    ${body}${because}${decides}${ex}${judged}${src(v.source)}</div>`;
+  return `<div class="card"><div class="kind">Rule</div><div class="ref">${esc(v.ref)}</div><h2>${esc(v.title ?? v.id.replaceAll("-", " "))}</h2>
+    ${body}${support}${because}${decides}${ex}${judged}${src(v.source)}</div>`;
 }
 
 function table(v) {
@@ -166,7 +174,17 @@ function vocabulary(v) {
   return `<div class="card"><div class="kind">Vocabulary</div>${kinds}${shapes}</div>`;
 }
 
-const draw = { rule, "decision-table": table, "state-machine": machine, glossary, vocabulary };
+function decision(d) {
+  const links = [d.supersedes && `Supersedes ${esc(d.supersedes)}`,
+    d.superseded_by && `Superseded by ${esc(d.superseded_by)}`].filter(Boolean);
+  return `<div class="card"><div class="kind">${d.adr ? "ADR" : "Decision"} · ${esc(d.status)}</div>
+    <div class="ref">${esc(d.ref)}</div><h2>${esc(d.title ?? d.says)}</h2>
+    ${links.map(l => `<div>${l}</div>`).join("")}
+    ${d.adr ? `<p class="adr">${md(d.body)}</p>` : `<p>${md(d.because)}</p>`}
+    ${(d.considered ?? []).map(c => `<div>Considered ${md(c)}</div>`).join("")}${src(d.source)}</div>`;
+}
+
+const draw = { rule, decision, "decision-table": table, "state-machine": machine, glossary, vocabulary };
 
 function render(data, only) {
   if (data.schema !== "probata.views/0") { alert("Not probata.views/0 data"); return; }

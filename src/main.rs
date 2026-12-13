@@ -8,6 +8,7 @@ mod graph;
 mod lexer;
 mod lsp;
 mod model;
+mod methods;
 mod render;
 mod ledger;
 mod syntax;
@@ -15,6 +16,8 @@ mod timing;
 mod typed;
 mod types;
 mod verify;
+mod reviews;
+mod impact;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -27,8 +30,8 @@ const USAGE: &str = "\
 probata — an open spec language
 
 usage:
-  probata check [paths…] [--root dir]
-                                parse and lint every .probata file (default: .), and type-check typed rules
+  probata check [paths…] [--root dir] [--against git-rev]
+                                parse and lint every .probata file (default: specs/ or .), and type-check typed rules
                                 against the types their extensions describe (paths start at --root: the one
                                 folder given, or .)
   probata fmt [--check] [paths…] rewrite files in the canonical layout; --check only lists them
@@ -36,7 +39,7 @@ usage:
                                 print the views of the model as JSON (probata.views/0); clients draw them.
                                 --against marks every item new, changed, removed or unchanged since git-rev
   probata graph [specs…] [--root dir] [--against git-rev]
-                                the spec graph as JSON (probata.graph/0): rules by level of `refines`, the
+                                the spec graph as JSON (probata.graph/0): rules with parent references, the
                                 decisions they rest on, their tests and states; --against marks every item
                                 against git-rev, by meaning, and says what the change re-opens
   probata coverage [specs…] [--root dir] [--json]
@@ -46,11 +49,12 @@ usage:
                                 list every item not valid: tests to run, evidence gaps the extensions' `check`
                                 finds, adequate and judged rules to judge (0 clean, 1 pending, 2 unreadable);
                                 runs no test (it asks extensions to `check`, which reads files)
-  probata verify [specs…] [--root dir] [--all]
+  probata verify [specs…] [--root dir] [--all] [--report new.json | --import trusted.json]
+                                exchange method results with CI, never judgements or media
                                 run the pending tests through the runner of their extension (bazel, mav), and
                                 each typed rule's evidence through its extension (`run`); write a pass to the
                                 ledger for each that passes
-  probata judge <c/rule> <met|unmet> --kind adequate|judged --reasoning TEXT [--nearest-wrong TEXT]
+  probata judge <c/rule> <met|unmet> --kind adequate|judged|composition --reasoning TEXT [--nearest-wrong TEXT]
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata status [specs…] [--root dir] [--json] [--strict]
                                 every rule as passed, failed, stale or not verified, from the ledger
@@ -60,7 +64,7 @@ usage:
                                 is proven and its state, the decisions they rest on, the contracts they depend
                                 on, and what a change to those files reopens. --changed: the files changed in
                                 the working tree and since the merge-base with <base-rev> (default: upstream,
-                                else main). Specs are the .probata files given, or --specs dir (default: --root).
+                                else main). Specs are the .probata files given, or --specs dir (default: specs/ or --root).
                                 JSON: probata.context/0 (docs/context.md)
   probata register-merge-driver [program] [--root dir]
                                 route .probata/ledger through `probata merge-ledger` in this repo
@@ -116,6 +120,8 @@ pub struct Workspace {
     pub model: Model,
     pub diags: Vec<Diagnostic>,
     pub files: Vec<PathBuf>,
+    spec_roots: Vec<PathBuf>,
+    source_hashes: Vec<blake3::Hash>,
 }
 
 /// Reads the specs under `paths`; extension paths start at `root`.
@@ -137,7 +143,19 @@ pub fn load(paths: &[PathBuf], root: &Path) -> Workspace {
     let (model, more) = analyze_at(&sources, root);
     diags.extend(more);
     diags.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
-    Workspace { model, diags, files }
+    let source_hashes = sources.iter().map(|(_, text)| blake3::hash(text.as_bytes())).collect();
+    Workspace { model, diags, files, spec_roots: paths.to_vec(), source_hashes }
+}
+
+impl Workspace {
+    fn ensure_current(&self) -> Result<(), String> {
+        if spec_files(&self.spec_roots) != self.files || self.files.iter().zip(&self.source_hashes).any(|(file, expected)| {
+            std::fs::read(file).map_or(true, |s| blake3::hash(&s) != *expected)
+        }) {
+            return Err("specs changed during verification, run probata verify again".into());
+        }
+        Ok(())
+    }
 }
 
 /// Parses and checks a set of (name, source) pairs as one workspace, with extension paths
@@ -161,6 +179,7 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
         b.file(&parsed);
         diags.extend(b.diags);
     }
+    diags.extend(types::resolve_adrs(&mut model));
     diags.extend(model::check_components(&model));
     diags.extend(types::check(&model));
     timing::mark("parse and check specs");
@@ -169,17 +188,62 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
     (model, diags)
 }
 
+/// Select the project's own specs without loading nested sample projects.
+/// Explicit paths always win. Test discovery still uses the entire project root.
+fn default_specs(root: &Path) -> PathBuf {
+    let dir = root.join("specs");
+    if dir.is_dir() { dir } else { root.to_path_buf() }
+}
+
 fn cmd_check(args: &[String]) -> ExitCode {
-    let (opts, _, pos) = options(args, &["--root"], &[]);
-    let paths: Vec<PathBuf> = if pos.is_empty() { vec![PathBuf::from(".")] } else { pos.iter().map(PathBuf::from).collect() };
+    if args.last().is_some_and(|s|s=="--against") {
+        eprintln!("--against requires a revision");
+        return ExitCode::from(2);
+    }
+    let (opts, _, pos) = options(args, &["--root", "--against"], &[]);
+    let mut paths: Vec<PathBuf> = pos.iter().map(PathBuf::from).collect();
     // Extension paths start at the root: --root, else the one folder given, else here.
     let root = match (opts.iter().find(|(f, _)| f == "--root"), paths.as_slice()) {
         (Some((_, r)), _) => PathBuf::from(r),
         (None, [p]) if p.is_dir() => p.clone(),
         _ => PathBuf::from("."),
     };
-    let ws = load(&paths, &root);
-    if ws.files.is_empty() {
+    if paths.is_empty() {
+        paths.push(default_specs(&root));
+    }
+    let mut ws = load(&paths, &root);
+    if let Some((_,rev)) = opts.iter().find(|(k,_)| k=="--against") {
+        let sources = match changes::sources_at(rev,&paths) {
+            Ok(s) => s,
+            Err(e) => { eprintln!("{e}"); return ExitCode::from(2); }
+        };
+        // A historical declaration must never start a historical executable.
+        let mut old = Model::default();
+        for (file, text) in sources {
+            let parsed = syntax::parse(&text);
+            let mut builder = Builder::new(&mut old, &file);
+            builder.file(&parsed);
+            if !parsed.errors.is_empty() || builder.diags.iter().any(|d| d.severity == Severity::Error) {
+                eprintln!("cannot compare ADRs with malformed baseline {file}");
+                return ExitCode::from(2);
+            }
+        }
+        types::resolve_adrs(&mut old);
+        for c in old.components.values() {
+            for d in c.decisions.iter().filter(|d| d.adr) {
+                let id = format!("{}/{}",c.id,d.id);
+                let current = types::find_decision(&ws.model,&id);
+                if current.is_some_and(|n| n.adr && n.says == d.says && n.because == d.because
+                    && n.supersedes.as_ref().map(|l|&l.path) == d.supersedes.as_ref().map(|l|&l.path)) { continue; }
+                let loc = current.map_or(&d.loc,|n| &n.loc);
+                let mut diag = Diagnostic::error(diag::Pos{line:loc.line,col:1}, "P125",
+                    format!("ADR {id} changed or disappeared since {rev}. Keep the record and add a new ADR with supersedes."));
+                diag.file = loc.file.clone();
+                ws.diags.push(diag);
+            }
+        }
+    }
+    if ws.files.is_empty() && !ws.diags.iter().any(|d| d.code=="P125") {
         eprintln!("no .probata files found");
         return ExitCode::from(2);
     }
@@ -209,7 +273,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
 fn cmd_fmt(args: &[String]) -> ExitCode {
     let check = args.iter().any(|a| a == "--check");
     let rest: Vec<PathBuf> = args.iter().filter(|a| *a != "--check").map(PathBuf::from).collect();
-    let rest = if rest.is_empty() { vec![PathBuf::from(".")] } else { rest };
+    let rest = if rest.is_empty() { vec![default_specs(Path::new("."))] } else { rest };
     let (mut changed, mut failed) = (0, 0);
     for f in spec_files(&rest) {
         let Ok(src) = std::fs::read_to_string(&f) else {
@@ -248,7 +312,7 @@ fn cmd_view(args: &[String]) -> ExitCode {
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let only = get("--ref");
     let root = PathBuf::from(get("--root").unwrap_or_else(|| ".".into()));
-    let rest: Vec<PathBuf> = if pos.is_empty() { vec![PathBuf::from(".")] } else { pos.iter().map(PathBuf::from).collect() };
+    let rest: Vec<PathBuf> = if pos.is_empty() { vec![default_specs(&root)] } else { pos.iter().map(PathBuf::from).collect() };
     let ws = load(&rest, &root);
     let errors: Vec<_> = ws.diags.iter().filter(|d| d.severity == Severity::Error).collect();
     if !errors.is_empty() {
@@ -301,7 +365,7 @@ fn cmd_coverage(args: &[String]) -> ExitCode {
         }
     }
     if specs.is_empty() {
-        specs.push(root.clone());
+        specs.push(default_specs(&root));
     }
     let ws = load(&specs, &root);
     let errors: Vec<_> = ws.diags.iter().filter(|d| d.severity == Severity::Error).collect();
@@ -375,40 +439,81 @@ fn verification<'a>(ws: &'a Workspace, root: &Path) -> Result<verify::Context<'a
 
 fn root_and_specs(opts: &[(String, String)], pos: &[String]) -> (PathBuf, Vec<PathBuf>) {
     let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
-    let specs = if pos.is_empty() { vec![root.clone()] } else { pos.iter().map(PathBuf::from).collect() };
+    let specs = if pos.is_empty() { vec![default_specs(&root)] } else { pos.iter().map(PathBuf::from).collect() };
     (root, specs)
 }
 
 fn cmd_verify(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root"], &["--all"]);
+    let (opts, on, pos) = options(args, &["--root", "--report", "--import"], &["--all"]);
+    let io: Vec<_> = opts.iter().filter(|(k,_)| k != "--root").collect();
+    if io.len() > 1 || args.last().is_some_and(|s|matches!(s.as_str(), "--report" | "--import"))
+        || io.iter().any(|(k,p)|p.starts_with("--") || (k=="--import" && !on.is_empty())) {
+        eprintln!("choose --report NEW_FILE or --import TRUSTED_FILE without --all");
+        return ExitCode::from(2);
+    }
+    let import = io.first().filter(|(k,_)|k=="--import").map(|(_,p)| Path::new(p));
+    let export = io.first().filter(|(k,_)|k=="--report").map(|(_,p)| Path::new(p));
     let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
     let cx = match verification(&ws, &root) {
         Ok(c) => c,
         Err(code) => return code,
     };
-    let runs = match verify::verify(&cx, &verify::VerifyOptions { all: on.iter().any(|x| x == "--all") }) {
+    let all = on.iter().any(|x| x == "--all");
+    if args.iter().any(|a| a=="--bundle") {
+        eprintln!("verify writes .probata/runs/results.json automatically");
+        return ExitCode::from(2);
+    }
+    let execute = || verify::verify(&cx, &verify::VerifyOptions { all }).and_then(|mut runs| {
+        if !ws.model.runners.is_empty() {
+            ws.ensure_current()?;
+            runs.extend(methods::execute(&cx, all, &ws)?);
+        }
+        if !ws.model.runners.is_empty() || export.is_some() {
+            ws.ensure_current()?;
+            methods::report::publish(&verify::context(&ws.model, &root)?, export)?;
+        }
+        Ok(runs)
+    });
+    let runs = match import.map_or_else(execute, |path| methods::report::import(&cx,path,&ws)) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::FAILURE;
         }
     };
-    if runs.is_empty() {
+    let has_methods = ws.model.components.values().any(|c| c.rules.iter().any(|r| r.methods().is_some() || r.has_children));
+    if runs.is_empty() && !has_methods {
         println!("nothing to run: every test that cites a rule passed at its current fingerprint (or no extension runs them)");
         return ExitCode::SUCCESS;
     }
     for r in &runs {
         println!("{} {}  {}", if r.passed { "✓" } else { "✗" }, r.file, r.detail);
     }
-    if runs.iter().any(|r| !r.passed) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+    let mut pending = false;
+    if has_methods {
+        match ws.ensure_current().and_then(|_| verify::context(&ws.model, &root)).and_then(|current| {
+            current.memoize_hashes();
+            methods::remaining(&current)
+        }) {
+            Err(e) => { eprintln!("{e}"); return ExitCode::FAILURE; }
+            Ok(items) => {
+                for i in items {
+                    pending |= i.kind != "manual";
+                    print_item(&i);
+                }
+                if !pending { println!("all automated method checks and reviews passed"); }
+            }
+        }
+    }
+    if pending || runs.iter().any(|r| !r.passed) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
     let (opts, _, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong"], &[]);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
-        eprintln!("usage: probata judge <component/rule> <met|unmet> --kind adequate|judged --reasoning \"…\" [--nearest-wrong \"…\"] [--root dir] [specs…]");
+        eprintln!("usage: probata judge <component/rule> <met|unmet> --kind adequate|judged|composition --reasoning \"…\" [--nearest-wrong \"…\"] [--root dir] [specs…]");
         return ExitCode::from(2);
     };
     let (root, specs) = root_and_specs(&opts, specs);
@@ -452,32 +557,36 @@ fn cmd_validate(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let pending = items.iter().any(|i| i.kind != "manual");
     if on.iter().any(|o| o == "--json") {
-        println!("{}", serde_json::json!({ "status": if items.is_empty() { "clean" } else { "pending" }, "items": items }));
-    } else if items.is_empty() {
-        println!("clean: every test passed and every judgement holds at the current fingerprints");
+        println!("{}", serde_json::json!({ "status": if pending { "pending" } else { "clean" }, "items": items }));
     } else {
-        for i in &items {
-            println!("{:8} {:7} {}", i.kind, i.state, i.subject);
-            for r in &i.read {
-                println!("                 {r}");
-            }
+        for i in &items { print_item(i); }
+        if !pending {
+            println!("clean: no automated checks or judgements pending");
+        } else {
+            let n = |k: &str| items.iter().filter(|i| i.kind == k).count();
+            if n("composition") > 0 { println!("{} parent rules to review against their children", n("composition")); }
+            let gaps = match n("check") {
+                0 => String::new(),
+                k => format!("{k} evidence gaps (its author completes the evidence), "),
+            };
+            let linked = match n("unrun") {
+                0 => String::new(),
+                k => format!("{k} linked without a runner, "),
+            };
+            println!("\npending: {} untested (its author writes the test), {linked}{gaps}{} tests to run (probata verify), {} adequate and {} judged to judge (probata judge)",
+                n("untested"), n("test"), n("adequate"), n("judged"));
         }
-        let n = |k: &str| items.iter().filter(|i| i.kind == k).count();
-        // `check` gaps exist only for typed rules: left out of the line when there are none.
-        let gaps = match n("check") {
-            0 => String::new(),
-            k => format!("{k} evidence gaps (its author completes the evidence), "),
-        };
-        println!(
-            "\npending: {} untested (its author writes the test), {gaps}{} tests to run (probata verify), {} adequate and {} judged to judge (probata judge)",
-            n("untested"),
-            n("test"),
-            n("adequate"),
-            n("judged")
-        );
     }
-    if items.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    if pending { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn print_item(i: &verify::Item) {
+    print!("{:8} {:7} {}", i.kind, i.state, i.subject);
+    if let Some(method) = &i.method { print!(" [{method}]"); }
+    println!();
+    for r in &i.read { println!("                 {r}"); }
 }
 
 fn cmd_status(args: &[String]) -> ExitCode {
@@ -502,7 +611,7 @@ fn cmd_status(args: &[String]) -> ExitCode {
         verify::print_status(&rows);
     }
     let failed = rows.iter().any(|r| r.state == verify::State::Failed);
-    let incomplete = rows.iter().any(|r| r.state != verify::State::Passed);
+    let incomplete = rows.iter().any(|r| !matches!(r.state, verify::State::Passed | verify::State::Manual));
     if failed || (on.iter().any(|o| o == "--strict") && incomplete) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
@@ -550,7 +659,7 @@ fn cmd_context(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     if specs.is_empty() {
-        specs.push(root.clone());
+        specs.push(default_specs(&root));
     }
     timing::mark("start");
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };

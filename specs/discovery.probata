@@ -1,0 +1,35 @@
+component discovery {
+  owns "src/coverage.rs"
+}
+
+rule "Validation finds the right specs and follows edits to their tests" {
+  rule "Prefer the project specs" {
+    when: "The project has a specs directory and a separate demo outside it"
+    then: "Validate only the project specs by default. An explicit path selects the demo instead."
+    verify: [cli]
+  }
+
+  rule "Match each method independently" {
+    when: "One rule requires two methods"
+    then: "A test mark links only the named method. Neither a bare reference nor a mark for the other method can satisfy a missing link."
+    verify: [cli]
+  }
+
+  rule "Follow edits to tracked tests" {
+    when: "A developer edits or deletes a tracked test without staging the change"
+    then: "On the next validation, report the current links and line numbers. Exclude untracked tests until Git knows them."
+    verify: [cli]
+  }
+}
+
+rule "Index implementation links" {
+  when: "A tracked file declares the components or rules it implements"
+  then: "Keep implementation links distinct from tests. Resolve all references, reject unknown ones and reopen affected checks on edits, renames or removals. A rebuilt local index must give the same answer."
+  verify: [cli]
+}
+
+rule "Inherit implementation inputs" {
+  when: "A parent or component declares a scope or is linked from production code"
+  then: "Include its inputs for every descendant, expose them in the graph and keep the design review separate from code changes. Reopen composition when a direct child contract changes."
+  verify: [cli]
+}

@@ -13,9 +13,9 @@ open -a "Google Chrome" renderers/web/index.html
 
 ## `review.html`: levels and changes
 
-Draws `probata.graph/0`. **Map**: rules by level of `refines` (top claims first, then what refines
-them), the decisions they rest on, the tests that cite them and the runners that run those; a card
-shows its title and state, and opens to its full text. **Change review**: with a graph made with
+Draws `probata.graph/0`. **Overview** groups rules by component. Open a component to read
+the rule list and its decisions, then a rule to inspect its evidence. For rules with `verify`,
+detail groups test locations, runners and optional artifact metadata by method. **Change review**: with a graph made with
 `--against <git-rev>`, every spec and decision is a sheet with its mark (new, changed with each
 field as it was and as it is, removed and struck), the unchanged ones fold into one line per
 component, and the tests and judgements the change re-opens come first.

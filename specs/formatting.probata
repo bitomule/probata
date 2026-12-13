@@ -1,0 +1,17 @@
+component formatting {
+  owns "src/fmt.rs"
+}
+
+rule "Checking leaves files untouched and formatting twice gives the same result" {
+  rule "Check is read only" {
+    when: "A developer runs probata fmt --check on a valid spec"
+    then: "Leave the file unchanged. Report its path and exit 1 if it needs formatting. Otherwise exit 0 without listing it."
+    verify: [cli]
+  }
+
+  rule "Formatting is stable" {
+    when: "A developer formats a valid spec twice"
+    then: "The second run leaves the file byte for byte as it was after the first run."
+    verify: [unit, cli]
+  }
+}
