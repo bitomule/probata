@@ -43,6 +43,16 @@ language features. The current prototype has yet to pass that test.
     presentation and model. No hosted service or particular agent is required.
 11. **Regeneration.** Judge the result through public contracts, behaviour and
     explicit constraints. Two different implementations can both be correct.
+12. **Separate intent from implementation.** Keep behavioural requirements
+    independent of the current file layout, test bindings and build graph.
+    A replacement derives those relationships again. Preserve a technology
+    or a path only when an explicit constraint or public contract requires it.
+13. **Incremental, conservative verification.** Reopen a check when its
+    inputs change, including transitive dependencies and the selection of its
+    tests. Reuse an unaffected result only when the dependency information
+    justifies doing so. If the graph is incomplete, widen the affected scope
+    or report uncertainty. Show the path from the change to the check.
+    A change can put a result at risk without changing the product rule.
 
 ## What survives deletion
 
