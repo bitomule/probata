@@ -63,6 +63,12 @@ pub fn event_hash(m: &Machine, event: &str) -> String {
     hash(serde_json::json!([meaning, m.verify]).to_string().as_bytes())
 }
 
+/// A file's text as it is hashed, with the references of its marks left out; `None` when it is
+/// not readable text.
+pub(crate) fn hashed_text(root: &Path, f: &str) -> Option<String> {
+    String::from_utf8(without_mark_references(std::fs::read(root.join(f)).ok()?)).ok()
+}
+
 fn file_hash(root: &Path, f: &str) -> String {
     std::fs::read(root.join(f)).map(|b| hash(&without_mark_references(b))).unwrap_or_else(|_| "missing".into())
 }
@@ -159,6 +165,7 @@ pub struct Context<'a> {
     hashes: RefCell<Option<HashMap<String, String>>>,
     /// Component → the versioned files it owns, found once.
     owned: RefCell<HashMap<String, Rc<Vec<String>>>>,
+    foreign: RefCell<HashMap<String, Rc<std::collections::HashSet<String>>>>,
     /// Whether `files` is sorted, as git lists it: then a pattern is looked up by bisection.
     sorted: bool,
 }
@@ -203,6 +210,7 @@ impl<'a> Context<'a> {
             method_links: BTreeMap::new(),
             hashes: RefCell::new(None),
             owned: RefCell::new(HashMap::new()),
+            foreign: RefCell::new(HashMap::new()),
             sorted: files.is_sorted(),
             files,
         }
@@ -226,6 +234,17 @@ impl Context<'_> {
     /// From now on, each file is hashed once: for a command that changes nothing on disk while it runs.
     pub fn memoize_hashes(&self) {
         self.hashes.borrow_mut().get_or_insert_with(HashMap::new);
+    }
+
+    /// The versioned files other components own.
+    pub(crate) fn foreign_owned(&self, c: &Component) -> Rc<std::collections::HashSet<String>> {
+        if let Some(v) = self.foreign.borrow().get(&c.id) {
+            return v.clone();
+        }
+        let v: Rc<std::collections::HashSet<String>> = Rc::new(self.model.components.values().filter(|o| o.id != c.id)
+            .flat_map(|o| self.owned_files(o).iter().cloned().collect::<Vec<_>>()).collect());
+        self.foreign.borrow_mut().insert(c.id.clone(), v.clone());
+        v
     }
 
     /// The versioned files a component owns.
@@ -318,6 +337,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
     }
     let (comp, unit_id) = reference.split_once('/').unwrap();
     let mut evidence = vec![];
+    let mut inputs = vec![];
     let (path, fingerprint, read): (PathBuf, String, Vec<String>) = match a.kind.as_str() {
         "judgment" => {
             let method = a.method.as_deref().ok_or("name the judgment method with --method")?;
@@ -333,11 +353,13 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
                 return Err(format!("evidence `{p}` matches no file: add it before judging"));
             }
             evidence = j.evidence.iter().map(|(f, h)| format!("{f} {h}")).collect();
+            inputs = j.inputs;
             (j.path, j.fingerprint, j.read)
         }
         "composition" => {
             let parent = rule.filter(|r| r.has_children).ok_or("composition requires a parent rule")?;
             let review = crate::reviews::composition(cx, &cx.model.components[comp], parent)?;
+            inputs = review.inputs;
             (review.path, review.fingerprint, review.read)
         }
         "adequate" => {
@@ -347,6 +369,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
                 (None, Some((c, m, e))) => crate::methods::evaluate_event(cx, c, m, e)?,
                 (None, None) => unreachable!(),
             };
+            inputs = evaluation.review_inputs;
             let review = evaluation.review.ok_or("every automated method must pass before a joint review")?;
             (ledger::adequate_path(&cx.root, comp, unit_id), review.0, review.1)
         }
@@ -354,7 +377,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
     };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry: JudgedEntry = ledger::read(&path)?;
-    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence });
+    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs });
     ledger::write(&path, &entry)?;
     let runs = cx.root.join(".probata/runs");
     std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
@@ -473,6 +496,9 @@ pub struct Item {
     pub state: &'static str,
     /// The spec and the files to read.
     pub read: Vec<String>,
+    /// For a stale item, what changed since it was recorded: `added|removed|changed <role> <id>`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 /// Every item that is not valid at the current fingerprints. Never runs anything.
@@ -488,7 +514,7 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
         if let Some(parent) = find_rule(cx.model, &reference).filter(|r| r.has_children) {
             let review = crate::reviews::composition(cx,c,parent)?;
             if review.state != "met" {
-                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read });
+                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read, changed: review.changed });
             }
         }
         if let Some(e) = evaluation(cx, c, &reference)? {

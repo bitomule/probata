@@ -29,6 +29,65 @@ pub struct Judgement {
     /// `blake3:<hash>` of each file the judgement rests on.
     #[serde(default)]
     pub evidence: Vec<String>,
+    /// What went into the fingerprint, kept on the newest entry only: `validate --why` compares it
+    /// with what goes in now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<Input>,
+}
+
+/// One thing a fingerprint rests on: its role (`meaning`, `test`, `owned`, `contract`…), what it
+/// is (a path, a reference or a name) and its digest. No content.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    pub role: String,
+    pub id: String,
+    pub digest: String,
+}
+
+/// The canonical inputs of a fingerprint, each role and id once: the fingerprint is their digest,
+/// so what is stored explains exactly what was fingerprinted.
+#[derive(Debug, Clone, Default)]
+pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
+
+impl Inputs {
+    pub fn add(&mut self, role: &str, id: impl Into<String>, digest: impl Into<String>) {
+        self.0.insert((role.into(), id.into()), digest.into());
+    }
+
+    pub fn list(&self) -> Vec<Input> {
+        self.0.iter().map(|((role, id), digest)| Input { role: role.clone(), id: id.clone(), digest: digest.clone() }).collect()
+    }
+
+    /// The digest of the list. A rule's children count by their meaning, not their references, so
+    /// renaming one keeps its parent's fingerprint.
+    pub fn fingerprint(&self) -> String {
+        let mut canonical: Vec<(&str, &str, &str)> = self.0.iter()
+            .map(|((role, id), digest)| (role.as_str(), if role == "child" { "" } else { id.as_str() }, digest.as_str()))
+            .collect();
+        canonical.sort();
+        crate::methods::digest(serde_json::json!(canonical))
+    }
+}
+
+/// What changed between the inputs stored with the newest entry and the current ones, as
+/// `added|removed|changed <role> <id>`, in role and id order.
+pub fn changes(stored: &[Input], now: &[Input]) -> Vec<String> {
+    use std::collections::BTreeMap;
+    let index = |l: &[Input]| l.iter().map(|i| ((i.role.clone(), i.id.clone()), i.digest.clone())).collect::<BTreeMap<_, _>>();
+    let (before, after) = (index(stored), index(now));
+    let mut keys: Vec<_> = before.keys().chain(after.keys()).cloned().collect();
+    keys.sort();
+    keys.dedup();
+    keys.into_iter().filter_map(|k| {
+        let what = match (before.get(&k), after.get(&k)) {
+            (None, Some(_)) => "added",
+            (Some(_), None) => "removed",
+            (Some(a), Some(b)) if a != b => "changed",
+            _ => return None,
+        };
+        Some(format!("{what} {} {}", k.0, k.1))
+    }).collect()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -95,6 +154,9 @@ pub fn join_judged(ours: &JudgedEntry, theirs: &JudgedEntry) -> JudgedEntry {
 pub fn add_judgement(entry: &mut JudgedEntry, j: Judgement) {
     entry.format = FORMAT;
     entry.entries.retain(|e| e.fingerprint != j.fingerprint);
+    for older in &mut entry.entries {
+        older.inputs.clear();
+    }
     entry.entries.insert(0, j);
     entry.entries.truncate(KEEP);
 }
@@ -144,8 +206,37 @@ pub fn register(root: &Path, program: &str) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    // spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs [unit]
+    #[test]
+    fn inputs_explain_the_fingerprint_and_only_the_newest_entry_keeps_them() {
+        let mut a = Inputs::default();
+        a.add("meaning", "rule", "m1");
+        a.add("child", "shop/a", "c1");
+        a.add("test", "tests/a.rs", "t1");
+        let mut renamed = Inputs::default();
+        renamed.add("meaning", "rule", "m1");
+        renamed.add("child", "shop/b", "c1");
+        renamed.add("test", "tests/a.rs", "t1");
+        assert_eq!(a.fingerprint(), renamed.fingerprint());
+        let mut b = a.clone();
+        b.add("test", "tests/a.rs", "t2");
+        b.add("owned", "src/a.rs", "o1");
+        assert_ne!(a.fingerprint(), b.fingerprint());
+        let mut gone = a.list();
+        gone.retain(|i| i.role != "child");
+        assert_eq!(changes(&a.list(), &b.list()), ["added owned src/a.rs", "changed test tests/a.rs"]);
+        assert_eq!(changes(&a.list(), &gone), ["removed child shop/a"]);
+        let mut entry = JudgedEntry::default();
+        for (fp, inputs) in [("f1", a.list()), ("f2", b.list())] {
+            add_judgement(&mut entry, Judgement { fingerprint: fp.into(), verdict: "met".into(), evidence: vec![], inputs });
+        }
+        assert_eq!((entry.entries[0].inputs.len(), entry.entries[1].inputs.len()), (4, 0));
+        let text = serde_json::to_string(&entry).unwrap();
+        assert!(!text.contains(r#""inputs":[]"#), "{text}");
+    }
+
     fn s(p: &[&str]) -> JudgedEntry {
-        JudgedEntry { format: 1, entries: p.iter().map(|x| Judgement { fingerprint: x.to_string(), verdict: "met".into(), evidence: vec![] }).collect() }
+        JudgedEntry { format: 1, entries: p.iter().map(|x| Judgement { fingerprint: x.to_string(), verdict: "met".into(), evidence: vec![], inputs: vec![] }).collect() }
     }
 
     fn fps(e: &JudgedEntry) -> Vec<&str> {
@@ -171,7 +262,7 @@ mod tests {
     // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval [unit]
     #[test]
     fn on_the_same_fingerprint_unmet_wins() {
-        let j = |v: &str, e: &str| JudgedEntry { format: 1, entries: vec![Judgement { fingerprint: "f".into(), verdict: v.into(), evidence: vec![e.into()] }] };
+        let j = |v: &str, e: &str| JudgedEntry { format: 1, entries: vec![Judgement { fingerprint: "f".into(), verdict: v.into(), evidence: vec![e.into()], inputs: vec![] }] };
         let joined = join_judged(&j("met", "blake3:1"), &j("unmet", "blake3:2"));
         assert_eq!(joined.entries.len(), 1);
         assert_eq!(joined.entries[0].verdict, "unmet");

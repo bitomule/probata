@@ -12,6 +12,7 @@ mod places;
 mod methods;
 mod render;
 mod boundaries;
+mod functions;
 mod rename;
 mod ledger;
 mod syntax;
@@ -548,7 +549,8 @@ fn cmd_judge(args: &[String]) -> ExitCode {
 }
 
 fn cmd_validate(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root"], &["--json"]);
+    let (opts, on, pos) = options(args, &["--root"], &["--json", "--why"]);
+    let why = on.iter().any(|o| o == "--why");
     let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::from(2) };
     let cx = match verification(&ws, &root) {
@@ -567,7 +569,7 @@ fn cmd_validate(args: &[String]) -> ExitCode {
     if on.iter().any(|o| o == "--json") {
         println!("{}", serde_json::json!({ "status": if pending { "pending" } else { "clean" }, "items": items, "places": places::json(&ws.model) }));
     } else {
-        for i in &items { print_item(i); }
+        for i in &items { print_item_why(i, why); }
         if !pending {
             println!("clean: no automated checks or judgements pending");
         } else {
@@ -585,10 +587,17 @@ fn cmd_validate(args: &[String]) -> ExitCode {
 }
 
 fn print_item(i: &verify::Item) {
+    print_item_why(i, false);
+}
+
+fn print_item_why(i: &verify::Item, why: bool) {
     print!("{:8} {:7} {}", i.kind, i.state, i.subject);
     if let Some(method) = &i.method { print!(" [{method}]"); }
     println!();
     for r in &i.read { println!("                 {r}"); }
+    if why {
+        for c in &i.changed { println!("                 why: {c}"); }
+    }
 }
 
 fn cmd_status(args: &[String]) -> ExitCode {

@@ -16,6 +16,9 @@ pub struct Composition {
     pub sources: Vec<Value>,
     pub read: Vec<String>,
     pub state: &'static str,
+    /// What changed since the newest recorded entry, when it is stale.
+    pub changed: Vec<String>,
+    pub inputs: Vec<ledger::Input>,
 }
 
 fn contract(cx: &Context, c: &Component, r: &Rule) -> Value {
@@ -50,11 +53,12 @@ pub fn composition(cx: &Context, c: &Component, r: &Rule) -> Result<Composition,
         read.push(format!("{}/{} {}:{}", c.id, x.id, x.loc.file, x.loc.line));
         sources.push(contract(cx, c, x));
     }
-    let mut meanings: Vec<_> = sources.iter().map(|s| s["digest"].as_str().unwrap_or_default()).collect();
-    meanings[1..].sort_unstable();
-    let fingerprint = blake3::hash(json!(["composition/1", meanings]).to_string().as_bytes())
-        .to_hex()
-        .to_string();
+    let mut inputs = ledger::Inputs::default();
+    for (i, s) in sources.iter().enumerate() {
+        let digest = s["digest"].as_str().unwrap_or_default();
+        inputs.add(if i == 0 { "parent" } else { "child" }, if i == 0 { "rule".into() } else { s["ref"].as_str().unwrap_or_default().to_string() }, digest);
+    }
+    let fingerprint = inputs.fingerprint();
     let entry: ledger::JudgedEntry = ledger::read(&path)?;
     let state = match entry.entries.iter().find(|j| j.fingerprint == fingerprint) {
         Some(j) if j.verdict == "met" => "met",
@@ -62,12 +66,18 @@ pub fn composition(cx: &Context, c: &Component, r: &Rule) -> Result<Composition,
         None if entry.entries.is_empty() => "missing",
         None => "stale",
     };
+    let changed = match (state, entry.entries.first()) {
+        ("stale", Some(e)) if !e.inputs.is_empty() => ledger::changes(&e.inputs, &inputs.list()),
+        _ => vec![],
+    };
     Ok(Composition {
         path,
         fingerprint,
         sources,
         read,
         state,
+        changed,
+        inputs: inputs.list(),
     })
 }
 

@@ -648,7 +648,7 @@ probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
 probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
-probata validate [specs…] [--root dir] [--json]
+probata validate [specs…] [--root dir] [--json] [--why]
 probata verify [specs…] [--root dir] [--all] [--report new.json | --import trusted.json]
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--root dir] [specs…]
 probata status [specs…] [--root dir] [--json] [--strict]
@@ -788,7 +788,7 @@ relative to `--root`.
 ### `validate`
 
 ```text
-probata validate [specs…] [--root dir] [--json]
+probata validate [specs…] [--root dir] [--json] [--why]
 ```
 
 Lists every item that is not valid at the current fingerprints (§14), as one round of work. It
@@ -853,8 +853,14 @@ clean: no automated checks or judgements pending
 ```
 
 With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "subject", "state",
-"read": [..], "method" }] }` on one line; `method` is absent for `adequate` and `composition`. Only
-`manual` items never make the status `pending`.
+"read": [..], "method", "changed": [..] }] }` on one line; `method` is absent for `adequate` and
+`composition`. Only `manual` items never make the status `pending`.
+
+A `stale` item carries `changed`: what was added, removed or changed since its newest entry
+(§14), each `added|removed|changed <role> <id>`, such as `changed owned src/shop/total.rs` or
+`changed test-function tests/shop_test.rs#total`. `--why` prints the same lines under each item as
+`why: …`. An entry recorded before Probata kept its inputs says `recorded before Probata kept its
+inputs`.
 
 | Exit | When |
 |---|---|
@@ -1279,7 +1285,11 @@ git.
     {
       "fingerprint": "de93cafe5a25b0162fb2c8cf17a158b9",
       "verdict": "met",
-      "evidence": ["blake3:9fafd6fe91f750989258917441e63e7c"]
+      "evidence": ["blake3:9fafd6fe91f750989258917441e63e7c"],
+      "inputs": [
+        { "role": "meaning", "id": "rule", "digest": "0c1f6d1e8a3b4f6a9e2d7c5b3a1f0e9d" },
+        { "role": "test", "id": "tests/shipping_test.rs", "digest": "4b8e2a6c0d9f1e3a5c7b9d1f3e5a7c9b" }
+      ]
     }
   ]
 }
@@ -1293,10 +1303,16 @@ git.
 - Only fingerprints: no dates, no names, no free text. Who ran what, and when, is in the commit.
 - Each file keeps the last 8 fingerprints. A new verdict at a fingerprint already listed replaces
   the earlier one.
+- The newest entry keeps `inputs`: what its fingerprint was computed from, each a `role`, an `id` (a
+  path, a name, a reference, or `rule` for the unit itself) and a `digest`, never content. Older
+  entries keep only their fingerprints, so the file stays small. `validate --why` (§10) compares
+  the stored list with the current one.
 
 ### Fingerprints
 
-Fingerprints are the first 32 hex digits of a BLAKE3 hash. A rule's meaning is hashed over its
+Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs the entry stores,
+sorted by role and id; a child counts in its parent's composition by its meaning, not its
+reference, so renaming it keeps the parent's. A rule's meaning is hashed over its
 model without source locations, so moving a rule, reformatting the file or editing a `#` comment
 keeps it, and changing its title, its parent, any property or the ADRs it rests on changes it. An
 event's meaning is hashed over its transitions (sources, target and guard) and the methods its
@@ -1304,13 +1320,23 @@ machine lists. A file is hashed over its bytes. Only files git tracks count.
 
 - A **method check's fingerprint**, for one rule or event and one method, covers the check's
   identity, the meaning of the rule or event, the runner and its settings, and every versioned
-  file the check can depend on: the test files that cite it for that method, the files the
-  component owns (`owns` minus `owns not`), the files in the rule's scope (its own, its
-  parents' and its component's), the implementation files linked to it, the runner's `inputs`
-  and `selectors`, and the runner executable.
+  file the check can depend on: the test files that cite it for that method (`test`), the files
+  the component owns (`owned`, `owns` minus `owns not`, or the rest for `owns rest`), the files in
+  the rule's scope, its own, its parents' and its component's (`scope`), the implementation files
+  linked to it (`implementation`), the runner's `inputs` and `selectors` (`runner-input`), and the
+  runner executable (`runner`). For an extension method, also the files no component owns
+  (`shared`) and the files that select its tests, whoever owns them. Another component counts only
+  through its contract: for each component this one `depends on`, each of its boundaries
+  (`boundary`) and the contract file each names (`contract`), never its code.
 - An **adequate judgement's fingerprint** covers the unit's meaning, the meaning of every ADR it
-  rests on (its status, texts and replacement), the selection of runners and every test file that
-  cites it.
+  rests on (its status, texts and replacement), the selection of runners and every test that cites
+  it. Where Probata can delimit the test file's functions (Rust, Swift, Go, JavaScript,
+  TypeScript, Kotlin, Java, C, Objective-C and Python), a test counts as its marked function, the
+  helpers of the same file it calls (and theirs) and the file's lines outside every function
+  (`test-function`, `file#function`): editing another test of the file keeps the judgement, and
+  editing a helper it calls reopens it. A file whose functions cannot all be delimited, a mark with
+  no function in the eight lines after it, or a Python test that takes fixtures by name counts
+  whole (`test`).
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
   its direct children: their titles, properties and the ADRs they rest on.
 
