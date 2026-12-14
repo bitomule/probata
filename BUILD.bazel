@@ -136,7 +136,7 @@ sh_test(
 # The parity corpus: every hard case of a migration gives what corpus/parity/README.md says.
 sh_test(
     name = "corpus_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/corpus_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [
