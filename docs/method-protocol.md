@@ -153,6 +153,12 @@ only affect execution. The host checks both lists against tracked files.
 The runner receives neither list. Executable name, bytes, remaining settings,
 linked files and any linked decisions also participate in the review.
 
+A runner that sets `suite` (a non-empty value the runner receives as is, such
+as Bazel's `["//..."]`) runs tests no mark names, and the host cannot tell
+which files they read. Each of its checks then rests on every tracked file
+outside .probata/ but the specs, whoever owns it: a change only a suite test
+reads reopens the checks, so a plain `probata verify` runs the suite again.
+
 ## Trusted CI exchange · probata.results/1
 
 In a trusted checkout export to a **new** file outside versioned inputs.

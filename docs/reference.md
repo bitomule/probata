@@ -264,7 +264,8 @@ relative paths or globs whose changes re-open the check), `selectors` (more such
 `timeout` (`"90s"`, `"10min"` or `"2h"`, more than zero, one hour by default) and `hang` (the
 same form, four hours by default: the bound of the whole call when the extension applies
 `timeout` to execution alone, [method protocol](method-protocol.md)); every other setting is
-sent to the runner as JSON.
+sent to the runner as JSON. A non-empty `suite` is also sent, and makes each check rest on every
+versioned file but the specs ([fingerprints](#fingerprints)).
 
 ### `owns` and `owns not`
 
@@ -1281,9 +1282,10 @@ machine lists. A file is hashed over its bytes. Only files git tracks count.
   the rule's scope, its own, its parents' and its component's (`scope`), the implementation files
   linked to it (`implementation`), the runner's `inputs` and `selectors` (`runner-input`), and the
   runner executable (`runner`). For an extension method, also the files no component owns
-  (`shared`) and the files that select its tests, whoever owns them. Another component counts only
-  through its contract: for each component this one `depends on`, each of its boundaries
-  (`boundary`) and the contract file each names (`contract`), never its code.
+  (`shared`) and the files that select its tests, whoever owns them. When the runner sets `suite`,
+  every other versioned file but the specs and `.probata/` (`suite`). Otherwise another component
+  counts only through its contract: for each component this one `depends on`, each of its
+  boundaries (`boundary`) and the contract file each names (`contract`), never its code.
 - An **adequate judgement's fingerprint** covers the unit's meaning, the meaning of every ADR it
   rests on (its status, texts and replacement), the selection of runners and every test that cites
   it. Where Probata can delimit the test file's functions (Rust, Swift, Go, JavaScript,
