@@ -17,7 +17,7 @@ rust_library(
     crate_name = "probata",
     crate_root = "src/lib.rs",
     edition = "2024",
-    version = "0.3.0",
+    version = "0.3.1",
     deps = [
         "@crates//:blake3",
         "@crates//:serde",
@@ -35,7 +35,7 @@ rust_binary(
     crate_features = ["cli"],
     crate_root = "src/main.rs",
     edition = "2024",
-    version = "0.3.0",
+    version = "0.3.1",
     deps = [
         ":lib",
         "@crates//:lsp-server",
