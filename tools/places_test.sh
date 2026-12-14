@@ -118,7 +118,7 @@ class Places(unittest.TestCase):
             "components": {"cart": {"seen_in": None, "screens": ["cart", "checkout"]}},
             "rules": {RULE: {"seen_in": "snapshot", "from": "rule"}},
         }
-        self.assertEqual(json.loads(self.cli(1, "validate", "--json"))["places"], want)
+        self.assertEqual(json.loads(self.cli(1, "validate", "--list", "--json"))["places"], want)
         self.assertEqual(json.loads(self.cli(0, "graph"))["places"], want)
         self.assertEqual(json.loads(self.cli(0, "view"))["places"], want)
 
@@ -138,14 +138,14 @@ class Places(unittest.TestCase):
         self.cli(0, "judge", RULE, "met", "--kind", "adequate",
                  "--reasoning", "Synthetic review in an isolated workspace",
                  "--nearest-wrong", "A total without shipping")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         self.edit('  owns "src/"\n', '  owns "src/"\n  screens [cart]\n  seen in test\n')
         self.edit("  verify: [shots]\n", "  verify: [shots]\n  seen in: snapshot\n")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         self.edit("seen in: snapshot", "seen in: test")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         self.edit("with shipping", "with shipping and taxes")
-        self.cli(1, "validate")
+        self.cli(1, "validate", "--list")
 
 
 unittest.main(argv=["places"], verbosity=2)

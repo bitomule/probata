@@ -7,6 +7,8 @@ use crate::diag::{Diagnostic, Pos};
 struct Descriptor {
     name: String,
     version: String,
+    #[serde(default)]
+    description: String,
     protocol: String,
     capabilities: BTreeMap<String, Commands>,
 }
@@ -14,6 +16,8 @@ struct Descriptor {
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Commands {
+    #[serde(default)]
+    description: String,
     resolve: String,
     run: String,
     evidence: String,
@@ -87,19 +91,23 @@ pub fn load(model: &mut Model, root: &Path) -> Vec<Diagnostic> {
     let mut out = vec![];
     for (method, uses) in &model.bindings {
         let loc = &model.methods[method];
-        let loaded = if model.runners.contains_key(method) {
-            Err(format!("method {method} already uses {uses}"))
-        } else {
-            read(root, uses)
-        };
+        // A runner naming the package's own run command is that package's settings.
+        let loaded = read(root, uses).and_then(|pkg| match (pkg, model.runners.get(method)) {
+            (Some(pkg), Some(r)) if r.path != pkg.run => {
+                Err(format!("method {method} uses {uses}: its runner must be \"{}\", or give none", pkg.run))
+            }
+            (None, Some(_)) => Err(format!("method {method} uses {uses}, which is not installed: install it or drop the runner")),
+            (pkg, _) => Ok(pkg),
+        });
         match loaded {
             Ok(Some(pkg)) => {
+                let settings = model.runners.get(method).map(|r| r.settings.clone()).unwrap_or_default();
                 model.runners.insert(
                     method.clone(),
                     RunnerDecl {
                         name: method.clone(),
                         path: pkg.run.clone(),
-                        settings: vec![],
+                        settings,
                         loc: loc.clone(),
                     },
                 );
@@ -121,6 +129,122 @@ pub fn load(model: &mut Model, root: &Path) -> Vec<Diagnostic> {
         }
     }
     out
+}
+
+/// An installed extension as `probata extensions` lists it.
+#[derive(Serialize, Debug)]
+pub struct Installed {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub capabilities: Vec<Capability>,
+    /// Why the host cannot use it, when it cannot.
+    pub problem: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Capability {
+    /// `package/capability`, as a method's `uses` names it.
+    pub uses: String,
+    pub description: String,
+    pub limits: Vec<String>,
+    /// The methods that use it.
+    pub methods: Vec<String>,
+}
+
+fn descriptor(dir: &Path) -> Result<Descriptor, String> {
+    let path = dir.join("extension.json");
+    let d: Descriptor = serde_json::from_slice(&std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if !crate::model::is_kebab(&d.name) || d.protocol != PROTOCOL || d.version.trim().is_empty() || d.capabilities.is_empty() {
+        return Err(format!("{}: needs a kebab-case name, protocol {PROTOCOL}, a version and a capability", path.display()));
+    }
+    for (cap, c) in &d.capabilities {
+        if !crate::model::is_kebab(cap) {
+            return Err(format!("capability `{cap}` is not kebab-case"));
+        }
+        for cmd in [&c.resolve, &c.run, &c.evidence] {
+            if !relative(cmd) || cmd.contains('\\') || !dir.join(cmd).is_file() {
+                return Err(format!("capability `{cap}`: missing command {cmd}"));
+            }
+        }
+        if let Some(bad) = c.limits.iter().find(|l| *l != "execution") {
+            return Err(format!("capability `{cap}`: unknown limit `{bad}`: only `execution`"));
+        }
+    }
+    Ok(d)
+}
+
+/// Every folder of `extensions/` with a descriptor, and the methods that use each capability.
+/// Reads descriptors only: nothing runs.
+pub fn installed(model: &Model, root: &Path) -> Vec<Installed> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root.join("extensions"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("extension.json").is_file())
+        .collect();
+    dirs.sort();
+    dirs.iter()
+        .map(|dir| {
+            let folder = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+            match descriptor(dir) {
+                Ok(d) => {
+                    let problem = (d.name != folder).then(|| format!("installed in extensions/{folder}, but named `{}`", d.name));
+                    let capabilities = d.capabilities.iter().map(|(cap, c)| {
+                        let uses = format!("{}/{cap}", d.name);
+                        Capability {
+                            methods: model.bindings.iter().filter(|(_, u)| **u == uses).map(|(m, _)| m.clone()).collect(),
+                            uses,
+                            description: c.description.clone(),
+                            limits: c.limits.clone(),
+                        }
+                    }).collect();
+                    Installed { name: d.name, version: d.version, description: d.description, capabilities, problem }
+                }
+                Err(e) => Installed { name: folder, version: String::new(), description: String::new(), capabilities: vec![], problem: Some(e) },
+            }
+        })
+        .collect()
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        let (src, dst) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_symlink() || entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if kind.is_dir() {
+            copy_tree(&src, &dst)?;
+        } else {
+            // Keeps the executable bit of each command.
+            std::fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the extension in `from` to `extensions/<name>` of `root`, after checking its
+/// descriptor; refuses to replace an installed one unless `replace`. Runs none of its commands.
+pub fn install(root: &Path, from: &Path, replace: bool) -> Result<String, String> {
+    let d = descriptor(from)?;
+    let to = root.join("extensions").join(&d.name);
+    if from.canonicalize().ok() == to.canonicalize().ok() {
+        return Err(format!("{} is already where it would be installed", from.display()));
+    }
+    if to.exists() {
+        if !replace {
+            let current = descriptor(&to).map(|c| c.version).unwrap_or_else(|_| "unreadable".into());
+            return Err(format!("extensions/{} is installed (version {current}): pass --replace to install version {}", d.name, d.version));
+        }
+        std::fs::remove_dir_all(&to).map_err(|e| e.to_string())?;
+    }
+    copy_tree(from, &to)?;
+    let uses: Vec<String> = d.capabilities.keys().map(|c| format!("method <name> uses {}/{c};", d.name)).collect();
+    Ok(format!("installed {} {} in extensions/{}; declare: {}", d.name, d.version, d.name, uses.join(" or ")))
 }
 
 #[cfg(test)]

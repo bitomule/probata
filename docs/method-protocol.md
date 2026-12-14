@@ -225,9 +225,29 @@ files and current fingerprints remains with the host. A package's version,
 descriptor and commands are part of the fingerprint. Discovery uses a conservative
 scope of tracked project files outside .probata/ and excludes .probata specs,
 whose rule meanings are tracked separately. The optional selectors in the
-descriptor name build inputs that also affect adequacy review. Explicit runner
-declarations remain available for the earlier two-operation protocol. A method
-cannot declare both forms.
+descriptor name build inputs that also affect adequacy review. A descriptor and
+each capability may carry a `description`, which `probata extensions` shows.
+
+A `runner` for a method that uses a capability gives that capability its
+settings; it must name the capability's run command (`P119` otherwise):
+
+```probata
+method unit uses bazel/test;
+runner unit "extensions/bazel/probata-bazel" {
+  suite: ["//..."]
+  timeout: "20min"
+}
+```
+
+A `runner` for a method without `uses` names any executable that speaks the
+same protocol and answers `run` with its results directly, with no evidence
+operation.
+
+`probata install <folder>` checks a descriptor (name, version, protocol, every
+capability's commands and limits) and copies the folder to `extensions/<name>`;
+it refuses to replace an installed one without `--replace` and runs none of its
+commands. `probata extensions` lists what is installed, each capability's
+`uses` name, what it says it does and the methods that use it.
 
 ## What a method sees
 

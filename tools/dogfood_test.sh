@@ -72,7 +72,7 @@ run(0, "check")
 
 
 def missing():
-    report = json.loads(run(1, "validate", "--json"))
+    report = json.loads(run(1, "validate", "--list", "--json"))
     assert report["status"] == "pending", report
     return {i["method"] for i in report["items"] if i["subject"] == ref and i["kind"] == "untested"}
 
@@ -81,12 +81,12 @@ def missing():
 demo = Path("demo.probata")
 demo.write_text("not a component;\n")
 assert missing() == {"unit", "cli"}
-assert "demo.probata" in run(2, "validate", str(demo))
+assert "demo.probata" in run(2, "validate", "--list", str(demo))
 # Invert the fixture to distinguish selecting a path from loading both trees.
 demo.write_text(original.replace("component mail;", "component demo;\nmethod unit;\nmethod cli;"))
 spec.write_text("invalid project rule;\n")
-assert "mail.probata" in run(2, "validate")
-selected = json.loads(run(1, "validate", str(demo), "--json"))
+assert "mail.probata" in run(2, "validate", "--list")
+selected = json.loads(run(1, "validate", "--list", str(demo), "--json"))
 assert sorted((i["subject"], i["method"]) for i in selected["items"]) == [
     ("demo/open-inbox-42", "cli"), ("demo/open-inbox-42", "unit")
 ], selected
@@ -106,7 +106,7 @@ assert missing() == {"cli"}
 # spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/follow-edits-to-tracked-tests [cli]
 test.write_text(f"\n\n{marker} [unit]\n{marker} [cli]\n")
 assert missing() == set()
-items = json.loads(run(1, "validate", "--json"))["items"]
+items = json.loads(run(1, "validate", "--list", "--json"))["items"]
 for name, line in [("unit", 3), ("cli", 4)]:
     locations = [i["read"] for i in items if i["subject"] == ref and i.get("method") == name]
     assert locations == [[f"{test}:{line}"]], items

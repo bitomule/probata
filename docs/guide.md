@@ -501,7 +501,8 @@ children.
 
 ### One round of validation
 
-`probata validate` lists every item that is not valid at the current fingerprints, and never runs
+`probata validate` runs the pending checks a runner can do, then lists every item that is still
+not valid at the current fingerprints; `probata validate --list` only lists, and never runs
 anything:
 
 ```sh
@@ -790,7 +791,7 @@ probata fmt specs                   # rewrite in the canonical layout
 probata fmt --check specs           # in CI: exits 1 if a file is not canonical
 probata view specs --ref checkout   # the views as JSON, for a client to draw
 probata coverage --root .           # who cites which rule, and the deletion test
-probata validate --root .           # what is not valid: tests to write, checks to run, units to judge
+probata validate --root .           # runs pending checks, then lists tests to write and units to judge
 probata verify --root .             # run the checks whose pass is missing or stale
 probata judge c/rule met --kind adequate --reasoning "…" --nearest-wrong "…"
 probata status --root .             # what passed, failed, went stale or is not verified

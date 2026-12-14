@@ -10,7 +10,7 @@ def cli(code,*args):
     assert r.returncode==code,(args,r.returncode,r.stdout,r.stderr)
     return r.stdout
 def pending():
-    return json.loads(cli(1,'validate','--json'))['items']
+    return json.loads(cli(1,'validate','--list','--json'))['items']
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
     subprocess.run(['git','init','-q'],check=True)

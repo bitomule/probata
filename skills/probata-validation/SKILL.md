@@ -9,7 +9,7 @@ Use this skill as an independent reviewer. If you wrote the change, disclose it 
 
 ## Read the work list
 
-Run `probata validate` at the project root. Add `--json` for structured items. The default scope is `specs/` when present, otherwise the project itself. For another scope, pass the same explicit spec paths and `--root <dir>` to each command. Validation runs nothing. Exit 0 means no automated work or judgements pending, 1 means pending, and 2 means validation could not read or check the project. In the last case, report the error and stop.
+Run `probata validate` at the project root. Add `--json` for structured items. The default scope is `specs/` when present, otherwise the project itself. For another scope, pass the same explicit spec paths and `--root <dir>` to each command. Validation first runs the pending checks a runner can do, then lists what is left; `probata validate --list` runs nothing. Exit 0 means no automated work or judgements pending, 1 means pending, and 2 means validation could not read or check the project. In the last case, report the error and stop.
 
 Read each item's subject, optional method, state and `read` list. A missing result has no current evidence, a stale one needs another run or review, and an unmet judgement requires investigation.
 

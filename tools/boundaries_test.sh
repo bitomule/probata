@@ -161,9 +161,9 @@ class Boundaries(unittest.TestCase):
         self.cli(1, "verify")
         self.cli(0, "judge", "host/resolve", "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
         self.cli(0, "judge", "runners/keep-the-ledger", "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         (self.root / "tools/report.py").write_text("print('changed')\n")
-        stale = {i["subject"] for i in json.loads(self.cli(1, "validate", "--json"))["items"]}
+        stale = {i["subject"] for i in json.loads(self.cli(1, "validate", "--list", "--json"))["items"]}
         self.assertEqual(stale, {"runners/keep-the-ledger"})
         (self.root / "specs/other.probata").write_text("component other {\n  owns rest\n}\n")
         self.assertIn("error[P143]", self.cli(1, "check"))

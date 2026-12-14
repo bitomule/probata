@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Installing, listing and configuring extensions, and validate running what it can, through the CLI.
+set -euo pipefail
+bin="${1:-probata}"
+if [[ ! -x "$bin" ]]; then bin="$(command -v "$bin")"; fi
+probata="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
+extensions="$(pwd)/extensions"
+unset BUILD_WORKING_DIRECTORY GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+python3 -I - "$extensions" "$probata" <<'PY'
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PROBATA = sys.argv.pop()
+EXTENSIONS = Path(sys.argv.pop())
+
+SPEC = '''component billing {
+  owns "src/"
+}
+
+method surface uses contract/snapshot;
+method cli uses suite/command;
+
+runner surface "extensions/contract/probata-contract" {
+  contracts: [["contracts/surface.txt", ["python3", "src/surface.py"]]]
+}
+
+runner cli "extensions/suite/probata-suite" {
+  command: ["python3", "run_tests.py"]
+}
+
+rule "The surface is the contract" {
+  when: "A program uses the billing library"
+  then: "It finds the functions the contract lists, with their signatures"
+  verify: [surface]
+}
+
+rule "Refunds are paid" {
+  when: "A buyer asks for a refund"
+  then: "The refund is paid"
+  verify: [cli]
+}
+'''
+SURFACE = "fn refund(order: OrderId) -> Refund\nstruct Refund { amount: Money }\n"
+CONTRACT = "# " + "spec: billing/the-surface-is-the-contract [surface]\n" + SURFACE
+
+
+class Extensions(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        # Runfiles are links: give install the plain folders a developer has.
+        self.sources = self.tmp / "sources"
+        for name in ("contract", "suite"):
+            shutil.copytree(EXTENSIONS / name, self.sources / name, symlinks=False)
+        self.root = self.tmp / "project"
+        (self.root / "src").mkdir(parents=True)
+        (self.root / "specs").mkdir()
+        (self.root / "contracts").mkdir()
+        (self.root / "specs" / "billing.probata").write_text(SPEC)
+        (self.root / "src" / "surface.py").write_text(f"print({SURFACE!r}, end='')\n")
+        (self.root / "contracts" / "surface.txt").write_text(CONTRACT)
+        (self.root / "run_tests.py").write_text("# " + "spec: billing/refunds-are-paid [cli]\nraise SystemExit(0)\n")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+
+    def cli(self, expected, *args):
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
+        return p.stdout + p.stderr
+
+    def install_all(self):
+        for name in ("contract", "suite"):
+            self.cli(0, "install", str(self.sources / name))
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+
+    # spec: extensions/projects-install-extensions-and-see-what-each-offers/install-an-extension [cli]
+    def test_install_checks_the_descriptor_copies_and_runs_nothing(self):
+        out = self.cli(0, "install", str(self.sources / "contract"))
+        self.assertIn("installed contract 1.0.0 in extensions/contract", out)
+        self.assertIn("method <name> uses contract/snapshot;", out)
+        command = self.root / "extensions" / "contract" / "probata-contract"
+        self.assertTrue(os.access(command, os.X_OK))
+        self.assertIn("pass --replace", self.cli(1, "install", str(self.sources / "contract")))
+        self.cli(0, "install", str(self.sources / "contract"), "--replace")
+        broken = self.tmp / "broken"
+        shutil.copytree(self.sources / "suite", broken)
+        (broken / "probata-suite").unlink()
+        self.assertIn("missing command probata-suite", self.cli(1, "install", str(broken)))
+        limited = self.tmp / "limited"
+        shutil.copytree(self.sources / "suite", limited)
+        descriptor = json.loads((limited / "extension.json").read_text())
+        descriptor["capabilities"]["command"]["limits"] = ["wall"]
+        (limited / "extension.json").write_text(json.dumps(descriptor))
+        self.assertIn("unknown limit `wall`", self.cli(1, "install", str(limited)))
+        self.assertFalse((self.root / "extensions" / "suite").exists(), "a refused extension installs nothing")
+
+    # spec: extensions/projects-install-extensions-and-see-what-each-offers/list-what-is-installed [cli]
+    def test_extensions_lists_capabilities_and_the_methods_that_use_them(self):
+        self.install_all()
+        listed = {e["name"]: e for e in json.loads(self.cli(0, "extensions", "--json"))["extensions"]}
+        self.assertEqual(sorted(listed), ["contract", "suite"])
+        surface, = listed["contract"]["capabilities"]
+        self.assertEqual((surface["uses"], surface["methods"]), ("contract/snapshot", ["surface"]))
+        self.assertTrue(surface["description"])
+        self.assertIn("suite/command  used by cli", self.cli(0, "extensions"))
+        shutil.copytree(self.sources / "suite", self.root / "extensions" / "misnamed")
+        listed = {e["name"]: e for e in json.loads(self.cli(1, "extensions", "--json"))["extensions"]}
+        self.assertIn("named `suite`", listed["misnamed"]["problem"])
+
+    # spec: extensions/projects-install-extensions-and-see-what-each-offers/configure-an-installed-capability [cli]
+    def test_a_runner_configures_the_capability_its_method_uses(self):
+        self.install_all()
+        self.cli(0, "check")
+        spec = self.root / "specs" / "billing.probata"
+        spec.write_text(SPEC.replace('runner cli "extensions/suite/probata-suite"', 'runner cli "tools/other"'))
+        self.assertIn("its runner must be \"extensions/suite/probata-suite\"", self.cli(1, "check"))
+
+    # spec: extensions/validation-runs-what-a-runner-can-and-lists-the-rest [cli]
+    # spec: extensions/extensions-check-more-than-bazel-tests/run-any-command [cli]
+    def test_validate_runs_pending_checks_and_list_only_lists(self):
+        self.install_all()
+        listed = json.loads(self.cli(1, "validate", "--list", "--json"))
+        self.assertEqual(listed["ran"], [])
+        self.assertEqual(sorted((i["kind"], i["state"]) for i in listed["items"]), [("test", "missing"), ("test", "missing")])
+        ran = json.loads(self.cli(1, "validate", "--json"))
+        self.assertEqual(sorted((r["check"], r["passed"]) for r in ran["ran"]),
+                         [("billing/refunds-are-paid[cli]", True), ("billing/the-surface-is-the-contract[surface]", True)])
+        self.assertEqual(sorted(i["kind"] for i in ran["items"]), ["adequate", "adequate"], "what is left needs a judge")
+        self.assertEqual(json.loads(self.cli(1, "validate", "--json"))["ran"], [], "nothing pending, nothing runs")
+
+    # spec: extensions/extensions-check-more-than-bazel-tests/check-a-structured-contract [cli]
+    def test_a_contract_passes_only_when_the_code_prints_it(self):
+        self.install_all()
+        (self.root / "src" / "surface.py").write_text(f"print({SURFACE.replace('-> Refund', '-> Option<Refund>')!r}, end='')\n")
+        ran = {r["check"]: r for r in json.loads(self.cli(1, "validate", "--json"))["ran"]}
+        failed = ran["billing/the-surface-is-the-contract[surface]"]
+        self.assertFalse(failed["passed"])
+        self.assertIn("contracts/surface.txt:1: the contract says 'fn refund(order: OrderId) -> Refund'", failed["detail"])
+        (self.root / "src" / "surface.py").write_text(f"print({SURFACE!r} + '   ', end='')\n")
+        (self.root / "contracts" / "surface.txt").write_text(CONTRACT.replace("struct", "# " + "spec: billing/the-surface-is-the-contract [surface]\nstruct"))
+        ran = {r["check"]: r for r in json.loads(self.cli(1, "validate", "--json"))["ran"]}
+        self.assertTrue(ran["billing/the-surface-is-the-contract[surface]"]["passed"], "marks and trailing spaces aside")
+        (self.root / "src" / "surface.py").write_text("raise SystemExit(4)\n")
+        ran = {r["check"]: r for r in json.loads(self.cli(1, "validate", "--json"))["ran"]}
+        self.assertIn("the command exited 4", ran["billing/the-surface-is-the-contract[surface]"]["detail"])
+
+
+unittest.main(argv=["extensions_cli_test"])
+PY
