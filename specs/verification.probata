@@ -57,7 +57,7 @@ rule "People and agents judge what tests cannot" {
 
   rule "Record a judgment" {
     when: "A judge runs `probata judge <ref> met|unmet --method <name> --by agent|person --reasoning <text>`"
-    then: "Refuse a judge other than the method's. Record the verdict at a fingerprint of the rule's meaning and criteria, the method, its judge and the evidence files it names. Validate lists the judgment until it is recorded, again when any of those changes, and as failed while it is unmet. Pending judgments do not hold back the adequate review of the rule's tests."
+    then: "Refuse a judge other than the method's. Record the verdict at a fingerprint of the rule's meaning and criteria, the method, its judge and the evidence files it names. An evidence file git tracks but that cannot be read from disk is named by validate, which lists the judgment as missing, and recording it is refused, even when the other evidence files are readable. Validate lists the judgment until it is recorded, again when any of those changes, and as failed while it is unmet. Pending judgments do not hold back the adequate review of the rule's tests."
     verify: [unit, cli]
   }
 
@@ -69,7 +69,7 @@ rule "People and agents judge what tests cannot" {
 
   rule "A code judgment needs code to read" {
     when: "An agent or a person method judges a rule whose scope matches no tracked file, or that has no code to read: no file is marked as implementing it, matches its scopes or belongs to its component"
-    then: "The specs stay valid before the code exists. Validate lists the judgment as missing, naming the scope that matches no file or saying there is no code to read, and recording it is refused until there is. A scope whose files are removed after a judgment reopens it the same way."
+    then: "The specs stay valid before the code exists. Validate lists the judgment as missing, naming the scope that matches no file or saying there is no code to read, and recording it is refused until there is. A scope whose files are removed after a judgment reopens it the same way, and so does a file it reads that git still tracks but that cannot be read from disk, even when the other files it reads are readable."
     verify: [unit]
   }
 }
