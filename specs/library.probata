@@ -46,7 +46,7 @@ rule "Programs can use Probata as a library" {
 
   rule "Name each result by its fingerprint" {
     when: "A program lists what is left to validate or asks for the fingerprint of a result of a subject, of a folder or of a commit"
-    then: "Each test, judgment, adequate and composition item carries the fingerprint its result is recorded at, the same one asking for it gives; an item with nothing to record carries none, and asking for it says why."
+    then: "Each test, judgment, adequate and composition item carries the fingerprint its result is recorded at, the same one asking for it gives; an item with nothing to record carries none, and asking for it says why. A judgment with no code to read or whose evidence matches no file has nothing to record: judging it is refused for the same reason."
     verify: [unit]
   }
 

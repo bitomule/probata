@@ -413,7 +413,6 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 missing.clone_from(&gone);
             }
             let fp = ji.fingerprint();
-            item.fingerprint = Some(fp.clone());
             item.by = Some(j.by.clone());
             let path = cx.root.join(".probata/ledger").join(&c.id).join("methods").join(&ledger_id).join(format!("{method}.json"));
             item.read.extend(criteria.iter().map(|t| format!("[{method}] criterion: {t}")));
@@ -427,6 +426,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                     "missing"
                 }
                 None => {
+                    item.fingerprint = Some(fp.clone());
                     let (s, changed) = state_of(cx, &path, &fp, &ji)?;
                     item.changed = changed;
                     s

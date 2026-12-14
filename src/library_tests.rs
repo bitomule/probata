@@ -249,7 +249,8 @@ fn shop(name: &str, under: &str) -> (PathBuf, PathBuf) {
 fn bare(repository: &Path) -> PathBuf {
     let to = repository.with_extension("git");
     let _ = std::fs::remove_dir_all(&to);
-    stage(repository, &["clone", "-q", "--bare", ".", to.to_str().unwrap()]);
+    // A local clone copies the object files, and fails when git repacks them meanwhile.
+    stage(repository, &["clone", "-q", "--bare", "--no-local", ".", to.to_str().unwrap()]);
     to
 }
 
@@ -415,4 +416,42 @@ fn a_baseline_reads_runner_packages_from_the_root_named() {
     let base = baseline(&Source::Commit("HEAD"), &[root.join("specs")], "HEAD", &root).unwrap();
     assert!(base.model.packages.contains_key("unit"), "{:?}", base.model.packages);
     let _ = std::fs::remove_dir_all(&repository);
+}
+
+const JUDGMENTS: &str = "component desk;\n\nmethod review judged agent;\nmethod look judged capture;\n\nrule \"No code\" {\n  when: \"w\"\n  then: \"t\"\n  verify: [review]\n  criteria: [\"c\"]\n}\n\nrule \"No shot\" {\n  when: \"w\"\n  then: \"t\"\n  verify: [look]\n  criteria: [\"c\"]\n  evidence: [\"shots/*.png\"]\n}\n\nrule \"Ready\" {\n  when: \"w\"\n  then: \"t\"\n  verify: [look]\n  criteria: [\"c\"]\n  evidence: [\"media/*.png\"]\n}\n";
+
+// spec: library/programs-can-use-probata-as-a-library/name-each-result-by-its-fingerprint [unit]
+#[test]
+fn a_judgment_with_nothing_to_judge_has_no_fingerprint_anywhere() {
+    let root = repo("nothing-to-judge", &[("specs/desk.probata", JUDGMENTS), ("media/ready.png", "shot")]);
+    commit(&root, "desk");
+    let ws = crate::load(&[root.join("specs")], &root);
+    let snapshot = open_at(&root, "HEAD").unwrap();
+    let cases = [
+        ("desk/no-code", "review", Some("no code to read")),
+        ("desk/no-shot", "look", Some("evidence `shots/*.png` matches no file")),
+        ("desk/ready", "look", None),
+    ];
+    for (place, items) in [("folder", ws.validate(&root).unwrap()), ("commit", snapshot.validate().unwrap())] {
+        assert_eq!(items.len(), cases.len(), "{place}: {items:?}");
+        for (subject, method, why) in cases {
+            let item = items.iter().find(|i| i.subject == subject).unwrap();
+            let asked = match place {
+                "folder" => ws.fingerprint(&root, subject, "judgment", Some(method)),
+                _ => snapshot.fingerprint(subject, "judgment", Some(method)),
+            };
+            assert_eq!((item.state, item.by.as_deref()), ("missing", Some("agent")), "{place} {subject}");
+            match why {
+                Some(why) => {
+                    assert_eq!(item.fingerprint, None, "{place} {subject}");
+                    let error = asked.unwrap_err();
+                    assert!(error.contains(why), "{place} {subject}: {error}");
+                    let args = JudgeArgs { reference: subject.into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "read".into(), nearest_wrong: None, method: Some(method.into()), by: Some("agent".into()) };
+                    assert_eq!(ws.judge(&root, &args).unwrap_err(), error, "judge and fingerprint agree");
+                }
+                None => assert_eq!(item.fingerprint.as_ref(), Some(&asked.unwrap()), "{place} {subject}"),
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }

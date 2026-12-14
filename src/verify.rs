@@ -370,7 +370,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
                 _ => return Err(format!("`{method}` is judged by {}: pass --by {}", j.by, j.by)),
             }
             if let Some(why) = j.missing {
-                return Err(format!("{why}: add it before judging"));
+                return Err(nothing_to_judge(&why));
             }
             evidence = j.evidence.iter().map(|(f, h)| format!("{f} {h}")).collect();
             inputs = j.inputs;
@@ -527,6 +527,11 @@ pub struct Item {
     pub by: Option<String>,
 }
 
+/// Why a judgment cannot be recorded yet, the same from `judge` and `fingerprint`.
+fn nothing_to_judge(why: &str) -> String {
+    format!("{why}: add it before judging")
+}
+
 /// The current fingerprint of one result of `subject`: the check of a test method (`test`), a
 /// judgment method's (`judgment`), the joint review (`adequate`) or a parent's (`composition`).
 /// Only `test` and `judgment` name a method. An error says why there is none.
@@ -549,10 +554,18 @@ pub fn fingerprint(cx: &Context, subject: &str, kind: &str, method: Option<&str>
             review.map(|r| r.0).ok_or_else(|| format!("`{subject}` has no joint review: every automated method must pass first"))
         }
         ("test" | "judgment", Some(method)) => {
-            let found = evaluation(cx, comp, subject)?.and_then(|e| match kind {
-                "judgment" => e.judgments.iter().find(|j| j.method == method).map(|j| j.fingerprint.clone()),
-                _ => e.fingerprint_of(method).map(str::to_string),
-            });
+            let evaluation = evaluation(cx, comp, subject)?;
+            let found = match (kind, &evaluation) {
+                ("judgment", Some(e)) => match e.judgments.iter().find(|j| j.method == method) {
+                    Some(j) => match &j.missing {
+                        Some(why) => return Err(nothing_to_judge(why)),
+                        None => Some(j.fingerprint.clone()),
+                    },
+                    None => None,
+                },
+                (_, Some(e)) => e.fingerprint_of(method).map(str::to_string),
+                _ => None,
+            };
             found.ok_or_else(|| format!("`{subject}` has no {kind} of `{method}` to record: no such method, no test cites it or it has no runner"))
         }
         _ => Err(format!("`{kind}` is not a kind of result: test, judgment, adequate or composition")),
@@ -603,8 +616,8 @@ pub mod tests {
     }
 
     pub fn stage(root: &Path, args: &[&str]) {
-        let ok = Command::new("git").arg("-C").arg(root).args(args).output().unwrap().status.success();
-        assert!(ok, "git {args:?}");
+        let out = Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
     const SUITE: &str = "component suite;\n\nmethod unit;\nmethod manual;\n";

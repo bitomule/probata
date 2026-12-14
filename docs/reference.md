@@ -824,7 +824,8 @@ clean: no automated checks or judgements pending
 With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "subject", "state",
 "read": [..], "method", "changed": [..], "fingerprint", "by" }] }` on one line; `method` is absent
 for `adequate` and `composition`. `fingerprint` is what the item's result is recorded at, absent
-while there is nothing to record (`untested`, `unrun`, `manual`); `by`, on a `judgment`, is `agent`
+while there is nothing to record (`untested`, `unrun`, `manual`, and a `judgment` with no code to read
+or whose evidence matches no file); `by`, on a `judgment`, is `agent`
 or `person`. Only `manual` items never make the status `pending`.
 
 A `stale` item carries `changed`: what was added, removed or changed since its newest entry
