@@ -247,7 +247,7 @@ component checkout {
 }
 ```
 
-Each entry starts with `owns`, `exempt`, `depends`, `scope`, `seen` or `screens` and means what the
+Each entry starts with `owns`, `exempt`, `depends`, `scope`, `regenerates`, `seen` or `screens` and means what the
 statement of the same name means (below; `seen in` and `screens` in §1); anything else in the block
 is `P110`.
 
@@ -330,6 +330,54 @@ component's own `owns`. The path is a word or a quoted string, and is one of:
 
 Paths use `/`, are relative to the coverage root (§12), and may not start with `/` or contain a `.`
 or `..` segment (`P010`). Any other form is `P010`.
+
+`owns rest;` makes the component own what is left: every versioned file that no other component
+owns, that is not exempt, and that is neither a `.probata` file nor under `.probata/`, less its own
+`owns not`. A file leaves it as soon as another component owns it. A project has at most one such
+component, it names no `owns` path of its own, and `owns rest` is given once (`P143`). Its rules'
+checks rest on all of those files (§14), so a change anywhere outside other components reopens them.
+
+### `regenerates`
+
+```probata
+regenerates "src/checkout/api/";
+```
+
+Exactly `regenerates "<path>";`: one quoted path, folder or glob, relative to the root, without `.`
+or `..` (`P010`). It names files the component's specs regenerate, so a client can set them aside
+and rebuild them from the specs. Coverage (§12) reports `C013` when the path matches no versioned
+file or a file the component does not own. Views and the graph list them.
+
+### `boundary`
+
+```probata
+boundary method-execution {
+  title: "Method execution"
+  consumers: [runners, "any compatible runner"]
+  operations: [resolve, run]
+  events: [result-reported]
+  data: [ledger]
+  writers: [host]
+  contract: "docs/method-protocol.md"
+  compatibility: "Fields are only added; a runner of probata.methods/1 keeps working"
+}
+```
+
+A contract the component provides: what a consumer can rely on when the provider is replaced
+([boundaries](boundaries.md)). The component that declares it is its provider. Its properties:
+
+| Property | Value | Notes |
+|---|---|---|
+| `title` | non-blank text | Required. |
+| `consumers` | a non-empty list: a component by name, or an outside consumer as quoted text | Required. A name that is no component is `P141`. |
+| `operations`, `events`, `data` | non-empty lists of kebab-case names | What crosses it; at least one of the three. A name appears once across them. |
+| `writers` | a non-empty list of components | Who may write its `data`; only with `data`. Without it, the provider alone. A name that is no component is `P141`. |
+| `contract` | a quoted path relative to the root | Optional. The authoritative representation (a schema, a protocol document); coverage reports `C014` when it is not a versioned file. |
+| `compatibility` | non-blank text | Required. What stays compatible and how a consumer detects a break. |
+
+Anything else, a missing required property or a malformed value is `P140`. A boundary's id shares
+the namespace of the component's rules, machines, terms and ADRs (`P070`). A rule promises a
+crossing with `crosses` (§5); a crossing that no rule crosses is warning `W111` at the boundary.
 
 ### `exempt`
 
@@ -446,6 +494,7 @@ meaning.
 | `examples` | a table: a header row and at least one more | Optional. Each `<name>` in `when`, `then` or `given` names one of its columns (`P122`); the rule holds for every row. Without `examples`, `<name>` is plain text. |
 | `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
 | `criteria` | a non-empty list of non-blank texts | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
+| `crosses` | a non-empty list of quoted `boundary/name` or `component/boundary/name` | Optional. The operations, events or data of a boundary (§4) the rule promises. One that names nothing is `P142`; another component's needs `depends on` (`P091`). |
 | `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every tracked file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no tracked file stops `validate` (exit 2). |
 | `evidence` | a non-empty list of quoted paths or globs relative to the root, without `..` | The files a capture or a video judge looks at. Required when `verify` lists one, and only then (`P124`). |
 
@@ -1374,6 +1423,10 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P124` | rule `r` is judged on a capture or a video: give `evidence` | `evidence` missing on a rule a capture or video method verifies, present on one none does, or not a list of relative paths (§5). |
 | `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with supersedes. |
 | `P126` | assets needs a non-empty list of paths or globs | `assets` that is not a non-empty list of relative paths inside the root (§5). |
+| `P140` | boundary `b` needs `p` / `p` of boundary `b` is empty or malformed | A boundary without its title, consumers, compatibility or crossings, with an unknown property, a malformed value, a repeated crossing, or writers without data (§4). |
+| `P141` | consumer or writer `x` of boundary `b` names no component | A consumer or writer given by name that is not a component; quote an outside consumer (§4). |
+| `P142` | `x` names no operation, event or data of a boundary | A `crosses` entry that names no crossing, or that is not a list of quoted references (§5). |
+| `P143` | `c` owns the rest, and so does `d` | More than one component with `owns rest`, one that also names `owns` paths, or `owns rest` twice (§4). |
 | `P130` | rule `r` needs a place because component `c` has screens | A method rule of a component with `screens` and no place of its own or of its component (§1). |
 | `P131` | `x` is not a place / … already says where it is seen / `x` is not a screen id / screen `s` is listed twice / expected `screens [id, …]` / rule `r` has no methods, so nothing proves it anywhere | A malformed place or screen list, or a place on a rule that only groups others (§1). |
 | `P132` | rule `r` is seen in `p`, but its methods look lower (…) | Every method of the rule sees below its place: add one that sees it (§1). |
@@ -1387,6 +1440,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `W106` | `depends on c` is never used | A dependency nothing in the component cites. |
 | `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
 | `W110` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead | A rule resting on an ADR that a later one superseded: the rule still checks, but what it was judged against no longer stands. |
+| `W111` | boundary `b` declares kind `x`, but no rule crosses it | A crossing of a boundary without a rule that says what it does (§4). |
 
 ### Coverage problems (`C`)
 
@@ -1399,6 +1453,9 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `C005` | owned by `comp` and exempt at once | A file both owned and exempt. Error. |
 | `C008` | `spec: x` has `c`, which no reference has | A mark with characters no reference has; it is not read. Warning. |
 | `C011` | Invalid implementation link | A production annotation must name a declared component or rule. |
+| `C012` | `scope p` of `comp` matches no versioned file | A component's or rule's scope that matches nothing. Error. |
+| `C013` | `regenerates p` of `comp` matches no versioned file / matches a file `comp` does not own | Error. |
+| `C014` | contract `p` of boundary `b` is not a versioned file | Error. |
 
 Positions: syntax and structure errors carry the exact line and column. `P070`, the dependency and
 reference checks (`P090`–`P093`), the decision checks of `P095` that need the whole model,

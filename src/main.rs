@@ -11,6 +11,7 @@ mod model;
 mod places;
 mod methods;
 mod render;
+mod boundaries;
 mod rename;
 mod ledger;
 mod syntax;
@@ -188,6 +189,7 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
     diags.extend(methods::package::load(&mut model, root));
     diags.extend(rules::check(&model));
     diags.extend(places::check(&model));
+    diags.extend(boundaries::check(&model));
     timing::mark("parse and check specs");
     (model, diags)
 }

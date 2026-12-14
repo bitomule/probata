@@ -233,7 +233,11 @@ impl Context<'_> {
         if let Some(v) = self.owned.borrow().get(&c.id) {
             return v.clone();
         }
-        let v: Rc<Vec<String>> = Rc::new(self.matching(c.owns.iter().map(|o| o.path.as_str())).into_iter().filter(|f| owned(c, f)).cloned().collect());
+        let v: Rc<Vec<String>> = Rc::new(if c.owns_rest.is_some() {
+            self.files.iter().filter(|f| crate::boundaries::owns(self.model, c, f)).cloned().collect()
+        } else {
+            self.matching(c.owns.iter().map(|o| o.path.as_str())).into_iter().filter(|f| owned(c, f)).cloned().collect()
+        });
         self.owned.borrow_mut().insert(c.id.clone(), v.clone());
         v
     }

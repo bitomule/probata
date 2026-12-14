@@ -42,7 +42,7 @@
           ]
         },
         {
-          "match": "\\b(given|when|then|examples|verify|criteria|evidence|assets|title|body|supersedes|rests on)\\s*(:)",
+          "match": "\\b(given|when|then|examples|verify|criteria|evidence|assets|crosses|title|body|supersedes|rests on)\\s*(:)",
           "captures": { "1": { "name": "keyword.other.probata" }, "2": { "name": "punctuation.separator.probata" } }
         }
       ]

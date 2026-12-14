@@ -87,6 +87,24 @@ pub struct Component {
     /// The screens it draws: `screens [id, …]`. With any, every rule needs a place.
     #[serde(skip)]
     pub screens: Vec<(String, Loc)>,
+    /// `owns rest`: it owns every versioned file no other component owns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owns_rest: Option<Loc>,
+    /// Files its specs regenerate.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub regenerates: Vec<Owns>,
+    /// What crosses between this component, their provider, and their consumers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub boundaries: Vec<Boundary>,
+}
+
+/// `boundary <id> { … }`: a contract the component provides; `crate::boundaries` reads its
+/// properties.
+#[derive(Debug, Serialize)]
+pub struct Boundary {
+    pub id: String,
+    pub props: Vec<crate::rules::Prop>,
+    pub loc: Loc,
 }
 
 /// An architecture decision record a rule rests on. Its status and the record that replaces it
@@ -319,8 +337,8 @@ impl<'a> Builder<'a> {
         // `component id { owns "…" … }`: the block holds ownership, exemptions and dependencies.
         for s in first.body.iter().flatten() {
             match s.keyword() {
-                Some("owns" | "exempt" | "depends" | "scope" | "seen" | "screens") => self.top(&mut comp, s),
-                _ => self.err(s.pos, "P110", "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\"`, `scope \"path\"`, `depends on <component>`, `seen in <place>` and `screens [id, …]`"),
+                Some("owns" | "exempt" | "depends" | "scope" | "seen" | "screens" | "regenerates") => self.top(&mut comp, s),
+                _ => self.err(s.pos, "P110", "a component block holds `owns \"path\"`, `owns not \"path\"`, `owns rest`, `exempt \"path\"`, `scope \"path\"`, `regenerates \"path\"`, `depends on <component>`, `seen in <place>` and `screens [id, …]`"),
             }
         }
         for s in stmts {
@@ -343,6 +361,27 @@ impl<'a> Builder<'a> {
         match s.keyword() {
             Some("component") => self.err(s.pos, "P021", "one `component` per file, on its first line"),
             Some("scope") => self.scope(&mut comp.scopes,s),
+            Some("owns") if s.body.is_none() && s.head.len() == 2 && matches!(&s.head[1].tok, Tok::Word(w) if w == "rest") => {
+                if comp.owns_rest.is_some() {
+                    self.err(s.pos, "P143", "`owns rest` is given twice");
+                }
+                comp.owns_rest = Some(self.loc(s));
+            }
+            Some("regenerates") => {
+                let mut paths = vec![];
+                self.scope(&mut paths, s);
+                comp.regenerates.extend(paths.into_iter().map(|path| Owns { path, loc: self.loc(s) }));
+            }
+            Some("boundary") => {
+                let (Some(id), Some(items)) = (word(s.head.get(1)), &s.props) else {
+                    return self.err(s.pos, "P140", "a boundary is `boundary <id> { title: … consumers: [...] … }`");
+                };
+                if !is_kebab(id) || s.head.len() != 2 {
+                    self.err(s.pos, "P140", "a boundary has one kebab-case identifier");
+                }
+                let props = self.props(items, &format!("boundary `{id}`"));
+                comp.boundaries.push(Boundary { id: id.into(), props, loc: self.loc(s) });
+            }
             Some("owns") => {
                 let negated = word(s.head.get(1)) == Some("not");
                 let at = if negated { 2 } else { 1 };
@@ -513,7 +552,7 @@ impl<'a> Builder<'a> {
             Some(k) => self.err(
                 s.pos,
                 "P016",
-                format!("unknown declaration `{k}`: expected term, rule, machine, adr, method, runner, owns, exempt, scope or depends on"),
+                format!("unknown declaration `{k}`: expected term, rule, machine, adr, boundary, method, runner, owns, exempt, scope, regenerates or depends on"),
             ),
             None => self.err(s.pos, "P016", "a declaration starts with a keyword"),
         }
@@ -828,6 +867,7 @@ pub fn check_components(model: &Model) -> Vec<Diagnostic> {
             .chain(comp.rules.iter().map(|x| (x.id.as_str(), &x.loc)))
             .chain(comp.machines.iter().map(|x| (x.id.as_str(), &x.loc)))
             .chain(comp.decisions.iter().map(|x| (x.id.as_str(), &x.loc)))
+            .chain(comp.boundaries.iter().map(|x| (x.id.as_str(), &x.loc)))
             .collect();
         // The later declaration, by file and line, is the duplicate of the earlier one.
         let file_order = |f: &str| comp.files.iter().position(|x| x == f).unwrap_or(usize::MAX);

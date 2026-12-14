@@ -48,10 +48,13 @@ pub fn decision_json(comp: &Component, d: &Decision, rested_on_by: Vec<String>) 
     })
 }
 
-fn component_json(c: &Component) -> Value {
+fn component_json(model: &Model, c: &Component) -> Value {
     let mut v = json!({ "id": c.id });
     for (k, x) in changes::component_meaning(c) {
         v[k] = x;
+    }
+    if !c.boundaries.is_empty() {
+        v["boundaries"] = json!(c.boundaries.iter().map(|b| crate::boundaries::json(model, c, b)).collect::<Vec<_>>());
     }
     v["source"] = json!(c.loc.as_ref().map(source));
     v
@@ -134,7 +137,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
     let old = base.map(|b| &b.model);
     let (mut rules, mut events, mut decisions, mut components, mut machines) = (vec![], vec![], vec![], vec![], vec![]);
     for c in model.components.values() {
-        let mut v = component_json(c);
+        let mut v = component_json(model, c);
         if let Some(o) = old {
             changes::put(&mut v, changes::component_mark(o, model, &c.id));
         }
@@ -215,7 +218,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
         let now_events = changes::event_refs(model);
         for c in o.components.values() {
             if !model.components.contains_key(&c.id) {
-                let mut v = component_json(c);
+                let mut v = component_json(o, c);
                 changes::put(&mut v, ("removed", None));
                 components.push(v);
             }

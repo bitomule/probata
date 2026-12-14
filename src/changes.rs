@@ -159,6 +159,15 @@ pub fn component_meaning(c: &Component) -> Fields {
     m.insert("owns".into(), json!(c.owns.iter().map(|o| &o.path).collect::<Vec<_>>()));
     m.insert("owns_not".into(), json!(c.owns_not.iter().map(|o| &o.path).collect::<Vec<_>>()));
     m.insert("exempt".into(), json!(c.exempt.iter().map(|e| &e.path).collect::<Vec<_>>()));
+    if c.owns_rest.is_some() {
+        m.insert("owns_rest".into(), json!(true));
+    }
+    if !c.regenerates.is_empty() {
+        m.insert("regenerates".into(), json!(c.regenerates.iter().map(|o| &o.path).collect::<Vec<_>>()));
+    }
+    if !c.boundaries.is_empty() {
+        m.insert("boundaries".into(), json!(c.boundaries.iter().map(|b| crate::rules::props_json(&b.props)).collect::<Vec<_>>()));
+    }
     m
 }
 

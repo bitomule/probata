@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::diag::Severity;
 use crate::model::{Loc, Model};
 
-const TOP: &[&str] = &["component", "depends", "term", "rule", "machine", "adr", "method", "runner", "owns", "exempt", "scope"];
+const TOP: &[&str] = &["component", "depends", "term", "rule", "machine", "adr", "boundary", "method", "runner", "owns", "exempt", "scope", "regenerates"];
 const MACHINE: &[&str] = &["verify", "states"];
 
 struct Server {
@@ -408,7 +408,7 @@ impl Server {
                     .map(|n| (n.clone(), "verification method".into())).collect());
             }
             if body.matches('"').count() % 2 != 0 { return vec![]; }
-            let mut keys = if method_rule { vec!["given", "when", "then", "examples", "verify", "criteria", "evidence", "assets"] } else { vec!["title", "body", "supersedes"] };
+            let mut keys = if method_rule { vec!["given", "when", "then", "examples", "verify", "criteria", "evidence", "assets", "crosses"] } else { vec!["title", "body", "supersedes"] };
             if method_rule {
                 let mut decisions = vec![];
                 for c in model.components.values() {
@@ -593,7 +593,7 @@ mod tests {
         assert!(diags.iter().all(|d| d.severity != Severity::Error), "{diags:?}");
         let s = Server { roots: vec![], open: BTreeMap::new(), models: BTreeMap::new(), published: BTreeSet::new() };
         let base = "component item;\nrule \"Other\" {\n  ";
-        assert_eq!(labels(&s, &model, base), ["given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "rests on:"]);
+        assert_eq!(labels(&s, &model, base), ["given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "crosses:", "rests on:"]);
         assert_eq!(labels(&s, &model, &format!("{base}verify: [unit, ")), ["cli"]);
         assert_eq!(labels(&s, &model, &format!("{base}rests on: [")), ["\"keep\""]);
         assert!(labels(&s, &model, &format!("{base}then: \"like [[")).contains(&"card".to_string()));
