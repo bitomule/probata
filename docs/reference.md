@@ -1421,6 +1421,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `W111` | boundary `b` declares kind `x`, but no rule crosses it | A crossing of a boundary without a rule that says what it does (§4). |
 | `W112` | component `c` owns n files, more than N | Every check of its rules and events rests on all of them: split it or map each rule's implementation (§10, `check`). |
 | `W113` | methods `a` and `b` run `p` with the same settings | Each pass runs the same tests twice: verify the rules with one of them (§10, `check`). |
+| `W114` | proposed file `f` is not a spec under the paths read: it is not read | A library caller's proposal adds or replaces a file that reading the folder would not read once written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, or not a `.probata` file ([library](library.md)). |
 
 ### Coverage problems (`C`)
 
