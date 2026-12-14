@@ -19,6 +19,9 @@ struct Commands {
     evidence: String,
     #[serde(default)]
     selectors: Vec<String>,
+    /// `execution`: the extension takes the run's `timeout` as a limit on execution alone.
+    #[serde(default)]
+    limits: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -29,6 +32,7 @@ pub struct Package {
     pub run: String,
     pub evidence: String,
     pub selectors: Vec<String>,
+    pub measures_execution: bool,
 }
 
 impl Package {
@@ -65,7 +69,11 @@ fn read(root: &Path, uses: &str) -> Result<Option<Package>, String> {
         }
         Ok(path)
     };
+    if let Some(bad) = c.limits.iter().find(|l| *l != "execution") {
+        return Err(format!("{manifest}: unknown limit `{bad}`: only `execution`"));
+    }
     Ok(Some(Package {
+        measures_execution: c.limits.iter().any(|l| l == "execution"),
         uses: uses.into(),
         manifest,
         resolve: command(c.resolve)?,
@@ -113,4 +121,37 @@ pub fn load(model: &mut Model, root: &Path) -> Vec<Diagnostic> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn package(name: &str, limits: &str) -> Result<Option<Package>, String> {
+        let base = std::env::var("TEST_TMPDIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let root = base.join(format!("probata-limits-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("extensions/tool")).unwrap();
+        std::fs::write(root.join("extensions/tool/run"), "#!/bin/sh\n").unwrap();
+        let manifest = format!(r#"{{"name":"tool","version":"1","protocol":"{PROTOCOL}","capabilities":{{"test":{{"resolve":"run","run":"run","evidence":"run"{limits}}}}}}}"#);
+        std::fs::write(root.join("extensions/tool/extension.json"), manifest).unwrap();
+        let pkg = read(&root, "tool/test");
+        let _ = std::fs::remove_dir_all(&root);
+        pkg
+    }
+
+    // spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/cut-a-hung-build [unit]
+    #[test]
+    fn an_extension_that_measures_execution_is_bounded_by_hang() {
+        let limits = Limits { timeout: std::time::Duration::from_secs(600), hang: std::time::Duration::from_secs(14400) };
+        let measuring = package("measuring", r#","limits":["execution"]"#).unwrap().unwrap();
+        assert!(measuring.measures_execution);
+        assert_eq!(wait_limit(Some(&measuring), &limits).as_secs(), 14400, "the queue may take longer than the tests");
+        let plain = package("plain", "").unwrap().unwrap();
+        assert!(!plain.measures_execution);
+        assert_eq!(wait_limit(Some(&plain), &limits).as_secs(), 600);
+        assert_eq!(wait_limit(None, &limits).as_secs(), 600, "a runner without a package is stopped at its timeout");
+        let err = package("unknown", r#","limits":["wall"]"#).unwrap_err();
+        assert!(err.contains("unknown limit `wall`"), "{err}");
+    }
 }

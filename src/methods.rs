@@ -30,7 +30,35 @@ fn selectors(d: &RunnerDecl) -> Result<Vec<String>, String> {
         .map_err(|_| "selectors must be a list of project paths".into())
 }
 
+fn duration(v: Option<Value>, name: &str, default: Duration) -> Result<Duration, String> {
+    match v {
+        None => Ok(default),
+        Some(t) => Ok(Duration::from_secs(
+            t.as_str()
+                .and_then(crate::model::duration_secs)
+                .filter(|s| *s > 0)
+                .ok_or(format!("{name} must be a positive duration such as 10min"))?,
+        )),
+    }
+}
+
+/// A runner's limits: `timeout` bounds the run, or only its execution when the extension measures
+/// it (it starts the clock when the tool leaves its queue); `hang` then bounds the whole call.
+pub struct Limits {
+    pub timeout: Duration,
+    pub hang: Duration,
+}
+
+fn limits(d: &RunnerDecl) -> Result<Limits, String> {
+    let config = crate::rules::props_json(&d.settings);
+    Ok(Limits {
+        timeout: duration(config.get("timeout").cloned(), "timeout", process::RUN)?,
+        hang: duration(config.get("hang").cloned(), "hang", process::HANG)?,
+    })
+}
+
 fn settings(d: &RunnerDecl) -> Result<(Value, Vec<String>, Duration), String> {
+    limits(d)?;
     let mut config = crate::rules::props_json(&d.settings);
     let obj = config.as_object_mut().unwrap();
     obj.remove("selectors");
@@ -43,15 +71,8 @@ fn settings(d: &RunnerDecl) -> Result<(Value, Vec<String>, Duration), String> {
     {
         return Err("inputs must be relative to the project root".into());
     }
-    let timeout = match obj.remove("timeout") {
-        None => process::RUN,
-        Some(t) => Duration::from_secs(
-            t.as_str()
-                .and_then(crate::model::duration_secs)
-                .filter(|s| *s > 0)
-                .ok_or("timeout must be a positive duration such as 10min")?,
-        ),
-    };
+    obj.remove("hang");
+    let timeout = duration(obj.remove("timeout"), "timeout", process::RUN)?;
     Ok((config, inputs, timeout))
 }
 
@@ -586,10 +607,15 @@ fn call<T: serde::de::DeserializeOwned>(
 ) -> Result<Vec<T>, String> {
     let (config, _, timeout) = settings(d)?;
     let mut req = json!({"protocol":PROTOCOL,"request":if task.is_some(){"run"}else{"resolve"},"config":config,"method":d.name,"checks":checks});
+    let package=cx.model.packages.get(&d.name);
+    let wait = wait_limit(package, &limits(d)?);
     if let Some(t) = task {
         req["task"] = json!(t);
+        req["limits"] = json!({ "execution": timeout.as_secs() });
+        if let Some(dir) = cx.pass.borrow().as_ref() {
+            req["pass"] = json!(dir.display().to_string());
+        }
     }
-    let package=cx.model.packages.get(&d.name);
     let mut exe=process::exe(d,&cx.root);
     if let Some(pkg)=package {
         req["uses"]=json!(pkg.uses);
@@ -599,7 +625,7 @@ fn call<T: serde::de::DeserializeOwned>(
         &exe,
         &cx.root,
         &req,
-        timeout,
+        if task.is_some() { wait } else { timeout },
     )?;
     if let (Some(pkg),Some(_))=(package,task) {
         req["request"]=json!("evidence");
@@ -609,6 +635,12 @@ fn call<T: serde::de::DeserializeOwned>(
     }
     let key = if task.is_some() { "results" } else { "tasks" };
     serde_json::from_value(response[key].take()).map_err(|e| format!("invalid {key}: {e}"))
+}
+
+/// How long the host waits for a run: the whole `timeout`, unless the extension measures the
+/// execution itself, when only `hang` bounds the call, queue included.
+pub fn wait_limit(package: Option<&package::Package>, l: &Limits) -> Duration {
+    if package.is_some_and(|p| p.measures_execution) { l.hang } else { l.timeout }
 }
 
 fn plan(cx: &Context, d: &RunnerDecl, checks: &[Check]) -> Result<Vec<Task>, String> {
@@ -705,6 +737,19 @@ pub fn execute(cx: &Context, all: bool, ws: &crate::Workspace) -> Result<Vec<Fil
     if latest.try_exists().map_err(|e|e.to_string())? {
         std::fs::remove_file(latest).map_err(|e|e.to_string())?;
     }
+    // Summaries the extensions share within this pass, so a shared target runs once.
+    let pass = dir.join("pass");
+    if pass.exists() {
+        std::fs::remove_dir_all(&pass).map_err(|e| e.to_string())?;
+    }
+    *cx.pass.borrow_mut() = Some(pass.clone());
+    let out = execute_pass(cx, all, ws);
+    *cx.pass.borrow_mut() = None;
+    let _ = std::fs::remove_dir_all(&pass);
+    out
+}
+
+fn execute_pass(cx: &Context, all: bool, ws: &crate::Workspace) -> Result<Vec<FileRun>, String> {
     let mut groups: BTreeMap<String, Vec<Check>> = BTreeMap::new();
     for (name, c, valid) in evaluations(cx)?.into_iter().flat_map(|e| e.checks) {
         if all || !valid {

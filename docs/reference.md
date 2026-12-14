@@ -309,9 +309,11 @@ runner e2e "tools/e2e.sh" {
 [method protocol](method-protocol.md). The method must be declared and not `manual`, a method has
 one runner, and the path is relative to the root, without `.` or `..` (`P117`, `P119`). The
 optional settings block holds `name: value` properties. The host reads `inputs` (a list of
-relative paths or globs whose changes re-open the check), `selectors` (more such paths) and
-`timeout` (`"90s"`, `"10min"` or `"2h"`, more than zero, one hour by default); every other
-setting is sent to the runner as JSON.
+relative paths or globs whose changes re-open the check), `selectors` (more such paths),
+`timeout` (`"90s"`, `"10min"` or `"2h"`, more than zero, one hour by default) and `hang` (the
+same form, four hours by default: the bound of the whole call when the extension applies
+`timeout` to execution alone, [method protocol](method-protocol.md)); every other setting is
+sent to the runner as JSON.
 
 ### `owns` and `owns not`
 

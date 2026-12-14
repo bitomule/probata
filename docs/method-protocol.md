@@ -101,6 +101,20 @@ validate that the task still follows from its inputs before starting tools.
   "detail":"auth suite passed","artifacts":["reports/auth.xml"]}]}
 ```
 
+A run request also carries `limits.execution`, the method's `timeout` in
+seconds, and, during `probata verify`, `pass`: a folder that lasts the whole
+verification, where an extension can keep what it already ran so a target that
+two tasks share runs once. The host empties it before the pass and removes it
+after.
+
+By default the host stops a run that takes longer than `timeout`. A capability
+that declares `"limits": ["execution"]` in its descriptor applies the timeout
+itself, to the execution alone: a tool waiting in a queue does not use it up.
+The host then bounds the whole call, queue included, by the runner's `hang`
+setting, four hours by default. When the host stops a run it sends `SIGTERM`
+to the executable's process group and `SIGKILL` 15 seconds later: an extension
+that starts tools in their own sessions stops them on `SIGTERM`.
+
 `passed` is a boolean and `detail` a required string. Failure of an assertion
 is a normal result with `passed: false`. Infrastructure failure is an error.
 An omitted result leaves its check pending. A duplicate or foreign id invalidates

@@ -408,6 +408,7 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
             if let Some(o) = v.as_object_mut() {
                 o.remove("inputs");
                 o.remove("timeout");
+                o.remove("hang");
             }
             (p, v)
         })

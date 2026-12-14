@@ -53,7 +53,7 @@ changed task. No build or test runs during resolution.
 Use `targets` to skip discovery entirely. This is useful for generated
 sources, separate crate targets, or configuration-dependent `select()`
 branches. A plain query sees possible branches before configuration.
-For example, Probata compiles its Rust tests from a binary crate.
+For example, Probata compiles its Rust tests from its library crate.
 
 ```probata
 method unit;
@@ -105,3 +105,49 @@ so they cannot supply the required per-target summaries.
 
 Run the protocol tests with `python3 -B extensions/bazel/test_bazel.py`.
 They use a local fake Bazel executable and require no Bazel installation.
+
+## Time limits
+
+The capability declares `"limits": ["execution"]`: a method's `timeout` limits
+how long the tests run, not how long Bazel waits for its turn. A queued Bazel
+invocation writes no event to its report, so the clock starts at the report's
+first event. Tests still running when the limit is over are interrupted, and
+killed if Bazel does not stop within ten seconds; nothing is recorded. A Bazel
+that reports its end and does not exit within a minute is stopped the same way,
+and a report without its end or without any event records nothing. The host's
+`hang` setting bounds the whole call, queue included.
+
+```probata
+method unit uses bazel/test;
+runner unit "extensions/bazel/probata-bazel" {
+  timeout: "20min"
+  hang: "6h"
+}
+```
+
+## The whole suite next to the marks
+
+`suite` lists Bazel target patterns that run in the same invocation as the
+marked targets, such as `//...`. Every check of the method then needs its own
+targets and every test of the suite to pass, and a suite that ran no test
+credits nothing. Tests tagged `manual` stay out of `//...`, as in Bazel.
+
+```probata
+runner unit "extensions/bazel/probata-bazel" {
+  suite: ["//..."]
+}
+```
+
+## Shared targets
+
+Within one `probata verify`, a target that two tasks share runs once when both
+use the same command and flags: the later task reuses its summary. The next
+verification runs it again.
+
+## What does not count
+
+A marked test that a filter leaves out, or that Bazel skips, has no passing
+summary and its check is not credited; the result says which. A test Bazel
+serves from its cache passes, since the cache key covers its inputs. A Bazel
+exit other than 0 (all passed) or 3 (some tests failed) is a failure of the
+build or of Bazel and records nothing.
