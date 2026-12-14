@@ -352,8 +352,8 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
                 Some(by) if by == j.by => {}
                 _ => return Err(format!("`{method}` is judged by {}: pass --by {}", j.by, j.by)),
             }
-            if let Some(p) = j.unmatched {
-                return Err(format!("evidence `{p}` matches no file: add it before judging"));
+            if let Some(why) = j.missing {
+                return Err(format!("{why}: add it before judging"));
             }
             evidence = j.evidence.iter().map(|(f, h)| format!("{f} {h}")).collect();
             inputs = j.inputs;
@@ -746,6 +746,60 @@ pub mod tests {
         let unlinked = judgment().0;
         std::fs::write(root.join("src/other.rs"), "fn other() { 2; }\n").unwrap();
         assert_ne!(judgment().0, unlinked, "without a link, every file the component owns");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    const NO_CODE: &str = "component sample {\n  scope \"src/\"\n}\n\nmethod review judged agent;\n\nrule \"Check\" {\n  when: \"starting\"\n  then: \"Inspect the code\"\n  verify: [review]\n  criteria: [\"the check is implemented\"]\n}\n";
+
+    /// What validate lists for `sample/check`, and what judging it `met` answers.
+    fn review_of_check(root: &Path) -> (Vec<(&'static str, Vec<String>)>, Result<PathBuf, String>) {
+        let ws = crate::load(&[root.join("specs")], root);
+        let cx = context(&ws.model, root).unwrap();
+        cx.memoize_hashes();
+        let listed = validate(&cx).unwrap().into_iter().filter(|i| i.subject == "sample/check")
+            .map(|i| (i.state, i.read.into_iter().filter(|l| l.starts_with("[review] ")).collect())).collect();
+        let args = JudgeArgs { reference: "sample/check".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "checked".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()) };
+        (listed, judge(&context(&ws.model, root).unwrap(), &args))
+    }
+
+    // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
+    #[test]
+    fn a_code_judgment_is_refused_while_its_scope_matches_no_file() {
+        let root = repo("no-code-scope", &[("specs/sample.probata", NO_CODE)]);
+        let (listed, judged) = review_of_check(&root);
+        let why = "scope `src/` matches no file";
+        assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
+        assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
+
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/code.rs"), "fn check() {}\n").unwrap();
+        stage(&root, &["add", "-A"]);
+        let (listed, judged) = review_of_check(&root);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        judged.unwrap();
+        assert!(review_of_check(&root).0.is_empty(), "the judgment is valid once the scope holds code");
+
+        stage(&root, &["rm", "-q", "-f", "src/code.rs"]);
+        let (listed, judged) = review_of_check(&root);
+        assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
+        assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
+    #[test]
+    fn a_code_judgment_is_refused_without_code_to_read() {
+        let spec = NO_CODE.replace("component sample {\n  scope \"src/\"\n}", "component sample;");
+        let root = repo("no-code", &[("specs/sample.probata", &spec)]);
+        let ws = crate::load(&[root.join("specs")], &root);
+        assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
+        let why = "no code to read: no file implements it, matches its scopes or belongs to its component";
+        let (listed, judged) = review_of_check(&root);
+        assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
+        assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
+        std::fs::write(root.join("code.rs"), "fn check() {}\n").unwrap();
+        stage(&root, &["add", "-A"]);
+        assert_eq!(review_of_check(&root).1.unwrap_err(), format!("{why}: add it before judging"), "a file nothing links stays outside the review");
         let _ = std::fs::remove_dir_all(&root);
     }
 
