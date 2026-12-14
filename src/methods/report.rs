@@ -99,7 +99,7 @@ impl Evaluation {
         let Some((_, c, _)) = self.checks.iter().find(|(m, _, _)| m == method) else {
             return Ok(vec![]);
         };
-        let entry = read_entry(&c.path)?;
+        let entry = stored_entry(&c.path)?;
         let Some(j) = entry.entries.iter().find(|j| j.fingerprint == c.fp) else {
             return Ok(vec![]);
         };
@@ -160,7 +160,7 @@ pub fn publish(cx: &Context, export: Option<&Path>) -> Result<(), String> {
     };
     let mut results = vec![];
     for (id, c) in checks {
-        let entry = read_entry(&c.path)?;
+        let entry = read_entry(cx, &c.path)?;
         let Some(j) = entry
             .entries
             .iter()

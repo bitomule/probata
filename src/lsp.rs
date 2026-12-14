@@ -334,7 +334,7 @@ impl Server {
             let files = self.files_of(&root);
             let sources: Vec<(String, String)> =
                 files.iter().filter_map(|p| self.text(p).map(|t| (p.display().to_string(), t))).collect();
-            let (model, diags) = probata::analyze(&sources);
+            let (model, diags) = probata::analyze_at(&sources, &root);
             self.models.insert(root.clone(), model);
             by_file.extend(files.iter().map(|p| (p.clone(), vec![])));
             self.collect(&sources, diags, &mut by_file);
@@ -589,7 +589,7 @@ mod tests {
     #[test]
     fn completes_methods_decisions_and_references() {
         let spec = "component item;\n\nmethod unit;\nmethod cli;\n\nadr keep {\n  title: \"Keep it\"\n  body: \"Because.\"\n}\n\nrule \"Card\" {\n  when: \"w\"\n  then: \"x\"\n  verify: [unit]\n}\n";
-        let (model, diags) = probata::analyze(&[("i.probata".into(), spec.into())]);
+        let (model, diags) = probata::analyze_at(&[("i.probata".into(), spec.into())], Path::new("."));
         assert!(diags.iter().all(|d| d.severity != Severity::Error), "{diags:?}");
         let s = Server { roots: vec![], open: BTreeMap::new(), models: BTreeMap::new(), published: BTreeSet::new() };
         let base = "component item;\nrule \"Other\" {\n  ";

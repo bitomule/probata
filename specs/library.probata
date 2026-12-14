@@ -3,6 +3,8 @@ component library {
   owns "src/api.rs"
   owns "src/lint.rs"
   owns "src/library_tests.rs"
+  owns "src/tree.rs"
+  owns "src/snapshot.rs"
 }
 
 rule "Programs can use Probata as a library" {
@@ -33,6 +35,36 @@ rule "Programs can use Probata as a library" {
   rule "Every operation without the command line" {
     when: "A program depends on the library without the `cli` feature"
     then: "It checks, lists what is left to validate, runs and records checks, judges, reads states, the graph, the views, the difference against a baseline and the context of some code, renames and joins two ledger versions, with no language server built in. The command line and the language server are the `cli` feature."
+    verify: [unit]
+  }
+
+  rule "Validate a commit without a working folder" {
+    when: "A program validates a revision of a repository, bare or checked out, whatever its working folder holds"
+    then: "It lists the items that validating the folder of that commit lists, reading specs, files, marks, runner packages and the ledger from git's objects and following links, and writes no file of the project. Specs with errors and a folder the commit does not have are refused."
+    verify: [unit]
+  }
+
+  rule "Name each result by its fingerprint" {
+    when: "A program lists what is left to validate or asks for the fingerprint of a result of a subject, of a folder or of a commit"
+    then: "Each test, judgment, adequate and composition item carries the fingerprint its result is recorded at, the same one asking for it gives; an item with nothing to record carries none, and asking for it says why."
+    verify: [unit]
+  }
+
+  rule "List the ledger of a commit" {
+    when: "A program lists the ledger of a revision"
+    then: "Each recorded entry gives its subject, kind, method, fingerprint, verdict and file, newest first within a file"
+    verify: [unit]
+  }
+
+  rule "Say who judges" {
+    when: "A judgment is pending"
+    then: "Its item says whether an agent or a person judges it"
+    verify: [unit]
+  }
+
+  rule "Runner packages come from the root named" {
+    when: "A program analyses specs or reads a baseline while its current folder is another one"
+    then: "Runner packages are read from the root it names, never from the current folder"
     verify: [unit]
   }
 

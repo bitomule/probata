@@ -348,14 +348,17 @@ fn scan_file(root: &Path, f: &str) -> Option<Vec<Mark>> {
     if f.ends_with(".probata") {
         return Some(vec![]);
     }
-    let bytes = std::fs::read(root.join(f)).ok()?;
-    if bytes.len() > 4 << 20 || bytes.contains(&0) {
-        return Some(vec![]);
+    Some(scan_bytes(f, &std::fs::read(root.join(f)).ok()?))
+}
+
+fn scan_bytes(f: &str, bytes: &[u8]) -> Vec<Mark> {
+    if f.ends_with(".probata") || bytes.len() > 4 << 20 || bytes.contains(&0) {
+        return vec![];
     }
     let text=String::from_utf8_lossy(&bytes);
     let mut marks=scan_marks(f,&text).0;
     marks.extend(crate::impact::scan(f,&text));
-    Some(marks)
+    marks
 }
 
 /// Whether a reference names something declared: the marks `report` keeps.
@@ -391,41 +394,66 @@ pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> 
     }
     let modified: HashSet<&str> = modified.split('\0').filter(|s| !s.is_empty()).collect();
     let cache_path = common.map(|d| root.join(d.trim()).join("probata/marks-3"));
-    let mut cache = cache_path.as_deref().map(read_marks_cache).unwrap_or_default();
+    let grep = || {
+        let out = Command::new("git").arg("-C").arg(root).args(["grep", "-l", "-z", "-F", "-e", "spec:", "-e", "implements:"]).output().ok();
+        // Exit 1: no file holds it. Anything else: read every new blob.
+        out.filter(|o| matches!(o.status.code(), Some(0 | 1))).map(|o| String::from_utf8_lossy(&o.stdout).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect())
+    };
+    let cached = |f: &str| blob[f].filter(|_| !modified.contains(f));
+    let marks = marks_through_cache(&files, cached, cache_path.as_deref(), grep, |f| scan_file(root, f));
+    Ok((files, marks))
+}
+
+/// `versioned_marks` of a commit, sharing its cache: the marks of a blob are the same anywhere.
+pub fn commit_marks(commit: &crate::tree::Tree) -> (Vec<String>, Vec<Mark>) {
+    let crate::tree::Tree::Commit(c) = commit else { return Default::default() };
+    let common = Command::new("git").arg("-C").arg(c.dir()).args(["rev-parse", "--git-common-dir"]).output().ok().filter(|o| o.status.success());
+    let cache_path = common.map(|o| c.dir().join(String::from_utf8_lossy(&o.stdout).trim()).join("probata/marks-3"));
+    let files = c.files();
+    let blob: HashMap<&str, Option<&str>> = c.blobs().collect();
+    let scan = |f: &str| commit.read(f).ok().flatten().map(|bytes| scan_bytes(f, &bytes));
+    let marks = marks_through_cache(&files, |f| blob[f], cache_path.as_deref(), || c.with_marks(), scan);
+    (files, marks)
+}
+
+/// The marks of `files`: from the cache for the blobs it knows (`cached` names a file's blob when
+/// the cache may answer for it), from `scan` for the rest.
+fn marks_through_cache<'a>(
+    files: &[String],
+    cached: impl Fn(&str) -> Option<&'a str>,
+    cache_path: Option<&Path>,
+    grep: impl FnOnce() -> Option<HashSet<String>>,
+    scan: impl Fn(&str) -> Option<Vec<Mark>>,
+) -> Vec<Mark> {
+    let mut cache = cache_path.map(read_marks_cache).unwrap_or_default();
     let (mut marks, mut unknown) = (vec![], vec![]);
     let mut seen = HashSet::new();
     for f in files.iter().filter(|f| seen.insert(f.as_str())) {
         if f.ends_with(".probata") { continue; }
-        match blob[f.as_str()] {
-            Some(sha) if !modified.contains(f.as_str()) => match cache.get(sha) {
+        match cached(f) {
+            Some(sha) => match cache.get(sha) {
                 Some(ms) => marks.extend(ms.iter().map(|(line, r, method)| Mark { method: method.clone(), file: f.clone(), line: *line, reference: r.clone() })),
                 None => unknown.push((f, sha.to_string())),
             },
-            _ => marks.extend(scan_file(root, f).unwrap_or_default()),
+            None => marks.extend(scan(f).unwrap_or_default()),
         }
     }
     if unknown.is_empty() {
-        return Ok((files, marks));
+        return marks;
     }
     // Many new blobs: one `git grep` (git reads them in parallel) says which can hold a mark.
-    let with_spec: Option<HashSet<String>> = if unknown.len() > 256 {
-        let out = Command::new("git").arg("-C").arg(root).args(["grep", "-l", "-z", "-F", "-e", "spec:", "-e", "implements:"]).output().ok();
-        // Exit 1: no file holds it. Anything else: read every new blob.
-        out.filter(|o| matches!(o.status.code(), Some(0 | 1))).map(|o| String::from_utf8_lossy(&o.stdout).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect())
-    } else {
-        None
-    };
+    let with_spec = if unknown.len() > 256 { grep() } else { None };
     for (f, sha) in unknown {
-        let found = if with_spec.as_ref().is_some_and(|w| !w.contains(f)) { Some(vec![]) } else { scan_file(root, f) };
+        let found = if with_spec.as_ref().is_some_and(|w| !w.contains(f)) { Some(vec![]) } else { scan(f) };
         // A file that cannot be read now is not remembered as holding nothing.
         let Some(found) = found else { continue };
         cache.insert(sha, found.iter().map(|m| (m.line, m.reference.clone(), m.method.clone())).collect());
         marks.extend(found);
     }
-    if let Some(p) = &cache_path {
+    if let Some(p) = cache_path {
         write_marks_cache(p, &cache);
     }
-    Ok((files, marks))
+    marks
 }
 
 type MarksCache = HashMap<String, Vec<(u32, String, Option<String>)>>;

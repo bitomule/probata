@@ -21,6 +21,8 @@ pub mod rename;
 pub mod ledger;
 pub mod syntax;
 pub mod timing;
+pub mod tree;
+pub mod snapshot;
 pub mod rules;
 pub mod links;
 pub mod verify;
@@ -33,6 +35,11 @@ pub mod api;
 #[cfg(test)]
 mod library_tests;
 
+#[cfg(test)]
+pub(crate) fn analyze(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
+    analyze_at(sources, Path::new("."))
+}
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -40,6 +47,7 @@ use diag::Diagnostic;
 use model::{Builder, Model};
 
 pub use api::*;
+pub use snapshot::{Snapshot, ledger_at, open_at, validate_at};
 
 /// A folder no reader enters: hidden ones, and build or package output.
 pub(crate) fn skipped_dir(name: &OsStr) -> bool {
@@ -195,14 +203,13 @@ impl Workspace {
     }
 }
 
-/// Parses and checks a set of (name, source) pairs as one workspace.
-pub fn analyze(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
-    analyze_at(sources, Path::new("."))
-}
-
 /// Parses and checks a set of (name, source) pairs as one workspace; the runner packages it
 /// names are read from `root`.
 pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diagnostic>) {
+    analyze_in(sources, &tree::Tree::Folder(root.to_path_buf()))
+}
+
+pub(crate) fn analyze_in(sources: &[(String, String)], project: &tree::Tree) -> (Model, Vec<Diagnostic>) {
     let mut model = Model::default();
     let mut diags = vec![];
     for (name, src) in sources {
@@ -218,7 +225,7 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
     diags.extend(links::resolve_adrs(&mut model));
     diags.extend(model::check_components(&model));
     diags.extend(links::check(&model));
-    diags.extend(methods::package::load(&mut model, root));
+    diags.extend(methods::package::load(&mut model, project));
     diags.extend(rules::check(&model));
     diags.extend(boundaries::check(&model));
     timing::mark("parse and check specs");

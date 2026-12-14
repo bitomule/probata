@@ -227,7 +227,7 @@ fn cmd_view(args: &[String]) -> ExitCode {
         eprintln!("no views: fix the errors first (probata check)");
         return ExitCode::FAILURE;
     }
-    let base = match get("--against").map(|rev| baseline(&rev, &rest)).transpose() {
+    let base = match get("--against").map(|rev| baseline(&rev, &rest, &root)).transpose() {
         Ok(b) => b,
         Err(code) => return code,
     };
@@ -241,8 +241,8 @@ fn cmd_view(args: &[String]) -> ExitCode {
 }
 
 /// The specs at a git revision, for `--against`; exit 2 when git cannot read them.
-fn baseline(rev: &str, specs: &[PathBuf]) -> Result<changes::Baseline, ExitCode> {
-    match changes::baseline(rev, specs) {
+fn baseline(rev: &str, specs: &[PathBuf], root: &Path) -> Result<changes::Baseline, ExitCode> {
+    match changes::baseline(rev, specs, root) {
         Ok(b) => {
             if b.errors > 0 {
                 eprintln!("note: the specs at {rev} have {} error(s); compared as far as they could be read", b.errors);
@@ -500,7 +500,7 @@ fn cmd_graph(args: &[String]) -> ExitCode {
     let (opts, _, pos) = options(args, &["--root", "--against"], &[]);
     let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
-    let base = match opts.iter().find(|(f, _)| f == "--against").map(|(_, rev)| baseline(rev, &specs)).transpose() {
+    let base = match opts.iter().find(|(f, _)| f == "--against").map(|(_, rev)| baseline(rev, &specs, &root)).transpose() {
         Ok(b) => b,
         Err(code) => return code,
     };

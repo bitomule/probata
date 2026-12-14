@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::verify::tests::{repo, stage};
-use crate::{Source, Workspace, baseline, format, lint, merge_ledger, read};
+use crate::ledger::{self, JudgedEntry};
+use crate::verify::{Item, JudgeArgs};
+use crate::{Source, Workspace, baseline, format, ledger_at, lint, merge_ledger, open_at, read, validate_at};
 
 const BILLING: &str = "# Refunds, in plain words: «reembolso» is a refund.\ncomponent billing {\n  owns \"src/\"\n}\n\nmethod unit;\nmethod manual;\n\nrunner unit \"tools/marker.sh\";\n\nrule \"Reembolso rápido\" {\n  when: \"un comprador pide el reembolso\"\n  then: \"se paga en 48 horas — sin excepciones\"\n  verify: [unit]\n}\n";
 
@@ -122,7 +124,7 @@ fn reading_runs_nothing_and_writes_nothing() {
     for source in [Source::Folder, Source::Commit("HEAD"), Source::Proposed { base: &Source::Commit("HEAD"), files: &proposal }] {
         let ws = read(&source, &specs, &root).unwrap();
         assert!(ws.model.runners.contains_key("unit"));
-        let _ = baseline(&source, &specs, "HEAD").unwrap();
+        let _ = baseline(&source, &specs, "HEAD", &root).unwrap();
     }
     assert!(!root.join("ran").exists(), "a runner ran while reading");
     assert_eq!(tree(&root), before, "reading wrote a file");
@@ -169,7 +171,7 @@ fn every_operation_runs_from_the_library() {
     assert_eq!(graph["schema"], json!("probata.graph/0"));
     assert!(!ws.views(&root, None, None)["views"].as_array().unwrap().is_empty());
 
-    let base = baseline(&Source::Commit("HEAD"), &specs, "HEAD").unwrap();
+    let base = baseline(&Source::Commit("HEAD"), &specs, "HEAD", &root).unwrap();
     let diff = ws.diff(&root, &base);
     assert_eq!(diff["counts"]["rules"]["unchanged"], json!(1), "{diff}");
     let context = ws.context(&root, &crate::context::Scope::Component("billing".into())).unwrap();
@@ -189,4 +191,228 @@ fn objects_of_a_program_keep_their_key_order() {
     let mut object = json!({"b": 1, "a": 2, "c": 3});
     object.as_object_mut().unwrap().remove("b");
     assert_eq!(object.to_string(), r#"{"a":2,"c":3}"#);
+}
+
+const SHOP: &str = "component shop {\n  owns \"src/\"\n}\n\nmethod unit uses tool/test;\nmethod look judged capture;\nmethod manual;\n\nrule \"Checkout\" {\n  rule \"Charge once\" {\n    when: \"the buyer pays\"\n    then: \"the card is charged once\"\n    verify: [unit]\n  }\n\n  rule \"Show the badge\" {\n    when: \"the order ships\"\n    then: \"the badge says shipped\"\n    verify: [look, manual]\n    criteria: [\"The badge reads shipped\"]\n    evidence: [\"shots/*.png\"]\n    assets: [\"design/*.svg\"]\n  }\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, shipped!;\n  ship: placed -> shipped;\n}\n";
+
+const PACKAGE: &str = r#"{"name":"tool","version":"1","protocol":"probata.methods/1","capabilities":{"test":{"resolve":"run","run":"run","evidence":"run"}}}"#;
+
+fn commit(root: &Path, message: &str) {
+    stage(root, &["add", "-A"]);
+    stage(root, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", message]);
+}
+
+/// A committed project with marked tests (one reached through a link), evidence (one a link), an
+/// implementation, a runner package, and a result of each kind in its ledger.
+fn shop(name: &str, under: &str) -> (PathBuf, PathBuf) {
+    let marked = concat!("// ", "spec: shop/checkout/charge-once [unit]\n#[test]\nfn charges_once() {}\n");
+    let ship = concat!("// ", "spec: shop/Order/ship [unit]\n#[test]\nfn ships() {}\n");
+    let implemented = concat!("// ", "implements: shop/checkout/charge-once\nfn charge() {}\n");
+    let files: Vec<(String, &str)> = [
+        ("specs/shop.probata", SHOP),
+        ("extensions/tool/extension.json", PACKAGE),
+        ("extensions/tool/run", "#!/bin/sh\n"),
+        ("shared/charge_test.rs", marked),
+        ("tests/ship_test.rs", ship),
+        ("src/charge.rs", implemented),
+        ("media/badge.png", "shot"),
+        ("design/badge.svg", "<svg/>"),
+    ].into_iter().map(|(p, t)| (format!("{under}{p}"), t)).collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+    let repository = repo(name, &files);
+    let root = if under.is_empty() { repository.clone() } else { repository.join(under.trim_end_matches('/')) };
+    std::fs::create_dir_all(root.join("shots")).unwrap();
+    std::os::unix::fs::symlink("../media/badge.png", root.join("shots/badge.png")).unwrap();
+    std::os::unix::fs::symlink("../shared/charge_test.rs", root.join("tests/charge_test.rs")).unwrap();
+    stage(&repository, &["add", "-A"]);
+
+    let ws = crate::load(&[root.join("specs")], &root);
+    assert!(ws.errors().next().is_none(), "{:?}", ws.diags);
+    let record = |subject: &str, kind: &str, method: Option<&str>, path: &str, verdict: &str| {
+        let fingerprint = ws.fingerprint(&root, subject, kind, method).unwrap();
+        let entry = json!({ "format": 1, "entries": [ { "fingerprint": fingerprint, "verdict": verdict } ] });
+        let path = root.join(".probata/ledger/shop").join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, entry.to_string()).unwrap();
+        stage(&repository, &["add", "-A"]);
+    };
+    record("shop/checkout/charge-once", "test", Some("unit"), "methods/checkout/charge-once/unit.json", "met");
+    record("shop/checkout/charge-once", "adequate", None, "adequate/checkout/charge-once.json", "met");
+    record("shop/checkout/show-the-badge", "judgment", Some("look"), "methods/checkout/show-the-badge/look.json", "unmet");
+    record("shop/Order/ship", "test", Some("unit"), "methods/Order/ship/unit.json", "met");
+    record("shop/Order/ship", "adequate", None, "adequate/Order/ship.json", "met");
+    record("shop/checkout", "composition", None, "composition/checkout.json", "met");
+    commit(&repository, "shop");
+    (repository, root)
+}
+
+fn bare(repository: &Path) -> PathBuf {
+    let to = repository.with_extension("git");
+    let _ = std::fs::remove_dir_all(&to);
+    stage(repository, &["clone", "-q", "--bare", ".", to.to_str().unwrap()]);
+    to
+}
+
+/// Items with the project's folder written as `.`, to compare two places.
+fn listed(items: &[Item], root: &Path) -> Vec<Value> {
+    let text = serde_json::to_string(items).unwrap().replace(&root.display().to_string(), ".");
+    serde_json::from_str(&text).unwrap()
+}
+
+fn folder_items(root: &Path) -> Vec<Value> {
+    listed(&crate::load(&[root.join("specs")], root).validate(root, crate::Validation::List).unwrap().items, root)
+}
+
+fn states(items: &[Value]) -> Vec<String> {
+    items.iter().map(|i| format!("{} {} {}", i["subject"].as_str().unwrap(), i["kind"].as_str().unwrap(), i["state"].as_str().unwrap())).collect()
+}
+
+// spec: library/programs-can-use-probata-as-a-library/validate-a-commit-without-a-working-folder [unit]
+#[test]
+fn a_commit_validates_as_its_folder_does_without_a_working_folder() {
+    for (name, under) in [("at-commit", ""), ("at-commit-below", "apps/shop/")] {
+        let (repository, root) = shop(name, under);
+        let first = folder_items(&root);
+        assert_eq!(states(&first), ["shop/checkout/show-the-badge judgment unmet", "shop/checkout/show-the-badge manual advice"]);
+
+        // A second commit changes a linked test, so results go stale.
+        std::fs::write(root.join("shared/charge_test.rs"), concat!("// ", "spec: shop/checkout/charge-once [unit]\n#[test]\nfn charges_twice() {}\n")).unwrap();
+        commit(&repository, "change a test");
+        let second = folder_items(&root);
+        assert!(states(&second).contains(&"shop/checkout/charge-once test stale".to_string()), "{:?}", states(&second));
+
+        let repository_only = bare(&repository);
+        // A bare repository has no folders: the project's is named under it all the same.
+        let bare_root = if under.is_empty() { repository_only.clone() } else { repository_only.join(under.trim_end_matches('/')) };
+        assert!(under.is_empty() || !bare_root.exists());
+        assert_eq!(listed(&validate_at(&bare_root, "HEAD").unwrap(), &bare_root), second);
+        assert_eq!(listed(&validate_at(&bare_root, "HEAD~1").unwrap(), &bare_root), first);
+
+        // Whatever the working folder holds, the commit reads the same.
+        for gone in ["specs", ".probata", "shared", "extensions", "media"] {
+            std::fs::remove_dir_all(root.join(gone)).unwrap();
+        }
+        std::fs::write(root.join("src/charge.rs"), "fn other() {}\n").unwrap();
+        assert_eq!(listed(&validate_at(&root, "HEAD").unwrap(), &root), second);
+        assert!(!root.join(".probata").exists(), "reading a commit wrote to the project");
+        // A project folder a bare repository also has for itself.
+        let (shared, hooked) = shop(&format!("{name}-hooks"), "hooks/");
+        let hooks = bare(&shared);
+        assert!(hooks.join("hooks").is_dir());
+        assert_eq!(listed(&validate_at(&hooks.join("hooks"), "HEAD").unwrap(), &hooks.join("hooks")), folder_items(&hooked));
+        let _ = (std::fs::remove_dir_all(shared), std::fs::remove_dir_all(hooks));
+        assert!(validate_at(&repository_only.join("apps/typo"), "HEAD").unwrap_err().contains("holds nothing under"));
+        for path in [repository, repository_only] {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+// spec: library/programs-can-use-probata-as-a-library/validate-a-commit-without-a-working-folder [unit]
+#[test]
+fn a_large_commit_finds_the_marks_its_folder_does() {
+    let repository = crate::verify::tests::monorepo("at-monorepo");
+    commit(&repository, "monorepo");
+    let repository_only = bare(&repository);
+    let expected = folder_items(&repository);
+    assert!(expected.len() > 4, "{expected:?}");
+    assert_eq!(listed(&validate_at(&repository_only, "HEAD").unwrap(), &repository_only), expected, "no cache");
+    assert_eq!(listed(&validate_at(&repository_only, "HEAD").unwrap(), &repository_only), expected, "cached");
+    for path in [repository, repository_only] {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+// spec: library/programs-can-use-probata-as-a-library/validate-a-commit-without-a-working-folder [unit]
+#[test]
+fn a_commit_with_broken_specs_lists_nothing() {
+    let root = project("at-broken");
+    std::fs::write(root.join("specs/orders.probata"), "component orders {\n").unwrap();
+    commit(&root, "broken");
+    let error = validate_at(&root, "HEAD").unwrap_err();
+    assert!(error.contains("have errors") && error.contains("orders.probata"), "{error}");
+    assert!(validate_at(&root, "HEAD~1").is_ok());
+    assert!(validate_at(&root, "nowhere").unwrap_err().contains("not a revision"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/name-each-result-by-its-fingerprint [unit]
+#[test]
+fn items_carry_the_fingerprint_their_result_is_recorded_at() {
+    let (repository, root) = shop("fingerprints", "");
+    std::fs::remove_dir_all(root.join(".probata")).unwrap();
+    commit(&repository, "nothing recorded");
+    let ws = crate::load(&[root.join("specs")], &root);
+    let snapshot = open_at(&root, "HEAD").unwrap();
+    let mut seen = vec![];
+    for item in ws.validate(&root, crate::Validation::List).unwrap().items {
+        let method = item.method.as_deref();
+        match item.kind {
+            "test" | "judgment" | "composition" => {
+                let expected = ws.fingerprint(&root, &item.subject, item.kind, method).unwrap();
+                assert_eq!(item.fingerprint.as_ref(), Some(&expected), "{item:?}");
+                assert_eq!(snapshot.fingerprint(&item.subject, item.kind, method).unwrap(), expected, "{item:?}");
+                seen.push(item.kind);
+            }
+            _ => assert_eq!(item.fingerprint, None, "{item:?}"),
+        }
+    }
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen, ["composition", "judgment", "test"]);
+
+    let judge = |kind: &str, method: Option<&str>, subject: &str| {
+        let path = ws.judge(&root, &JudgeArgs { reference: subject.into(), kind: kind.into(), verdict: "met".into(), reasoning: "read".into(), nearest_wrong: Some("none".into()), method: method.map(Into::into), by: method.map(|_| "agent".into()) }).unwrap();
+        let entry: JudgedEntry = ledger::read(&path).unwrap();
+        assert_eq!(entry.entries[0].fingerprint, ws.fingerprint(&root, subject, kind, method).unwrap(), "{kind}");
+    };
+    judge("judgment", Some("look"), "shop/checkout/show-the-badge");
+    judge("composition", None, "shop/checkout");
+    assert!(ws.fingerprint(&root, "shop/checkout/charge-once", "adequate", None).unwrap_err().contains("must pass first"));
+    for (subject, kind, method) in [("shop/nothing", "test", Some("unit")), ("shop/checkout/charge-once", "test", None), ("shop/checkout", "composition", Some("unit")), ("shop/checkout", "run", None)] {
+        assert!(ws.fingerprint(&root, subject, kind, method).is_err(), "{subject} {kind}");
+    }
+    let _ = std::fs::remove_dir_all(&repository);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/list-the-ledger-of-a-commit [unit]
+#[test]
+fn the_ledger_of_a_commit_lists_each_result() {
+    let (repository, root) = shop("ledger-at", "");
+    let repository_only = bare(&repository);
+    let ws = crate::load(&[root.join("specs")], &root);
+    let records = ledger_at(&repository_only, "HEAD").unwrap();
+    let rows: Vec<String> = records.iter().map(|r| format!("{} {} {} {} {}", r.subject, r.kind, r.method.as_deref().unwrap_or("-"), r.verdict, r.path)).collect();
+    assert_eq!(rows, [
+        "shop/Order/ship adequate - met .probata/ledger/shop/adequate/Order/ship.json",
+        "shop/checkout/charge-once adequate - met .probata/ledger/shop/adequate/checkout/charge-once.json",
+        "shop/checkout composition - met .probata/ledger/shop/composition/checkout.json",
+        "shop/Order/ship test unit met .probata/ledger/shop/methods/Order/ship/unit.json",
+        "shop/checkout/charge-once test unit met .probata/ledger/shop/methods/checkout/charge-once/unit.json",
+        "shop/checkout/show-the-badge judgment look unmet .probata/ledger/shop/methods/checkout/show-the-badge/look.json",
+    ]);
+    for r in &records {
+        assert_eq!(r.fingerprint, ws.fingerprint(&root, &r.subject, r.kind, r.method.as_deref()).unwrap(), "{r:?}");
+    }
+    for path in [repository, repository_only] {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+// spec: library/programs-can-use-probata-as-a-library/say-who-judges [unit]
+#[test]
+fn a_judgment_item_says_who_judges() {
+    let (repository, root) = shop("judges", "");
+    let by: Vec<_> = crate::load(&[root.join("specs")], &root).validate(&root, crate::Validation::List).unwrap().items.into_iter().map(|i| (i.kind, i.by)).collect();
+    assert_eq!(by, [("judgment", Some("agent".to_string())), ("manual", None)]);
+    let _ = std::fs::remove_dir_all(&repository);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/runner-packages-come-from-the-root-named [unit]
+#[test]
+fn a_baseline_reads_runner_packages_from_the_root_named() {
+    let (repository, root) = shop("baseline-root", "");
+    let base = baseline(&Source::Commit("HEAD"), &[root.join("specs")], "HEAD", &root).unwrap();
+    assert!(base.model.packages.contains_key("unit"), "{:?}", base.model.packages);
+    let _ = std::fs::remove_dir_all(&repository);
 }

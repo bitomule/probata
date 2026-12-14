@@ -126,7 +126,12 @@ pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
     if !path.try_exists().map_err(|e| format!("{}: {e}", path.display()))? {
         return Ok(JudgedEntry { format: FORMAT, entries: vec![] });
     }
-    let entry: JudgedEntry = read(path)?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse_judged(path, &bytes)
+}
+
+pub fn parse_judged(path: &Path, bytes: &[u8]) -> Result<JudgedEntry, String> {
+    let entry: JudgedEntry = serde_json::from_slice(bytes).map_err(|e| format!("{}: not a ledger entry Probata can read: {e}", path.display()))?;
     check(&entry).map_err(|why| format!("{}: not a ledger entry Probata can read: {why}", path.display()))?;
     Ok(entry)
 }

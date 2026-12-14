@@ -25,6 +25,22 @@ outside hidden, `target` and `node_modules` folders, with the `.probata` extensi
 or replaced file is left out of the model and the files read, with a `W114` warning naming it.
 Reading never starts a runner or an extension and never writes a file.
 
+## A commit without a working folder
+
+`probata::validate_at(&root, rev)` lists what `validate` would list for the folder of that commit.
+It reads the specs (`specs/` when the commit has it, else every spec), the files, their marks, the
+runner packages and the ledger from git's objects, so `root` may be a bare repository, or a folder
+under one that does not exist on disk. `probata::open_at(&root, rev)` opens the commit once:
+
+| Call | What it does |
+|---|---|
+| `snapshot.validate()` | The items, as `validate_at`. |
+| `snapshot.fingerprint(subject, kind, method)` | The fingerprint of one result at that commit. |
+| `snapshot.ledger()` / `probata::ledger_at(&root, rev)` | Every entry of the ledger: subject, kind, method, fingerprint, verdict and file. |
+
+Files are read as git stores them. With Git LFS or line-ending conversion the working folder holds
+other bytes, so the fingerprints of those files differ from the folder's.
+
 ## Operations
 
 | Call | What it does |
@@ -33,9 +49,10 @@ Reading never starts a runner or an extension and never writes a file.
 | `ws.validate(&root, Validation::List)` | Every item not valid, as `probata validate --list` lists them. Runs nothing. |
 | `ws.validate(&root, Validation::Run { all, report })` / `ws.validate(&root, Validation::Import(report))` | Runs the pending checks through their runners, every check with `all` (or records a trusted CI report), writes each pass to the ledger, then lists what is left, as `probata validate` does. |
 | `ws.judge(&root, &JudgeArgs { … })` | Records a validator's judgement. |
+| `ws.fingerprint(&root, subject, kind, method)` | The fingerprint of a `test` or `judgment` result (naming its method), an `adequate` or a `composition` one. |
 | `ws.status(&root)` | Every rule as passed, failed, stale or not verified. |
 | `ws.graph(&root, base)` / `ws.views(&root, only, base)` | `probata.graph/0` and `probata.views/0`, marked against a baseline when given. |
-| `probata::baseline(&source, &spec_paths, "main")` and `ws.diff(&root, &base)` | What changed by meaning: new, changed, renamed, moved, removed and unchanged, and what it reopens. |
+| `probata::baseline(&source, &spec_paths, "main", &root)` and `ws.diff(&root, &base)` | What changed by meaning: new, changed, renamed, moved, removed and unchanged, and what it reopens. |
 | `ws.context(&root, &scope)` | `probata.context/0` for some paths, a component or what changed. |
 | `ws.rename(&root, "c/rule", target)` | Renames a rule, rewriting its marks and moving its ledger files. |
 | `probata::format(text)` | The canonical text: comments, Unicode and meaning kept. |

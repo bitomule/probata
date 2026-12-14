@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -23,6 +24,7 @@ use serde_json::Value;
 use crate::coverage::{self, path_matches};
 use crate::ledger::{self, Judgement};
 use crate::model::{Component, Machine, Model, Rule};
+use crate::tree::Tree;
 
 fn hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex()[..32].to_string()
@@ -65,15 +67,18 @@ pub fn event_hash(m: &Machine, event: &str) -> String {
 
 /// A file's text as it is hashed, with the references of its marks left out; `None` when it is
 /// not readable text.
-pub fn hashed_text(root: &Path, f: &str) -> Option<String> {
-    String::from_utf8(without_mark_references(std::fs::read(root.join(f)).ok()?)).ok()
+pub fn hashed_text(project: &Tree, f: &str) -> Option<String> {
+    String::from_utf8(without_mark_references(project.read(f).ok()??)).ok()
 }
 
 /// What `file_hash` gives a file git tracks whose content cannot be read.
 pub(crate) const MISSING: &str = "missing";
 
-fn file_hash(root: &Path, f: &str) -> String {
-    std::fs::read(root.join(f)).map(|b| hash(&without_mark_references(b))).unwrap_or_else(|_| MISSING.into())
+fn file_hash(project: &Tree, f: &str) -> String {
+    match project.read(f) {
+        Ok(Some(bytes)) => hash(&without_mark_references(bytes)),
+        _ => MISSING.into(),
+    }
 }
 
 /// A file's bytes with the reference of each `spec:` and `implements:` mark left out: which rule
@@ -154,6 +159,8 @@ pub fn units(model: &Model) -> Vec<(&Component, String)> {
 pub struct Context<'a> {
     pub model: &'a Model,
     pub root: PathBuf,
+    /// Where the files and the ledger are read from.
+    pub tree: Arc<Tree>,
     pub files: Vec<String>,
     /// File → the units (`component/rule`, `component/Machine/event`) it cites.
     pub cites: BTreeMap<String, BTreeSet<String>>,
@@ -180,7 +187,13 @@ pub struct Context<'a> {
 pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
     let (files, marks) = coverage::versioned_marks(root)?;
     crate::timing::mark("versioned files and marks");
+    context_from(model, root, Arc::new(Tree::Folder(root.to_path_buf())), files, &marks)
+}
+
+/// The context of the versioned `files` of `project` and the `marks` found in them.
+pub(crate) fn context_from<'a>(model: &'a Model, root: &Path, project: Arc<Tree>, files: Vec<String>, marks: &[coverage::Mark]) -> Result<Context<'a>, String> {
     let mut cx = Context::new(model, root, files);
+    cx.tree = project;
     let exempt: Vec<_> = model.components.values().flat_map(|c| &c.exempt).collect();
     let mut direct=crate::impact::Index::new();
     for m in marks.iter().filter(|m| !exempt.iter().any(|e| path_matches(&e.path, &m.file))) {
@@ -208,6 +221,7 @@ impl<'a> Context<'a> {
         Context {
             model,
             root: root.to_path_buf(),
+            tree: Arc::new(Tree::Folder(root.to_path_buf())),
             cites: BTreeMap::new(),
             marks: BTreeMap::new(),
             implementations: Default::default(),
@@ -292,9 +306,9 @@ impl Context<'_> {
     /// The hash of a versioned file, as every fingerprint reads it.
     pub fn file_hash(&self, f: &str) -> String {
         if let Some(memo) = self.hashes.borrow_mut().as_mut() {
-            return memo.entry(f.to_string()).or_insert_with(|| file_hash(&self.root, f)).clone();
+            return memo.entry(f.to_string()).or_insert_with(|| file_hash(&self.tree, f)).clone();
         }
-        file_hash(&self.root, f)
+        file_hash(&self.tree, f)
     }
 }
 
@@ -505,6 +519,44 @@ pub struct Item {
     /// For a stale item, what changed since it was recorded: `added|removed|changed <role> <id>`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
+    /// What a result for this item is recorded at; none while there is nothing to record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Who judges a judgment item: agent or person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+/// The current fingerprint of one result of `subject`: the check of a test method (`test`), a
+/// judgment method's (`judgment`), the joint review (`adequate`) or a parent's (`composition`).
+/// Only `test` and `judgment` name a method. An error says why there is none.
+pub fn fingerprint(cx: &Context, subject: &str, kind: &str, method: Option<&str>) -> Result<String, String> {
+    let comp = subject.split_once('/').and_then(|(c, _)| cx.model.components.get(c))
+        .ok_or_else(|| format!("`{subject}` is not a rule or an event"))?;
+    let rule = find_rule(cx.model, subject);
+    if rule.is_none() && find_event(cx.model, subject).is_none() {
+        return Err(format!("`{subject}` is not a rule or an event"));
+    }
+    match (kind, method) {
+        ("adequate" | "composition", Some(_)) => Err(format!("a `{kind}` result names no method")),
+        ("test" | "judgment", None) => Err(format!("name the method of a `{kind}` result")),
+        ("composition", None) => {
+            let parent = rule.filter(|r| r.has_children).ok_or("composition requires a parent rule")?;
+            Ok(crate::reviews::composition(cx, comp, parent)?.fingerprint)
+        }
+        ("adequate", None) => {
+            let review = evaluation(cx, comp, subject)?.and_then(|e| e.review);
+            review.map(|r| r.0).ok_or_else(|| format!("`{subject}` has no joint review: every automated method must pass first"))
+        }
+        ("test" | "judgment", Some(method)) => {
+            let found = evaluation(cx, comp, subject)?.and_then(|e| match kind {
+                "judgment" => e.judgments.iter().find(|j| j.method == method).map(|j| j.fingerprint.clone()),
+                _ => e.fingerprint_of(method).map(str::to_string),
+            });
+            found.ok_or_else(|| format!("`{subject}` has no {kind} of `{method}` to record: no such method, no test cites it or it has no runner"))
+        }
+        _ => Err(format!("`{kind}` is not a kind of result: test, judgment, adequate or composition")),
+    }
 }
 
 /// Every item that is not valid at the current fingerprints. Never runs anything.
@@ -520,7 +572,7 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
         if let Some(parent) = find_rule(cx.model, &reference).filter(|r| r.has_children) {
             let review = crate::reviews::composition(cx,c,parent)?;
             if review.state != "met" {
-                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read, changed: review.changed });
+                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read, changed: review.changed, fingerprint: Some(review.fingerprint), by: None });
             }
         }
         if let Some(e) = evaluation(cx, c, &reference)? {

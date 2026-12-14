@@ -119,17 +119,18 @@ pub struct Baseline {
 }
 
 impl Baseline {
-    /// A baseline from spec files a caller already holds (a library, an editor): no git, no disk.
-    pub fn from_sources(rev: &str, sources: &[(String, String)]) -> Baseline {
-        let (model, diags) = crate::analyze(sources);
+    /// A baseline from spec files a caller already holds (a library, an editor): no git; only the
+    /// runner packages are read from `root`.
+    pub fn from_sources(rev: &str, sources: &[(String, String)], root: &Path) -> Baseline {
+        let (model, diags) = crate::analyze_at(sources, root);
         let errors = diags.iter().filter(|d| d.severity == crate::diag::Severity::Error).count();
         Baseline { rev: rev.to_string(), model, errors }
     }
 }
 
 /// The baseline at a git revision: the CLI's edge, where git is read.
-pub fn baseline(rev: &str, paths: &[PathBuf]) -> Result<Baseline, String> {
-    Ok(Baseline::from_sources(rev, &sources_at(rev, paths)?))
+pub fn baseline(rev: &str, paths: &[PathBuf], root: &Path) -> Result<Baseline, String> {
+    Ok(Baseline::from_sources(rev, &sources_at(rev, paths)?, root))
 }
 
 // ---------- meanings ----------

@@ -1,6 +1,7 @@
 //! Repo-local, versioned capabilities. Loading descriptors never starts a tool.
 use super::*;
 use crate::diag::{Diagnostic, Pos};
+use crate::tree::Tree;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,16 +46,15 @@ impl Package {
     }
 }
 
-fn read(root: &Path, uses: &str) -> Result<Option<Package>, String> {
+fn read(project: &Tree, uses: &str) -> Result<Option<Package>, String> {
     let (name, cap) = uses.split_once('/').ok_or("expected package/capability")?;
     let dir = format!("extensions/{name}");
     let manifest = format!("{dir}/extension.json");
-    let path = root.join(&manifest);
-    if !path.try_exists().map_err(|e| e.to_string())? {
+    let Some(bytes) = project.read(&manifest)? else {
         return Ok(None);
-    }
+    };
     let mut pkg: Descriptor =
-        serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+        serde_json::from_slice(&bytes)
             .map_err(|e| format!("{manifest}: {e}"))?;
     if pkg.name != name || pkg.protocol != PROTOCOL || pkg.version.trim().is_empty() {
         return Err(format!("invalid name, protocol or version in {manifest}"));
@@ -68,7 +68,7 @@ fn read(root: &Path, uses: &str) -> Result<Option<Package>, String> {
             return Err(format!("invalid command {cmd}"));
         }
         let path = format!("{dir}/{cmd}");
-        if !root.join(&path).is_file() {
+        if !project.is_file(&path) {
             return Err(format!("missing command {path}"));
         }
         Ok(path)
@@ -87,12 +87,12 @@ fn read(root: &Path, uses: &str) -> Result<Option<Package>, String> {
     }))
 }
 
-pub fn load(model: &mut Model, root: &Path) -> Vec<Diagnostic> {
+pub fn load(model: &mut Model, project: &Tree) -> Vec<Diagnostic> {
     let mut out = vec![];
     for (method, uses) in &model.bindings {
         let loc = &model.methods[method];
         // A runner naming the package's own run command is that package's settings.
-        let loaded = read(root, uses).and_then(|pkg| match (pkg, model.runners.get(method)) {
+        let loaded = read(project, uses).and_then(|pkg| match (pkg, model.runners.get(method)) {
             (Some(pkg), Some(r)) if r.path != pkg.run => {
                 Err(format!("method {method} uses {uses}: its runner must be \"{}\", or give none", pkg.run))
             }
@@ -316,7 +316,7 @@ mod tests {
         std::fs::write(root.join("extensions/tool/run"), "#!/bin/sh\n").unwrap();
         let manifest = format!(r#"{{"name":"tool","version":"1","protocol":"{PROTOCOL}","capabilities":{{"test":{{"resolve":"run","run":"run","evidence":"run"{limits}}}}}}}"#);
         std::fs::write(root.join("extensions/tool/extension.json"), manifest).unwrap();
-        let pkg = read(&root, "tool/test");
+        let pkg = read(&Tree::Folder(root.clone()), "tool/test");
         let _ = std::fs::remove_dir_all(&root);
         pkg
     }

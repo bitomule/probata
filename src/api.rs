@@ -58,6 +58,13 @@ impl Workspace {
         Ok(Validated { runs, items: verify::validate(&cx)? })
     }
 
+    /// The current fingerprint of one result: see `verify::fingerprint`.
+    pub fn fingerprint(&self, root: &Path, subject: &str, kind: &str, method: Option<&str>) -> Result<String, String> {
+        let cx = verify::context(&self.model, root)?;
+        cx.memoize_hashes();
+        verify::fingerprint(&cx, subject, kind, method)
+    }
+
     fn run_checks(&self, root: &Path, all: bool, report: Option<&Path>) -> Result<Vec<verify::FileRun>, String> {
         let cx = verify::context(&self.model, root)?;
         let mut runs = vec![];
@@ -120,8 +127,8 @@ impl Workspace {
 }
 
 /// The specs from `source` as the baseline of a comparison, labelled `rev`.
-pub fn baseline(source: &Source, paths: &[PathBuf], rev: &str) -> Result<Baseline, String> {
-    Ok(Baseline::from_sources(rev, &crate::sources(source, paths)?.0))
+pub fn baseline(source: &Source, paths: &[PathBuf], rev: &str, root: &Path) -> Result<Baseline, String> {
+    Ok(Baseline::from_sources(rev, &crate::sources(source, paths)?.0, root))
 }
 
 /// A spec's text in the canonical layout: comments, Unicode and the meaning are kept.
