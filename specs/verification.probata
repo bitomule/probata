@@ -1,6 +1,7 @@
 component verification {
   owns "src/methods.rs"
   owns "src/reviews.rs"
+  owns "src/places.rs"
 }
 
 rule "Reviewers can distinguish current results from work still to do" {
@@ -25,6 +26,50 @@ rule "Reviewers can distinguish current results from work still to do" {
   rule "Manual checks are reminders" {
     when: "A rule requires only manual verification"
     then: "Show the reminder without blocking automated validation or strict status. Never record a pass in the ledger."
+    verify: [cli]
+  }
+}
+
+rule "Rules are proved where they are seen" {
+  rule "Places are read" {
+    when: "An author says where a method looks, where a rule is seen and which screens a component draws"
+    then: "Read `sees` on the method, `seen in` on the rule or the component and `screens` on the component, ordered test, snapshot, app. A method that says nothing sees test; a rule that says nothing takes its component's place, else test. Format them canonically."
+    verify: [unit, cli]
+  }
+
+  rule "Screens need a place" {
+    when: "A component lists screens and one of its method rules has no place, nor does the component"
+    then: "Report P130 at the rule."
+    verify: [unit, cli]
+  }
+
+  rule "Invalid places and screens" {
+    when: "A place is not test, snapshot or app, a screen id is not kebab-case or is listed twice, or the component gives its place twice"
+    then: "Report P131 at the line that says it."
+    verify: [unit, cli]
+  }
+
+  rule "Methods must see the place" {
+    when: "Every method of a rule, manual aside, sees below the place where the rule is seen"
+    then: "Report P132 in check, naming what each method sees, so no test runs for it. The point that says what each method sees is where judgement methods will get theirs: a capture or a video sees app, an agent or a person sees test."
+    verify: [unit, cli]
+  }
+
+  rule "Grouping rules have no place" {
+    when: "A rule that only groups others says where it is seen"
+    then: "Report P131: nothing proves the group itself, so the place goes to its rules or to the component."
+    verify: [unit]
+  }
+
+  rule "Places stay out of fingerprints" {
+    when: "An author adds, changes or removes a place or a screen list"
+    then: "Keep every fingerprint, so nothing passed or judged reopens; a change to what the rule says still reopens it."
+    verify: [unit, cli]
+  }
+
+  rule "Outputs carry the places" {
+    when: "A client reads validate --json, graph or view"
+    then: "Each carries places: what each method sees, the place and screens of each component that declares them, and each method rule's place with where it comes from."
     verify: [cli]
   }
 }

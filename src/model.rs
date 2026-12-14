@@ -25,6 +25,9 @@ pub struct Model {
     pub runners: BTreeMap<String, ExtDecl>,
     #[serde(skip)]
     pub bindings: BTreeMap<String,String>,
+    /// The place each method sees, when it says `sees <place>`.
+    #[serde(skip)]
+    pub sees: BTreeMap<String, crate::places::Place>,
     #[serde(skip)]
     pub packages: BTreeMap<String,crate::methods::package::Package>,
     pub components: BTreeMap<String, Component>,
@@ -71,6 +74,12 @@ pub struct Component {
     pub rules: Vec<Rule>,
     pub machines: Vec<Machine>,
     pub decisions: Vec<Decision>,
+    /// Where its rules are seen unless they say: `seen in <place>`.
+    #[serde(skip)]
+    pub seen_in: Option<(crate::places::Place, Loc)>,
+    /// The screens it draws: `screens [id, …]`. With any, every rule needs a place.
+    #[serde(skip)]
+    pub screens: Vec<(String, Loc)>,
 }
 
 /// A decision a rule rests on, with its status: the reason behind several rules, written once.
@@ -357,6 +366,9 @@ pub struct Rule {
     /// A typed rule's properties, in the order written.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub props: Vec<crate::typed::Prop>,
+    /// Where the rule is seen (`seen in: <place>`); outside its properties and its fingerprint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_in: Option<crate::places::Place>,
     pub loc: Loc,
 }
 
@@ -508,8 +520,8 @@ impl<'a> Builder<'a> {
         // `component id { owns "…" … }`: the block holds ownership, exemptions and dependencies.
         for s in first.body.iter().flatten() {
             match s.keyword() {
-                Some("owns" | "exempt" | "depends" | "scope") => self.top(&mut comp, s),
-                _ => self.err(s.pos, "P110", "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\" because \"…\"` and `depends on <component>`"),
+                Some("owns" | "exempt" | "depends" | "scope" | "seen" | "screens") => self.top(&mut comp, s),
+                _ => self.err(s.pos, "P110", "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\" because \"…\"`, `depends on <component>`, `seen in <place>` and `screens [id, …]`"),
             }
         }
         for s in stmts {
@@ -562,15 +574,75 @@ impl<'a> Builder<'a> {
             },
             Some("method") => {
                 let name = word(s.head.get(1)).unwrap_or_default();
-                let binding = word(s.head.get(3)).filter(|u|s.head.len()==4 && name!="manual"
-                    && word(s.head.get(2))==Some("uses") && u.split('/').count()==2 && u.split('/').all(is_kebab));
-                if (s.head.len()!=2 && binding.is_none()) || s.body.is_some() || !is_kebab(name) || matches!(name, "true" | "false") {
-                    self.err(s.pos, "P119", "declare a verification method with `method <kebab-case-name>;`");
+                let rest: Vec<Option<&str>> = s.head.iter().skip(2).map(|t| word(Some(t))).collect();
+                let mut ok = s.body.is_none() && is_kebab(name) && !matches!(name, "true" | "false");
+                let mut at = 0;
+                let mut binding = None;
+                if rest.first() == Some(&Some("uses")) {
+                    match rest.get(1).copied().flatten() {
+                        Some(u) if name != "manual" && u.split('/').count() == 2 && u.split('/').all(is_kebab) => binding = Some(u),
+                        _ => ok = false,
+                    }
+                    at = 2;
+                }
+                let mut sees = None;
+                if ok && rest.get(at) == Some(&Some("sees")) {
+                    match rest.get(at + 1).copied().flatten() {
+                        Some(p) if name != "manual" => match crate::places::Place::parse(p) {
+                            Some(place) => sees = Some(place),
+                            None => return self.err(s.pos, "P131", format!("method `{name}` sees `{p}`, which is not a place: {}", crate::places::PLACES)),
+                        },
+                        _ => ok = false,
+                    }
+                    at += 2;
+                }
+                if !ok || at != rest.len() {
+                    self.err(s.pos, "P119", "declare a verification method with `method <kebab-case-name> [uses <package>/<capability>] [sees test|snapshot|app];` (`manual` takes neither)");
                 } else if let Some(first) = self.model.methods.get(name) {
                     self.err(s.pos, "P119", format!("method `{name}` already declared at {}:{}", first.file, first.line));
                 } else {
                     self.model.methods.insert(name.into(), self.loc(s));
                     if let Some(uses)=binding {self.model.bindings.insert(name.into(),uses.into());}
+                    if let Some(place) = sees { self.model.sees.insert(name.into(), place); }
+                }
+            }
+            Some("seen") => match (word(s.head.get(1)), word(s.head.get(2)), s.head.len(), &s.body) {
+                (Some("in"), Some(p), 3, None) => match (crate::places::Place::parse(p), &comp.seen_in) {
+                    (Some(place), None) => comp.seen_in = Some((place, self.loc(s))),
+                    (Some(_), Some((_, first))) => {
+                        let at = format!("{}:{}", first.file, first.line);
+                        self.err(s.pos, "P131", format!("component `{}` already says where it is seen, at {at}", comp.id))
+                    }
+                    (None, _) => self.err(s.pos, "P131", format!("`{p}` is not a place: {}", crate::places::PLACES)),
+                },
+                _ => self.err(s.pos, "P131", "expected `seen in test|snapshot|app`"),
+            },
+            Some("screens") => {
+                let h = &s.head;
+                let listed = h.len() >= 3 && h[1].tok == Tok::Punct("[") && h[h.len() - 1].tok == Tok::Punct("]") && s.body.is_none();
+                let inner = if listed { &h[2..h.len() - 1] } else { &h[..0] };
+                if inner.is_empty() || inner.len() % 2 == 0 {
+                    return self.err(s.pos, "P131", "expected `screens [id, …]` with at least one kebab-case screen id");
+                }
+                for (i, t) in inner.iter().enumerate() {
+                    if i % 2 == 1 {
+                        if t.tok != Tok::Punct(",") {
+                            return self.err(s.pos, "P131", "screen ids are separated by commas: `screens [cart, checkout]`");
+                        }
+                        continue;
+                    }
+                    let id = match &t.tok {
+                        Tok::Word(w) if is_kebab(w) => w.clone(),
+                        other => {
+                            self.err(t.pos, "P131", format!("`{}` is not a screen id: use kebab-case like `task-detail`", render::tok(other)));
+                            continue;
+                        }
+                    };
+                    if comp.screens.iter().any(|(x, _)| *x == id) {
+                        self.err(t.pos, "P131", format!("screen `{id}` is listed twice in component `{}`", comp.id));
+                        continue;
+                    }
+                    comp.screens.push((id, self.loc(s)));
                 }
             }
             Some("extension" | "runner") if s.bare => self.ext_decl(s),
@@ -849,6 +921,21 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        let mut props = props;
+        let mut seen_in = None;
+        if ty.is_none() {
+            if let Some(i) = props.iter().position(|p| p.name == "seen in") {
+                let p = props.remove(i);
+                let pos = Pos { line: p.line, col: 1 };
+                match &p.value {
+                    crate::typed::PValue::Name(n) => match crate::places::Place::parse(n) {
+                        Some(place) => seen_in = Some(place),
+                        None => self.err(pos, "P131", format!("`{n}` is not a place: {}", crate::places::PLACES)),
+                    },
+                    _ => self.err(pos, "P131", format!("`seen in` takes a place, unquoted: {}", crate::places::PLACES)),
+                }
+            }
+        }
         let judged = ty.as_deref().and_then(|name| crate::typed::builtin_judgement(name, &props));
         let mut scopes=vec![];
         for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("scope")) {self.scope(&mut scopes,child);}
@@ -873,6 +960,7 @@ impl<'a> Builder<'a> {
             title: Some(title),
             ty,
             props,
+            seen_in,
             loc: self.loc(s),
         })
     }
@@ -1003,6 +1091,7 @@ impl<'a> Builder<'a> {
             title: None,
             ty: None,
             props: vec![],
+            seen_in: None,
             loc: self.loc(s),
         };
         let mut judged_pos = None;

@@ -296,7 +296,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
             components.push(v);
         }
     }
-    let mut result = json!({ "schema": SCHEMA, "components": components, "views": out });
+    let mut result = json!({ "schema": SCHEMA, "components": components, "views": out, "places": crate::places::json(model) });
     if let Some(b) = base {
         result["against"] = changes::summary(b, model, cx);
     }

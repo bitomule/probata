@@ -8,6 +8,7 @@ mod graph;
 mod lexer;
 mod lsp;
 mod model;
+mod places;
 mod methods;
 mod render;
 mod ledger;
@@ -182,6 +183,7 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
     diags.extend(types::resolve_adrs(&mut model));
     diags.extend(model::check_components(&model));
     diags.extend(types::check(&model));
+    diags.extend(places::check(&model));
     timing::mark("parse and check specs");
     diags.extend(extension::resolve(&mut model, root));
     timing::mark("extensions: types");
@@ -559,7 +561,7 @@ fn cmd_validate(args: &[String]) -> ExitCode {
     };
     let pending = items.iter().any(|i| i.kind != "manual");
     if on.iter().any(|o| o == "--json") {
-        println!("{}", serde_json::json!({ "status": if pending { "pending" } else { "clean" }, "items": items }));
+        println!("{}", serde_json::json!({ "status": if pending { "pending" } else { "clean" }, "items": items, "places": places::json(&ws.model) }));
     } else {
         for i in &items { print_item(i); }
         if !pending {

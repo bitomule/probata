@@ -52,6 +52,9 @@ pub fn rule_hash(rule: &Rule) -> String {
     }
     let mut v = serde_json::to_value(rule).unwrap_or_default();
     strip(&mut v);
+    if let Value::Object(m) = &mut v {
+        m.remove("seen_in");
+    }
     hash(v.to_string().as_bytes())
 }
 

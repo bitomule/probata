@@ -43,6 +43,8 @@ probata judge <reference> <met|unmet> --kind composition --reasoning "<which chi
 
 For each `adequate` item, read its full spec and every listed test, including the runner selection and the cited lines. For a rule with `verify: [unit, e2e]` wait until both methods pass. Assess the evidence together. The methods may complement each other. Record one judgement per rule, even if a suite covers many rules.
 
+When the rule is seen in `snapshot` or `app` (`places` in `probata validate --json`), the tests of the methods that see that place must look there: a snapshot test must draw the screen and assert what the rule says it shows, a flow must drive the running app to it. A test of the model behind the screen does not prove it, even when its method claims the place. Use `unmet` and name the test that does not look where the rule is seen.
+
 Check the trigger and outcome against assertions, boundaries and plausible counterexamples. A free-shipping test with a basket of €60 alone would accept free shipping for every basket. For older rules include cases, typed examples and exact text. For a machine event inspect every source state, guard and destination. For a typed extension inspect the properties listed for review and the input files it read.
 
 Use `met` if the evidence supports the entire obligation and `unmet` if a relevant error would pass undetected. Explain what you inspected and the nearest wrong behaviour still accepted, including any limit outside the rule's scope. Replace the placeholders below with the actual reference, verdict and findings.
