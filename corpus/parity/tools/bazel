@@ -27,7 +27,7 @@ with report.open("w") as events, open("bazel-runs.log", "a") as runs:
         runs.write(label + "\n")
         probe = (f"import runpy, sys; m = runpy.run_path({tests[label]!r}); "
                  "[f() for n, f in m.items() if n.startswith('test_')]")
-        ok = label not in failing and subprocess.run([sys.executable, "-c", probe]).returncode == 0
+        ok = label not in failing and subprocess.run([sys.executable, "-B", "-c", probe]).returncode == 0
         code = code or (0 if ok else 3)
         event = {"id": {"testSummary": {"label": label}},
                  "testSummary": {"overallStatus": "PASSED" if ok else "FAILED"}}
