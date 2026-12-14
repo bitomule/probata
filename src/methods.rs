@@ -683,7 +683,8 @@ fn record(c: &Check, verdict: &str, evidence: Vec<String>) -> Result<(), String>
 
 fn run(cx: &Context, d: &RunnerDecl, checks: &[Check], task: &Task, ws: &crate::Workspace) -> Result<Vec<FileRun>, String> {
     ws.ensure_current()?;
-    println!("▶ {} / {} ({} checks)", d.name, task.id, checks.len());
+    // Progress goes to stderr: stdout stays the command's answer, JSON included.
+    eprintln!("▶ {} / {} ({} checks)", d.name, task.id, checks.len());
     let reports: Vec<Report> = call(cx, d, checks, Some(task))?;
     let mut seen = BTreeSet::new();
     let mut results = vec![];

@@ -134,6 +134,8 @@ pub fn load(model: &mut Model, root: &Path) -> Vec<Diagnostic> {
 /// An installed extension as `probata extensions` lists it.
 #[derive(Serialize, Debug)]
 pub struct Installed {
+    /// The folder under `extensions/`.
+    pub folder: String,
     pub name: String,
     pub version: String,
     pub description: String,
@@ -201,9 +203,9 @@ pub fn installed(model: &Model, root: &Path) -> Vec<Installed> {
                             limits: c.limits.clone(),
                         }
                     }).collect();
-                    Installed { name: d.name, version: d.version, description: d.description, capabilities, problem }
+                    Installed { folder, name: d.name, version: d.version, description: d.description, capabilities, problem }
                 }
-                Err(e) => Installed { name: folder, version: String::new(), description: String::new(), capabilities: vec![], problem: Some(e) },
+                Err(e) => Installed { name: folder.clone(), folder, version: String::new(), description: String::new(), capabilities: vec![], problem: Some(e) },
             }
         })
         .collect()

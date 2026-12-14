@@ -72,7 +72,8 @@ class Extensions(unittest.TestCase):
     def cli(self, expected, *args):
         p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
-        return p.stdout + p.stderr
+        # JSON is stdout alone: progress goes to stderr.
+        return p.stdout if "--json" in args else p.stdout + p.stderr
 
     def install_all(self):
         for name in ("contract", "suite"):
@@ -110,7 +111,7 @@ class Extensions(unittest.TestCase):
         self.assertTrue(surface["description"])
         self.assertIn("suite/command  used by cli", self.cli(0, "extensions"))
         shutil.copytree(self.sources / "suite", self.root / "extensions" / "misnamed")
-        listed = {e["name"]: e for e in json.loads(self.cli(1, "extensions", "--json"))["extensions"]}
+        listed = {e["folder"]: e for e in json.loads(self.cli(1, "extensions", "--json"))["extensions"]}
         self.assertIn("named `suite`", listed["misnamed"]["problem"])
 
     # spec: extensions/projects-install-extensions-and-see-what-each-offers/configure-an-installed-capability [cli]

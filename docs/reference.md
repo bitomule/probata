@@ -899,7 +899,7 @@ present, otherwise the root) and measures the files git tracks under `--root` (d
 | `--report <file>` | Write the complete method results to a new file for a CI job to exchange; never overwrites one. |
 | `--import <file>` | Restore the passes and failures a trusted CI job reported for identical inputs, without running anything or importing a judgement. |
 
-Before each task it prints `▶ <method> / <task> (<n> checks)`; then one line per check:
+Before each task it prints `▶ <method> / <task> (<n> checks)` on stderr; then one line per check:
 
 ```text
 ▶ unit / bazel-unit (2 checks)
