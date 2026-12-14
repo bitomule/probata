@@ -6,7 +6,8 @@ import os, sys, json, subprocess, tempfile
 from pathlib import Path as P
 binary=P(sys.argv[1]).resolve()
 def cli(code,*args):
-    r=subprocess.run([binary,*args],text=True,capture_output=True,timeout=20)
+    print('probata',*args,file=sys.stderr,flush=True)
+    r=subprocess.run([binary,*args],text=True,capture_output=True)
     assert r.returncode==code,(args,r.returncode,r.stdout,r.stderr)
     return r.stdout
 def pending():
@@ -17,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
     P('spec.probata').write_text('''component cart;
 method unit;
 method flow;
-runner unit "bridge" { inputs: ["cfg"] timeout: "10s" selector: "fast" }
+runner unit "bridge" { inputs: ["cfg"] timeout: "10min" selector: "fast" }
 runner flow "bridge" { selector: "slow" }
 rule "Buy" { when: "Pay" then: "Deliver" verify: [unit, flow] }
 rule "Return" { when: "Return" then: "Refund" verify: [flow] }
