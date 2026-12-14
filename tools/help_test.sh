@@ -13,7 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-COMMANDS = ["check", "fmt", "view", "graph", "coverage", "validate", "verify", "rename", "judge",
+COMMANDS = ["check", "fmt", "view", "graph", "coverage", "validate", "rename", "judge",
             "status", "context", "extensions", "install", "merge-ledger", "register-merge-driver",
             "lsp", "version"]
 
