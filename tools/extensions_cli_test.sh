@@ -143,7 +143,7 @@ class Extensions(unittest.TestCase):
         failed = ran["billing/the-surface-is-the-contract[surface]"]
         self.assertFalse(failed["passed"])
         self.assertIn("contracts/surface.txt:1: the contract says 'fn refund(order: OrderId) -> Refund'", failed["detail"])
-        (self.root / "src" / "surface.py").write_text(f"print({SURFACE!r} + '   ', end='')\n")
+        (self.root / "src" / "surface.py").write_text(f"print({SURFACE.replace(chr(10), '   ' + chr(10))!r}, end='')\n")
         (self.root / "contracts" / "surface.txt").write_text(CONTRACT.replace("struct", "# " + "spec: billing/the-surface-is-the-contract [surface]\nstruct"))
         ran = {r["check"]: r for r in json.loads(self.cli(1, "validate", "--json"))["ran"]}
         self.assertTrue(ran["billing/the-surface-is-the-contract[surface]"]["passed"], "marks and trailing spaces aside")
