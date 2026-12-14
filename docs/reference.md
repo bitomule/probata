@@ -1280,11 +1280,12 @@ machine lists. A file is hashed over its bytes. Only files git tracks count.
   rests on (its status, texts and replacement), the selection of runners and every test that cites
   it. Where Probata can delimit the test file's functions (Rust, Swift, Go, JavaScript,
   TypeScript, Kotlin, Java, C, Objective-C and Python), a test counts as its marked function, the
-  helpers of the same file it calls (and theirs) and the file's lines outside every function
-  (`test-function`, `file#function`): editing another test of the file keeps the judgement, and
-  editing a helper it calls reopens it. A file whose functions cannot all be delimited, a mark with
-  no function in the eight lines after it, or a Python test that takes fixtures by name counts
-  whole (`test`).
+  helpers of the same file it names, called or passed as a value (every definition of each name,
+  and the helpers they name) and the file's lines outside every function (`test-function`,
+  `file#function`): editing another test of the file keeps the judgement, and editing a helper it
+  names reopens it. A file whose functions cannot all be delimited, a mark with no function in the
+  eight lines after it, a Python test that takes fixtures by name, or a test that uses a macro the
+  file defines counts whole (`test`).
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
   its direct children: their titles, properties and the ADRs they rest on.
 

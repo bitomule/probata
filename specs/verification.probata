@@ -93,6 +93,12 @@ rule "Results say what they rest on" {
     verify: [unit, cli]
   }
 
+  rule "The slice keeps every helper a test names" {
+    when: "The marked test or a helper it keeps names a function of the same file, called or passed as a value"
+    then: "The slice keeps every definition of that name, so removing an assertion from any of them changes it. When a kept function uses a macro the file defines, whose expansion can name helpers the source never spells out, the test counts whole."
+    verify: [unit]
+  }
+
   rule "A controlled change reopens only what it touches" {
     when: "One thing changes after every check, review and judgment was recorded"
     then: "Changed production code reopens its rules' checks and keeps their adequacy; a changed assertion helper reopens the checks and the adequacy of the tests that call it; a changed child reopens its own check and its parent's review, not its siblings; a comment in a spec or a file nothing rests on reopens nothing; a changed asset reopens the rules that name it; a lost mark leaves its check untested; and validating again right after recording reopens nothing."
