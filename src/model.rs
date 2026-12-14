@@ -16,6 +16,21 @@ pub struct Loc {
     pub line: u32,
 }
 
+/// A judgment method: `capture`, `video`, `agent` or `person`, and who judges it, `agent` or
+/// `person`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judging {
+    pub kind: String,
+    pub by: String,
+}
+
+impl Judging {
+    /// Whether the judge looks at evidence files.
+    pub fn looks_at_files(&self) -> bool {
+        matches!(self.kind.as_str(), "capture" | "video")
+    }
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Model {
     /// Method names are shared across the loaded specs, independent of installed runners.
@@ -25,6 +40,9 @@ pub struct Model {
     pub runners: BTreeMap<String, RunnerDecl>,
     #[serde(skip)]
     pub bindings: BTreeMap<String,String>,
+    /// The judgment methods: what each looks at and who judges it.
+    #[serde(skip)]
+    pub judged: BTreeMap<String, Judging>,
     /// The place each method sees, when it says `sees <place>`.
     #[serde(skip)]
     pub sees: BTreeMap<String, crate::places::Place>,
@@ -350,7 +368,26 @@ impl<'a> Builder<'a> {
                 let mut ok = s.body.is_none() && is_kebab(name) && !matches!(name, "true" | "false");
                 let mut at = 0;
                 let mut binding = None;
-                if rest.first() == Some(&Some("uses")) {
+                let mut judging = None;
+                if rest.first() == Some(&Some("judged")) {
+                    let kind = rest.get(1).copied().flatten();
+                    let by = match (rest.get(2).copied().flatten(), rest.get(3).copied().flatten()) {
+                        (Some("by"), Some(judge)) => {
+                            at = 4;
+                            Some(judge)
+                        }
+                        _ => {
+                            at = 2;
+                            None
+                        }
+                    };
+                    judging = match (kind, by) {
+                        (Some(k @ ("capture" | "video")), None | Some("agent" | "person")) => Some(Judging { kind: k.into(), by: by.unwrap_or("agent").into() }),
+                        (Some(k @ ("agent" | "person")), None) => Some(Judging { kind: k.into(), by: k.into() }),
+                        _ => None,
+                    };
+                    ok &= judging.is_some() && name != "manual";
+                } else if rest.first() == Some(&Some("uses")) {
                     match rest.get(1).copied().flatten() {
                         Some(u) if name != "manual" && u.split('/').count() == 2 && u.split('/').all(is_kebab) => binding = Some(u),
                         _ => ok = false,
@@ -368,14 +405,22 @@ impl<'a> Builder<'a> {
                     }
                     at += 2;
                 }
+                if judging.is_some() && sees.is_some() {
+                    ok = false;
+                }
                 if !ok || at != rest.len() {
-                    self.err(s.pos, "P119", "declare a verification method with `method <kebab-case-name> [uses <package>/<capability>] [sees test|snapshot|app];` (`manual` takes neither)");
+                    self.err(s.pos, "P119", "declare a verification method with `method <kebab-case-name> [uses <package>/<capability>] [sees test|snapshot|app];`, or a judgment method with `method <name> judged capture|video [by agent|person];` or `judged agent|person;` (`manual` takes none)");
                 } else if let Some(first) = self.model.methods.get(name) {
                     self.err(s.pos, "P119", format!("method `{name}` already declared at {}:{}", first.file, first.line));
                 } else {
                     self.model.methods.insert(name.into(), self.loc(s));
                     if let Some(uses)=binding {self.model.bindings.insert(name.into(),uses.into());}
                     if let Some(place) = sees { self.model.sees.insert(name.into(), place); }
+                    if let Some(j) = judging {
+                        let place = if j.looks_at_files() { crate::places::Place::App } else { crate::places::Place::Test };
+                        self.model.sees.insert(name.into(), place);
+                        self.model.judged.insert(name.into(), j);
+                    }
                 }
             }
             Some("seen") => match (word(s.head.get(1)), word(s.head.get(2)), s.head.len(), &s.body) {

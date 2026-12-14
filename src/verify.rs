@@ -280,11 +280,14 @@ pub struct FileRun {
 
 pub struct JudgeArgs {
     pub reference: String,
-    /// adequate or composition.
+    /// adequate, composition or judgment.
     pub kind: String,
     pub verdict: String,
     pub reasoning: String,
     pub nearest_wrong: Option<String>,
+    /// For a judgment: the judgment method and who judged, agent or person.
+    pub method: Option<String>,
+    pub by: Option<String>,
 }
 
 /// Records a judgement: its fingerprint goes to the ledger, its reasoning to the local record
@@ -303,14 +306,31 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
     if a.reasoning.trim().is_empty() {
         return Err("a judgement says what was read and why it holds or not: --reasoning \"…\"".into());
     }
-    if a.nearest_wrong.as_deref().is_none_or(|w| w.trim().is_empty()) {
+    if a.kind != "judgment" && a.nearest_wrong.as_deref().is_none_or(|w| w.trim().is_empty()) {
         return Err(match a.kind.as_str() {
             "composition" => "describe a possible gap with --nearest-wrong".into(),
             _ => "name the nearest wrong behaviour with --nearest-wrong".into(),
         });
     }
     let (comp, unit_id) = reference.split_once('/').unwrap();
+    let mut evidence = vec![];
     let (path, fingerprint, read): (PathBuf, String, Vec<String>) = match a.kind.as_str() {
+        "judgment" => {
+            let method = a.method.as_deref().ok_or("name the judgment method with --method")?;
+            let r = rule.filter(|r| r.methods().is_some()).ok_or_else(|| format!("`{reference}` is not a rule that lists methods"))?;
+            let evaluation = crate::methods::evaluate(cx, &cx.model.components[comp], r)?;
+            let j = evaluation.judgments.into_iter().find(|j| j.method == method)
+                .ok_or_else(|| format!("`{reference}` lists no judgment method `{method}`"))?;
+            match a.by.as_deref() {
+                Some(by) if by == j.by => {}
+                _ => return Err(format!("`{method}` is judged by {}: pass --by {}", j.by, j.by)),
+            }
+            if let Some(p) = j.unmatched {
+                return Err(format!("evidence `{p}` matches no file: add it before judging"));
+            }
+            evidence = j.evidence.iter().map(|(f, h)| format!("{f} {h}")).collect();
+            (j.path, j.fingerprint, j.read)
+        }
         "composition" => {
             let parent = rule.filter(|r| r.has_children).ok_or("composition requires a parent rule")?;
             let review = crate::reviews::composition(cx, &cx.model.components[comp], parent)?;
@@ -326,11 +346,11 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
             let review = evaluation.review.ok_or("every automated method must pass before a joint review")?;
             (ledger::adequate_path(&cx.root, comp, unit_id), review.0, review.1)
         }
-        k => return Err(format!("`{k}` is not a kind of judgement: adequate or composition")),
+        k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition, or judgment with --method")),
     };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry: JudgedEntry = ledger::read(&path)?;
-    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence: vec![] });
+    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence });
     ledger::write(&path, &entry)?;
     let runs = cx.root.join(".probata/runs");
     std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
@@ -339,7 +359,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
         let _ = std::fs::write(&ignore, "runs/\n");
     }
     let record = serde_json::json!({
-        "kind": a.kind, "rule": reference, "fingerprint": fingerprint, "verdict": a.verdict,
+        "kind": a.kind, "rule": reference, "method": a.method, "by": a.by, "fingerprint": fingerprint, "verdict": a.verdict,
         "sources": sources, "reasoning": a.reasoning, "nearest_wrong": a.nearest_wrong, "read": read,
         "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
     });
@@ -605,11 +625,51 @@ pub(crate) mod tests {
         let root = monorepo("judge-kinds");
         let ws = monorepo_model(&root);
         let cx = context(&ws.model, &root).unwrap();
-        let args = |reference: &str, kind: &str| JudgeArgs { reference: reference.into(), kind: kind.into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()) };
+        let args = |reference: &str, kind: &str| JudgeArgs { reference: reference.into(), kind: kind.into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None };
         assert!(judge(&cx, &args("shop/nothing", "adequate")).unwrap_err().contains("is not a rule or an event"));
-        assert!(judge(&cx, &args("shop/hold", "judged")).unwrap_err().contains("adequate or composition"));
+        assert!(judge(&cx, &args("shop/hold", "judged")).unwrap_err().contains("adequate, composition, or judgment"));
         assert!(judge(&cx, &args("shop/Order/pay", "adequate")).unwrap_err().contains("every automated method must pass"));
         assert!(judge(&cx, &args("shop/hold", "composition")).unwrap_err().contains("requires a parent rule"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    const JUDGED: &str = "component x {\n  owns \"src/\"\n}\n\nmethod look judged capture;\nmethod read judged agent;\n\nrule \"Badge\" {\n  when: \"an order ships\"\n  then: \"the badge says shipped\"\n  verify: [look, read]\n  criteria: [\"The badge reads shipped\"]\n  evidence: [\"shots/*.png\"]\n}\n";
+
+    fn judgment_fingerprints(root: &Path) -> Vec<String> {
+        let ws = crate::load(&[root.join("specs")], root);
+        let cx = context(&ws.model, root).unwrap();
+        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
+        e.judgments.iter().map(|j| j.fingerprint.clone()).collect()
+    }
+
+    // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
+    #[test]
+    fn a_judgment_rests_on_its_meaning_criteria_judge_and_evidence() {
+        let root = repo("judgment", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("src/x.rs", "fn x() {}\n"), ("notes.txt", "n")]);
+        let [look, read] = <[String; 2]>::try_from(judgment_fingerprints(&root)).unwrap();
+        std::fs::write(root.join("notes.txt"), "changed").unwrap();
+        std::fs::write(root.join("src/x.rs"), "fn x() { 1; }\n").unwrap();
+        assert_eq!(judgment_fingerprints(&root), [look.clone(), read.clone()]);
+        std::fs::write(root.join("shots/a.png"), "second").unwrap();
+        let after = judgment_fingerprints(&root);
+        assert_ne!(after[0], look);
+        assert_eq!(after[1], read);
+        for (from, to) in [("reads shipped", "reads sent"), ("look judged capture", "look judged capture by person")] {
+            std::fs::write(root.join("specs/x.probata"), JUDGED.replace(from, to)).unwrap();
+            assert_ne!(judgment_fingerprints(&root)[0], after[0], "{to}");
+        }
+        std::fs::write(root.join("specs/x.probata"), JUDGED).unwrap();
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = context(&ws.model, &root).unwrap();
+        let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()) };
+        assert!(judge(&cx, &args("look", "person")).unwrap_err().contains("judged by agent"));
+        let path = judge(&cx, &args("look", "agent")).unwrap();
+        let entry: JudgedEntry = ledger::read(&path).unwrap();
+        assert_eq!(entry.entries[0].evidence.len(), 1);
+        assert!(entry.entries[0].evidence[0].starts_with("shots/a.png "));
+        judge(&cx, &args("read", "agent")).unwrap();
+        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
+        assert!(e.items.is_empty() && e.review.is_none(), "{:?}", e.items);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

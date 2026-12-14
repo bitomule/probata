@@ -57,7 +57,8 @@ usage:
                                 give a rule a new title, or, after moving it in its spec, its new reference;
                                 rewrites the marks and [[references]] to it and its children and moves their
                                 ledger files, so what passed stays passed
-  probata judge <c/rule> <met|unmet> --kind adequate|composition --reasoning TEXT [--nearest-wrong TEXT]
+  probata judge <c/rule> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT
+  probata judge <c/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata status [specs…] [--root dir] [--json] [--strict]
                                 every rule as passed, failed, stale or not verified, from the ledger
@@ -511,10 +512,10 @@ fn cmd_verify(args: &[String]) -> ExitCode {
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
-    let (opts, _, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong"], &[]);
+    let (opts, _, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &[]);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
-        eprintln!("usage: probata judge <component/rule> <met|unmet> --kind adequate|composition --reasoning \"…\" [--nearest-wrong \"…\"] [--root dir] [specs…]");
+        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method <name> --by agent|person) --reasoning \"…\" [--root dir] [specs…]");
         return ExitCode::from(2);
     };
     let (root, specs) = root_and_specs(&opts, specs);
@@ -525,10 +526,12 @@ fn cmd_judge(args: &[String]) -> ExitCode {
     };
     let a = verify::JudgeArgs {
         reference: reference.clone(),
-        kind: get("--kind").unwrap_or_default(),
+        kind: get("--kind").unwrap_or_else(|| if get("--method").is_some() { "judgment".into() } else { String::new() }),
         verdict: verdict.clone(),
         reasoning: get("--reasoning").unwrap_or_default(),
         nearest_wrong: get("--nearest-wrong"),
+        method: get("--method"),
+        by: get("--by"),
     };
     match verify::judge(&cx, &a) {
         Ok(p) => {
@@ -572,8 +575,8 @@ fn cmd_validate(args: &[String]) -> ExitCode {
                 0 => String::new(),
                 k => format!("{k} linked without a runner, "),
             };
-            println!("\npending: {} untested (its author writes the test), {linked}{} checks to run (probata verify), {} adequate to judge (probata judge)",
-                n("untested"), n("test"), n("adequate"));
+            println!("\npending: {} untested (its author writes the test), {linked}{} checks to run (probata verify), {} judgments to make (probata judge --method), {} adequate to judge (probata judge)",
+                n("untested"), n("test"), n("judgment"), n("adequate"));
         }
     }
     if pending { ExitCode::FAILURE } else { ExitCode::SUCCESS }

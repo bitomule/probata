@@ -315,6 +315,9 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             for n in m.verify.iter().filter(|n| !model.methods.contains_key(*n)) {
                 err(&mut out, &m.loc.file, m.verify_line, "P119", format!("unknown verification method `{n}`: declare `method {n};`"));
             }
+            for n in m.verify.iter().filter(|n| model.judged.contains_key(*n)) {
+                err(&mut out, &m.loc.file, m.verify_line, "P119", format!("`{n}` is a judgment method: a machine's events are proved by tests"));
+            }
         }
     }
     out
@@ -324,6 +327,17 @@ fn err(out: &mut Vec<Diagnostic>, file: &str, line: u32, code: &'static str, msg
     let mut d = Diagnostic::error(Pos { line, col: 1 }, code, msg);
     d.file = file.to_string();
     out.push(d);
+}
+
+/// The texts of a list property, such as `criteria` or `evidence`.
+pub fn texts(r: &Rule, name: &str) -> Vec<String> {
+    match prop(r, name) {
+        Some(PValue::List(items)) => items.iter().filter_map(|i| match i {
+            PValue::Text(t) => Some(t.clone()),
+            _ => None,
+        }).collect(),
+        _ => vec![],
+    }
 }
 
 impl Rule {
@@ -350,6 +364,17 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
         match (p.name.as_str(), &p.value) {
             ("when" | "then", PValue::Text(s)) if !s.trim().is_empty() => {}
             ("rests on" | "given" | "examples", _) => {}
+            ("criteria" | "evidence", PValue::List(items)) if !items.is_empty() && items.iter().all(|i| matches!(i, PValue::Text(t) if !t.trim().is_empty())) => {
+                if p.name == "evidence" {
+                    for t in items.iter().filter_map(|i| match i { PValue::Text(t) => Some(t), _ => None }) {
+                        if t.starts_with('/') || t.split('/').any(|part| part == "..") {
+                            err(out, file, p.line, "P124", format!("evidence `{t}` must be a path relative to the root, without `..`"));
+                        }
+                    }
+                }
+            }
+            ("criteria", _) => err(out, file, p.line, "P123", "criteria needs a non-empty list of texts: what the judge checks".into()),
+            ("evidence", _) => err(out, file, p.line, "P124", "evidence needs a non-empty list of file paths or patterns relative to the root".into()),
             ("when" | "then", _) => err(out, file, p.line, "P114", format!("`{}` needs non-empty text", p.name)),
             ("verify", PValue::List(names)) if !names.is_empty() => {
                 let mut seen = std::collections::BTreeSet::new();
@@ -364,8 +389,20 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
                 }
             }
             ("verify", _) => err(out, file, p.line, "P119", "verify needs a non-empty list of method names".into()),
-            _ => err(out, file, p.line, "P112", format!("unknown property `{}`: expected given, when, then, examples, verify or rests on", p.name)),
+            _ => err(out, file, p.line, "P112", format!("unknown property `{}`: expected given, when, then, examples, verify, criteria, evidence or rests on", p.name)),
         }
+    }
+    let judged: Vec<&crate::model::Judging> = r.methods().into_iter().flatten().filter_map(|m| model.judged.get(m)).collect();
+    let has = |name: &str| r.props.iter().find(|p| p.name == name).map(|p| p.line);
+    match (judged.is_empty(), has("criteria")) {
+        (false, None) => err(out, file, r.loc.line, "P123", format!("rule `{}` is judged: give `criteria`, what the judge checks", r.id)),
+        (true, Some(line)) => err(out, file, line, "P123", "criteria is for rules a judgment method verifies".into()),
+        _ => {}
+    }
+    match (judged.iter().any(|j| j.looks_at_files()), has("evidence")) {
+        (true, None) => err(out, file, r.loc.line, "P124", format!("rule `{}` is judged on a capture or a video: give `evidence`, the files to look at", r.id)),
+        (false, Some(line)) => err(out, file, line, "P124", "evidence is for rules a capture or a video method verifies".into()),
+        _ => {}
     }
 }
 
@@ -466,5 +503,47 @@ rule "Shipping" {
         assert_eq!(model.components["x"].machines[0].verify, ["unit", "e2e"]);
         let got: Vec<String> = diags.iter().map(|d| format!("{}@{}", d.code, d.pos.line)).collect();
         assert_eq!(got, ["P119@5", "P113@10"]);
+    }
+
+    const JUDGED: &str = "component x;\nmethod unit;\nmethod look judged capture;\nmethod film judged video by person;\nmethod read judged agent;\nmethod ask judged person;\n";
+
+    fn codes(src: &str) -> Vec<String> {
+        let (_, diags) = crate::analyze(&[("x.probata".into(), format!("{JUDGED}{src}"))]);
+        diags.iter().map(|d| format!("{}@{}", d.code, d.pos.line)).collect()
+    }
+
+    // spec: verification/people-and-agents-judge-what-tests-cannot/declare-judgment-methods [unit]
+    #[test]
+    fn judgment_methods_name_what_they_look_at_and_their_judge() {
+        let (model, diags) = crate::analyze(&[("x.probata".into(), JUDGED.into())]);
+        assert!(diags.is_empty(), "{diags:?}");
+        let got: Vec<(&str, &str, &str, bool, &str)> = model.judged.iter()
+            .map(|(m, j)| (m.as_str(), j.kind.as_str(), j.by.as_str(), j.looks_at_files(), model.sees[m].as_str())).collect();
+        assert_eq!(got, [
+            ("ask", "person", "person", false, "test"),
+            ("film", "video", "person", true, "app"),
+            ("look", "capture", "agent", true, "app"),
+            ("read", "agent", "agent", false, "test"),
+        ]);
+        for wrong in ["method m judged;", "method m judged capture by;", "method m judged person by agent;", "method m judged capture sees app;", "method manual judged agent;"] {
+            assert_eq!(codes(wrong), ["P119@7"], "{wrong}");
+        }
+        assert_eq!(codes("machine M {\n  verify: [unit, look];\n  states a*, b!;\n  go: a -> b;\n}\n"), ["P119@8"]);
+    }
+
+    // spec: verification/people-and-agents-judge-what-tests-cannot/rules-say-what-is-judged-and-on-what [unit]
+    #[test]
+    fn judged_rules_say_what_is_judged_and_on_what() {
+        let rule = |verify: &str, extra: &str| format!("rule \"R\" {{\n  when: \"w\"\n  then: \"t\"\n  verify: [{verify}]\n{extra}}}\n");
+        let criteria = "  criteria: [\"c\"]\n";
+        let evidence = "  evidence: [\"shots/*.png\"]\n";
+        assert!(codes(&rule("unit, look", &format!("{criteria}{evidence}"))).is_empty());
+        assert!(codes(&rule("ask", criteria)).is_empty());
+        assert_eq!(codes(&rule("read", "")), ["P123@7"]);
+        assert_eq!(codes(&rule("film", criteria)), ["P124@7"]);
+        assert_eq!(codes(&rule("unit", &format!("{criteria}{evidence}"))), ["P123@11", "P124@12"]);
+        assert_eq!(codes(&rule("read", &format!("{criteria}{evidence}"))), ["P124@12"]);
+        assert_eq!(codes(&rule("read", "  criteria: []\n")), ["P123@11"]);
+        assert_eq!(codes(&rule("look", &format!("{criteria}  evidence: [\"../x.png\", \"/y.png\"]\n"))), ["P124@12", "P124@12"]);
     }
 }

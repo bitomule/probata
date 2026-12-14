@@ -94,7 +94,7 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 What a test proves is a rule or a machine event, with the method it exercises. The `untested`

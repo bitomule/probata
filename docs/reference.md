@@ -276,6 +276,9 @@ or prohibition on imports in the implementation. See [boundaries](boundaries.md)
 method unit;
 method cli uses bazel/test;
 method manual;
+method look judged capture;
+method demo judged video by person;
+method review judged person;
 ```
 
 Declares a way of proving a rule, by name. A method is declared once anywhere in the loaded
@@ -283,6 +286,16 @@ specs, with a kebab-case name (`P119` otherwise). `uses <package>/<capability>` 
 installed package of the project's extensions (`extensions/bazel` offers `bazel/test`); without
 `uses`, a `runner` can still supply an executable. `manual` is reserved: a method a person checks,
 which gives a reminder and has no runner and no ledger pass.
+
+`judged <kind> [by <judge>]` declares a judgment method: a judge records a verdict with
+`probata judge --method` (§10) instead of a runner running a test. The kind says what the judge
+looks at: `capture` and `video` look at the rule's `evidence` files and see `app`; `agent` and
+`person` read the rule and its code and see `test` (§1, "Where a rule is seen"). A capture or a
+video is judged by an agent unless it says `by person`; an agent or a person method is judged by
+itself and takes no `by`. A judgment method takes no `uses`, `sees` or runner, `manual` cannot be
+one, and a machine's `verify` cannot list one: its events are proved by tests (`P119`). Obligation,
+criteria, evidence and judge stay apart: the rule's `verify` asks for the judgment, its `criteria`
+say what is judged, its `evidence` what is looked at, and the method who judges.
 
 ### `runner`
 
@@ -432,6 +445,8 @@ meaning.
 | `verify` | a non-empty list of distinct declared method names, unquoted: `[unit, flow]` | Every listed method is required. Required (`P113`, `P119`). |
 | `examples` | a table: a header row and at least one more | Optional. Each `<name>` in `when`, `then` or `given` names one of its columns (`P122`); the rule holds for every row. Without `examples`, `<name>` is plain text. |
 | `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
+| `criteria` | a non-empty list of non-blank texts | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
+| `evidence` | a non-empty list of quoted paths or globs relative to the root, without `..` | The files a capture or a video judge looks at. Required when `verify` lists one, and only then (`P124`). |
 
 - **Tables** are triple-quoted text with one `| a | b |` row per line; every row has the same
   number of cells (`P121`). Views and the graph give `given` as `[{ "text", "table"? }]` and
@@ -733,7 +748,7 @@ never runs a test. With `--json` it prints `{ "status", "items", "places" }`; `p
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
 (`component/Machine/event`). Each method a unit requires is a **check** of that unit, named
-`component/rule[method]`. There are six kinds of item:
+`component/rule[method]`. There are seven kinds of item:
 
 | Kind | Subject | Valid when | What to read |
 |---|---|---|---|
@@ -741,6 +756,7 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 | `unrun` | A check that a test cites but whose method has no runner. | The project declares a runner for the method (§4). | The test locations. |
 | `test` | A check that a test cites and a runner runs. | The ledger holds a pass at its current fingerprint. | The test locations. |
 | `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
+| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file. |
 | `adequate` | A unit all of whose automated checks passed. | Its latest judgement at the current fingerprint is `met`. | The rule or event (`file:line`), each runner and every test location. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
@@ -776,7 +792,7 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 A unit is offered as `adequate` only once every automated check of it passed, and a parent as
@@ -844,6 +860,7 @@ reviews passed`; `nothing to run: no rule or machine names a method` when nothin
 
 ```text
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--root dir] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--root dir] [specs…]
 ```
 
 Records a validator's judgement of a unit: a rule, `component/rule`, or a machine event,
@@ -857,8 +874,16 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
 - `--kind composition` judges that a parent rule and its direct children together say what the
   parent promises. It rests on the contract of the parent and of each direct child. `--nearest-wrong`
   names a possible gap between them.
+- `--method NAME --by agent|person` records the judgment a judgment method of the rule asks for
+  (§4, `method`). `--by` must be the method's judge. It rests on the rule's meaning (with its
+  parents' `given` and the ADRs it rests on), its `criteria`, the method, its kind and judge, and
+  the content of every file its `evidence` matches; each of those files and its hash go to the
+  ledger entry as evidence. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
+  like a test's pass. `validate` lists it as a `judgment` until it is recorded, again when any of
+  those inputs changes, and as failed while it is `unmet`. A pending judgment does not hold back
+  the `adequate` review of the rule's tests.
 - `--reasoning` says what was read and why it holds or not. It is required, and so is
-  `--nearest-wrong`.
+  `--nearest-wrong` for `adequate` and `composition`.
 
 The fingerprint and verdict go to the ledger (§14). The reasoning, the nearest wrong behaviour, the
 sources read and the time go, as one JSON line, to `<root>/.probata/runs/judgements.jsonl`, which
@@ -872,7 +897,9 @@ A judgement is refused when:
 - `adequate`: the unit lists no methods because its children prove it (judge its composition
   instead), or an automated check of it has not passed (`every automated method must pass before a
   joint review`);
-- `composition`: the rule has no child rules.
+- `composition`: the rule has no child rules;
+- a judgment: the rule lists no judgment method of that name, `--by` is not the method's judge, or
+  an `evidence` pattern matches no file.
 
 A new judgement at the same fingerprint replaces the previous one.
 
@@ -1342,6 +1369,8 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P120` | a table in `given` follows the step it belongs to / each step is a text or a table / a step needs text / `given` is a list of steps | A malformed `given` (§5). |
 | `P121` | every row of a table has the same number of cells / `examples` is a table | A table with rows of different widths, or `examples` that is not a table of a header and at least one row (§5). |
 | `P122` | `<name>` names no column of the rule's `examples` | A placeholder in `when`, `then` or `given` that is not a column of `examples` (§5). |
+| `P123` | rule `r` is judged: give `criteria` | `criteria` missing on a rule a judgment method verifies, present on one none does, or not a non-empty list of texts (§5). |
+| `P124` | rule `r` is judged on a capture or a video: give `evidence` | `evidence` missing on a rule a capture or video method verifies, present on one none does, or not a list of relative paths (§5). |
 | `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with supersedes. |
 | `P130` | rule `r` needs a place because component `c` has screens | A method rule of a component with `screens` and no place of its own or of its component (§1). |
 | `P131` | `x` is not a place / … already says where it is seen / `x` is not a screen id / screen `s` is listed twice / expected `screens [id, …]` / rule `r` has no methods, so nothing proves it anywhere | A malformed place or screen list, or a place on a rule that only groups others (§1). |

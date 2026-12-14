@@ -534,7 +534,7 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 Each item has a kind, a state and what to read:
@@ -544,6 +544,8 @@ Each item has a kind, a state and what to read:
 - `unrun`: a test cites the check, but its method has no runner. Declare one.
 - `test`: a check with a test but no pass at its current fingerprint. `probata verify` runs it.
 - `manual`: a reminder for a person. It blocks nothing and is never recorded as passed.
+- `judgment`: a check of a judgment method waiting for its judge (see "Judging what tests
+  cannot" below).
 - `adequate`: a unit whose automated checks all passed, waiting for a validator to judge that the
   tests really check it. Read the rule or the event and its tests.
 - `composition`: a parent rule waiting for a validator to judge it against its direct children.
@@ -615,6 +617,37 @@ probata judge checkout/shipping-price met --kind composition --root examples/sho
 
 It rests on the title and properties of the parent and of each direct child, and on the decisions
 they rest on, not on code or tests.
+
+### Judging what tests cannot
+
+Some promises are seen, not asserted: a screen that reads well, a flow that feels right. Declare a
+judgment method for them, and say on the rule what is judged and on what:
+
+```probata
+method look judged capture;
+method review judged person;
+
+rule "The receipt reads well" {
+  when: "An order is paid"
+  then: "The receipt shows the total, the shipping and the date"
+  verify: [look]
+  criteria: ["The total is the largest figure", "Shipping has its own line"]
+  evidence: ["captures/receipt-*.png"]
+}
+```
+
+A `capture` or a `video` looks at the `evidence` files and is judged by an agent unless the method
+says `by person`; an `agent` or a `person` method reads the rule and its code. The judge records
+the verdict:
+
+```sh
+probata judge checkout/the-receipt-reads-well met --method look --by agent \
+  --reasoning "the total is the largest figure and shipping has its own line"
+```
+
+The judgment rests on the rule, its criteria, the method and its judge, and the content of each
+evidence file: a new capture asks for it again. It does not hold back the adequate judgement of
+the rule's tests.
 
 ### Who validates
 

@@ -116,6 +116,7 @@ pub struct Evaluation {
     pub items: Vec<Item>,
     pub status: RuleStatus,
     pub review: Option<(String, Vec<String>)>,
+    pub judgments: Vec<Judgment>,
     checks: Vec<(String, Check, bool)>,
 }
 
@@ -171,6 +172,23 @@ struct Subject<'a> {
     scopes: BTreeSet<String>,
     /// What a manual reminder shows.
     reminder: String,
+    /// What a judge checks, and the files a capture or a video judge looks at.
+    criteria: Vec<String>,
+    evidence: Vec<String>,
+}
+
+/// A judgment a judgment method asks for: where it is recorded, at which fingerprint, and the
+/// evidence files it rests on.
+pub struct Judgment {
+    pub method: String,
+    pub by: String,
+    pub path: PathBuf,
+    pub fingerprint: String,
+    /// Each evidence file and its hash.
+    pub evidence: BTreeMap<String, String>,
+    /// An evidence pattern that matches no file.
+    pub unmatched: Option<String>,
+    pub read: Vec<String>,
 }
 
 pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, String> {
@@ -193,6 +211,8 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
         meaning,
         scopes: scope(c, r),
         reminder: crate::rules::props_json(&r.props)["then"].as_str().unwrap_or_default().into(),
+        criteria: crate::rules::texts(r, "criteria"),
+        evidence: crate::rules::texts(r, "evidence"),
     })
 }
 
@@ -206,12 +226,15 @@ pub fn evaluate_event(cx: &Context, c: &Component, m: &Machine, event: &str) -> 
         meaning: verify::event_hash(m, event),
         scopes: c.scopes.iter().cloned().collect(),
         reminder: format!("event `{event}` of machine `{}`", m.id),
+        criteria: vec![],
+        evidence: vec![],
     })
 }
 
 fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Evaluation, String> {
-    let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder } = subject;
+    let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder, criteria, evidence } = subject;
     let mut items = vec![];
+    let mut judgments = vec![];
     let mut checks = vec![];
     let mut review_inputs = BTreeMap::new();
     let mut selection = BTreeMap::new();
@@ -224,6 +247,37 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             state: "missing",
             read: vec![spec.clone()],
         };
+        if let Some(j) = cx.model.judged.get(method) {
+            item.kind = "judgment";
+            let patterns: &[String] = if j.looks_at_files() { &evidence } else { &[] };
+            let mut files = BTreeMap::new();
+            let mut unmatched = None;
+            for pattern in patterns {
+                let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(pattern, f)).collect();
+                if matched.is_empty() && unmatched.is_none() {
+                    unmatched = Some(pattern.clone());
+                }
+                for f in matched {
+                    files.insert(f.clone(), cx.file_hash(f));
+                }
+            }
+            let fp = digest(json!(["judgment/1", method, j.kind, j.by, meaning, criteria, files]));
+            let path = cx.root.join(".probata/ledger").join(&c.id).join("methods").join(&ledger_id).join(format!("{method}.json"));
+            item.read.extend(criteria.iter().map(|t| format!("[{method}] criterion: {t}")));
+            item.read.extend(files.keys().map(|f| format!("[{method}] evidence {f}")));
+            item.state = match &unmatched {
+                Some(p) => {
+                    item.read.push(format!("[{method}] evidence `{p}` matches no file"));
+                    "missing"
+                }
+                None => state(&path, &fp)?,
+            };
+            judgments.push(Judgment { method: method.into(), by: j.by.clone(), path, fingerprint: fp, evidence: files, unmatched, read: item.read.clone() });
+            if item.state != "valid" {
+                items.push(item);
+            }
+            continue;
+        }
         if method == "manual" {
             item.kind = "manual";
             item.state = "advice";
@@ -331,7 +385,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         ));
     }
     let mut review = None;
-    if !checks.is_empty() && items.iter().all(|i| i.kind == "manual") {
+    if !checks.is_empty() && items.iter().all(|i| i.kind == "manual" || i.kind == "judgment") {
         let fp = digest(json!(["method-review/1", meaning, selection, review_inputs]));
         let current = state(&ledger::adequate_path(&cx.root, &c.id, &ledger_id), &fp)?;
         if current != "valid" {
@@ -373,6 +427,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         items,
         checks,
         review,
+        judgments,
         status: RuleStatus {
             reference,
             state,

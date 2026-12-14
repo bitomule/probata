@@ -79,3 +79,23 @@ rule "Rules are proved where they are seen" {
     verify: [cli]
   }
 }
+
+rule "People and agents judge what tests cannot" {
+  rule "Declare judgment methods" {
+    when: "A project declares `method <name> judged capture|video|agent|person [by agent|person]`"
+    then: "A capture or a video method looks at evidence files and is judged by an agent unless it says `by person`; an agent or a person method is judged by that judge. Capture and video see app and agent and person see test, so a rule seen in app needs a capture or a video method (P132). A judgment method takes no `uses`, `sees` or runner, and a machine does not list one (P119)."
+    verify: [unit, cli]
+  }
+
+  rule "Rules say what is judged and on what" {
+    when: "A rule's verify lists a judgment method"
+    then: "The rule gives `criteria`, a nonempty list of texts that say what the judge checks (P123), and for a capture or a video method `evidence`, the files to look at (P124). Criteria without a judgment method is P123 and evidence without a capture or video method is P124."
+    verify: [unit, cli]
+  }
+
+  rule "Record a judgment" {
+    when: "A judge runs `probata judge <ref> met|unmet --method <name> --by agent|person --reasoning <text>`"
+    then: "Refuse a judge other than the method's. Record the verdict at a fingerprint of the rule's meaning and criteria, the method, its judge and the evidence files it names. Validate lists the judgment until it is recorded, again when any of those changes, and as failed while it is unmet. Pending judgments do not hold back the adequate review of the rule's tests."
+    verify: [unit, cli]
+  }
+}
