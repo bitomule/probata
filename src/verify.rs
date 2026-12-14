@@ -63,8 +63,11 @@ pub fn event_hash(m: &Machine, event: &str) -> String {
     hash(serde_json::json!([meaning, m.verify]).to_string().as_bytes())
 }
 
+/// What `file_hash` gives a file git tracks whose content cannot be read.
+pub(crate) const MISSING: &str = "missing";
+
 fn file_hash(root: &Path, f: &str) -> String {
-    std::fs::read(root.join(f)).map(|b| hash(&without_mark_references(b))).unwrap_or_else(|_| "missing".into())
+    std::fs::read(root.join(f)).map(|b| hash(&without_mark_references(b))).unwrap_or_else(|_| MISSING.into())
 }
 
 /// A file's bytes with the reference of each `spec:` and `implements:` mark left out: which rule
@@ -746,10 +749,38 @@ pub(crate) mod tests {
         judged.unwrap();
         assert!(review_of_check(&root).0.is_empty(), "the judgment is valid once the scope holds code");
 
-        stage(&root, &["rm", "-q", "-f", "src/code.rs"]);
+        std::fs::write(root.join("src/more.rs"), "fn more() {}\n").unwrap();
+        stage(&root, &["add", "-A"]);
+        review_of_check(&root).1.unwrap();
+        let moved = root.with_extension("moved.rs");
+        std::fs::rename(root.join("src/code.rs"), &moved).unwrap();
+        let gone = "code `src/code.rs` is missing or unreadable";
+        let (listed, judged) = review_of_check(&root);
+        assert_eq!(listed.iter().map(|(state, read)| (*state, read.last().unwrap().as_str())).collect::<Vec<_>>(), [("missing", format!("[review] {gone}").as_str())], "{listed:?}");
+        assert_eq!(judged.unwrap_err(), format!("{gone}: add it before judging"), "a deletion git has not staged, while src/more.rs is still readable");
+        std::fs::rename(&moved, root.join("src/code.rs")).unwrap();
+
+        stage(&root, &["rm", "-q", "-f", "src/code.rs", "src/more.rs"]);
         let (listed, judged) = review_of_check(&root);
         assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
         assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
+    #[test]
+    fn a_code_judgment_is_refused_while_a_file_it_reads_is_gone_from_disk() {
+        let root = repo("code-gone", &[("specs/sample.probata", NO_CODE), ("src/file.rs", "fn check() {}\n")]);
+        let moved = root.with_extension("file.rs");
+        std::fs::rename(root.join("src/file.rs"), &moved).unwrap();
+        let gone = "code `src/file.rs` is missing or unreadable";
+        let (listed, judged) = review_of_check(&root);
+        assert_eq!(listed.iter().map(|(state, read)| (*state, read.last().unwrap().as_str())).collect::<Vec<_>>(), [("missing", format!("[review] {gone}").as_str())], "{listed:?}");
+        assert_eq!(judged.unwrap_err(), format!("{gone}: add it before judging"));
+        assert!(!root.join(".probata/ledger/sample/methods/check/review.json").exists(), "nothing is recorded");
+        std::fs::rename(&moved, root.join("src/file.rs")).unwrap();
+        review_of_check(&root).1.unwrap();
+        assert!(review_of_check(&root).0.is_empty(), "the judgment is valid once the file is back");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -767,6 +798,25 @@ pub(crate) mod tests {
         std::fs::write(root.join("code.rs"), "fn check() {}\n").unwrap();
         stage(&root, &["add", "-A"]);
         assert_eq!(review_of_check(&root).1.unwrap_err(), format!("{why}: add it before judging"), "a file nothing links stays outside the review");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
+    #[test]
+    fn a_judgment_is_refused_while_an_evidence_file_is_gone_from_disk() {
+        let root = repo("evidence-gone", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("shots/b.png", "second"), ("src/x.rs", "fn x() {}\n")]);
+        let moved = root.with_extension("b.png");
+        std::fs::rename(root.join("shots/b.png"), &moved).unwrap();
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = context(&ws.model, &root).unwrap();
+        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
+        let look = e.items.iter().find(|i| i.method.as_deref() == Some("look")).unwrap();
+        assert_eq!((look.state, look.read.last().unwrap().as_str()), ("missing", "[look] evidence `shots/b.png` is missing or unreadable"), "a deletion git has not staged, while shots/a.png is still readable");
+        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()) };
+        assert_eq!(judge(&cx, &args).unwrap_err(), "evidence `shots/b.png` is missing or unreadable: add it before judging");
+        assert!(!root.join(".probata/ledger/x/methods/badge/look.json").exists(), "nothing is recorded");
+        std::fs::rename(&moved, root.join("shots/b.png")).unwrap();
+        judge(&context(&ws.model, &root).unwrap(), &args).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -791,6 +841,14 @@ pub(crate) mod tests {
         let cx = context(&ws.model, &root).unwrap();
         let error = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).err().unwrap();
         assert_eq!(error, "asset `design/*.jpg` of x/badge matches no tracked file");
+        std::fs::write(root.join("specs/x.probata"), &spec).unwrap();
+        let moved = root.with_extension("badge.png");
+        std::fs::rename(root.join("design/badge.png"), &moved).unwrap();
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = context(&ws.model, &root).unwrap();
+        let error = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).err().unwrap();
+        assert_eq!(error, "asset `design/badge.png` of x/badge is missing or unreadable", "a deletion git has not staged");
+        std::fs::rename(&moved, root.join("design/badge.png")).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 }
