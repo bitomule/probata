@@ -130,9 +130,14 @@ def merge(ours, theirs, expected=0):
 
 
 # spec: ledger/keep-recent-passes-from-both-branches [cli]
-first = {"format": 1, "passes": ["a", "common", "b", "c", "d", "e"]}
-second = {"format": 1, "passes": ["x", "common", "y", "z", "w", "v"]}
-assert merge(first, second)["passes"] == ["a", "x", "common", "b", "y", "c", "z", "d"]
+def passes(*fingerprints):
+    return {"format": 1, "entries": [{"fingerprint": f, "verdict": "met", "evidence": []} for f in fingerprints]}
+
+
+first = passes("a", "common", "b", "c", "d", "e")
+second = passes("x", "common", "y", "z", "w", "v")
+joined = [e["fingerprint"] for e in merge(first, second)["entries"]]
+assert joined == ["a", "x", "common", "b", "y", "c", "z", "d"], joined
 
 # spec: ledger/a-rejection-survives-a-conflicting-approval [cli]
 accepted = {"format": 1, "entries": [{"fingerprint": "f", "verdict": "met", "evidence": ["a", "b"]}]}

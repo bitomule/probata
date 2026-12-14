@@ -2,7 +2,7 @@ component runtime {
   owns "src/main.rs"
   owns "src/timing.rs"
   owns "src/verify.rs"
-  owns "src/extension.rs"
+  owns "src/process.rs"
 }
 
 rule "Automation can distinguish command results from diagnostics" {
@@ -15,20 +15,6 @@ rule "Automation can distinguish command results from diagnostics" {
   rule "Distinguish errors from work" {
     when: "An agent calls the CLI"
     then: "Exit 1 for pending automated validation, 2 for an unreadable spec during validation or an unknown command and 0 for clean validation."
-    verify: [cli]
-  }
-}
-
-rule "Projects can still execute and review classic rules" {
-  rule "Review a classic rule" {
-    when: "A person accepts or rejects a classic judged rule"
-    then: "Apply the latest verdict for the same fingerprint. A change to the obligation makes that verdict stale."
-    verify: [cli]
-  }
-
-  rule "Execute a classic flow" {
-    when: "A marked flow matches a mav runner in a used extension"
-    then: "Leave execution to verify. Pass each resolved parameter as one argument, reuse a pass and require a new check after editing the flow."
     verify: [cli]
   }
 }

@@ -20,10 +20,10 @@ pub struct Composition {
 
 fn contract(cx: &Context, c: &Component, r: &Rule) -> Value {
     let decisions:Vec<_>=r.rests_on.iter().map(|l|json!({
-        "ref":l.path,"digest":crate::types::find_decision(cx.model,&l.path).map(verify::decision_hash)
+        "ref":l.path,"digest":crate::links::find_decision(cx.model,&l.path).map(verify::decision_hash)
     })).collect();
     let mut meaning = crate::changes::meaning(r);
-    meaning.insert("props".into(), crate::typed::props_json(&r.props));
+    meaning.insert("props".into(), crate::rules::props_json(&r.props));
     for field in ["parent", "has_children", "rests_on"] {
         meaning.shift_remove(field);
     }

@@ -13,7 +13,7 @@ obligations. A new keyword needs a concrete validation or query it enables.
 | Question | Representation | What can check it |
 |---|---|---|
 | May a spec in A refer to a decision declared by B? | `depends on B` in A | Name resolution in Probata |
-| Which files implement A today? | `owns`, exclusions and watches | Repository discovery and change tracking |
+| Which files implement A today? | `owns`, exclusions and rule scopes | Repository discovery and change tracking |
 | What can a consumer of B rely on? | A public boundary, its contract and linked rules | Contract checks and review |
 | May code in A import B? | An architecture rule with a verification method | A dependency checker or a reviewer |
 

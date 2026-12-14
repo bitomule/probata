@@ -15,7 +15,7 @@ PROBATA = str(Path(sys.argv.pop()).absolute())
 SHOP = '''component shop {
   owns "src/"
   owns not "src/generated/"
-  exempt "src/generated/" because "generated"
+  exempt "src/generated/"
 }
 method unit;
 method cli;
@@ -33,37 +33,42 @@ rule "Refund" {
 '''
 BANK = '''component bank;
 depends on shop;
-rule audit {
-  rests on trust;
-  watches src/pay.rs;
-  does "Log payments";
+adr trust {
+  title: "Store a receipt"
+  body: "Legal"
 }
-rule ignore {
-  does "Ignore";
+rule "Audit" {
+  scope "src/pay.rs"
+
+  when: "A payment is made"
+  then: "Log payments"
+  verify: [unit]
+  rests on: ["trust"]
 }
-decision trust {
-  status accepted;
-  says "Store a receipt";
-  because "Legal";
+rule "Ignore" {
+  when: "Nothing happens"
+  then: "Ignore"
+  verify: [unit]
 }
-kind Action {
-  charge;
-  waive;
-}
-rule fees {
-  does "Price the fee";
-  decides Action;
-  case large {
-    when "Large order";
-    waive;
+rule "Fees" {
+  when: "An order is priced"
+  then: "Price the fee"
+  verify: [unit]
+
+  rule "Large" {
+    when: "Large order"
+    then: "Waive the fee"
+    verify: [unit]
   }
-  case small {
-    when "Small order";
-    charge "3";
+
+  rule "Small" {
+    when: "Small order"
+    then: "Charge 3"
+    verify: [unit]
   }
-  otherwise charge "5";
 }
 machine Bill {
+  verify: [unit];
   states open*, paid!;
   pay: open -> paid;
 }
@@ -128,11 +133,11 @@ class Projections(unittest.TestCase):
         self.assertIsNone(rows["other"]["component"])
         self.assertEqual(rows["other"]["cites"], [])
         self.assertIsNone(rows["src/generated/api"]["component"])
-        self.assertEqual(rows["src/generated/api"]["exempt"], "generated")
+        self.assertIs(rows["src/generated/api"]["exempt"], True)
 
     # spec: projections/trace-the-exact-citation [cli]
     def test_citations(self):
-        extra = ["bank/fees", "bank/fees/large", "bank/Bill/pay"]
+        extra = ["bank/fees", "bank/large", "bank/Bill/pay"]
         self.write("test.py", TEST + "".join(MARK + ref + "\n" for ref in extra)
                    + 'text = "spec: shop/refund [unit]"\n')
         report = self.cli("coverage", "--json")
@@ -140,10 +145,9 @@ class Projections(unittest.TestCase):
         self.assertEqual(rules[PAY]["cited_by"],
                          [{"method": "unit", "file": "test.py", "line": 2, "ref": PAY}])
         self.assertEqual(rules["shop/refund"]["cited_by"], [])
-        self.assertEqual(rules["bank/fees"]["cited_by"],
-                         [{"file": "test.py", "line": i, "ref": ref}
-                          for i, ref in enumerate(extra[:2], 3)])
-        self.assertEqual(rules["bank/fees"]["parts"], [["large", 1], ["small", 0]])
+        for line, ref in enumerate(extra[:2], 3):
+            self.assertEqual(rules[ref]["cited_by"], [{"file": "test.py", "line": line, "ref": ref}])
+        self.assertEqual(rules["bank/small"]["cited_by"], [])
         self.assertEqual(report["machines"], [{"ref": "bank/Bill", "events": [["pay", 1]]}])
 
     # spec: projections/diagnose-broken-citations [cli]
@@ -180,21 +184,16 @@ class Projections(unittest.TestCase):
         view = self.cli("view", "--ref", PAY)
         self.assertEqual(view["schema"], "probata.views/0")
         self.assertEqual([(c["id"], c["rules"]) for c in view["components"]],
-                         [("bank", 3), ("shop", 2)])
+                         [("bank", 5), ("shop", 2)])
         [rule] = view["views"]
         self.assertEqual((rule["view"], rule["ref"], rule["properties"]), ("rule", PAY, PROPS))
         self.source(rule, "shop", 9)
-        rule, table = self.cli("view", "--ref", "bank/fees")["views"]
-        self.assertEqual([rule["view"], table["view"]], ["rule", "decision-table"])
-        self.assertEqual(rule["ref"], table["ref"])
-        self.assertEqual(rule["ref"], "bank/fees")
-        self.assertEqual(table["order"], "first-match")
-        self.assertEqual([r["ref"] for r in table["rows"]], ["bank/fees/large", "bank/fees/small"])
-        self.assertEqual([r["outcome"]["verb"] for r in table["rows"]], ["waive", "charge"])
-        self.assertEqual(table["otherwise"], {"verb": "charge", "exact": "5"})
-        self.source(table, "bank", 20)
-        self.source(table["rows"][0], "bank", 23)
-        self.source(table["rows"][1], "bank", 27)
+        [fees] = self.cli("view", "--ref", "bank/fees")["views"]
+        self.assertEqual((fees["view"], fees["ref"], fees["properties"]["then"]), ("rule", "bank/fees", "Price the fee"))
+        self.source(fees, "bank", 20)
+        [large] = self.cli("view", "--ref", "bank/large")["views"]
+        self.assertEqual((large["parent"], large["properties"]["when"]), ("bank/fees", "Large order"))
+        self.source(large, "bank", 25)
 
     # spec: projections/draw-machine-transitions [cli]
     def test_machine(self):
@@ -207,7 +206,7 @@ class Projections(unittest.TestCase):
                                              {"id": "paid", "initial": False, "final": True}])
         [edge] = machine["edges"]
         self.assertEqual((edge["event"], edge["from"], edge["to"]), ("pay", "open", "paid"))
-        self.source(edge, "bank", 35)
+        self.source(edge, "bank", 40)
 
     # spec: projections/explain-the-scope-of-a-file [cli]
     def test_context(self):
@@ -215,14 +214,14 @@ class Projections(unittest.TestCase):
         self.assertEqual(report["schema"], "probata.context/0")
         self.assertEqual(report["uncovered"], ["other"])
         file = index(report["files"], "file")["src/pay.rs"]
-        self.assertEqual((file["owner"], file["watched_by"]), ("shop", ["bank/audit"]))
+        self.assertEqual((file["owner"], file["scoped_by"]), ("shop", ["bank/audit"]))
         bank, shop = report["components"]
         self.assertEqual((shop["id"], shop["complete"]), ("shop", True))
         self.assertEqual(list(index(shop["rules"])), [PAY, "shop/refund"])
         self.assertEqual((bank["id"], bank["complete"]), ("bank", False))
         self.assertEqual(list(index(bank["rules"])), ["bank/audit"])
         self.assertEqual(bank["decisions"], [{"ref": "bank/trust", "status": "accepted",
-                                              "says": "Store a receipt"}])
+                                              "title": "Store a receipt"}])
         [dependency] = bank["depends_on"]
         self.assertEqual(dependency["component"], "shop")
         self.assertEqual(list(index(dependency["rules"])), [PAY, "shop/refund"])
@@ -271,21 +270,21 @@ class Projections(unittest.TestCase):
             data = self.cli(cmd, "--against", "HEAD")
             self.assertEqual(data["against"]["rev"], "HEAD")
             self.assertEqual(data["against"]["counts"]["rules"],
-                             {"changed": 1, "removed": 1, "new": 1, "unchanged": 3})
+                             {"changed": 1, "removed": 1, "new": 1, "unchanged": 5})
             rows = index(data["rules"] if cmd == "graph" else
                          [r for r in data["views"] if r["view"] == "rule"])
             self.assertEqual({ref: r["change"] for ref, r in rows.items()}, {
                 PAY: "changed", "shop/refund": "removed", "shop/cancel": "new",
-                "bank/audit": "unchanged", "bank/fees": "unchanged", "bank/ignore": "unchanged"})
-            self.assertEqual(rows[PAY]["was"], {"props": [{"name": k, "value": v}
-                                                          for k, v in PROPS.items()]})
+                "bank/audit": "unchanged", "bank/fees": "unchanged", "bank/ignore": "unchanged",
+                "bank/large": "unchanged", "bank/small": "unchanged"})
+            self.assertEqual(rows[PAY]["was"], {"properties": PROPS})
             self.assertEqual(rows[PAY]["properties"]["then"], "Wait")
             self.assertEqual(rows["shop/refund"]["properties"]["then"], "Refund")
             self.assertTrue(all("was" not in r for ref, r in rows.items() if ref != PAY))
             self.cli(cmd, "--against", "unknown-revision", exit=2)
             self.assertEqual(snapshot(), before)
 
-    # spec: projections/compare-parts-and-decisions [cli]
+    # spec: projections/compare-rules-and-decisions [cli]
     def test_detail_diff(self):
         self.write("specs/bank.probata", BANK.replace("Large order", "Huge order")
                    .replace("Store a receipt", "Keep a payment ID"))
@@ -293,20 +292,19 @@ class Projections(unittest.TestCase):
         view = self.cli("view", "--against", "HEAD")
         self.assertEqual(graph["against"], view["against"])
         counts = graph["against"]["counts"]
-        for key in ("parts", "decisions"):
+        for key in ("rules", "decisions"):
             self.assertEqual(counts[key]["changed"], 1)
         self.assertEqual(counts["events"]["unchanged"], 1)
         views = {
             v["view"]: v for v in view["views"] if v["view"] != "rule"}
         for row in (graph["decisions"][0], views["decision"]):
             self.assertEqual(row["change"], "changed")
-            self.assertEqual(row["was"], {"says": "Store a receipt"})
-        for rows in (index(graph["rules"])["bank/fees"]["parts"], views["decision-table"]["rows"]):
-            large, small = rows
-            self.assertEqual(large["ref"], "bank/fees/large")
-            self.assertEqual(large["change"], "changed")
-            self.assertEqual(large["was"], {"trigger": {"kind": "when", "text": "Large order"}})
-            self.assertEqual(small["change"], "unchanged")
+            self.assertEqual(row["was"], {"title": "Store a receipt"})
+        rules = [index(graph["rules"]), index([v for v in view["views"] if v["view"] == "rule"])]
+        for rows in rules:
+            self.assertEqual(rows["bank/large"]["change"], "changed")
+            self.assertEqual(rows["bank/large"]["was"]["properties"]["when"], "Large order")
+            self.assertEqual(rows["bank/small"]["change"], "unchanged")
         for event in (graph["events"][0], views["state-machine"]["edges"][0]):
             self.assertEqual(event["change"], "unchanged")
 

@@ -116,7 +116,7 @@ class Methods(unittest.TestCase):
         prod.write_text('# implements: shop/charge\nprice = 2\n')
         self.assertEqual(self.pending(),{RULES[0]:'test'})
         view=json.loads(self.cli(0,'context','--json','order.py'))
-        self.assertEqual(view['files'][0]['watched_by'],[RULES[0]])
+        self.assertEqual(view['files'][0]['scoped_by'],[RULES[0]])
         prod.write_text('# implements: shop/charge shop/refund\n')
         self.assertEqual(self.pending(),dict.fromkeys(RULES,'test'))
         self.assertEqual(files(),dict.fromkeys(RULES,['order.py']))

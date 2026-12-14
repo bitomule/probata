@@ -1,7 +1,7 @@
 //! Generic syntax tree: every fact is `head… ;` and every block is `head… { children }`.
-//! Three forms are written without `;` and recognised by their first tokens: a typed rule
-//! (`rule "Title": type { name: value … }`), an extension declaration (`extension name "path"`)
-//! and a component block (`component id { owns "path" … }`).
+//! Four forms are written without `;` and recognised by their first tokens: a rule
+//! (`rule "Title" { name: value … }`), an ADR (`adr id { … }`), a runner declaration
+//! (`runner method "path"`) and a component block (`component id { owns "path" … }`).
 //! It keeps comments so the formatter can reprint the file.
 
 use crate::diag::{Diagnostic, Pos};
@@ -26,10 +26,10 @@ pub struct Stmt {
     pub end_line: u32,
     /// A blank line separates it from the previous statement (or its comments do).
     pub blank_before: bool,
-    /// The properties of a typed rule (`rule "Title": type { name: value … }`) or the settings
-    /// of an extension (`extension name "path" { name: value … }`).
+    /// The properties of a rule (`rule "Title" { name: value … }`) or an ADR, or the settings
+    /// of a runner (`runner method "path" { name: value … }`).
     pub props: Option<Vec<Item>>,
-    /// Written without `;`: the typed forms and what a component block holds.
+    /// Written without `;`: rules, ADRs, runners and what a component block holds.
     pub bare: bool,
 }
 
@@ -169,7 +169,7 @@ impl Parser {
     }
 
     /// The forms written without `;`, recognised by their first tokens:
-    /// `rule "Title": type { … }`, `extension name "path" [{ … }]` and `component id { … }`.
+    /// `rule "Title" { … }`, `adr id { … }`, `runner method "path" [{ … }]` and `component id { … }`.
     fn typed_form(&mut self, leading: &[String], blank_before: bool) -> Option<Stmt> {
         let pos = self.peek()?.pos;
         let is_str = |t: Option<&Tok>| matches!(t, Some(Tok::Str(_)));
@@ -204,7 +204,7 @@ impl Parser {
                     s.props = Some(items);
                     s.end_line = close;
                 } else {
-                    self.errors.push(Diagnostic::error(pos, "P110", "a typed rule is `rule \"Title\": type { name: value … }`"));
+                    self.errors.push(Diagnostic::error(pos, "P110", "a rule is `rule \"Title\" { name: value … }`"));
                     s.props = Some(vec![]);
                 }
                 s.trailing = self.take_trailing(s.end_line);
@@ -220,7 +220,7 @@ impl Parser {
                 s.trailing = self.take_trailing(close);
                 Some(s)
             }
-            Some("extension" | "runner") if self.word_at(1).is_some() && is_str(self.tok_at(2)) => {
+            Some("runner") if self.word_at(1).is_some() && is_str(self.tok_at(2)) => {
                 let head = self.tokens[self.i..self.i + 3].to_vec();
                 self.i += 3;
                 let mut s = mk(head, self.tokens[self.i - 1].pos.line);
@@ -273,7 +273,7 @@ impl Parser {
                         self.errors.push(Diagnostic::error(
                             at,
                             "P110",
-                            "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\" because \"…\"` and `depends on <component>`",
+                            "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\"` and `depends on <component>`",
                         ));
                         self.i += 1;
                     }
@@ -516,8 +516,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_typed_rule_needs_no_semicolons_and_names_may_have_several_words() {
-        let src = "component x { owns \"App/\" owns not \"App/Gen/\" owns \"Lib/\" }\n\nrule \"Opens on top\": e2e {\n  session: loggedIn\n  from: \"You\"  # the tab\n  back to: \"Account\"\n  expect: [\"A\", \"B\"]\n  open: \"x://y\"\n}\n";
+    fn a_rule_needs_no_semicolons_and_names_may_have_several_words() {
+        let src = "component x { owns \"App/\" owns not \"App/Gen/\" owns \"Lib/\" }\n\nrule \"Opens on top\" {\n  session: loggedIn\n  from: \"You\"  # the tab\n  back to: \"Account\"\n  expect: [\"A\", \"B\"]\n  open: \"x://y\"\n}\n";
         let f = parse(src);
         assert!(f.errors.is_empty(), "{:?}", f.errors);
         assert_eq!(f.stmts.len(), 2);
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn an_example_block_in_a_rule_is_refused_and_skipped() {
-        let f = parse("component x;\n\nrule \"R\": unit {\n  when: \"w\"\n  example \"old\" {\n    input: \"x://y\"\n  }\n  then: \"t\"\n}\n");
+        let f = parse("component x;\n\nrule \"R\" {\n  when: \"w\"\n  example \"old\" {\n    input: \"x://y\"\n  }\n  then: \"t\"\n}\n");
         assert_eq!(f.errors.iter().map(|e| (e.code, e.pos.line)).collect::<Vec<_>>(), [("P110", 5)]);
         assert!(f.errors[0].message.contains("not blocks"));
         let names: Vec<&str> = f.stmts[1].props.as_ref().unwrap().iter().map(|i| i.name.as_str()).collect();
@@ -542,8 +542,8 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_declaration_may_carry_settings() {
-        let f = parse("component x;\n\nextension e2e \"tools/e2e\"\nextension unit \"tools/unit\" {\n  test: [\"--config=testing\"]\n}\n");
+    fn a_runner_declaration_may_carry_settings() {
+        let f = parse("component x;\n\nrunner e2e \"tools/e2e\"\nrunner unit \"tools/unit\" {\n  test: [\"--config=testing\"]\n}\n");
         assert!(f.errors.is_empty(), "{:?}", f.errors);
         assert_eq!(f.stmts.len(), 3);
         assert!(f.stmts[1].props.is_none());
@@ -553,7 +553,7 @@ mod tests {
     // spec: language/report-errors-after-a-missing-colon [unit]
     #[test]
     fn a_property_without_a_colon_is_reported_and_skipped() {
-        let f = parse("component x;\n\nrule \"R\": unit {\n  when \"no colon\"\n  then: \"ok\"\n}\n");
+        let f = parse("component x;\n\nrule \"R\" {\n  when \"no colon\"\n  then: \"ok\"\n}\n");
         assert_eq!(f.errors.iter().map(|e| (e.code, e.pos.line)).collect::<Vec<_>>(), [("P110", 4)]);
         assert_eq!(f.stmts[1].props.as_ref().unwrap().len(), 1);
     }

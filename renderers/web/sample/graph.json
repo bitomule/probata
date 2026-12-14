@@ -2,28 +2,8 @@
   "schema": "probata.graph/0",
   "components": [
     {
-      "id": "app",
-      "depends": [],
-      "uses": [],
-      "owns": [],
-      "owns_not": [],
-      "exempt": [],
-      "source": {
-        "file": "examples/shop/specs/app.probata",
-        "line": 1
-      },
-      "change": "unchanged"
-    },
-    {
       "id": "checkout",
-      "depends": [
-        "app",
-        "testing"
-      ],
-      "uses": [
-        "testing/snapshot-testing",
-        "testing/bazel-tests"
-      ],
+      "depends": [],
       "owns": [
         "src/checkout/"
       ],
@@ -31,30 +11,10 @@
         "src/checkout/generated/"
       ],
       "exempt": [
-        {
-          "path": "src/checkout/generated/",
-          "because": "generated from the API schema"
-        },
-        {
-          "path": "BUILD.bazel",
-          "because": "build configuration"
-        }
+        "BUILD.bazel"
       ],
       "source": {
-        "file": "examples/shop/specs/checkout.probata",
-        "line": 1
-      },
-      "change": "unchanged"
-    },
-    {
-      "id": "testing",
-      "depends": [],
-      "uses": [],
-      "owns": [],
-      "owns_not": [],
-      "exempt": [],
-      "source": {
-        "file": "examples/shop/specs/testing.probata",
+        "file": "specs/checkout.probata",
         "line": 1
       },
       "change": "unchanged"
@@ -64,215 +24,139 @@
     {
       "ref": "checkout/shipping-price",
       "component": "checkout",
-      "title": "charge shipping by the parcel's weight and the basket's total",
-      "trigger": null,
-      "does": [
-        "charge shipping by the parcel's weight and the basket's total"
-      ],
-      "says": null,
-      "because": "heavy parcels cost the carrier more, and free shipping over 50 € lifts the basket",
-      "decides": "Shipping",
-      "otherwise": {
-        "verb": "charge",
-        "exact": "4.99 €"
-      },
-      "judged": null,
-      "facts": [],
+      "title": "Shipping price",
       "rests_on": [],
-      "watches": [
-        "src/legacy/coupons.rs"
-      ],
-      "parts": [
-        {
-          "ref": "checkout/shipping-price/heavy",
-          "kind": "case",
-          "title": "the parcel weighs more than 30 kg",
-          "trigger": {
-            "kind": "when",
-            "text": "the parcel weighs more than 30 kg"
-          },
-          "outcome": {
-            "verb": "charge",
-            "exact": "12 €"
-          },
-          "change": "changed",
-          "was": {
-            "trigger": {
-              "kind": "when",
-              "text": "the parcel weighs over 30 kg"
-            }
-          }
-        },
-        {
-          "ref": "checkout/shipping-price/free-over-50",
-          "kind": "case",
-          "title": "the basket is over 50 €",
-          "trigger": {
-            "kind": "when",
-            "text": "the basket is over 50 €"
-          },
-          "outcome": {
-            "verb": "free",
-            "exact": null
-          },
-          "change": "unchanged"
-        }
-      ],
-      "source": {
-        "file": "examples/shop/specs/checkout.probata",
-        "line": 18
+      "properties": {
+        "when": "a basket is checked out",
+        "then": "shipping is charged by the parcel's weight and the basket's total",
+        "verify": [
+          "unit"
+        ]
       },
+      "source": {
+        "file": "specs/checkout.probata",
+        "line": 19
+      },
+      "implementation_files": [
+        "src/checkout/shipping.rs"
+      ],
+      "tests": [],
+      "state": "not-verified",
+      "why": "unit untested missing",
+      "composition": "missing",
+      "change": "unchanged"
+    },
+    {
+      "ref": "checkout/heavy-parcels",
+      "component": "checkout",
+      "title": "Heavy parcels",
+      "rests_on": [],
+      "properties": {
+        "when": "the parcel weighs more than 30 kg",
+        "then": "shipping costs 12 €",
+        "verify": [
+          "unit"
+        ]
+      },
+      "source": {
+        "file": "specs/checkout.probata",
+        "line": 24
+      },
+      "implementation_files": [
+        "src/checkout/shipping.rs"
+      ],
       "tests": [
         "tests/shipping_test.rs"
       ],
       "state": "not-verified",
-      "why": "tests/shipping_test.rs has not passed yet: probata verify",
+      "why": "unit test missing",
+      "parent": "checkout/shipping-price",
       "change": "changed",
       "was": {
-        "cases": [
-          {
-            "id": "heavy",
-            "trigger": {
-              "kind": "when",
-              "text": "the parcel weighs over 30 kg"
-            },
-            "outcome": {
-              "verb": "charge",
-              "exact": "12 €"
-            }
-          },
-          {
-            "id": "free-over-50",
-            "trigger": {
-              "kind": "when",
-              "text": "the basket is over 50 €"
-            },
-            "outcome": {
-              "verb": "free",
-              "exact": null
-            }
-          }
-        ]
+        "properties": {
+          "when": "the parcel weighs more than 30 kg",
+          "then": "shipping costs 10 €",
+          "verify": [
+            "unit"
+          ]
+        }
       }
+    },
+    {
+      "ref": "checkout/free-over-50",
+      "component": "checkout",
+      "title": "Free over 50",
+      "rests_on": [],
+      "properties": {
+        "when": "the basket is over 50 € and the parcel is not heavy",
+        "then": "shipping is free",
+        "verify": [
+          "unit"
+        ]
+      },
+      "source": {
+        "file": "specs/checkout.probata",
+        "line": 30
+      },
+      "implementation_files": [
+        "src/checkout/shipping.rs"
+      ],
+      "tests": [],
+      "state": "not-verified",
+      "why": "unit untested missing",
+      "parent": "checkout/shipping-price",
+      "change": "unchanged"
     },
     {
       "ref": "checkout/buyer-completes-purchase",
       "component": "checkout",
-      "title": "close the transaction and release the held payment to the seller within one day",
-      "trigger": {
-        "kind": "when",
-        "text": "the buyer confirms the item arrived as described"
-      },
-      "does": [
-        "close the transaction and release the held payment to the seller within one day"
-      ],
-      "says": null,
-      "because": null,
-      "decides": null,
-      "otherwise": null,
-      "judged": null,
-      "facts": [],
+      "title": "Buyer completes purchase",
       "rests_on": [
         "checkout/hold-payments"
       ],
-      "watches": [],
-      "parts": [],
-      "source": {
-        "file": "examples/shop/specs/checkout.probata",
-        "line": 42
-      },
-      "tests": [
-        "tests/maestro/buyer_completes_purchase.yaml"
-      ],
-      "state": "not-verified",
-      "why": "tests/maestro/buyer_completes_purchase.yaml cites it, but no extension this component uses runs it",
-      "change": "changed",
-      "was": {
-        "does": [
-          "close the transaction and release the payment to the seller"
+      "properties": {
+        "when": "the buyer confirms the item arrived as described",
+        "then": "the transaction closes and the held payment reaches the seller within one day",
+        "verify": [
+          "manual"
+        ],
+        "rests on": [
+          "hold-payments"
         ]
-      }
+      },
+      "source": {
+        "file": "specs/checkout.probata",
+        "line": 46
+      },
+      "tests": [],
+      "state": "manual",
+      "why": "manual manual advice",
+      "change": "unchanged"
     },
     {
       "ref": "checkout/refund-window",
       "component": "checkout",
-      "title": "let the buyer ask for a refund within 48 hours of delivery",
-      "trigger": null,
-      "does": [
-        "let the buyer ask for a refund within 48 hours of delivery"
-      ],
-      "says": null,
-      "because": "after that the payment has reached the seller",
-      "decides": null,
-      "otherwise": null,
-      "judged": null,
-      "facts": [
-        {
-          "name": "snapshot",
-          "args": [
-            {
-              "name": "test",
-              "value": "\"RefundTests\""
-            }
-          ]
-        }
-      ],
+      "title": "Refund window",
       "rests_on": [
         "checkout/hold-payments"
       ],
-      "watches": [],
-      "parts": [],
-      "source": {
-        "file": "examples/shop/specs/checkout.probata",
-        "line": 48
-      },
-      "tests": [],
-      "state": "not-verified",
-      "why": "no test cites it and it is not judged",
-      "change": "unchanged"
-    },
-    {
-      "ref": "checkout/summary-shows-total",
-      "component": "checkout",
-      "title": "The checkout summary shows the total with shipping before paying.",
-      "trigger": null,
-      "does": [],
-      "says": "The checkout summary shows the total with shipping before paying.",
-      "because": null,
-      "decides": null,
-      "otherwise": null,
-      "judged": {
-        "by": "capture",
-        "evidence": [
-          "tests/__Snapshots__/SummaryViewTests/testTotalIncludesShipping.{Lang}-{Theme}.png"
+      "properties": {
+        "when": "the buyer asks for a refund within 48 hours of delivery",
+        "then": "the refund is granted, because the payment has not reached the seller yet",
+        "verify": [
+          "unit"
         ],
-        "across": [
-          {
-            "kind": "app/Lang",
-            "values": []
-          },
-          {
-            "kind": "app/Theme",
-            "values": [
-              "light"
-            ]
-          }
-        ],
-        "criteria": [
-          "The total includes shipping and matches the sum of its lines."
+        "rests on": [
+          "hold-payments"
         ]
       },
-      "facts": [],
-      "rests_on": [],
-      "watches": [],
-      "parts": [],
       "source": {
-        "file": "examples/shop/specs/checkout.probata",
-        "line": 55
+        "file": "specs/checkout.probata",
+        "line": 53
       },
       "tests": [],
       "state": "not-verified",
-      "why": "waiting for a validator to judge it (capture)",
+      "why": "unit untested missing",
       "change": "unchanged"
     }
   ],
@@ -280,25 +164,21 @@
     {
       "ref": "checkout/hold-payments",
       "component": "checkout",
+      "id": "hold-payments",
       "status": "accepted",
-      "says": "The shop holds the buyer's payment until the buyer confirms the item arrived as described.",
-      "because": "a buyer pays a stranger only when someone else holds the money",
-      "considered": [
-        "pay the seller at once and refund through a dispute"
-      ],
+      "title": "Hold the buyer's payment until the item arrives",
+      "body": "\nThe shop holds the buyer's payment until the buyer confirms the item arrived as described: a buyer\npays a stranger only when someone else holds the money. Paying the seller at once and refunding\nthrough a dispute was considered.\n",
+      "supersedes": null,
       "superseded_by": null,
       "rested_on_by": [
         "checkout/buyer-completes-purchase",
         "checkout/refund-window"
       ],
       "source": {
-        "file": "examples/shop/specs/checkout.probata",
-        "line": 66
+        "file": "specs/checkout.probata",
+        "line": 10
       },
-      "change": "changed",
-      "was": {
-        "status": "proposed"
-      }
+      "change": "unchanged"
     }
   ],
   "machines": [
@@ -306,6 +186,9 @@
       "ref": "checkout/Order",
       "component": "checkout",
       "id": "Order",
+      "verify": [
+        "unit"
+      ],
       "states": [
         {
           "id": "placed",
@@ -334,8 +217,8 @@
         }
       ],
       "source": {
-        "file": "examples/shop/specs/checkout.probata",
-        "line": 34
+        "file": "specs/checkout.probata",
+        "line": 37
       }
     }
   ],
@@ -358,7 +241,7 @@
         "tests/order_test.rs"
       ],
       "state": "not-verified",
-      "why": "tests/order_test.rs has not passed yet: probata verify",
+      "why": "unit test missing",
       "change": "unchanged"
     },
     {
@@ -377,7 +260,7 @@
       ],
       "tests": [],
       "state": "not-verified",
-      "why": "no test cites this event",
+      "why": "unit untested missing",
       "change": "unchanged"
     },
     {
@@ -396,7 +279,7 @@
       ],
       "tests": [],
       "state": "not-verified",
-      "why": "no test cites this event",
+      "why": "unit untested missing",
       "change": "unchanged"
     },
     {
@@ -416,56 +299,60 @@
       ],
       "tests": [],
       "state": "not-verified",
-      "why": "no test cites this event",
+      "why": "unit untested missing",
       "change": "unchanged"
     }
   ],
   "tests": [
     {
-      "file": "tests/maestro/buyer_completes_purchase.yaml",
-      "runner": null,
-      "state": null,
-      "cites": [
-        "checkout/buyer-completes-purchase"
-      ]
-    },
-    {
       "file": "tests/order_test.rs",
-      "runner": "bazel",
-      "state": "missing",
       "cites": [
         "checkout/Order/pay"
+      ],
+      "methods": [
+        {
+          "rule": "checkout/Order/pay",
+          "method": "unit",
+          "lines": [
+            3
+          ],
+          "runner": "extensions/bazel/probata-bazel",
+          "state": "missing"
+        }
       ]
     },
     {
       "file": "tests/shipping_test.rs",
-      "runner": "bazel",
-      "state": "missing",
       "cites": [
-        "checkout/shipping-price"
+        "checkout/heavy-parcels"
+      ],
+      "methods": [
+        {
+          "rule": "checkout/heavy-parcels",
+          "method": "unit",
+          "lines": [
+            3
+          ],
+          "runner": "extensions/bazel/probata-bazel",
+          "state": "missing"
+        }
       ]
     }
   ],
   "against": {
-    "rev": "b361ba5",
+    "rev": "HEAD~1",
     "counts": {
       "components": {
         "new": 0,
         "changed": 0,
         "removed": 0,
-        "unchanged": 3
+        "unchanged": 1
       },
       "rules": {
         "new": 0,
-        "changed": 2,
-        "removed": 0,
-        "unchanged": 2
-      },
-      "parts": {
-        "new": 0,
         "changed": 1,
         "removed": 0,
-        "unchanged": 1
+        "unchanged": 4
       },
       "events": {
         "new": 0,
@@ -475,9 +362,9 @@
       },
       "decisions": {
         "new": 0,
-        "changed": 1,
+        "changed": 0,
         "removed": 0,
-        "unchanged": 0
+        "unchanged": 1
       }
     },
     "reopens": {
@@ -486,7 +373,7 @@
       ],
       "judgements": [
         {
-          "ref": "checkout/shipping-price",
+          "ref": "checkout/heavy-parcels",
           "kind": "adequate"
         }
       ]

@@ -47,7 +47,7 @@ interaction details only when explicitly declared in the input manifest.
 |---|---|---|
 | Input, model and canonical writer | [Language](language.md), [reference](../reference.md), language, formatting and discovery specs | fmt_contract, language_contract_test, dogfood_test, methods_test |
 | Command engine and storage | [Runtime](runtime.md), runtime, ledger, verification and suites specs | runtime_contract_test, ledger_merge_test, method_safety_test, suite_integration_test |
-| External tools | [Method wire format](../method-protocol.md), [typed wire format](../extension-protocol.md), [catalogue](../../extensions/README.md), adapters and protocol specs | protocol_test, extensions_test and the four test_*.py modules |
+| External tools | [Method wire format](../method-protocol.md), [catalogue](../../extensions/README.md), adapters and protocol specs | protocol_test, extensions_test and the test_*.py modules |
 | Client data | [Projections](projections.md), [context](../context.md), projections specs | projections_contract_test, changed and unchanged Git fixtures |
 | Editor, visualizations and agent | [Clients](clients.md), clients specs | clients_contract_test and the manual walkthroughs |
 | Distribution and examples | distribution specs, packaging below | packaging_test, examples_test and installation walkthrough |
@@ -64,20 +64,18 @@ the working tree. Expose data fixtures as runfiles. Do not make any acceptance
 test call verify on the outer checkout from inside a Bazel test.
 
 The layout in owns is part of this repository's own verification inputs. Under
-src/ provide the CLI and timing, lexer, syntax, diagnostics, model, typed values,
-type checking, formatter, rendering, discovery, verification, ledger, extensions,
-methods, views, graph, context, changes and LSP. Keep each domain independently
+src/ provide the CLI and timing, lexer, syntax, diagnostics, model, rules,
+formatter, rendering, discovery, verification, ledger, methods, reviews, views,
+graph, context, changes and LSP. Keep each domain independently
 testable. A new implementation may move boundaries if it updates ownership and
 test mapping explicitly. Recreate unit tests for every [unit] obligation, linked
 in the relevant source files. Avoid duplicating expectations by generating tests
 from current output. Check the nearest wrong implementations separately.
 
-Build the four executable adapters in extensions/{bazel,suite,unit,e2e}. Each
+Build the two executable adapters in extensions/{bazel,suite}. Each
 runs with Python 3 and the standard library in the reference implementation.
-Preserve executable permissions, test file locations and the examples' relative
-providers. Keep snapshot-testing, golden-files and maestro as declarative samples.
-The shop example exercises classic behaviour and the deeplink app exercises typed
-providers with fake tools. Run each as an independent project. Product commands,
+Preserve executable permissions and test file locations. The shop example
+exercises the language and the Bazel adapter. Run it as an independent project. Product commands,
 flags and stream contracts are listed in the [reference](../reference.md).
 The LSP, editor, two offline HTML clients and validation skill are deliverables.
 
@@ -111,8 +109,8 @@ The LSP, editor, two offline HTML clients and validation skill are deliverables.
 Use an append-only ADR with a long body and a supersedes reference from
 the new record. Run `probata check --against HEAD` to enforce immutability.
 Keep tool settings in runner declarations. A dependency boundary can use a
-project method backed by a Bazel test. Qualitative criteria can use judged
-rules. The client chooses the reviewer. Test the trusted CI exchange and the
+project method backed by a Bazel test. Qualitative criteria can use the
+manual method. The client chooses the reviewer. Test the trusted CI exchange and the
 separation of local artifacts and portable results in the method protocol.
 No built-in AI service, hosted artifact storage or upload credentials are required.
 

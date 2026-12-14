@@ -1,8 +1,8 @@
 component language {
   owns "src/syntax.rs"
-  owns "src/typed.rs"
+  owns "src/rules.rs"
   owns "src/model.rs"
-  owns "src/types.rs"
+  owns "src/links.rs"
 }
 
 rule "Authors can reuse methods across files and find naming mistakes" {

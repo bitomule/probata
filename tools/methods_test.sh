@@ -55,7 +55,7 @@ for suffix in ["", " [cli]", " [typo]", " [unit"]:
 Path("guide.md").write_text("// " + "spec: " + stable + " [unit]\n")
 run(0, "check")
 subprocess.run(["git", "add", "guide.md"], check=True)
-Path("specs/docs.probata").write_text('component docs;\nexempt guide.md because "Sample marks";\n')
+Path("specs/docs.probata").write_text('component docs;\nexempt "guide.md";\n')
 assert items()[stable, "unit"]["kind"] == "untested"
 test.write_text(original)
 assert items() == links

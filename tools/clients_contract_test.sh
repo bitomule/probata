@@ -15,26 +15,26 @@ import tempfile
 binary = Path(sys.argv[1]).absolute()
 spec = '''component shop;
 depends on testing;
-uses testing/shots;
+method unit;
 
-kind Shipping {
-  charge;
-  free;
-}
-rule price {
-  does "see { [[testing/device]] and [[Order/pay]] and [[price/heavy]]"; # }
-  decides Shipping;
-  case heavy {
-    when "over 30 kg";
-    charge "12 €";
+rule "Price" {
+  when: "see { [[testing/device]] and [[Order/pay]] and [[heavy]]"  # }
+  then: "shipping is priced"
+  verify: [unit]
+
+  rule "Heavy" {
+    when: "over 30 kg"
+    then: "charge 12 €"
+    verify: [unit]
   }
-  otherwise free;
 }
-rule receipt {
-  says "Show the total.";
-  snapshot test: "Total", device: phone, dark: true;
+rule "Receipt" {
+  when: "an order is paid"
+  then: "Show the total."
+  verify: [unit]
 }
 machine Order {
+  verify: [unit];
   states placed*, paid!;
   pay: placed -> paid [payment cleared];
 }
@@ -43,18 +43,6 @@ vocabulary = '''component testing;
 
 term device {
   says "A handset.";
-}
-kind Device {
-  phone;
-  tablet;
-}
-extension shots {
-  fact snapshot {
-    test: Text;
-    device: Device?;
-    dark: Bool?;
-  }
-  evidence "**/{test}.png";
 }
 '''
 
@@ -128,7 +116,7 @@ def session(root):
             document["version"] = 2
         send("textDocument/" + method, {"textDocument": document, **extra})
 
-    broken = 'component shop;\nrule x { says "bad'
+    broken = 'component shop;\nterm x { says "bad'
 
     def opened(path, text=broken):
         send("textDocument/didOpen", {"textDocument": {"uri": path.as_uri(),
@@ -142,20 +130,17 @@ def session(root):
     query("nested", "hover", "term dev", alternate, vocabulary)
     query("location", "definition", "testing/dev")
     query("pay", "hover", "Order/pa")
-    query("case", "hover", "price/he")
-    query("kind", "hover", "kind Ship")
+    query("heavy", "hover", "[[hea")
     query("unknown", "definition", "the tot")
     query("unsupported", "references")
     for key, prefix in {
-        "top": "", "rule": "  decides", "kindNames": "decides ", "verbs": "otherwise ",
-        "cases": "    charge", "states": "pay: ", "refs": "[[", "depends": "depends on ",
-        "extensions": "uses ", "fields": 'snapshot test: "Total", ',
-        "devices": "device: ", "boolean": "dark: ",
+        "top": "", "states": "pay: ", "refs": "[[", "depends": "depends on ",
+        "machineVerify": "Order {\n  verify: [",
     }.items():
         query(key, "completion", prefix)
     opened(shop)
     query("broken", "formatting")
-    notify("didChange", contentChanges=[{"text": "broken"}, {"text": 'component  shop ;\nrule receipt { says "ok"; }\n'}])
+    notify("didChange", contentChanges=[{"text": "broken"}, {"text": 'component  shop ;\nterm receipt { says "ok"; }\n'}])
     query("fixed", "formatting")
     notify("didSave")
     query("saved", "formatting")
@@ -207,7 +192,7 @@ def session(root):
     # spec: clients/editor-formatting [cli]
     assert result["broken"] is None
     edit, = result["fixed"]
-    assert edit["newText"] == 'component shop;\n\nrule receipt {\n  says "ok";\n}\n', edit
+    assert edit["newText"] == 'component shop;\n\nterm receipt {\n  says "ok";\n}\n', edit
     assert edit["range"]["start"] == position("") and edit["range"]["end"]["line"] >= 2
     assert result["saved"] == result["fixed"] and shop.read_text() == spec
 
@@ -216,7 +201,7 @@ def session(root):
     assert result["location"] == {"uri": terms.as_uri(), "range": {"start": point, "end": point}}
     assert result["unknown"] is None
     for key, fragments in {"term": ["testing/device"], "pay": ["placed -> paid", "payment cleared"],
-                           "case": ["over 30 kg", "charge", "12 €"], "kind": ["charge", "free"]}.items():
+                           "heavy": ["over 30 kg", "charge 12 €"]}.items():
         contents = result[key]["contents"]
         assert contents["kind"] == "markdown" and all(x in contents["value"] for x in fragments), contents
 
@@ -227,18 +212,10 @@ def session(root):
 
     # spec: clients/contextual-completion [cli]
     assert suggestions("top")["rule"] == (14, "keyword")
-    assert {"case", "decides", "snapshot"} <= suggestions("rule").keys()
-    assert {"Shipping", "testing/Device"} <= suggestions("kindNames").keys()
-    assert {"price/heavy", "Order/pay", "testing/device"} <= suggestions("refs").keys()
+    assert {"heavy", "Order/pay", "testing/device"} <= suggestions("refs").keys()
     assert set(suggestions("depends")) == {"testing"}
     assert set(suggestions("states")) == {"placed", "paid"}
-    assert set(suggestions("verbs")) == {"charge", "free"}
-    assert {"when", "free", "charge"} <= suggestions("cases").keys()
-    # spec: clients/extension-completion [cli]
-    assert "testing/shots" in suggestions("extensions")
-    assert set(suggestions("fields")) == {"device:", "dark:"}
-    assert set(suggestions("devices")) == {"phone", "tablet"}
-    assert set(suggestions("boolean")) == {"true", "false"}
+    assert set(suggestions("machineVerify")) == {"unit"}
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -281,7 +258,7 @@ Markdown { # a body
 """
   supersedes: "first"
 }
-rule cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
+term cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
     target.write_text(titled)
 
     def at(key, method, prefix):
@@ -293,7 +270,7 @@ rule cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
         return {"method": "textDocument/didChange", "params": {
             "textDocument": {**doc, "version": version}, "contentChanges": [{"text": text}]}}
 
-    bad = 'component demo;\nrule x { says "😀"; } }'
+    bad = 'component demo;\nterm x { says "😀"; } }'
     result, diags = rpc(root, [
         {"id": 0, "method": "initialize", "params": {"capabilities": {}, "rootUri": standalone.as_uri()}},
         {"method": "initialized", "params": {}},
@@ -416,14 +393,11 @@ const component = {id:"demo", rules:1, machines:0};
 const record = {
   id:"help", component:"demo", ref:"demo/help", title:"Show help", view:"rule",
   properties:{when:"Tap <help>", then:"See tips", verify:["cli","manual","snapshot","ui"]},
-  tests:["common.sh"], state:"stale", change:"changed", was:{props:[
-    {name:"when",value:"Tap <help>"}, {name:"then",value:"See docs"}, {name:"verify",value:["cli"]}
-  ]},
-  does:[], cases:[], examples:[], parts:[]
+  tests:["common.sh"], state:"stale", change:"changed", was:{properties:{when:"Tap <help>", then:"See docs", verify:["cli"]}}
 };
-const decisionRecord = {view:"decision", adr:true, title:"Use shots", says:"Use shots",
+const decisionRecord = {view:"decision", title:"Use shots",
   body:"Keep <screenshots>", ref:"demo/photos", component:"demo", status:"accepted",
-  supersedes:"demo/previous", rested_on_by:[], considered:[]};
+  supersedes:"demo/previous", rested_on_by:[]};
 """
 checks = {
     "index": """
@@ -480,12 +454,11 @@ skill = Path("skills/probata-validation/SKILL.md").read_text()
 _, header, body = skill.split("---\n", 2)
 assert re.search(r"^name: probata-validation$", header, re.M)
 assert re.search(r"^description: .+", header, re.M)
-for kind in ["untested", "unrun", "check", "test", "manual", "adequate", "judged", "composition"]:
+for kind in ["untested", "unrun", "test", "manual", "adequate", "composition"]:
     assert re.search(r"^\| `" + kind + r"` \| .+", body, re.M), kind
 assert body.index("probata validate") < body.index("probata verify") < body.index("probata judge") < body.rindex("probata validate")
 commands = [s for s in body.replace("\\\n", "").splitlines() if s.startswith("probata judge")]
-for kind in ["adequate", "judged"]:
+for kind in ["adequate", "composition"]:
     cmd, = [c for c in commands if "--kind " + kind in c]
-    assert "--reasoning" in cmd and "met|unmet" in cmd
-    assert ("--nearest-wrong" in cmd) == (kind == "adequate")
+    assert "--reasoning" in cmd and "--nearest-wrong" in cmd and "met|unmet" in cmd
 PY

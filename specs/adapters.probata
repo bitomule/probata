@@ -2,8 +2,6 @@ component adapters {
   owns "extensions/bazel/probata-bazel"
   owns "extensions/bazel/extension.json"
   owns "src/methods/package.rs"
-  owns "extensions/e2e/"
-  owns "extensions/unit/"
 }
 
 rule "Projects can choose how to run each kind of check" {
@@ -41,20 +39,6 @@ rule "Projects can choose how to run each kind of check" {
     rule "Reject uncertain builds" {
       when: "Bazel omits a summary or the report contradicts the process result"
       then: "Never infer a pass from an exit code alone. Reject ambiguous execution evidence."
-      verify: [cli]
-    }
-  }
-
-  rule "Projects can still run typed unit checks and deep links" {
-    rule "Expose typed unit checks" {
-      when: "An older project requests the unit type"
-      then: "Describe required when and then texts, optional examples, test globs and optional adequacy. Validate settings and delegate execution to Bazel."
-      verify: [cli]
-    }
-
-    rule "Read typed flows" {
-      when: "A typed e2e rule describes a deep link"
-      then: "Read flow syntax, check each declared property against the flow and report missing actions. Delegate execution to mav."
       verify: [cli]
     }
   }

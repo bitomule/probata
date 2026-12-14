@@ -51,47 +51,46 @@ class Language(unittest.TestCase):
 
     # spec: language/read-tokens-and-locate-errors [cli]
     def test_tokens(self):
-        [rule] = self.view(HEADER + r'rule r { says "€#; -> \"yes\" \\ \n"; }#ignored')
-        self.assertEqual(rule["says"], '€#; -> "yes" \\ \\n')
-        for line, col, code in [('rule r { says "broken', 15, "P001"),
-                                ('rule r { says "€"; } }', 22, "P002"),
-                                ('rule r { says "é" }', 19, "P003"),
-                                ('rule r {', 8, "P004")]:
+        [glossary] = self.view(HEADER + r'term r { says "€#; -> \"yes\" \\ \n"; }#ignored', "glossary")
+        self.assertEqual(glossary["terms"][0]["says"], '€#; -> "yes" \\ \\n')
+        for line, col, code in [('term r { says "broken', 15, "P001"),
+                                ('term r { says "€"; } }', 22, "P002"),
+                                ('term r { says "é" }', 19, "P003"),
+                                ('term r {', 8, "P004")]:
             msg = self.check(HEADER + line, code)
             self.assertIn(f"shop.probata:2:{col}: error[{code}]: ", msg)
 
     # spec: language/assemble-component-declarations [cli]
     def test_component(self):
-        for bad, code in [("", "P020"), ("rule r {}", "P020"), ("component Bad;", "P011"),
+        for bad, code in [("", "P020"), ("term r {}", "P020"), ("component Bad;", "P011"),
                           ("component no--way;", "P011"), (HEADER + HEADER, "P021")]:
             self.check(bad, code)
-        self.cases([("P010", 'owns "../lib";'), ("P017", "exempt a;"),
-                    ("P011", "kind bad { a; }"), ("P016", "other x;"),
-                    ("P018", "shape Box {}"), ("P014", "term box {}"),
-                    ("P015", "kind Box { a; a; }"), ("P011", "kind Box { true; }")])
-        (self.root / "a.probata").write_text('component shop { owns "lib/" owns not "lib/gen/" } rule early { says "First"; }')
-        self.check(HEADER + 'owns tests/; exempt tests/data/ because "Fixture"; rule sell { says "Sell"; }')
+        self.cases([("P010", 'owns "../lib";'), ("P017", "exempt;"), ("P017", 'exempt "a" because "b";'),
+                    ("P016", "other x;"), ("P016", "kind Box { a; }"), ("P014", "term box {}")])
+        (self.root / "a.probata").write_text('component shop { owns "lib/" owns not "lib/gen/" } method cli;'
+                                             ' rule "Early" { when: "A" then: "B" verify: [cli] }')
+        self.check(HEADER + 'owns tests/; exempt "tests/data/"; rule "Sell" { when: "C" then: "D" verify: [cli] }')
         [c] = json.loads(self.cli("view").stdout)["components"]
         self.assertEqual(c["owns"], ["lib/", "tests/"])
         self.assertEqual(c["owns_not"], ["lib/gen/"])
+        self.assertEqual([e["path"] for e in c["exempt"]], ["tests/data/"])
         self.assertEqual(len(c["files"]), 2)
         self.assertEqual([r["ref"] for r in json.loads(self.cli("view").stdout)["views"]],
                          ["shop/early", "shop/sell"])
-        self.check(HEADER + 'term box { says "Box"; } rule box { says "Box"; }', "P070")
+        self.check(HEADER + 'term box { says "Box"; } rule "Box" { when: "E" then: "F" verify: [cli] }', "P070")
 
     # spec: language/resolve-vocabulary-and-references [cli]
     def test_references(self):
-        (self.root / "z.probata").write_text('component catalog; term item { says "An item"; } kind Plan { pro; }')
-        rule = '''rule read { says "[[catalog/item]] [[read/sale]] [[Cart/pay]]";
-                   example sale { expect plan: catalog/Plan = pro; } }
-                   machine Cart { states open*, done!; pay: open->done; }'''
+        (self.root / "z.probata").write_text('component catalog; term item { says "An item"; }')
+        rule = '''method cli;
+                   rule "Read" { when: "[[catalog/item]] [[Cart/pay]]" then: "[[read]]" verify: [cli] }
+                   machine Cart { verify: [cli]; states open*, done!; pay: open->done; }'''
         self.check(HEADER + 'depends on catalog; ' + rule)
         self.check(HEADER + rule, "P091")
-        self.check(HEADER + 'rule r { says "X"; example e { expect plan: catalog/Plan = pro; } }', "P091")
-        self.check(HEADER + 'rule r { says "[[r/missing]]"; case a { if "Sale"; } }', "P093")
+        self.check(HEADER + rule.replace("[[read]]", "[[read/missing]]"), "P093")
         self.cases([("P090", "depends on shop;"), ("P092", "depends on nowhere;"),
-                    ("P093", 'rule r { says "[[missing]]"; }')])
-        self.check(HEADER + 'depends on catalog;', "W106", "W107", "W108")
+                    ("P093", 'method cli; rule "R" { when: "[[missing]]" then: "x" verify: [cli] }')])
+        self.check(HEADER + 'depends on catalog;', "W106", "W107")
 
     # spec: language/check-method-rule-shape [cli]
     def test_methods(self):
@@ -105,139 +104,13 @@ class Language(unittest.TestCase):
                                ("[cli]", "[cli,]", "P110"), ("[cli]", "cli", "P119"),
                                ("[cli]", 'example "B" {}', "P110")]:
             self.check(HEADER + good.replace(old, new), code)
+        self.cases([("P110", 'rule refund { says "Refund"; }'),
+                    ("P110", 'method cli; rule "Buy": cli { when: "Tap" then: "Pay" }'),
+                    ("P016", 'decision hold { says "Hold"; because "Trust"; }'),
+                    ("P016", 'extension e2e "tools/e2e";')])
         for extra in ['method cli;', 'runner unknown "go"', 'runner cli "go" runner cli "go"',
                       'runner cli "go" { timeout: "0s" }', 'runner cli "go" { inputs: ["../src"] }']:
             self.check(HEADER + good + " " + extra, "P119")
-
-    # spec: language/check-typed-properties [cli]
-    def test_schema(self):
-        ext = self.root / "schema"
-        schema = {"name": "order", "properties": [
-            {"name": "tier", "type": "enum{free, pro}", "required": True},
-            {"name": "line items", "type": "[[Int]]"}, {"name": "cash", "type": "Bool"}]}
-
-        def install():
-            data = json.dumps({"protocol": "probata.extension/1", "types": [schema]})
-            ext.write_text("#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + data + "'\n")
-            ext.chmod(0o755)
-
-        install()
-        prefix = HEADER + 'extension test "schema"\n'
-        src = prefix + 'rule "Buy": order { tier: free line items: [[1, -2], []] cash: true }'
-        [rule] = self.view(src)
-        self.assertEqual(rule["properties"], {"tier": "free", "line items": [[1, -2], []], "cash": True})
-        for old, new, code in [("order", "other", "P111"), ("cash", "money", "P112"),
-                               ("tier: free", "", "P113"), ("-2", '"2"', "P114"),
-                               ("free", '"free"', "P114"), ("free", "paid", "P115")]:
-            self.check(src.replace(old, new), code)
-        schema["name"] = "person"
-        install()
-        self.check(prefix, "P117")
-        schema["name"] = "order"
-        schema["properties"][0]["type"] = "Url"
-        install()
-        self.check(prefix, "P118")
-
-    # spec: language/keep-classic-rule-conditions [cli]
-    def test_classic(self):
-        src = HEADER + '''rule sell {
-          when "Payment clears"; does "Ship"; does "Email"; because "Receipt";
-          watches "lib/*.rs"; case international { while "Overseas"; }
-          example card { given "Card"; on "Charge"; expect "Success"; }
-        }'''
-        [rule] = self.view(src)
-        self.assertEqual(rule["does"], ["Ship", "Email"])
-        self.assertEqual(rule["trigger"], {"kind": "when", "text": "Payment clears"})
-        self.assertEqual(rule["cases"], ["shop/sell/international"])
-        self.assertEqual(rule["examples"][0]["on"], "Charge")
-        for code, fact in [("P030", 'when "a"; if "b";'), ("P032", 'says "b";'),
-                           ("P030", 'case a { when "A"; if "B"; }'),
-                           ("P036", "case a {}"), ("P041", "example a {}"),
-                           ("P034", 'case a { when "A"; } example a { expect "A"; }'),
-                           ("P080", 'case a { when "A"; pay; }'), ("P010", "watches ../lib;"),
-                           ("P038", 'law "A";'), ("W101", 'does "b";')]:
-            self.check(HEADER + 'rule r { says "A"; ' + fact + ' }', code)
-        self.check(HEADER + 'rule r { when "A"; }', "P037")
-
-    # spec: language/preserve-ordered-decision-tables [cli]
-    def test_table(self):
-        src = HEADER + '''kind Rate { low; high; }
-        rule price { says "Pick the rate"; decides Rate;
-          case vip { if "Preferred"; low "€5"; }
-          case sale { when "Discount"; low; }
-          otherwise high;
-        }'''
-        [table] = self.view(src, "decision-table")
-        self.check(HEADER + 'kind Rate { low; } rule rate { says "Pick"; decides Rate; }', "P039")
-        self.assertEqual(table["order"], "first-match")
-        self.assertEqual([r["case"] for r in table["rows"]], ["vip", "sale"])
-        self.assertEqual(table["rows"][0]["outcome"], {"verb": "low", "exact": "€5"})
-        self.assertEqual(table["otherwise"]["verb"], "high")
-        for old, new, code in [(' "€5"', "", "P039"), ("otherwise high;", "", "W102"),
-                               ("low; }", "invalid; }", "P083"),
-                               ("low; }", "}", "P036"), ("low; }", "low; high; }", "P035"),
-                               ("otherwise high;", 'otherwise high; case x { when "X"; low; }', "P033"),
-                               ("otherwise high;", "otherwise mid;", "P083"), ("decides Rate", "decides Price", "P082")]:
-            self.check(src.replace(old, new, 1), code)
-
-    # spec: language/type-example-values [cli]
-    def test_examples(self):
-        start = HEADER + 'kind Plan { pro; } rule r { says "Plan"; example e { '
-        end = ' expect plan: Plan = pro; } }'
-        values = [('"hi"', "Text"), ("true", "Bool"), ("-1", "Int"), ("2.5", "Decimal"),
-                  ("1.5GiB", "Size"), ("7ms", "Duration"), ("12%", "Percent"),
-                  ("09:58", "Time"), ("[1, 2]", "[Int]")]
-        givens = "".join(f"given v{i} = {v}; " for i, (v, _) in enumerate(values))
-        [rule] = self.view(start + givens + "given ids: [Int?] = [none, 3];" + end)
-        [ex] = rule["examples"]
-        self.assertEqual([(b["value"], b["type"]) for b in ex["given"]], values + [("[none, 3]", "[Int?]")])
-        for bad, code in [("= []", "P042"), ("= [1, false]", "P042"), ("= pro", "P042"),
-                          (": Int", "P040"), (": Unknown = 3", "P085"), (": Plan = free", "P086"),
-                          (": Size = 9s", "P086"), (": Time = 24:00", "P086"),
-                          (": Time = 12:60", "P086"), (": [Int?] = [true]", "P086")]:
-            self.check(start + "given x" + bad + ";" + end, code)
-
-    # spec: language/check-extension-facts [cli]
-    def test_facts(self):
-        src = HEADER + '''extension shots {
-          fact snap { test: Text; suffix: Text?; count: Int = 1; }
-          evidence "shots/{test}/*.png"; runner bazel; runs "**/*.rs";
-        }
-        uses shots;
-        rule r { says "Image"; snap test: "shop"; }'''
-        self.check(src)
-        for old, new, code in [("{test}", "{typo}", "P100"), ("1;", '"x";', "P086"),
-                               ('runs "**/*.rs";', "", "P104"), ("uses shots;", "", "P101"),
-                               ("uses shots;", "uses other;", "P103"), ('test: "shop"', "count: 1", "P102"),
-                               ('test: "shop"', 'test: "A", test: "B"', "P102"),
-                               ('test: "shop"', 'test: true', "P086")]:
-            self.check(src.replace(old, new), code)
-        self.check(src + ' extension second { fact snap { test: Text; } } uses second;', "P101")
-
-    # spec: language/link-standing-decisions [cli]
-    def test_decisions(self):
-        src = HEADER + '''decision old {
-          says "Old"; because "Legacy"; status superseded; superseded by current;
-        }
-        decision current {
-          status accepted; says "Current"; because "Simpler"; considered "Keep"; considered "Wait";
-        }
-        rule r { says "Use it"; rests on current; }'''
-        old, current = self.view(src, "decision")
-        self.assertEqual(old["superseded_by"], "shop/current")
-        self.assertEqual(current["considered"], ["Keep", "Wait"])
-        self.assertEqual(current["rested_on_by"], ["shop/r"])
-        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
-        [rule] = json.loads(self.cli("graph").stdout)["rules"]
-        self.assertEqual(rule["rests_on"], ["shop/current"])
-        self.check(HEADER + 'decision no { status rejected; says "No"; because "Cost"; } '
-                   'rule r { says "Use"; rests on no; }', "P097")
-        self.check(src.replace("accepted", "proposed"))
-        for old, new, code in [('because "Simpler";', "", "P094"), ("accepted", "yes", "P094"),
-                               ("superseded by current;", "", "P095"), ("by current", "by old", "P095"),
-                               ("accepted", "rejected", "P095"), ("rests on current", "rests on old", "P097"),
-                               ("rests on current", "rests on missing", "P096"), ("rests on current;", "", "W109")]:
-            self.check(src.replace(old, new), code)
 
     # spec: language/keep-adr-prose-intact [cli]
     def test_adr(self):
@@ -247,7 +120,6 @@ class Language(unittest.TestCase):
         [adr] = self.view(src, "decision")
         self.assertEqual(adr["ref"], "shop/use-mav")
         self.assertEqual(adr["id"], "use-mav")
-        self.assertIs(adr["adr"], True)
         self.assertEqual((adr["status"], adr["title"], adr["body"]), ("accepted", "Use mav", prose))
         self.assertIsNone(adr["supersedes"])
         self.assertIsNone(adr["superseded_by"])
@@ -275,7 +147,7 @@ class Language(unittest.TestCase):
     # spec: language/append-decision-replacements [cli]
     def test_adr_history(self):
         old = self.root / "z.probata"
-        old.write_text('component history; decision first { status accepted; says "A"; because "Cost"; }')
+        old.write_text('component history; adr first { title: "A" body: "Cost" }')
         original = old.read_bytes()
         src = HEADER + '''depends on history;
         adr third { title: "C" body: "Cost" supersedes: "second" }
@@ -284,21 +156,15 @@ class Language(unittest.TestCase):
         decisions = {d["ref"]: d for d in self.view(src, "decision")}
         first, second, third = [decisions[k] for k in ("history/first", "shop/second", "shop/third")]
         self.assertEqual((first["status"], first["superseded_by"]), ("superseded", "shop/second"))
-        self.assertNotIn("adr", first)
         self.assertEqual((second["status"], second["supersedes"], second["superseded_by"]),
                          ("superseded", "history/first", "shop/third"))
         self.assertEqual((third["status"], third["supersedes"]), ("accepted", "shop/second"))
         self.assertEqual(old.read_bytes(), original)
         self.check(src.replace("depends on history;", ""), "P091")
-        self.check(src + 'rule r { says "Old"; rests on second; }', "P097")
+        self.check(src + 'method cli; rule "R" { when: "A" then: "B" verify: [cli] rests on: ["second"] }', "P097")
         for bad in ['"second"', '"third"', '"unknown"', '["shop/x"]', 'true']:
             self.check(src.replace('"history/first"', bad), "P095")
         self.check(src + 'adr fourth { title: "D" body: "Cost" supersedes: "second" }', "P095")
-        old.write_text(original.decode() + ' decision prior { status superseded; says "Old"; '
-                       'because "Legacy"; superseded by first; }')
-        self.check(src)
-        old.write_text(original.decode().replace("accepted", "rejected"))
-        self.check(src, "P095")
 
     # spec: language/explain-method-rules-with-decisions [cli]
     def test_method_decisions(self):
@@ -306,7 +172,7 @@ class Language(unittest.TestCase):
         (self.root / "ext.probata").write_text('component ui; adr design { title: "Design" body: "Style" }')
         src = HEADER + '''method cli;
         depends on ui;
-        decision local { status proposed; says "Local"; because "Time"; }
+        adr local { title: "Local" body: "Time" }
         rule "New UI" {
           when: "Open" then: "Show" verify: [cli]
           rests on: ["local", "ui/design"]
@@ -318,7 +184,6 @@ class Language(unittest.TestCase):
         self.assertEqual(row["rests_on"], ["shop/local", "ui/design"])
         self.assertEqual([d["rested_on_by"] for d in graph["decisions"]], [["shop/new-ui"]] * 2)
         self.check(src.replace("depends on ui;", ""), "P091")
-        self.check(src.replace("proposed", "rejected"), "P097")
         self.check(src + 'adr next { title: "X" body: "Why" supersedes: "local" }', "P097")
         for bad in ['["local", "shop/local"]', '["missing"]', '[]', '"local"', '[local]']:
             self.check(src.replace('["local", "ui/design"]', bad), "P096")
@@ -351,41 +216,11 @@ class Language(unittest.TestCase):
         against('# comment\n' + src.replace('"first"', '"shop/first"'), 0)
         against(src + 'adr third { title: "Third" body: "Version three" supersedes: "second" }', 0)
 
-    # spec: language/build-judgement-matrices [cli]
-    def test_judgement(self):
-        src = HEADER + '''kind Theme { light; dark; } kind Lang { en; es; it; }
-        rule display { says "Price"; judged by capture;
-          across Theme; across Lang: en | it;
-          evidence "shots/{Theme}-{Lang}.png"; criteria { "Legible"; "Accurate"; }
-        }'''
-        [rule] = self.view(src)
-        j = rule["judged"]
-        self.assertEqual(j["expected_captures"], 4)
-        [full] = self.view(src.replace("Lang: en | it", "Lang"))
-        self.assertEqual(full["judged"]["expected_captures"], 6)
-        self.assertEqual(j["matrix"][1], {"kind": "Lang", "values": ["en", "it"]})
-        self.assertEqual(j["criteria"], ["Legible", "Accurate"])
-        for old, new, code in [("{Lang}", "lang", "P087"), ("en | it", "de", "P083"),
-                               ("across Theme;", "across Theme; across Theme;", "P084"),
-                               ('criteria { "Legible"; "Accurate"; }', "", "P054"),
-                               ("capture", "robot", "P050"), ("judged by capture;", "", "W103")]:
-            self.check(src.replace(old, new), code)
-        for by in ("agent", "video", "capture", "person"):
-            required = [] if by == "person" else ["P055"]
-            self.check(HEADER + 'rule r { says "A"; judged by ' + by + '; criteria { "A"; } }', *required)
-        builtins = HEADER + '''rule "Audit": judge {
-          looks at: "Price" evidence: ["shots/*.png"] criteria: ["Visible"]
-        }
-        rule "Touch": person { looks at: "Feel" across: ["watch", "phone"] }'''
-        audit, touch = self.view(builtins)
-        self.assertEqual(audit["judged"]["by"], "agent")
-        self.assertEqual(audit["judged"]["evidence"], ["shots/*.png"])
-        self.assertEqual(touch["judged"]["by"], "person")
-        self.check(builtins.replace('criteria: ["Visible"]', ""), "P113")
-
     # spec: language/validate-machine-transitions [cli]
     def test_machine(self):
-        src = HEADER + '''machine Cart {
+        src = HEADER + '''method cli;
+        machine Cart {
+          verify: [cli];
           states idle*, busy, done!;
           pay: idle | busy->done [if paid];
           wait: idle->busy;
@@ -393,7 +228,8 @@ class Language(unittest.TestCase):
         [machine] = self.view(src, "state-machine")
         self.assertEqual([(e["from"], e["to"], e["guard"]) for e in machine["edges"]],
                          [("idle", "done", "if paid"), ("busy", "done", "if paid"), ("idle", "busy", None)])
-        self.check(HEADER + "machine Empty { states only*!; }")
+        self.check(HEADER + "method cli; machine Empty { verify: [cli]; states only*!; }")
+        self.check(HEADER + "machine Empty { states only*!; }", "P113")
         self.check(src.replace("wait:", "pay: idle -> busy [if late]; wait:"))
         for old, new, code in [("idle*", "idle*, idle", "P060"), ("idle*", "idle", "P065"),
                                ("idle->", "gone->", "P066"), ("->busy", "->gone", "P066"),
@@ -411,8 +247,8 @@ rule "Buy"{when:"Tap"; then:"Pay"; #now
 verify:[cli]
 #end
 }
-machine Cart{states open*,done!;pay:open->done[if paid];}
-rule notify{when "Open";does "Say \\"hi\\"";} #whole'''
+machine Cart{verify:[cli];states open*,done!;pay:open->done[if paid];}
+term notify{says "Say \\"hi\\"";} #whole'''
         expected = '''# header
 component shop {
   owns "src/"
@@ -428,13 +264,13 @@ rule "Buy" {
 }
 
 machine Cart {
+  verify: [cli];
   states open*, done!;
   pay: open -> done [if paid];
 }
 
-rule notify {
-  when "Open";
-  does "Say \\"hi\\"";
+term notify {
+  says "Say \\"hi\\"";
 }  # whole
 '''
         before = self.view(src)
@@ -444,7 +280,7 @@ rule notify {
         for item in before + after:
             item.pop("source")
         self.assertEqual(before, after)
-        broken = 'component   shop; rule r { says "Oops" }'
+        broken = 'component   shop; term r { says "Oops" }'
         self.file.write_text(broken)
         self.cli("fmt", 1)
         self.assertEqual(self.file.read_text(), broken)

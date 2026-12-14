@@ -157,7 +157,7 @@ class BazelTests(unittest.TestCase):
 
     def test_wrong_protocol_and_stale_task_are_refused(self):
         task = self.plan()
-        self.req["protocol"] = "probata.extension/1"
+        self.req["protocol"] = "probata.other/1"
         self.invoke("expected probata.methods/1")
         self.req["protocol"] = PROTOCOL
         task["payload"]["command"] = ["wrong"]

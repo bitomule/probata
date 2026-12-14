@@ -1,10 +1,11 @@
-//! The ledger: what verified each test file and judged rule, as fingerprints only (no dates, no names,
-//! no free text), in small files committed with the code:
+//! The ledger: what verified each check and judged each unit, as fingerprints only (no dates, no
+//! names, no free text), in small files committed with the code:
 //!
-//!   .probata/ledger/<component>/tests/<file>.json     {"format":1,"passes":["<fp>", …]}
-//!   .probata/ledger/<component>/passes/<rule>.json    {"format":1,"passes":["<fp>", …]}  (typed rules)
-//!   .probata/ledger/<component>/adequate/<rule>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
-//!   .probata/ledger/<component>/judged/<rule>.json    {"format":1,"entries":[{fingerprint, verdict, evidence}]}
+//!   .probata/ledger/<component>/methods/<unit>/<method>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
+//!   .probata/ledger/<component>/adequate/<unit>.json          the joint review of a unit's methods
+//!   .probata/ledger/<component>/composition/<rule>.json       the review of a parent by its children
+//!
+//! A unit is a rule's id, or `Machine/event`.
 //!
 //! Each file keeps the last `KEEP` fingerprints, newest first, so branches that verify in parallel
 //! add to each other instead of overwriting. `probata merge-ledger` joins two versions for git:
@@ -18,13 +19,6 @@ use serde::{Deserialize, Serialize};
 pub const KEEP: usize = 8;
 pub const FORMAT: u32 = 1;
 pub const ATTRIBUTE: &str = ".probata/ledger/** merge=probata-ledger";
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct SuiteEntry {
-    pub format: u32,
-    pub passes: Vec<String>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -44,22 +38,8 @@ pub struct JudgedEntry {
     pub entries: Vec<Judgement>,
 }
 
-/// The passes of one test file for one component: `tests/<path with / as __>.json`.
-pub fn test_path(root: &Path, component: &str, file: &str) -> PathBuf {
-    root.join(".probata/ledger").join(component).join("tests").join(format!("{}.json", file.replace('/', "__")))
-}
-
-/// The passes of a typed rule's evidence, run by its extension: `passes/<rule>.json`.
-pub fn typed_path(root: &Path, component: &str, rule: &str) -> PathBuf {
-    root.join(".probata/ledger").join(component).join("passes").join(format!("{rule}.json"))
-}
-
 pub fn adequate_path(root: &Path, component: &str, rule: &str) -> PathBuf {
     root.join(".probata/ledger").join(component).join("adequate").join(format!("{rule}.json"))
-}
-
-pub fn judged_path(root: &Path, component: &str, rule: &str) -> PathBuf {
-    root.join(".probata/ledger").join(component).join("judged").join(format!("{rule}.json"))
 }
 
 pub fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T, String> {
@@ -94,10 +74,6 @@ fn alternate<T: Clone>(ours: &[T], theirs: &[T], key: impl Fn(&T) -> String) -> 
     out
 }
 
-pub fn join_suites(ours: &SuiteEntry, theirs: &SuiteEntry) -> SuiteEntry {
-    SuiteEntry { format: FORMAT, passes: alternate(&ours.passes, &theirs.passes, |p| p.clone()) }
-}
-
 pub fn join_judged(ours: &JudgedEntry, theirs: &JudgedEntry) -> JudgedEntry {
     let mut entries = alternate(&ours.entries, &theirs.entries, |j| j.fingerprint.clone());
     // The same fingerprint judged both ways: unmet wins, and the evidence of both is kept.
@@ -116,14 +92,6 @@ pub fn join_judged(ours: &JudgedEntry, theirs: &JudgedEntry) -> JudgedEntry {
     JudgedEntry { format: FORMAT, entries }
 }
 
-/// Adds a newest fingerprint at the front.
-pub fn add_pass(entry: &mut SuiteEntry, fp: &str) {
-    entry.format = FORMAT;
-    entry.passes.retain(|p| p != fp);
-    entry.passes.insert(0, fp.to_string());
-    entry.passes.truncate(KEEP);
-}
-
 pub fn add_judgement(entry: &mut JudgedEntry, j: Judgement) {
     entry.format = FORMAT;
     entry.entries.retain(|e| e.fingerprint != j.fingerprint);
@@ -140,9 +108,7 @@ pub fn merge_driver(args: &[String]) -> Result<(), String> {
     let (ours, theirs) = (Path::new(ours), Path::new(theirs));
     let text_o = std::fs::read_to_string(ours).map_err(|e| e.to_string())?;
     let text_t = std::fs::read_to_string(theirs).map_err(|e| e.to_string())?;
-    let joined = if let (Ok(a), Ok(b)) = (serde_json::from_str::<SuiteEntry>(&text_o), serde_json::from_str::<SuiteEntry>(&text_t)) {
-        serde_json::to_string_pretty(&join_suites(&a, &b)).unwrap()
-    } else if let (Ok(a), Ok(b)) = (serde_json::from_str::<JudgedEntry>(&text_o), serde_json::from_str::<JudgedEntry>(&text_t)) {
+    let joined = if let (Ok(a), Ok(b)) = (serde_json::from_str::<JudgedEntry>(&text_o), serde_json::from_str::<JudgedEntry>(&text_t)) {
         serde_json::to_string_pretty(&join_judged(&a, &b)).unwrap()
     } else {
         // Leave ours untouched: git reports the conflict.
@@ -178,24 +144,28 @@ pub fn register(root: &Path, program: &str) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    fn s(p: &[&str]) -> SuiteEntry {
-        SuiteEntry { format: 1, passes: p.iter().map(|x| x.to_string()).collect() }
+    fn s(p: &[&str]) -> JudgedEntry {
+        JudgedEntry { format: 1, entries: p.iter().map(|x| Judgement { fingerprint: x.to_string(), verdict: "met".into(), evidence: vec![] }).collect() }
+    }
+
+    fn fps(e: &JudgedEntry) -> Vec<&str> {
+        e.entries.iter().map(|j| j.fingerprint.as_str()).collect()
     }
 
     // spec: ledger/keep-recent-passes-from-both-branches [unit]
     #[test]
-    fn suites_join_alternating_newest_first_and_keep_eight() {
-        assert_eq!(join_suites(&s(&["a2", "a1", "base"]), &s(&["b1", "base"])).passes, ["a2", "b1", "a1", "base"]);
+    fn entries_join_alternating_newest_first_and_keep_eight() {
+        assert_eq!(fps(&join_judged(&s(&["a2", "a1", "base"]), &s(&["b1", "base"]))), ["a2", "b1", "a1", "base"]);
         let many: Vec<String> = (0..10).map(|i| format!("x{i}")).collect();
         let m: Vec<&str> = many.iter().map(String::as_str).collect();
-        assert_eq!(join_suites(&s(&m), &s(&[])).passes.len(), KEEP);
+        assert_eq!(join_judged(&s(&m), &s(&[])).entries.len(), KEEP);
     }
 
     // spec: ledger/keep-recent-passes-from-both-branches [unit]
     #[test]
     fn joining_with_itself_changes_nothing() {
         let a = s(&["a", "b"]);
-        assert_eq!(join_suites(&a, &a), a);
+        assert_eq!(join_judged(&a, &a), a);
     }
 
     // spec: ledger/a-rejection-survives-a-conflicting-approval [unit]
@@ -216,6 +186,6 @@ mod tests {
     // spec: ledger/refuse-unknown-ledger-fields [unit]
     #[test]
     fn unknown_fields_are_not_a_ledger_entry() {
-        assert!(serde_json::from_str::<SuiteEntry>(r#"{"format":1,"passes":[],"note":"x"}"#).is_err());
+        assert!(serde_json::from_str::<JudgedEntry>(r#"{"format":1,"entries":[],"note":"x"}"#).is_err());
     }
 }

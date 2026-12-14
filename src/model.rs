@@ -22,28 +22,22 @@ pub struct Model {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub methods: BTreeMap<String, Loc>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub runners: BTreeMap<String, ExtDecl>,
+    pub runners: BTreeMap<String, RunnerDecl>,
     #[serde(skip)]
     pub bindings: BTreeMap<String,String>,
     #[serde(skip)]
     pub packages: BTreeMap<String,crate::methods::package::Package>,
     pub components: BTreeMap<String, Component>,
-    /// Extensions declared with `extension <name> "<path>"`, in any file: one namespace.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub ext_decls: Vec<ExtDecl>,
-    /// The rule types by name: built-in ones and those the declared extensions describe.
-    #[serde(skip)]
-    pub types: BTreeMap<String, crate::typed::TypeSchema>,
 }
 
-/// `extension <name> "<path>" { setting: value … }`: an executable that speaks
-/// `probata.extension/1`, at a path relative to the root.
+/// `runner <method> "<path>" { setting: value … }`: an executable that runs a method's checks,
+/// at a path relative to the root.
 #[derive(Debug, Serialize)]
-pub struct ExtDecl {
+pub struct RunnerDecl {
     pub name: String,
     pub path: String,
-    /// Settings sent to the extension as `config`, except `timeout` and `param <name>`.
-    pub settings: Vec<crate::typed::Prop>,
+    /// Settings sent to the runner as `config`, except `timeout` and `param <name>`.
+    pub settings: Vec<crate::rules::Prop>,
     pub loc: Loc,
 }
 
@@ -58,127 +52,29 @@ pub struct Component {
     pub owns: Vec<Owns>,
     /// Exclusions from `owns`.
     pub owns_not: Vec<Owns>,
-    /// Paths left out of the deletion test, each with its reason.
+    /// Paths left out of the deletion test.
     pub exempt: Vec<Exempt>,
-    /// Components whose kinds or rules this one may cite.
+    /// Components whose rules and decisions this one may cite.
     pub depends: Vec<Dependency>,
-    /// Extensions declared here.
-    pub extensions: Vec<Extension>,
-    /// Extensions this component's rules may use: `name` or `component/name`.
-    pub uses: Vec<Dependency>,
     pub terms: Vec<Term>,
-    pub kinds: Vec<Kind>,
     pub rules: Vec<Rule>,
     pub machines: Vec<Machine>,
     pub decisions: Vec<Decision>,
 }
 
-/// A decision a rule rests on, with its status: the reason behind several rules, written once.
+/// An architecture decision record a rule rests on. Its status and the record that replaces it
+/// are derived from the `supersedes` of later records.
 #[derive(Debug, Serialize)]
 pub struct Decision {
-    /// ADRs keep a forward declaration on the replacement. Status and reverse links are derived.
-    pub adr: bool,
     pub supersedes: Option<Link>,
     pub id: String,
-    /// proposed, accepted, rejected or superseded.
+    /// accepted or superseded.
     pub status: String,
     /// The decision that replaces this one (`component/decision`), when it is superseded.
     pub superseded_by: Option<Link>,
-    /// What was decided.
-    pub says: String,
-    /// Why.
-    pub because: String,
-    /// The alternatives weighed and turned down.
-    pub considered: Vec<String>,
+    pub title: String,
+    pub body: String,
     pub loc: Loc,
-}
-
-pub const DECISION_STATUSES: &[&str] = &["proposed", "accepted", "rejected", "superseded"];
-
-/// A project-defined extension: typed facts for rules and where their evidence lives.
-#[derive(Debug, Serialize)]
-pub struct Extension {
-    pub id: String,
-    pub says: Option<String>,
-    pub facts: Vec<FactDef>,
-    /// Path patterns; `{field}` is replaced by that field's value in each use.
-    pub evidence: Vec<String>,
-    /// How this extension runs the tests that cite rules, if it does: `bazel` or `mav`.
-    pub runner: Option<Runner>,
-    pub loc: Loc,
-}
-
-/// A built-in way to run tests and read their results, configured by an extension.
-#[derive(Debug, Serialize)]
-pub struct Runner {
-    /// bazel or mav.
-    pub kind: String,
-    /// The program (and leading arguments) to call: `bazelisk` by default for bazel, `mav` for mav.
-    pub command: Vec<String>,
-    /// Which files this runner runs. Default for bazel: any file a Bazel test target holds.
-    pub runs: Vec<String>,
-    /// mav flow parameters whose value is the output of a command: name → program and arguments.
-    pub params: Vec<(String, Vec<String>)>,
-    /// bazel only: arguments for `bazel test` before the target (`--config=testing`).
-    pub test_args: Vec<String>,
-    pub timeout_secs: u64,
-}
-
-pub const RUNNERS: &[&str] = &["bazel", "mav"];
-
-#[derive(Debug, Serialize)]
-pub struct FactDef {
-    pub name: String,
-    pub fields: Vec<Field>,
-}
-
-/// One use of an extension's fact inside a rule.
-#[derive(Debug, Serialize)]
-pub struct ExtFact {
-    pub name: String,
-    pub args: Vec<Arg>,
-    #[serde(skip)]
-    pub line: u32,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Arg {
-    pub name: String,
-    pub value: String,
-    #[serde(skip)]
-    pub tokens: Vec<Token>,
-}
-
-/// `name: value, name: value` → args; `None` if it is not that shape.
-pub fn parse_args(h: &[Token]) -> Option<Vec<Arg>> {
-    if h.is_empty() {
-        return Some(vec![]);
-    }
-    let mut out = vec![];
-    let mut parts: Vec<&[Token]> = vec![];
-    let (mut depth, mut start) = (0i32, 0usize);
-    for (i, t) in h.iter().enumerate() {
-        match t.tok {
-            Tok::Punct("[") => depth += 1,
-            Tok::Punct("]") => depth -= 1,
-            Tok::Punct(",") if depth == 0 => {
-                parts.push(&h[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(&h[start..]);
-    for p in parts {
-        match p {
-            [n, colon, value @ ..] if colon.tok == Tok::Punct(":") && !value.is_empty() => {
-                let Tok::Word(name) = &n.tok else { return None };
-                out.push(Arg { name: name.clone(), value: render::join(value), tokens: value.to_vec() });
-            }
-            _ => return None,
-        }
-    }
-    Some(out)
 }
 
 /// `15s`, `20min`, `2h` → seconds.
@@ -207,10 +103,10 @@ pub struct Owns {
     pub loc: Loc,
 }
 
+/// A path left out of the deletion test.
 #[derive(Debug, Serialize)]
 pub struct Exempt {
     pub path: String,
-    pub because: String,
     pub loc: Loc,
 }
 
@@ -221,26 +117,7 @@ pub struct Term {
     pub loc: Loc,
 }
 
-#[derive(Debug, Serialize)]
-pub struct Kind {
-    pub id: String,
-    pub values: Vec<String>,
-    pub loc: Loc,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Field {
-    pub name: String,
-    #[serde(rename = "type")]
-    pub ty: String,
-    pub default: Option<String>,
-    #[serde(skip)]
-    pub default_tokens: Vec<Token>,
-    #[serde(skip)]
-    pub line: u32,
-}
-
-/// A `watches`, `rests on` or `superseded by` target as written (a decision is normalised to
+/// A `rests on` or `supersedes` target as written (a decision is normalised to
 /// `component/decision`), with the line that declares it. Serialised as the bare text, so a rule's meaning holds the
 /// target and never its position.
 #[derive(Debug, Clone, Serialize)]
@@ -251,112 +128,20 @@ pub struct Link {
     pub line: u32,
 }
 
-/// `when`, `while` or `if`, with its explanation.
-#[derive(Debug, Clone, Serialize)]
-pub struct Trigger {
-    pub kind: String,
-    pub text: String,
-}
-
-/// The result of a case: a domain verb with optional exact text (`refuse "…"`, `allow`, `then "…"`).
-#[derive(Debug, Clone, Serialize)]
-pub struct Outcome {
-    pub verb: String,
-    /// Exact text: part of the contract.
-    pub exact: Option<String>,
-    #[serde(skip)]
-    pub line: u32,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Case {
-    pub id: String,
-    pub trigger: Option<Trigger>,
-    pub outcome: Option<Outcome>,
-    pub loc: Loc,
-}
-
-/// A `given` or `expect`: either prose or a typed binding `name: Type = value`.
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-pub enum Binding {
-    Prose { text: String },
-    Typed {
-        name: String,
-        #[serde(rename = "type")]
-        ty: String,
-        value: String,
-        #[serde(skip)]
-        value_tokens: Vec<Token>,
-        #[serde(skip)]
-        line: u32,
-    },
-}
-
-#[derive(Debug, Serialize)]
-pub struct Example {
-    pub id: String,
-    pub given: Vec<Binding>,
-    pub on: Option<String>,
-    pub expect: Vec<Binding>,
-    pub loc: Loc,
-}
-
-#[derive(Debug, Default, Serialize)]
-pub struct Judgement {
-    /// `capture`, `video` or `person`.
-    pub by: String,
-    pub evidence: Vec<String>,
-    pub across: Vec<Across>,
-    pub criteria: Vec<String>,
-}
-
-/// One dimension of the capture matrix: a kind, and the subset of its values (empty = all).
-#[derive(Debug, Serialize)]
-pub struct Across {
-    pub kind: String,
-    pub values: Vec<String>,
-    #[serde(skip)]
-    pub line: u32,
-}
-
 #[derive(Debug, Serialize)]
 pub struct Rule {
     #[serde(skip)] pub scopes: Vec<String>,
     pub parent: Option<String>,
     pub has_children: bool,
     pub id: String,
-    pub trigger: Option<Trigger>,
-    pub does: Vec<String>,
-    pub says: Option<String>,
-    pub because: Option<String>,
-    /// The kind whose values are the verbs of its cases and `otherwise`.
-    pub decides: Option<String>,
-    #[serde(skip)]
-    pub decides_line: u32,
-    pub cases: Vec<Case>,
-    pub otherwise: Option<Outcome>,
-    pub examples: Vec<Example>,
-    pub judged: Option<Judgement>,
-    /// Facts that come from extensions (`snapshot test: "…", device: iphone-16;`).
-    pub facts: Vec<ExtFact>,
-    /// Versioned files the rule depends on without its component owning them: every test that
-    /// cites the rule rests on them too. Left out of the meaning when empty, like `rests_on`, so
-    /// rules without them keep the fingerprints they had.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub watches: Vec<Link>,
     /// Decisions the rule rests on, as `component/decision`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rests_on: Vec<Link>,
-    /// A typed rule's title (`rule "Title": type { … }`); its id is the title's slug.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// A typed rule's type: what proves it.
-    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub ty: Option<String>,
-    /// A typed rule's properties, in the order written.
+    /// The rule as written: its id is the title's slug.
+    pub title: String,
+    /// The rule's properties, in the order written.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub props: Vec<crate::typed::Prop>,
+    pub props: Vec<crate::rules::Prop>,
     pub loc: Loc,
 }
 
@@ -381,18 +166,14 @@ pub struct Transition {
 #[derive(Debug, Serialize)]
 pub struct Machine {
     pub id: String,
+    /// The methods that prove each event, as a rule's `verify` does.
+    pub verify: Vec<String>,
+    #[serde(skip)]
+    pub verify_line: u32,
     pub states: Vec<State>,
     pub transitions: Vec<Transition>,
     pub loc: Loc,
 }
-
-/// Native judges. `agent` reads the evidence (code, docs, captures) and must say what it read.
-pub const JUDGES: &[&str] = &["capture", "video", "agent", "person"];
-pub const CORE_RULE_FACTS: &[&str] = &[
-    "when", "while", "if", "does", "says", "because", "decides", "case", "otherwise", "example", "judged",
-    "evidence", "across", "criteria", "watches", "rests",
-];
-const TRIGGERS: &[&str] = &["when", "while", "if"];
 
 pub fn is_kebab(s: &str) -> bool {
     let mut cs = s.chars();
@@ -509,7 +290,7 @@ impl<'a> Builder<'a> {
         for s in first.body.iter().flatten() {
             match s.keyword() {
                 Some("owns" | "exempt" | "depends" | "scope") => self.top(&mut comp, s),
-                _ => self.err(s.pos, "P110", "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\" because \"…\"` and `depends on <component>`"),
+                _ => self.err(s.pos, "P110", "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\"`, `scope \"path\"` and `depends on <component>`"),
             }
         }
         for s in stmts {
@@ -551,15 +332,6 @@ impl<'a> Builder<'a> {
                 let o = Owns { path: p, loc: self.loc(s) };
                 if negated { comp.owns_not.push(o) } else { comp.owns.push(o) }
             }
-            Some("uses") => match (s.head.get(1).map(|t| &t.tok), s.head.len(), &s.body) {
-                (Some(Tok::Word(e)), 2, None) => {
-                    if comp.uses.iter().any(|u| &u.component == e) {
-                        return self.err(s.pos, "P103", format!("`uses {e}` is already declared"));
-                    }
-                    comp.uses.push(Dependency { component: e.clone(), loc: self.loc(s) });
-                }
-                _ => self.err(s.pos, "P103", "expected `uses <extension>;` or `uses <component>/<extension>;`"),
-            },
             Some("method") => {
                 let name = word(s.head.get(1)).unwrap_or_default();
                 let binding = word(s.head.get(3)).filter(|u|s.head.len()==4 && name!="manual"
@@ -573,97 +345,7 @@ impl<'a> Builder<'a> {
                     if let Some(uses)=binding {self.model.bindings.insert(name.into(),uses.into());}
                 }
             }
-            Some("extension" | "runner") if s.bare => self.ext_decl(s),
-            Some("extension") => {
-                let Some(id) = self.block_id(s, false) else { return };
-                let mut ext = Extension { id: id.clone(), says: None, facts: vec![], evidence: vec![], runner: None, loc: self.loc(s) };
-                let strings = |c: &Stmt, from: usize| -> Option<Vec<String>> {
-                    let v: Option<Vec<String>> = c.head[from..].iter().map(|t| if let Tok::Str(x) = &t.tok { Some(x.clone()) } else { None }).collect();
-                    v.filter(|v| !v.is_empty())
-                };
-                for c in s.body.iter().flatten() {
-                    match c.keyword() {
-                        Some("says") => ext.says = self.text_fact(c),
-                        Some("runner") => match word(c.head.get(1)) {
-                            Some(k) if c.head.len() == 2 && RUNNERS.contains(&k) && ext.runner.is_none() => {
-                                let command = if k == "bazel" { vec!["bazelisk".to_string()] } else { vec!["mav".to_string()] };
-                                ext.runner = Some(Runner { kind: k.to_string(), command, runs: vec![], params: vec![], test_args: vec![], timeout_secs: 3600 });
-                            }
-                            _ => self.err(c.pos, "P104", format!("expected `runner bazel;` or `runner mav;`, once per extension")),
-                        },
-                        Some(k @ ("command" | "runs" | "param" | "test" | "timeout")) => {
-                            let Some(r) = ext.runner.as_mut() else {
-                                self.err(c.pos, "P104", format!("`{k}` configures a runner: declare `runner bazel;` or `runner mav;` first"));
-                                continue;
-                            };
-                            match k {
-                                "command" => match strings(c, 1) {
-                                    Some(v) => r.command = v,
-                                    None => self.err(c.pos, "P104", "`command` is the program and its leading arguments, each quoted: `command \"mise\" \"exec\" \"--\" \"bazelisk\";`"),
-                                },
-                                "test" => match strings(c, 1) {
-                                    Some(v) if r.kind == "bazel" => r.test_args = v,
-                                    _ => self.err(c.pos, "P104", "`test \"arg\"…;` gives a bazel runner's `bazel test` its extra arguments, each quoted: `test \"--config=testing\";`"),
-                                },
-                                "runs" => match (string(c.head.get(1)), c.head.len()) {
-                                    (Some(g), 2) => r.runs.push(g.to_string()),
-                                    _ => self.err(c.pos, "P104", "`runs` is one quoted glob of the files this runner runs"),
-                                },
-                                "param" => match (word(c.head.get(1)), strings(c, 2)) {
-                                    (Some(n), Some(cmd)) if r.kind == "mav" => r.params.push((n.to_string(), cmd)),
-                                    _ => self.err(c.pos, "P104", "`param <name> \"program\" \"arg\"…;` gives a mav flow parameter the output of a command"),
-                                },
-                                _ => match word(c.head.get(1)).and_then(duration_secs) {
-                                    Some(n) if c.head.len() == 2 && n > 0 => r.timeout_secs = n,
-                                    _ => self.err(c.pos, "P104", "`timeout` is a duration: `timeout 30min;`"),
-                                },
-                            }
-                        }
-                        Some("evidence") => match (string(c.head.get(1)), c.head.len()) {
-                            (Some(p), 2) => ext.evidence.push(p.to_string()),
-                            _ => self.err(c.pos, "P100", "`evidence` in an extension is one quoted pattern: `evidence \"**/__Snapshots__/{test}/*.png\";`"),
-                        },
-                        Some("fact") => {
-                            let Some(name) = self.block_id(c, false) else { continue };
-                            if CORE_RULE_FACTS.contains(&name.as_str()) {
-                                self.err(c.pos, "P100", format!("`{name}` is a core fact of rules; an extension fact needs another name"));
-                                continue;
-                            }
-                            if ext.facts.iter().any(|f| f.name == name) {
-                                self.err(c.pos, "P100", format!("fact `{name}` is declared twice in extension `{id}`"));
-                                continue;
-                            }
-                            let mut fields = vec![];
-                            for f in c.body.iter().flatten() {
-                                match self.binding(f, false) {
-                                    Some(Binding::Typed { name, ty, value, value_tokens, line }) => fields.push(Field {
-                                        name,
-                                        ty,
-                                        default: (!value.is_empty()).then_some(value),
-                                        default_tokens: value_tokens,
-                                        line,
-                                    }),
-                                    _ => self.err(f.pos, "P100", "a fact field is `name: Type;` (`T?` when it is optional)"),
-                                }
-                            }
-                            ext.facts.push(FactDef { name, fields });
-                        }
-                        _ => self.err(c.pos, "P100", "an extension holds `says`, `fact <name> { … }`, `evidence \"…\";` and a `runner` with its settings"),
-                    }
-                }
-                // Every `{field}` in an evidence pattern must be a field of one of its facts.
-                for p in &ext.evidence {
-                    for hole in p.split('{').skip(1).filter_map(|x| x.split_once('}')).map(|x| x.0) {
-                        if !ext.facts.iter().any(|f| f.fields.iter().any(|fl| fl.name == hole)) {
-                            self.err(s.pos, "P100", format!("evidence `{p}` uses `{{{hole}}}`, which no fact of `{id}` has"));
-                        }
-                    }
-                }
-                if ext.runner.as_ref().is_some_and(|r| r.runs.is_empty()) {
-                    self.err(s.pos, "P104", format!("extension `{id}` has a runner but no `runs \"…\";`: say which files are its tests"));
-                }
-                comp.extensions.push(ext);
-            }
+            Some("runner") if s.bare => self.runner_decl(s),
             Some("depends") => match (word(s.head.get(1)), word(s.head.get(2)), s.head.len(), &s.body) {
                 (Some("on"), Some(c), 3, None) => {
                     if c == comp.id {
@@ -677,24 +359,14 @@ impl<'a> Builder<'a> {
                 _ => self.err(s.pos, "P090", "expected `depends on <component>;`"),
             },
             Some("exempt") => {
-                // exempt <path> because "<reason>";
-                let path = match s.head.get(1).map(|t| &t.tok) {
-                    Some(Tok::Word(w) | Tok::Str(w)) => Some(w.clone()),
-                    _ => None,
+                let path = match (s.head.get(1).map(|t| &t.tok), s.head.len(), &s.body) {
+                    (Some(Tok::Word(w) | Tok::Str(w)), 2, None) => w.clone(),
+                    _ => return self.err(s.pos, "P017", "expected `exempt \"<path>\";`"),
                 };
-                match (path, word(s.head.get(2)), string(s.head.get(3)), s.head.len(), &s.body) {
-                    (Some(path), Some("because"), Some(reason), 4, None) => {
-                        if path.starts_with('/') || path.split('/').any(|seg| seg == ".." || seg == ".") {
-                            return self.err(s.pos, "P010", format!("`{path}`: paths are relative to the repository root, without `.` or `..`"));
-                        }
-                        comp.exempt.push(Exempt { path, because: reason.to_string(), loc: self.loc(s) });
-                    }
-                    _ => self.err(
-                        s.pos,
-                        "P017",
-                        "expected `exempt <path> because \"…\";`: an exemption always says why",
-                    ),
+                if path.starts_with('/') || path.split('/').any(|seg| seg == ".." || seg == ".") {
+                    return self.err(s.pos, "P010", format!("`{path}`: paths are relative to the repository root, without `.` or `..`"));
                 }
+                comp.exempt.push(Exempt { path, loc: self.loc(s) });
             }
             Some("term") => {
                 let Some(id) = self.block_id(s, false) else { return };
@@ -710,37 +382,8 @@ impl<'a> Builder<'a> {
                 }
                 comp.terms.push(Term { id, says: says.unwrap_or_default(), loc: self.loc(s) });
             }
-            Some("kind") => {
-                let Some(id) = self.block_id(s, true) else { return };
-                let mut values: Vec<String> = Vec::new();
-                for c in s.body.iter().flatten() {
-                    match (word(c.head.first()), c.head.len(), &c.body) {
-                        (Some(v), 1, None) => {
-                            if matches!(v, "none" | "true" | "false") {
-                                self.err(c.pos, "P011", format!("`{v}` cannot be a value of kind `{id}`: it is a literal (`none`, `true`, `false`)"));
-                                continue;
-                            }
-                            if !is_kebab(v) {
-                                self.err(c.pos, "P011", format!("`{v}` is not a valid value of kind `{id}`: use kebab-case like `free` or `iphone-16`"));
-                            }
-                            if values.iter().any(|x| x == v) {
-                                self.err(c.pos, "P015", format!("`{v}` is listed twice in kind `{id}`"));
-                                continue;
-                            }
-                            values.push(v.to_string());
-                        }
-                        _ => self.err(c.pos, "P013", "a `kind` lists one value per fact: `free;`"),
-                    }
-                }
-                comp.kinds.push(Kind { id, values, loc: self.loc(s) });
-            }
-            Some("shape") => self.err(
-                s.pos,
-                "P018",
-                "`shape` is not part of Probata: nothing checks a shape's fields, so it would only restate the code. Name the values a rule decides with a `kind`, and the exact ones in its examples",
-            ),
-            Some("rule") if s.props.is_some() => {
-                if let Some(r) = self.typed_rule(s, &comp.id) {
+            Some("rule") => {
+                if let Some(r) = self.method_rule(s, &comp.id) {
                     let parent = format!("{}/{}", comp.id, r.id);
                     comp.rules.push(r);
                     for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("rule")) {
@@ -748,17 +391,6 @@ impl<'a> Builder<'a> {
                         self.top(comp, child);
                         if let Some(r) = comp.rules.get_mut(index) { r.parent = Some(parent.clone()); }
                     }
-                }
-            }
-            Some("rule") => {
-                if let Some(mut r) = self.rule(s) {
-                    // A local `rests on decision` names this component's.
-                    for l in r.rests_on.iter_mut() {
-                        if !l.path.contains('/') {
-                            l.path = format!("{}/{}", comp.id, l.path);
-                        }
-                    }
-                    comp.rules.push(r);
                 }
             }
             Some("machine") => {
@@ -771,26 +403,18 @@ impl<'a> Builder<'a> {
                     comp.decisions.push(d);
                 }
             }
-            Some("decision") => {
-                if let Some(mut d) = self.decision(s) {
-                    if let Some(l) = d.superseded_by.as_mut().filter(|l| !l.path.contains('/')) {
-                        l.path = format!("{}/{}", comp.id, l.path);
-                    }
-                    comp.decisions.push(d);
-                }
-            }
             Some(k) => self.err(
                 s.pos,
                 "P016",
-                format!("unknown declaration `{k}`: expected term, kind, rule, machine, decision, adr, method, runner, extension, uses, owns, exempt or depends on"),
+                format!("unknown declaration `{k}`: expected term, rule, machine, adr, method, runner, owns, exempt, scope or depends on"),
             ),
             None => self.err(s.pos, "P016", "a declaration starts with a keyword"),
         }
     }
 
     /// Property entries → properties (a typed rule's body, an extension's settings).
-    fn props(&mut self, items: &[syntax::Item], what: &str) -> Vec<crate::typed::Prop> {
-        use crate::typed::{Prop, parse_value};
+    fn props(&mut self, items: &[syntax::Item], what: &str) -> Vec<crate::rules::Prop> {
+        use crate::rules::{Prop, parse_value};
         let mut out: Vec<Prop> = vec![];
         for it in items {
             let line = it.pos.line;
@@ -809,47 +433,40 @@ impl<'a> Builder<'a> {
         out
     }
 
-    /// `rule "Title": type { name: value … }`.
-    fn typed_rule(&mut self, s: &Stmt, component: &str) -> Option<Rule> {
-        let (title, ty) = match s.head.as_slice() {
-            [_, Token { tok: Tok::Str(t), .. }, Token { tok: Tok::Punct(":"), .. }, Token { tok: Tok::Word(ty), .. }] => (t.clone(), Some(ty.clone())),
-            [_, Token { tok: Tok::Str(t), .. }] => (t.clone(), None),
-            _ => {
-                self.err(s.pos, "P110", "a typed rule is `rule \"Title\": type { name: value … }`");
-                return None;
-            }
+    /// `rule "Title" { when: "…" then: "…" verify: [method, …] rests on: ["adr"] }`.
+    fn method_rule(&mut self, s: &Stmt, component: &str) -> Option<Rule> {
+        let [_, Token { tok: Tok::Str(title), .. }] = s.head.as_slice() else {
+            self.err(s.pos, "P110", "a rule is `rule \"Title\" { when: \"…\" then: \"…\" verify: [method] }`");
+            return None;
         };
-        let id = crate::typed::slug(&title);
+        let id = crate::rules::slug(title);
         if id.is_empty() {
             self.err(s.pos, "P110", format!("rule \"{title}\" needs a title with letters or digits: its id is the title's slug"));
             return None;
         }
         let props = self.props(s.props.as_deref().unwrap_or_default(), &format!("rule `{id}`"));
         let mut rests_on: Vec<Link> = vec![];
-        if ty.is_none() {
-            use crate::typed::PValue;
-            for prop in props.iter().filter(|p| p.name == "rests on") {
-                let pos = Pos { line: prop.line, col: 1 };
-                match &prop.value {
-                    PValue::List(items) if !items.is_empty() => {
-                        for value in items {
-                            let PValue::Text(target) = value else {
-                                self.err(pos, "P096", "rests on expects quoted decision identifiers");
-                                continue;
-                            };
-                            let path = if target.contains('/') { target.clone() } else { format!("{component}/{target}") };
-                            if rests_on.iter().any(|l| l.path == path) {
-                                self.err(pos, "P096", format!("repeated decision `{path}`"));
-                            } else {
-                                rests_on.push(Link { path, line: prop.line });
-                            }
+        use crate::rules::PValue;
+        for prop in props.iter().filter(|p| p.name == "rests on") {
+            let pos = Pos { line: prop.line, col: 1 };
+            match &prop.value {
+                PValue::List(items) if !items.is_empty() => {
+                    for value in items {
+                        let PValue::Text(target) = value else {
+                            self.err(pos, "P096", "rests on expects quoted decision identifiers");
+                            continue;
+                        };
+                        let path = if target.contains('/') { target.clone() } else { format!("{component}/{target}") };
+                        if rests_on.iter().any(|l| l.path == path) {
+                            self.err(pos, "P096", format!("repeated decision `{path}`"));
+                        } else {
+                            rests_on.push(Link { path, line: prop.line });
                         }
                     }
-                    _ => self.err(pos, "P096", "rests on expects a nonempty list of quoted decision identifiers"),
                 }
+                _ => self.err(pos, "P096", "rests on expects a nonempty list of quoted decision identifiers"),
             }
         }
-        let judged = ty.as_deref().and_then(|name| crate::typed::builtin_judgement(name, &props));
         let mut scopes=vec![];
         for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("scope")) {self.scope(&mut scopes,child);}
         Some(Rule {
@@ -857,404 +474,33 @@ impl<'a> Builder<'a> {
             parent: None,
             has_children: s.body.iter().flatten().any(|x|x.keyword()==Some("rule")),
             id,
-            trigger: None,
-            does: vec![],
-            says: None,
-            because: None,
-            decides: None,
-            decides_line: 0,
-            cases: vec![],
-            otherwise: None,
-            examples: vec![],
-            judged,
-            facts: vec![],
-            watches: vec![],
             rests_on,
-            title: Some(title),
-            ty,
+            title: title.clone(),
             props,
             loc: self.loc(s),
         })
     }
 
-    /// `extension <name> "<path>" [{ setting: value … }]`.
-    fn ext_decl(&mut self, s: &Stmt) {
+    /// `runner <method> "<path>" [{ setting: value … }]`.
+    fn runner_decl(&mut self, s: &Stmt) {
         let (Some(name), Some(path)) = (word(s.head.get(1)), string(s.head.get(2))) else {
-            return self.err(s.pos, "P117", "an extension is declared as `extension <name> \"<path to its executable>\"`");
+            return self.err(s.pos, "P117", "a runner is declared as `runner <method> \"<path to its executable>\"`");
         };
         if !is_kebab(name) {
-            return self.err(s.head[1].pos, "P117", format!("`{name}` is not a valid extension name: use kebab-case"));
+            return self.err(s.head[1].pos, "P117", format!("`{name}` is not a valid runner name: use kebab-case"));
         }
         if path.is_empty() || path.starts_with('/') || path.split('/').any(|seg| seg == ".." || seg == ".") {
-            return self.err(s.pos, "P117", format!("`{path}`: an extension's path is relative to the root, without `.` or `..`"));
+            return self.err(s.pos, "P117", format!("`{path}`: a runner's path is relative to the root, without `.` or `..`"));
         }
-        if s.keyword() == Some("runner") {
-            if self.model.runners.contains_key(name) {
-                return self.err(s.pos, "P119", format!("duplicate runner for `{name}`"));
-            }
-            let settings = self.props(s.props.as_deref().unwrap_or_default(), &format!("runner `{name}`"));
-            let decl = ExtDecl { name: name.into(), path: path.into(), settings, loc: self.loc(s) };
-            self.model.runners.insert(name.into(), decl);
-            return;
+        if self.model.runners.contains_key(name) {
+            return self.err(s.pos, "P119", format!("duplicate runner for `{name}`"));
         }
-        if let Some(prev) = self.model.ext_decls.iter().find(|d| d.name == name) {
-            let at = format!("{}:{}", prev.loc.file, prev.loc.line);
-            return self.err(s.pos, "P117", format!("extension `{name}` is already declared at {at}"));
-        }
-        let settings = self.props(s.props.as_deref().unwrap_or_default(), &format!("extension `{name}`"));
-        if let Some(p) = settings.iter().find(|p| p.name == "adequate") {
-            if !matches!(&p.value, crate::typed::PValue::Name(w) | crate::typed::PValue::Text(w) if w == "required") {
-                let pos = Pos { line: p.line, col: 1 };
-                self.err(pos, "P117", format!("`adequate` of extension `{name}` can only be `required` (every rule of its types needs an adequate judgement); leave it out to keep each type's policy"));
-            }
-        }
-        let decl = ExtDecl { name: name.to_string(), path: path.to_string(), settings, loc: self.loc(s) };
-        self.model.ext_decls.push(decl);
+        let settings = self.props(s.props.as_deref().unwrap_or_default(), &format!("runner `{name}`"));
+        let decl = RunnerDecl { name: name.into(), path: path.into(), settings, loc: self.loc(s) };
+        self.model.runners.insert(name.into(), decl);
     }
 
-    fn trigger(&mut self, s: &Stmt, slot: &mut Option<Trigger>) {
-        let kind = s.keyword().unwrap_or_default().to_string();
-        if let Some(text) = self.text_fact(s) {
-            if slot.is_some() {
-                self.err(s.pos, "P030", "only one trigger (`when`, `while` or `if`) per rule or case");
-            }
-            *slot = Some(Trigger { kind, text });
-        }
-    }
-
-    /// `verb;` or `verb "exact text";`
-    fn outcome(&mut self, s: &Stmt) -> Option<Outcome> {
-        let verb = s.keyword()?.to_string();
-        match (s.head.len(), string(s.head.get(1)), &s.body) {
-            (1, _, None) => Some(Outcome { verb, exact: None, line: s.pos.line }),
-            (2, Some(t), None) => Some(Outcome { verb, exact: Some(t.to_string()), line: s.pos.line }),
-            _ => {
-                self.err(s.pos, "P031", format!("an outcome is `{verb};` or `{verb} \"exact text\";`"));
-                None
-            }
-        }
-    }
-
-    /// `"prose"` or `name: Type = value` (with `allow_untyped_value`, the `= value` is required).
-    fn binding(&mut self, s: &Stmt, in_example: bool) -> Option<Binding> {
-        let h = if in_example { &s.head[1..] } else { &s.head[..] };
-        if s.body.is_some() {
-            return None;
-        }
-        if let ([t], true) = (h, in_example) {
-            if let Tok::Str(text) = &t.tok {
-                return Some(Binding::Prose { text: text.clone() });
-            }
-        }
-        let name = word(h.first())?.to_string();
-        // `name = value`: the type comes from the literal.
-        if in_example && h.get(1).map(|t| &t.tok) == Some(&Tok::Punct("=")) {
-            let value_tokens = h[2..].to_vec();
-            let Some(ty) = crate::types::infer_type(&value_tokens) else {
-                let msg = match value_tokens.as_slice() {
-                    [Token { tok: Tok::Word(n), .. }, Token { tok: Tok::Word(u), .. }] if n.parse::<f64>().is_ok() => {
-                        format!("`{name}`: write `{n}{u}` without a space; a unit is glued to its number")
-                    }
-                    [Token { tok: Tok::Word(w), .. }] => format!("`{name} = {w}`: a bare word is a kind value, and its kind cannot be inferred: write `{name}: Kind = {w};`"),
-                    _ => format!("the type of `{name}` cannot be inferred from its value (a list needs one type for all its items): write `{name}: Type = value;`"),
-                };
-                self.err(s.pos, "P042", msg);
-                return Some(Binding::Prose { text: String::new() });
-            };
-            let value = render::join(&value_tokens);
-            return Some(Binding::Typed { name, ty, value, value_tokens, line: s.pos.line });
-        }
-        if h.get(1).map(|t| &t.tok) != Some(&Tok::Punct(":")) {
-            return None;
-        }
-        let eq = h.iter().position(|t| t.tok == Tok::Punct("="));
-        let ty_toks = &h[2..eq.unwrap_or(h.len())];
-        if ty_toks.is_empty() {
-            return None;
-        }
-        let value_tokens = eq.map(|e| h[e + 1..].to_vec()).unwrap_or_default();
-        let value = render::join(&value_tokens);
-        if in_example && value.is_empty() {
-            self.err(s.pos, "P040", "a typed `given`/`expect` needs a value: `name: Type = value;`");
-        }
-        Some(Binding::Typed { name, ty: render::join(ty_toks), value, value_tokens, line: s.pos.line })
-    }
-
-    fn rule(&mut self, s: &Stmt) -> Option<Rule> {
-        let id = self.block_id(s, false)?;
-        let mut r = Rule {
-            scopes:vec![],
-            parent: None,
-            has_children: false,
-            id: id.clone(),
-            trigger: None,
-            does: vec![],
-            says: None,
-            because: None,
-            decides: None,
-            decides_line: 0,
-            cases: vec![],
-            otherwise: None,
-            examples: vec![],
-            judged: None,
-            facts: vec![],
-            watches: vec![],
-            rests_on: vec![],
-            title: None,
-            ty: None,
-            props: vec![],
-            loc: self.loc(s),
-        };
-        let mut judged_pos = None;
-        let mut evidence = vec![];
-        let mut criteria = vec![];
-        let mut across = vec![];
-        let mut sub_ids: HashSet<String> = HashSet::new();
-        for c in s.body.iter().flatten() {
-            let kw = c.keyword().unwrap_or_default();
-            match kw {
-                k if TRIGGERS.contains(&k) => self.trigger(c, &mut r.trigger),
-                "does" => r.does.extend(self.text_fact(c)),
-                "says" => {
-                    if r.says.is_some() {
-                        self.err(c.pos, "P032", "one `says` per rule");
-                    }
-                    r.says = self.text_fact(c);
-                }
-                "because" => {
-                    if r.because.is_some() {
-                        self.err(c.pos, "P032", "one `because` per rule: keep the reason short");
-                    }
-                    r.because = self.text_fact(c);
-                }
-                "rests" => match (word(c.head.get(1)), c.head.get(2).map(|t| &t.tok), c.head.len(), &c.body) {
-                    (Some("on"), Some(Tok::Word(w)), 3, None) => {
-                        if r.rests_on.iter().any(|l| &l.path == w) {
-                            self.err(c.pos, "P096", format!("`rests on {w}` is already declared in rule `{id}`"));
-                        } else {
-                            r.rests_on.push(Link { path: w.clone(), line: c.pos.line });
-                        }
-                    }
-                    _ => self.err(c.pos, "P096", "expected `rests on <decision>;` or `rests on <component>/<decision>;`"),
-                },
-                "watches" => match (c.head.get(1).map(|t| &t.tok), c.head.len(), &c.body) {
-                    (Some(Tok::Word(p) | Tok::Str(p)), 2, None) => {
-                        if p.starts_with('/') || p.split('/').any(|seg| seg == ".." || seg == ".") {
-                            self.err(c.pos, "P010", format!("`{p}`: paths are relative to the repository root, without `.` or `..`"));
-                        } else if !r.watches.iter().any(|l| &l.path == p) {
-                            r.watches.push(Link { path: p.clone(), line: c.pos.line });
-                        }
-                    }
-                    _ => self.err(c.pos, "P010", "`watches` takes one path: a file, a folder ending in `/`, or a glob (`watches \"app/routes/*.rs\";`)"),
-                },
-                "law" => self.err(
-                    c.pos,
-                    "P038",
-                    "`law` is not part of Probata: no test could cite it. Write it as its own rule, `rule <name> { says \"…\"; because \"…\"; }`, and cite that",
-                ),
-                "decides" => match (word(c.head.get(1)), c.head.len(), &c.body) {
-                    (Some(k), 2, None) => {
-                        if r.decides.is_some() {
-                            self.err(c.pos, "P032", "one `decides` per rule");
-                        }
-                        r.decides = Some(k.to_string());
-                        r.decides_line = c.pos.line;
-                    }
-                    _ => self.err(c.pos, "P081", "`decides` names a kind: `decides Verdict;`"),
-                },
-                "case" => {
-                    if r.otherwise.is_some() {
-                        self.err(c.pos, "P033", "a `case` after `otherwise` never applies: the first case that matches wins");
-                    }
-                    let Some(cid) = self.block_id(c, false) else { continue };
-                    if !sub_ids.insert(cid.clone()) {
-                        self.err(c.pos, "P034", format!("`{cid}` is used twice in rule `{id}`"));
-                    }
-                    let mut case = Case { id: cid.clone(), trigger: None, outcome: None, loc: self.loc(c) };
-                    for f in c.body.iter().flatten() {
-                        match f.keyword() {
-                            Some(k) if TRIGGERS.contains(&k) => self.trigger(f, &mut case.trigger),
-                            Some(_) => {
-                                if case.outcome.is_some() {
-                                    self.err(f.pos, "P035", format!("case `{cid}` has more than one outcome"));
-                                }
-                                case.outcome = self.outcome(f);
-                            }
-                            None => self.err(f.pos, "P013", "a case holds a trigger and, in a rule that `decides`, one outcome"),
-                        }
-                    }
-                    if case.trigger.is_none() {
-                        self.err(c.pos, "P036", format!("case `{cid}` needs `when \"…\";` (or `while`/`if`)"));
-                    }
-                    r.cases.push(case);
-                }
-                "otherwise" => {
-                    if r.otherwise.is_some() {
-                        self.err(c.pos, "P032", "one `otherwise` per rule");
-                    }
-                    let tail = Stmt { head: c.head[1..].to_vec(), ..c.clone() };
-                    if tail.head.is_empty() {
-                        self.err(c.pos, "P031", "`otherwise` names an outcome: `otherwise allow;`");
-                    } else {
-                        r.otherwise = self.outcome(&tail);
-                    }
-                }
-                "example" => {
-                    let Some(eid) = self.block_id(c, false) else { continue };
-                    if !sub_ids.insert(eid.clone()) {
-                        self.err(c.pos, "P034", format!("`{eid}` is used twice in rule `{id}`"));
-                    }
-                    let mut ex = Example { id: eid.clone(), given: vec![], on: None, expect: vec![], loc: self.loc(c) };
-                    for f in c.body.iter().flatten() {
-                        match f.keyword() {
-                            Some(k @ ("given" | "expect")) => match self.binding(f, true) {
-                                Some(b) if k == "given" => ex.given.push(b),
-                                Some(b) => ex.expect.push(b),
-                                None => self.err(f.pos, "P040", format!("`{k}` takes `\"prose\"` or `name: Type = value`")),
-                            },
-                            Some("on") => {
-                                if ex.on.is_some() {
-                                    self.err(f.pos, "P032", format!("one `on` per example: `{eid}` already has one"));
-                                }
-                                ex.on = self.text_fact(f);
-                            }
-                            _ => self.err(f.pos, "P013", "an example holds `given`, `on` and `expect`"),
-                        }
-                    }
-                    if ex.expect.is_empty() {
-                        self.err(c.pos, "P041", format!("example `{eid}` needs at least one `expect`"));
-                    }
-                    r.examples.push(ex);
-                }
-                "judged" => {
-                    match (word(c.head.get(1)), word(c.head.get(2)), c.head.len()) {
-                        (Some("by"), Some(by), 3) if JUDGES.contains(&by) => {
-                            r.judged = Some(Judgement { by: by.to_string(), ..Default::default() });
-                        }
-                        _ => self.err(c.pos, "P050", "expected `judged by capture;`, `video`, `agent` or `person`"),
-                    }
-                    judged_pos = Some(c.pos);
-                }
-                "evidence" => match (&c.head.get(1).map(|t| &t.tok), c.head.len()) {
-                    (Some(Tok::Word(p) | Tok::Str(p)), 2) => evidence.push(p.clone()),
-                    _ => self.err(c.pos, "P051", "`evidence` takes one path or glob: `evidence docs/captures/*.png;`"),
-                },
-                "across" => {
-                    // across Kind;  or  across Kind: a | b;
-                    let h = &c.head;
-                    let kind = word(h.get(1));
-                    let values: Vec<String> = h.iter().skip(3).filter_map(|t| word(Some(t)).map(str::to_string)).collect();
-                    let ok = match h.len() {
-                        2 => true,
-                        n if n >= 4 => {
-                            h[2].tok == Tok::Punct(":")
-                                && h[3..].iter().enumerate().all(|(i, t)| {
-                                    if i % 2 == 0 { matches!(t.tok, Tok::Word(_)) } else { t.tok == Tok::Punct("|") }
-                                })
-                                && h.len() % 2 == 0
-                        }
-                        _ => false,
-                    };
-                    match (kind, ok, &c.body) {
-                        (Some(k), true, None) => across.push(Across { kind: k.to_string(), values, line: c.pos.line }),
-                        _ => self.err(c.pos, "P052", "expected `across Kind;` or `across Kind: a | b;`"),
-                    }
-                }
-                "criteria" => match &c.body {
-                    Some(items) if c.head.len() == 1 => {
-                        for it in items {
-                            match (string(it.head.first()), it.head.len()) {
-                                (Some(t), 1) => criteria.push(t.to_string()),
-                                _ => self.err(it.pos, "P053", "each criterion is one quoted text: `\"…\";`"),
-                            }
-                        }
-                    }
-                    _ => self.err(c.pos, "P053", "expected `criteria { \"…\"; }`"),
-                },
-                "" => self.err(c.pos, "P013", "a rule fact starts with a keyword"),
-                // Anything else may be a fact of an extension; the second pass resolves it.
-                k => match (c.body.is_none(), parse_args(&c.head[1..])) {
-                    (true, Some(args)) => r.facts.push(ExtFact { name: k.to_string(), args, line: c.pos.line }),
-                    _ => self.err(
-                        c.pos,
-                        "P013",
-                        format!("`{k}` is not a rule fact: expected when, while, if, does, says, because, decides, case, otherwise, example, judged by, evidence, across, criteria, watches, rests on, or a fact of an extension used as `{k} name: value, …;`"),
-                    ),
-                },
-            }
-        }
-        if r.does.is_empty() && r.says.is_none() {
-            self.err(s.pos, "P037", format!("rule `{id}` needs `does \"…\";` or `says \"…\";`"));
-        }
-        if !r.does.is_empty() && r.says.is_some() {
-            self.warn(s.pos, "W101", format!("rule `{id}` has both `does` and `says`: `says` is for rules that are a statement, not an action"));
-        }
-        self.check_decision(&r, s.pos);
-        match (&mut r.judged, judged_pos) {
-            (Some(j), Some(p)) => {
-                if criteria.is_empty() {
-                    self.err(p, "P054", format!("rule `{id}` is judged but has no `criteria {{ \"…\"; }}`"));
-                }
-                if evidence.is_empty() && j.by != "person" {
-                    self.err(p, "P055", format!("rule `{id}` is judged by {} but names no `evidence`", j.by));
-                }
-                j.evidence = evidence;
-                j.criteria = criteria;
-                j.across = across;
-            }
-            _ if !evidence.is_empty() || !criteria.is_empty() || !across.is_empty() => {
-                self.warn(s.pos, "W103", format!("rule `{id}` has evidence or criteria but no `judged by`: nothing will judge them"));
-            }
-            _ => {}
-        }
-        Some(r)
-    }
-
-    /// Cases are either the named conditions of a rule (a test cites each one), or, under
-    /// `decides <Kind>`, a decision table whose outcomes are contract. A table must carry exact
-    /// text somewhere: verbs alone restate the rule's `does` and a test checks nothing more.
-    fn check_decision(&mut self, r: &Rule, pos: Pos) {
-        let id = &r.id;
-        let Some(kind) = &r.decides else {
-            for c in r.cases.iter().filter(|c| c.outcome.is_some()) {
-                let at = Pos { line: c.loc.line, col: 1 };
-                self.err(at, "P080", format!("case `{}` has an outcome, but rule `{id}` has no `decides <Kind>;` naming the verbs it may use. Without one, a case is a named condition: drop its outcome", c.id));
-            }
-            if r.otherwise.is_some() {
-                self.err(pos, "P080", format!("rule `{id}` has `otherwise` but no `decides <Kind>;`: `otherwise` is the last row of a decision table"));
-            }
-            return;
-        };
-        for c in r.cases.iter().filter(|c| c.outcome.is_none()) {
-            let at = Pos { line: c.loc.line, col: 1 };
-            self.err(at, "P036", format!("case `{}` needs an outcome, a {kind}: rule `{id}` decides one in every case", c.id));
-        }
-        if r.cases.is_empty() {
-            self.err(pos, "P039", format!("rule `{id}` decides a {kind} but has no case: drop `decides`, or add the cases it decides between"));
-            return;
-        }
-        if r.otherwise.is_none() {
-            self.warn(pos, "W102", format!("rule `{id}` has cases but no `otherwise`: what happens when none matches is unspecified"));
-        }
-        let outcomes: Vec<&Outcome> = r.cases.iter().filter_map(|c| c.outcome.as_ref()).chain(r.otherwise.as_ref()).collect();
-        if outcomes.iter().any(|o| o.exact.is_some()) || outcomes.len() < r.cases.len() {
-            return;
-        }
-        let case_verbs: BTreeSet<&str> = r.cases.iter().filter_map(|c| c.outcome.as_ref()).map(|o| o.verb.as_str()).collect();
-        let msg = if case_verbs.len() == 1 {
-            format!(
-                "every case of rule `{id}` decides `{}` and no outcome carries exact text: these are conditions, not a decision. Drop `decides`, `otherwise` and the outcomes; each case stays a named condition a test cites",
-                case_verbs.iter().next().unwrap()
-            )
-        } else {
-            format!(
-                "no outcome of rule `{id}` carries exact text, so the {kind} only names what each `does` would say: write one rule per outcome, or give the outcomes their exact text (`refuse \"…\";`)"
-            )
-        };
-        self.err(Pos { line: r.decides_line, col: 1 }, "P039", msg);
-    }
-
-    /// `decision <id> { status …; says "…"; because "…"; considered "…"; superseded by <id>; }`
+    /// `adr <id> { title: "…" body: """…""" supersedes: "<id>" }`
     fn adr(&mut self, s: &Stmt, component: &str) -> Option<Decision> {
         let (Some(id), Some(items)) = (word(s.head.get(1)), &s.props) else {
             self.err(s.pos, "P094", "expected an ADR with an identifier and a property block");
@@ -1264,8 +510,8 @@ impl<'a> Builder<'a> {
             self.err(s.head[1].pos, "P011", "an ADR identifier must be kebab-case");
         }
         let mut d = Decision {
-            id: id.into(), adr: true, status: "accepted".into(), supersedes: None, superseded_by: None,
-            says: String::new(), because: String::new(), considered: vec![], loc: self.loc(s),
+            id: id.into(), status: "accepted".into(), supersedes: None, superseded_by: None,
+            title: String::new(), body: String::new(), loc: self.loc(s),
         };
         let mut seen = std::collections::BTreeSet::new();
         for item in items {
@@ -1275,8 +521,8 @@ impl<'a> Builder<'a> {
             }
             let value = item.value.first().map(|t| &t.tok);
             match (item.name.as_str(), value) {
-                ("title", Some(Tok::Str(text))) => d.says = text.clone(),
-                ("body", Some(Tok::Raw(text) | Tok::Str(text))) => d.because = text.clone(),
+                ("title", Some(Tok::Str(text))) => d.title = text.clone(),
+                ("body", Some(Tok::Raw(text) | Tok::Str(text))) => d.body = text.clone(),
                 ("supersedes", Some(Tok::Str(target))) if target.split('/').count() <= 2 && target.split('/').all(is_kebab) => {
                     let path = if target.contains('/') { target.clone() } else { format!("{component}/{target}") };
                     d.supersedes = Some(Link { path, line: item.pos.line });
@@ -1285,63 +531,15 @@ impl<'a> Builder<'a> {
                 _ => self.err(item.pos, "P094", "an ADR holds title, body and optional supersedes as text"),
             }
         }
-        if d.says.trim().is_empty() || d.because.trim().is_empty() {
+        if d.title.trim().is_empty() || d.body.trim().is_empty() {
             self.err(s.pos, "P094", format!("ADR `{id}` requires a nonblank title and body"));
         }
         Some(d)
     }
 
-    fn decision(&mut self, s: &Stmt) -> Option<Decision> {
-        let id = self.block_id(s, false)?;
-        let mut d = Decision { adr: false, supersedes: None, id: id.clone(), status: String::new(), superseded_by: None, says: String::new(), because: String::new(), considered: vec![], loc: self.loc(s) };
-        let (mut says, mut because) = (None, None);
-        for c in s.body.iter().flatten() {
-            match c.keyword() {
-                Some("status") => match (word(c.head.get(1)), c.head.len(), &c.body) {
-                    (Some(st), 2, None) if DECISION_STATUSES.contains(&st) && d.status.is_empty() => d.status = st.to_string(),
-                    _ => self.err(c.pos, "P094", format!("expected one `status proposed;`, `accepted`, `rejected` or `superseded` in decision `{id}`")),
-                },
-                Some("says") => {
-                    if says.is_some() {
-                        self.err(c.pos, "P094", format!("one `says` per decision: `{id}` already has one"));
-                    }
-                    says = self.text_fact(c);
-                }
-                Some("because") => {
-                    if because.is_some() {
-                        self.err(c.pos, "P094", format!("one `because` per decision: `{id}` already has one"));
-                    }
-                    because = self.text_fact(c);
-                }
-                Some("considered") => d.considered.extend(self.text_fact(c)),
-                Some("superseded") => match (word(c.head.get(1)), c.head.get(2).map(|t| &t.tok), c.head.len(), &c.body) {
-                    (Some("by"), Some(Tok::Word(w)), 3, None) if d.superseded_by.is_none() => d.superseded_by = Some(Link { path: w.clone(), line: c.pos.line }),
-                    _ => self.err(c.pos, "P095", "expected one `superseded by <decision>;`"),
-                },
-                _ => self.err(c.pos, "P094", "a decision holds `status`, `says`, `because`, `considered` and `superseded by`"),
-            }
-        }
-        if d.status.is_empty() {
-            self.err(s.pos, "P094", format!("decision `{id}` needs `status proposed;` (or `accepted`, `rejected`, `superseded`)"));
-        }
-        if says.is_none() || because.is_none() {
-            self.err(s.pos, "P094", format!("decision `{id}` needs `says \"…\";` (what was decided) and `because \"…\";` (why)"));
-        }
-        match (d.status.as_str(), &d.superseded_by) {
-            ("superseded", None) => self.err(s.pos, "P095", format!("decision `{id}` is superseded: name the decision that replaces it with `superseded by <decision>;`")),
-            (st, Some(l)) if st != "superseded" && !st.is_empty() => {
-                self.err(Pos { line: l.line, col: 1 }, "P095", format!("decision `{id}` is {st}, not superseded: drop `superseded by`, or make it `status superseded;`"))
-            }
-            _ => {}
-        }
-        d.says = says.unwrap_or_default();
-        d.because = because.unwrap_or_default();
-        Some(d)
-    }
-
     fn machine(&mut self, s: &Stmt) -> Option<Machine> {
         let id = self.block_id(s, true)?;
-        let mut m = Machine { id: id.clone(), states: vec![], transitions: vec![], loc: self.loc(s) };
+        let mut m = Machine { id: id.clone(), verify: vec![], verify_line: 0, states: vec![], transitions: vec![], loc: self.loc(s) };
         let mut states_pos = None;
         for c in s.body.iter().flatten() {
             if c.keyword() == Some("states") && c.head.get(1).map(|t| &t.tok) != Some(&Tok::Punct(":")) {
@@ -1369,12 +567,27 @@ impl<'a> Builder<'a> {
                 }
                 continue;
             }
+            if c.keyword() == Some("verify") && c.head.get(1).map(|t| &t.tok) == Some(&Tok::Punct(":")) {
+                match crate::rules::parse_value(&c.head[2..]) {
+                    Some(crate::rules::PValue::List(items)) if !items.is_empty() && m.verify.is_empty() && c.body.is_none() => {
+                        for v in items {
+                            match v {
+                                crate::rules::PValue::Name(n) if !m.verify.contains(&n) => m.verify.push(n),
+                                _ => self.err(c.pos, "P119", "`verify` lists distinct method names: `verify: [unit];`"),
+                            }
+                        }
+                        m.verify_line = c.pos.line;
+                    }
+                    _ => self.err(c.pos, "P119", "a machine says once which methods prove its events: `verify: [unit];`"),
+                }
+                continue;
+            }
             // event: a | b -> c [guard];
             let h = &c.head;
             let arrow = h.iter().position(|t| t.tok == Tok::Punct("->"));
             let ok = c.body.is_none() && word(h.first()).is_some() && h.get(1).map(|t| &t.tok) == Some(&Tok::Punct(":"));
             let (Some(arrow), true) = (arrow, ok) else {
-                self.err(c.pos, "P062", "a machine holds `states …;` and transitions `event: from | from -> to [guard];`");
+                self.err(c.pos, "P062", "a machine holds `verify: [method];`, `states …;` and transitions `event: from | from -> to [guard];`");
                 continue;
             };
             let event = word(h.first()).unwrap().to_string();
@@ -1475,7 +688,6 @@ pub fn check_components(model: &Model) -> Vec<Diagnostic> {
             .terms
             .iter()
             .map(|x| (x.id.as_str(), &x.loc))
-            .chain(comp.kinds.iter().map(|x| (x.id.as_str(), &x.loc)))
             .chain(comp.rules.iter().map(|x| (x.id.as_str(), &x.loc)))
             .chain(comp.machines.iter().map(|x| (x.id.as_str(), &x.loc)))
             .chain(comp.decisions.iter().map(|x| (x.id.as_str(), &x.loc)))
@@ -1510,50 +722,18 @@ mod tests {
     // spec: language/duplicate-names-identify-both-declarations [unit]
     #[test]
     fn duplicate_id_reports_the_later_declaration() {
-        let src = "component x;\n\nterm plan {\n  says \"A plan.\";\n}\n\nrule plan {\n  does \"make a [[plan]]\";\n}\n";
-        assert_eq!(codes(src), ["P070@7: `x/plan` is already declared at x.probata:3"]);
+        let src = "component x;\nmethod unit;\n\nterm plan {\n  says \"A plan.\";\n}\n\nrule \"Plan\" {\n  when: \"a [[plan]] is made\"\n  then: \"it is kept\"\n  verify: [unit]\n}\n";
+        assert_eq!(codes(src), ["P070@8: `x/plan` is already declared at x.probata:4"]);
     }
 
     #[test]
     fn a_state_can_be_initial_and_final() {
-        let src = "component x;\n\nmachine M {\n  states idle*!, busy;\n  go: idle -> busy;\n  stop: busy -> idle;\n}\n";
+        let src = "component x;\n\nmethod unit;\n\nmachine M {\n  verify: [unit];\n  states idle*!, busy;\n  go: idle -> busy;\n  stop: busy -> idle;\n}\n";
         let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
         let idle = &model.components["x"].machines[0].states[0];
         assert!(idle.initial && idle.is_final, "{idle:?}");
         // `idle` is final, so `go` out of it is refused as for any final state.
         assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["P067"]);
-    }
-
-    #[test]
-    fn duplicates_are_reported_once_and_not_added() {
-        let src = "component x;\n\nkind Plan {\n  free;\n  free;\n}\n\nmachine M {\n  states a*, b!, b!;\n  go: a -> b;\n}\n\nrule r {\n  does \"r\";\n  example e {\n    given plan: Plan = free;\n    expect \"done\";\n  }\n}\n";
-        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
-        let x = &model.components["x"];
-        assert_eq!(x.kinds[0].values, ["free"]);
-        assert_eq!(x.machines[0].states.len(), 2);
-        assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["P015", "P060"]);
-    }
-
-    #[test]
-    fn a_fact_declared_twice_is_reported_once_and_not_added() {
-        let src = "component x;\n\nuses shots;\n\nextension shots {\n  fact shot {\n    name: Text;\n  }\n  fact shot {\n    name: Text;\n  }\n}\n\nrule r {\n  does \"r\";\n  shot name: \"a\";\n}\n";
-        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
-        assert_eq!(model.components["x"].extensions[0].facts.len(), 1);
-        assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["P100"]);
-    }
-
-    #[test]
-    fn one_on_per_example() {
-        let src = "component x;\n\nrule r {\n  does \"r\";\n  example e {\n    on \"first\";\n    on \"second\";\n    expect \"done\";\n  }\n}\n";
-        assert_eq!(codes(src), ["P032@7: one `on` per example: `e` already has one"]);
-    }
-
-    #[test]
-    fn kind_values_are_kebab_case_and_not_literals() {
-        let src = "component x;\n\nkind Plan {\n  free;\n  Pro;\n  none;\n  true;\n  iphone-16;\n}\n\nrule r {\n  does \"r\";\n  example e {\n    given plan: Plan = free;\n    expect \"done\";\n  }\n}\n";
-        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
-        assert_eq!(diags.iter().map(|d| (d.code, d.pos.line)).collect::<Vec<_>>(), [("P011", 5), ("P011", 6), ("P011", 7)]);
-        assert_eq!(model.components["x"].kinds[0].values, ["free", "Pro", "iphone-16"]);
     }
 
     #[test]
@@ -1563,60 +743,5 @@ mod tests {
         let x = &model.components["x"];
         assert_eq!((x.owns[0].path.as_str(), x.owns[0].loc.line), ("src/", 3));
         assert_eq!((x.owns_not[0].path.as_str(), x.owns_not[0].loc.line), ("src/tests/", 4));
-    }
-
-    #[test]
-    fn a_case_without_decides_is_a_named_condition() {
-        let src = "component x;\n\nrule stays-local {\n  does \"refuse a volume that is not local\";\n  case network {\n    when \"the volume is mounted over the network\";\n  }\n  case read-only {\n    when \"the volume is read-only\";\n  }\n}\n";
-        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
-        assert!(diags.is_empty(), "{diags:?}");
-        let r = &model.components["x"].rules[0];
-        assert_eq!(r.cases.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["network", "read-only"]);
-        assert!(r.cases.iter().all(|c| c.outcome.is_none()));
-    }
-
-    #[test]
-    fn an_outcome_or_otherwise_without_decides_is_refused() {
-        let src = "component x;\n\nrule r {\n  does \"r\";\n  case c {\n    when \"bad\";\n    refuse \"No.\";\n  }\n}\n";
-        let got = codes(src);
-        assert_eq!(got.len(), 1, "{got:?}");
-        assert!(got[0].starts_with("P080@5: case `c` has an outcome"), "{got:?}");
-        let src = "component x;\n\nrule r {\n  does \"r\";\n  case c {\n    when \"bad\";\n  }\n  otherwise allow;\n}\n";
-        let got = codes(src);
-        assert_eq!(got.len(), 1, "{got:?}");
-        assert!(got[0].starts_with("P080@3: rule `r` has `otherwise`"), "{got:?}");
-    }
-
-    #[test]
-    fn a_decision_without_exact_text_is_refused() {
-        // One verb everywhere and no text: conditions, not a decision.
-        let src = "component x;\n\nkind Check {\n  fail;\n  pass;\n}\n\nrule r {\n  does \"check\";\n  decides Check;\n  case a {\n    when \"a\";\n    fail;\n  }\n  case b {\n    when \"b\";\n    fail;\n  }\n  otherwise pass;\n}\n";
-        let got = codes(src);
-        assert_eq!(got.len(), 1, "{got:?}");
-        assert!(got[0].starts_with("P039@10: every case of rule `r` decides `fail`") && got[0].contains("conditions, not a decision"), "{got:?}");
-        // Several verbs and no text: one rule per outcome.
-        let src = "component x;\n\nkind Verdict {\n  allow;\n  refuse;\n}\n\nrule r {\n  does \"decide\";\n  decides Verdict;\n  case a {\n    when \"a\";\n    refuse;\n  }\n  case b {\n    when \"b\";\n    allow;\n  }\n  otherwise allow;\n}\n";
-        let got = codes(src);
-        assert_eq!(got.len(), 1, "{got:?}");
-        assert!(got[0].starts_with("P039@10:") && got[0].contains("write one rule per outcome"), "{got:?}");
-        // Exact text in one outcome is enough.
-        let fixed = src.replacen("    refuse;", "    refuse \"No.\";", 1);
-        assert_eq!(codes(&fixed), Vec::<String>::new());
-        // `decides` with no case.
-        let src = "component x;\n\nkind Verdict {\n  allow;\n}\n\nrule r {\n  does \"decide\";\n  decides Verdict;\n}\n";
-        let got = codes(src);
-        assert!(got.iter().any(|d| d.starts_with("P039@") && d.contains("has no case")), "{got:?}");
-    }
-
-    #[test]
-    fn law_and_shape_are_not_part_of_the_language() {
-        let src = "component x;\n\nrule r {\n  says \"r\";\n  law \"never twice\";\n}\n";
-        let got = codes(src);
-        assert_eq!(got.len(), 1, "{got:?}");
-        assert!(got[0].starts_with("P038@5: `law` is not part of Probata"), "{got:?}");
-        let src = "component x;\n\nshape S {\n  a: Int;\n}\n";
-        let got = codes(src);
-        assert_eq!(got.len(), 1, "{got:?}");
-        assert!(got[0].starts_with("P018@3: `shape` is not part of Probata"), "{got:?}");
     }
 }

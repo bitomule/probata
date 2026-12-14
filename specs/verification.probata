@@ -22,6 +22,12 @@ rule "Reviewers can distinguish current results from work still to do" {
     verify: [cli]
   }
 
+  rule "Machine events are checks" {
+    when: "A machine names the methods that verify it"
+    then: "Each of its events is a check of each method, marked as component/Machine/event with the method, run and judged adequate like a rule. A machine without methods is an error."
+    verify: [unit]
+  }
+
   rule "Manual checks are reminders" {
     when: "A rule requires only manual verification"
     then: "Show the reminder without blocking automated validation or strict status. Never record a pass in the ledger."

@@ -66,19 +66,13 @@ rule "Authors can edit specs and follow references in their editor" {
   rule "Authors can discover valid fields and jump to their definitions" {
     rule "Navigate symbols" {
       when: "A reader points at a local or qualified name in a spec"
-      then: "Return Markdown describing the named declaration and a file location at the start of its defining line. Include case outcomes and transition guards. Return null for unknown names."
+      then: "Return Markdown describing the named declaration and a file location at the start of its defining line. Include rule conditions, outcomes and methods, and transition guards. Return null for unknown names."
       verify: [cli]
     }
 
     rule "Contextual completion" {
-      when: "A developer requests completion within a classic spec"
-      then: "Use the enclosing block and current field to suggest keywords, dependencies, kinds, outcomes, states and reference targets as defined in docs/contracts/clients.md. Ignore braces in comments and strings."
-      verify: [cli]
-    }
-
-    rule "Extension completion" {
-      when: "A spec uses a fact declared by another component"
-      then: "Suggest qualified extensions after uses. Offer their facts inside rules, unused fields with colons and valid boolean or kind values for the active field."
+      when: "A developer requests completion outside a rule's properties"
+      then: "Use the enclosing block and current field to suggest top-level keywords, dependencies, machine fields, states and reference targets as defined in docs/contracts/clients.md. Ignore braces in comments and strings."
       verify: [cli]
     }
 
@@ -99,7 +93,7 @@ rule "Reviewers can inspect changes and their evidence offline" {
 
   rule "Read a component offline" {
     when: "A reader opens the views page with the shop example"
-    then: "Check component navigation, first-match tables, examples, evidence, vocabulary and legible state transitions against the views walkthrough in docs/contracts/clients.md."
+    then: "Check component navigation, rule properties, decisions, glossary and legible state transitions against the views walkthrough in docs/contracts/clients.md."
     verify: [manual]
   }
 
@@ -131,7 +125,7 @@ rule "Reviewers can inspect changes and their evidence offline" {
 rule "A second agent can challenge the evidence before accepting a rule" {
   rule "Validation skill interface" {
     when: "An agent loads the probata-validation skill"
-    then: "Provide discovery metadata, instructions for all seven validation item kinds and command templates for both kinds of judgement between initial and final validation."
+    then: "Provide discovery metadata, instructions for all six validation item kinds and command templates for both kinds of judgement between initial and final validation."
     verify: [cli]
   }
 

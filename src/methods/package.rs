@@ -88,7 +88,7 @@ pub fn load(model: &mut Model, root: &Path) -> Vec<Diagnostic> {
             Ok(Some(pkg)) => {
                 model.runners.insert(
                     method.clone(),
-                    ExtDecl {
+                    RunnerDecl {
                         name: method.clone(),
                         path: pkg.run.clone(),
                         settings: vec![],
