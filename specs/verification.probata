@@ -65,4 +65,10 @@ rule "People and agents judge what tests cannot" {
     then: "Its fingerprint also rests on the content of the files marked `implements:` the rule, its component or a parent rule, and of the files the rule's scopes match; when nothing is marked as implementing the rule, on every file its component owns instead. A change to one of those files reopens the judgment, and a change to any other file leaves it valid. Validate lists those files for the judge to read."
     verify: [unit, cli]
   }
+
+  rule "A code judgment needs code to read" {
+    when: "An agent or a person method judges a rule whose scope matches no tracked file, or that has no code to read: no file is marked as implementing it, matches its scopes or belongs to its component"
+    then: "The specs stay valid before the code exists. Validate lists the judgment as missing, naming the scope that matches no file or saying there is no code to read, and recording it is refused until there is. A scope whose files are removed after a judgment reopens it the same way."
+    verify: [unit]
+  }
 }
