@@ -265,6 +265,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
         "machines": machines,
         "events": events,
         "tests": tests,
+        "places": crate::places::json(model),
     });
     if let Some(b) = base {
         out["against"] = changes::summary(b, model, cx);

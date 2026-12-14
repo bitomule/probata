@@ -214,3 +214,20 @@ whose rule meanings are tracked separately. The optional selectors in the
 descriptor name build inputs that also affect adequacy review. Explicit runner
 declarations remain available for the earlier two-operation protocol. A method
 cannot declare both forms.
+
+## What a method sees
+
+```probata
+component testing;
+method unit uses bazel/test;
+method shots uses bazel/test sees snapshot;
+method flow sees app;
+```
+
+The project, not the package, says where a method's tests look: `sees test`
+(the default), `sees snapshot` or `sees app` ([reference §1](reference.md)).
+The same capability can back a method that sees `test` and another that sees
+`snapshot`, split by which test files each marks. No request or response of
+this protocol carries a place, and the place is outside every fingerprint:
+`check` compares it with the place of each rule on every reading and refuses a
+rule whose methods all look below it (`P132`), before any runner is asked.
