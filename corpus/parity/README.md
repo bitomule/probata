@@ -19,6 +19,11 @@ writes the build events the Bazel extension reads, and appends each label it run
 | A target two components share | `//tests:refunds_test` holds the marks of `billing` (`unit`) and `shipping` (`integration`) | One `probata verify` runs it once. |
 
 The same test walks a change end to end: the validated corpus takes the proposal, `graph --against`
-shows its difference, a commit approves it, `validate` refuses delivery while the new rule has no
-test and the changed one is stale, and allows it once the code, a passing run and the judgments are
-in. Run it with an installed CLI from a Probata checkout: `tools/corpus_test.sh probata`.
+shows its difference, a commit approves it, and `validate --list` refuses delivery while the new rule
+has no test and the changed one is stale. The new rule gets its code and test. The changed rule now
+says the refund goes to the shop balance, and its test checks only the amount, so the review is
+recorded unmet and delivery stays refused. A test that expects the shop balance then fails an
+implementation that pays the card and passes once it pays the balance; the review is met naming the
+card case, `validate --list` allows delivery, and a plain `probata verify` (nothing to run) and
+`probata verify --all` (every test passes) agree. Run it with an installed CLI from a Probata
+checkout: `tools/corpus_test.sh probata`.

@@ -59,8 +59,8 @@ rule "A synthetic corpus holds the hard cases of a migration" {
   }
 
   rule "Walk a change end to end" {
-    when: "A proposal changes a validated corpus: it is read against the approved specs, approved, run and judged"
-    then: "Its difference names each changed and new rule; once approved, validation lists the new rule's missing test and the changed rule's stale one and refuses delivery; after the code, a passing run and the judgments, validation finds nothing left and allows it"
+    when: "A proposal changes a validated corpus: it is read against the approved specs, approved, implemented, run and reviewed, and the changed rule now says where a refund goes"
+    then: "Its difference names each changed and new rule; once approved, validation lists the new rule's missing test and the changed rule's stale one and refuses delivery; a review that finds the changed rule's test blind to where the refund goes is recorded unmet and delivery stays refused; a test that expects the shop balance fails an implementation that pays the card and passes one that pays the balance; once the review is met naming the card case, validation finds nothing left and allows delivery, and a plain `probata verify` and `probata verify --all` agree"
     verify: [cli]
   }
 

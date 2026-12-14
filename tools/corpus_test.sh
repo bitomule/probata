@@ -121,6 +121,12 @@ class Corpus(unittest.TestCase):
             for rule, wrong in wrongs.items():
                 self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
 
+        def adequate(rule):
+            return [st for k, s, _, st in self.items() if k == "adequate" and s == rule]
+
+        refund = "billing/refund-what-is-left"
+        billing_test = self.root / "tests" / "billing_test.py"
+        refunds = self.root / "src" / "billing" / "refunds.py"
         # The approved specs, validated: nothing is left.
         self.cli(1, "verify")
         judge_all()
@@ -140,19 +146,59 @@ class Corpus(unittest.TestCase):
         self.assertIn(("billing/refunds-name-their-reason", "untested", "missing"), listed)
         self.assertIn(("billing/refund-what-is-left", "test", "stale"), listed)
         self.cli(1, "validate", "--list")
-        # The work: code and a marked test for the new rule, then a run and the judgments.
-        with (self.root / "src" / "billing" / "refunds.py").open("a") as f:
+        # The work on the new rule: code and a marked test, then a run.
+        with refunds.open("a") as f:
             f.write("\n\ndef record_with_reason(ledger, order, amount, reason):\n"
                     "    ledger.append((order, amount, reason))\n    return ledger\n")
-        with (self.root / "tests" / "billing_test.py").open("a") as f:
+        with billing_test.open("a") as f:
             f.write("\n\n# spe" "c: billing/refunds-name-their-reason [unit]\n"
                     "def test_a_refund_names_its_reason():\n"
                     "    from src.billing.refunds import record_with_reason\n"
                     "    assert record_with_reason([], 'order-1', 5, 'damaged') == [('order-1', 5, 'damaged')]\n")
         self.cli(1, "verify")
         self.assertEqual([i for i in self.items() if i[0] in ("test", "untested")], [])
+        # The review: the changed rule's test checks the amount, not where it goes, so a refund
+        # paid back to the card would pass it. It is unmet and delivery stays blocked.
         wrongs["billing/refunds-name-their-reason"] = "Recording the refund without why"
+        for rule, wrong in wrongs.items():
+            if rule != refund:
+                self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
+        card = "Paying what is left back to the card that paid instead of the shop balance"
+        self.cli(0, "judge", refund, "unmet", "--kind", "adequate", "--nearest-wrong", card,
+                 "--reasoning", "The test checks only the amount: a refund to the card passes it")
+        self.assertEqual(adequate(refund), ["unmet"])
+        self.cli(1, "validate", "--list")
+        # The destination, first paid to the card: a test that expects the shop balance fails it.
+        with refunds.open("a") as f:
+            f.write("\n\ndef refund_what_is_left(paid, refunded, card):\n"
+                    "    return {'to': card, 'amount': what_is_left(paid, refunded)}\n")
+        with billing_test.open("a") as f:
+            f.write("\n\n# spe" "c: billing/refund-what-is-left [unit]\n"
+                    "def test_what_is_left_goes_to_the_shop_balance_not_the_card():\n"
+                    "    from src.billing.refunds import refund_what_is_left\n"
+                    "    paid = refund_what_is_left(30, 10, card='card-1')\n"
+                    "    assert paid['to'] != 'card-1'\n"
+                    "    assert paid == {'to': 'shop balance', 'amount': 20}\n")
+        out = self.cli(1, "verify", stdout=True)
+        self.assertIn((refund, "unmet"), self.unit_checks())
+        line = next(l for l in out.splitlines() if l.startswith(f"\u2717 {refund}[unit]"))
+        self.assertIn("//tests:billing_test", line)
+        # Paid to the shop balance, the test passes, and the review names the card case it rules out.
+        refunds.write_text(refunds.read_text().replace("'to': card", "'to': 'shop balance'"))
+        self.cli(1, "verify")
+        self.assertEqual([i for i in self.items() if i[0] in ("test", "untested")], [])
+        self.assertEqual(adequate(refund), ["stale"])
+        wrongs[refund] = card
         judge_all()
+        self.cli(0, "validate", "--list")
+        # A plain verify and --all agree: nothing is left to run, and running everything again
+        # changes nothing.
+        self.runs()
+        self.cli(0, "verify")
+        self.assertEqual(self.runs(), [])
+        self.cli(0, "verify", "--all")
+        self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test",
+                                       "//tests:shipping_test", "//tests:smoke_test"])
         # Delivery is allowed: validate finds nothing left and the ledger is committed with the work.
         self.cli(0, "validate", "--list")
         self.git("add", ".")
