@@ -446,6 +446,7 @@ meaning.
 | `examples` | a table: a header row and at least one more | Optional. Each `<name>` in `when`, `then` or `given` names one of its columns (`P122`); the rule holds for every row. Without `examples`, `<name>` is plain text. |
 | `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
 | `criteria` | a non-empty list of non-blank texts | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
+| `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every tracked file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no tracked file stops `validate` (exit 2). |
 | `evidence` | a non-empty list of quoted paths or globs relative to the root, without `..` | The files a capture or a video judge looks at. Required when `verify` lists one, and only then (`P124`). |
 
 - **Tables** are triple-quoted text with one `| a | b |` row per line; every row has the same
@@ -1372,6 +1373,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P123` | rule `r` is judged: give `criteria` | `criteria` missing on a rule a judgment method verifies, present on one none does, or not a non-empty list of texts (§5). |
 | `P124` | rule `r` is judged on a capture or a video: give `evidence` | `evidence` missing on a rule a capture or video method verifies, present on one none does, or not a list of relative paths (§5). |
 | `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with supersedes. |
+| `P126` | assets needs a non-empty list of paths or globs | `assets` that is not a non-empty list of relative paths inside the root (§5). |
 | `P130` | rule `r` needs a place because component `c` has screens | A method rule of a component with `screens` and no place of its own or of its component (§1). |
 | `P131` | `x` is not a place / … already says where it is seen / `x` is not a screen id / screen `s` is listed twice / expected `screens [id, …]` / rule `r` has no methods, so nothing proves it anywhere | A malformed place or screen list, or a place on a rule that only groups others (§1). |
 | `P132` | rule `r` is seen in `p`, but its methods look lower (…) | Every method of the rule sees below its place: add one that sees it (§1). |

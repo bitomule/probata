@@ -329,6 +329,11 @@ fn err(out: &mut Vec<Diagnostic>, file: &str, line: u32, code: &'static str, msg
     out.push(d);
 }
 
+/// A non-blank path relative to the root that stays inside it.
+fn relative(t: &str) -> bool {
+    !t.trim().is_empty() && !t.starts_with('/') && !t.split('/').any(|part| part == "..")
+}
+
 /// The texts of a list property, such as `criteria` or `evidence`.
 pub fn texts(r: &Rule, name: &str) -> Vec<String> {
     match prop(r, name) {
@@ -367,12 +372,14 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
             ("criteria" | "evidence", PValue::List(items)) if !items.is_empty() && items.iter().all(|i| matches!(i, PValue::Text(t) if !t.trim().is_empty())) => {
                 if p.name == "evidence" {
                     for t in items.iter().filter_map(|i| match i { PValue::Text(t) => Some(t), _ => None }) {
-                        if t.starts_with('/') || t.split('/').any(|part| part == "..") {
+                        if !relative(t) {
                             err(out, file, p.line, "P124", format!("evidence `{t}` must be a path relative to the root, without `..`"));
                         }
                     }
                 }
             }
+            ("assets", PValue::List(items)) if !items.is_empty() && items.iter().all(|i| matches!(i, PValue::Text(t) if relative(t))) => {}
+            ("assets", _) => err(out, file, p.line, "P126", "assets needs a non-empty list of paths or globs relative to the root, without `..`".into()),
             ("criteria", _) => err(out, file, p.line, "P123", "criteria needs a non-empty list of texts: what the judge checks".into()),
             ("evidence", _) => err(out, file, p.line, "P124", "evidence needs a non-empty list of file paths or patterns relative to the root".into()),
             ("when" | "then", _) => err(out, file, p.line, "P114", format!("`{}` needs non-empty text", p.name)),
@@ -389,7 +396,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
                 }
             }
             ("verify", _) => err(out, file, p.line, "P119", "verify needs a non-empty list of method names".into()),
-            _ => err(out, file, p.line, "P112", format!("unknown property `{}`: expected given, when, then, examples, verify, criteria, evidence or rests on", p.name)),
+            _ => err(out, file, p.line, "P112", format!("unknown property `{}`: expected given, when, then, examples, verify, criteria, evidence, assets or rests on", p.name)),
         }
     }
     let judged: Vec<&crate::model::Judging> = r.methods().into_iter().flatten().filter_map(|m| model.judged.get(m)).collect();
@@ -545,5 +552,15 @@ rule "Shipping" {
         assert_eq!(codes(&rule("read", &format!("{criteria}{evidence}"))), ["P124@12"]);
         assert_eq!(codes(&rule("read", "  criteria: []\n")), ["P123@11"]);
         assert_eq!(codes(&rule("look", &format!("{criteria}  evidence: [\"../x.png\", \"/y.png\"]\n"))), ["P124@12", "P124@12"]);
+    }
+
+    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/rules-rest-on-approved-assets [unit]
+    #[test]
+    fn assets_are_paths_inside_the_root() {
+        let rule = |assets: &str| format!("rule \"R\" {{\n  when: \"w\"\n  then: \"t\"\n  verify: [unit]\n  assets: {assets}\n}}\n");
+        assert!(codes(&rule("[\"design/r.png\", \"design/**/*.svg\"]")).is_empty());
+        for wrong in ["[]", "[\"\"]", "[\"../r.png\"]", "[\"/r.png\"]", "\"design/r.png\"", "[design]"] {
+            assert_eq!(codes(&rule(wrong)), ["P126@11"], "{wrong}");
+        }
     }
 }

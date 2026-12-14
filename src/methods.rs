@@ -175,6 +175,8 @@ struct Subject<'a> {
     /// What a judge checks, and the files a capture or a video judge looks at.
     criteria: Vec<String>,
     evidence: Vec<String>,
+    /// The approved assets the rule must match.
+    assets: Vec<String>,
 }
 
 /// A judgment a judgment method asks for: where it is recorded, at which fingerprint, and the
@@ -203,6 +205,19 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
         }).collect();
         meaning = digest(json!([meaning, decisions]));
     }
+    let mut assets = BTreeMap::new();
+    for pattern in crate::rules::texts(r, "assets") {
+        let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).collect();
+        if matched.is_empty() {
+            return Err(format!("asset `{pattern}` of {}/{} matches no tracked file", c.id, r.id));
+        }
+        for f in matched {
+            assets.insert(f.clone(), cx.file_hash(f));
+        }
+    }
+    if !assets.is_empty() {
+        meaning = digest(json!([meaning, "assets", assets]));
+    }
     evaluate_subject(cx, c, Subject {
         reference: format!("{}/{}", c.id, r.id),
         ledger_id: r.id.clone(),
@@ -212,6 +227,7 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
         scopes: scope(c, r),
         reminder: crate::rules::props_json(&r.props)["then"].as_str().unwrap_or_default().into(),
         criteria: crate::rules::texts(r, "criteria"),
+        assets: assets.into_keys().collect(),
         evidence: crate::rules::texts(r, "evidence"),
     })
 }
@@ -228,17 +244,19 @@ pub fn evaluate_event(cx: &Context, c: &Component, m: &Machine, event: &str) -> 
         reminder: format!("event `{event}` of machine `{}`", m.id),
         criteria: vec![],
         evidence: vec![],
+        assets: vec![],
     })
 }
 
 fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Evaluation, String> {
-    let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder, criteria, evidence } = subject;
+    let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder, criteria, evidence, assets } = subject;
     let mut items = vec![];
     let mut judgments = vec![];
     let mut checks = vec![];
     let mut review_inputs = BTreeMap::new();
     let mut selection = BTreeMap::new();
     let mut read = vec![spec.clone()];
+    read.extend(assets.iter().map(|f| format!("asset {f}")));
     for &method in &names {
         let mut item = Item {
             method: Some(method.into()),
@@ -265,6 +283,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             let path = cx.root.join(".probata/ledger").join(&c.id).join("methods").join(&ledger_id).join(format!("{method}.json"));
             item.read.extend(criteria.iter().map(|t| format!("[{method}] criterion: {t}")));
             item.read.extend(files.keys().map(|f| format!("[{method}] evidence {f}")));
+            if j.looks_at_files() {
+                item.read.extend(assets.iter().map(|f| format!("[{method}] asset {f}")));
+            }
             item.state = match &unmatched {
                 Some(p) => {
                     item.read.push(format!("[{method}] evidence `{p}` matches no file"));

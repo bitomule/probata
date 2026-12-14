@@ -300,8 +300,8 @@ term cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
     def labels(key):
         return {x["label"] for x in result[key]["items"]}
 
-    assert labels("keys") == {"given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "rests on:"}, labels("keys")
-    assert labels("left") == {"given:", "examples:", "verify:", "criteria:", "evidence:", "rests on:"}, labels("left")
+    assert labels("keys") == {"given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "rests on:"}, labels("keys")
+    assert labels("left") == {"given:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "rests on:"}, labels("left")
     assert labels("choices") == {"cli", "snapshot", "manual"}
     assert labels("more") == {"snapshot", "manual"}
     assert result["method"]["uri"] == declarations.as_uri()
@@ -312,7 +312,7 @@ term cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
     # spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/read-architecture-decisions [cli]
     assert labels("standing") == {'"next"', '"tools/track"'}, labels("standing")
     assert result["support"]["range"]["start"] == {"line": 9, "character": 0}
-    assert labels("done") == {"given:", "examples:", "criteria:", "evidence:"}, labels("done")
+    assert labels("done") == {"given:", "examples:", "criteria:", "evidence:", "assets:"}, labels("done")
     assert labels("adr") == {"title:", "body:", "supersedes:"}
     assert labels("replacement") == {"supersedes:"}
     assert result["adrJump"]["range"]["start"] == {"line": 8, "character": 0}

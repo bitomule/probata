@@ -646,7 +646,10 @@ probata judge checkout/the-receipt-reads-well met --method look --by agent \
 ```
 
 The judgment rests on the rule, its criteria, the method and its judge, and the content of each
-evidence file: a new capture asks for it again. It does not hold back the adequate judgement of
+evidence file: a new capture asks for it again. When the rule must match an approved design, name
+it with `assets: ["design/receipt.png"]`: its content becomes part of what the rule means, so a
+new version of the design reopens the rule's tests and judgments, and the judge reads it beside
+the captures. It does not hold back the adequate judgement of
 the rule's tests.
 
 ### Who validates

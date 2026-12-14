@@ -35,6 +35,12 @@ rule "Authors can combine declarations and locate invalid inputs" {
     verify: [unit, cli]
   }
 
+  rule "Rules rest on approved assets" {
+    when: "A rule gives `assets`, the approved design resources it must match"
+    then: "Read `assets` as a non-empty list of paths or globs relative to the root, without `..` (P126). The content of every tracked file they match is part of what the rule means: a new version of an asset reopens the rule's tests, judgments and adequate review, and a capture or a video judge reads the assets beside the evidence. A pattern that matches no tracked file stops validate and names the rule and the pattern."
+    verify: [unit, cli]
+  }
+
   rule "Print canonical syntax" {
     when: "A developer formats a spec combining blocks, property lists, comments and facts"
     then: "Use two-space indentation, canonical punctuation and escaping, one fact or property per line and single blank lines between blocks. Preserve attached comments and meaning. Leave files with syntax errors untouched."

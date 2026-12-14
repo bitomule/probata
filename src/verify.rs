@@ -672,4 +672,28 @@ pub(crate) mod tests {
         assert!(e.items.is_empty() && e.review.is_none(), "{:?}", e.items);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/rules-rest-on-approved-assets [unit]
+    #[test]
+    fn a_new_version_of_an_asset_reopens_the_rule() {
+        let spec = JUDGED.replace("  evidence:", "  assets: [\"design/*.png\"]\n  evidence:");
+        let root = repo("assets", &[("specs/x.probata", &spec), ("shots/a.png", "shot"), ("design/badge.png", "v1"), ("design/notes.txt", "n"), ("src/x.rs", "fn x() {}\n")]);
+        let before = judgment_fingerprints(&root);
+        std::fs::write(root.join("design/notes.txt"), "changed").unwrap();
+        assert_eq!(judgment_fingerprints(&root), before);
+        std::fs::write(root.join("design/badge.png"), "v2").unwrap();
+        let after = judgment_fingerprints(&root);
+        assert!(after.iter().zip(&before).all(|(a, b)| a != b), "{after:?}");
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = context(&ws.model, &root).unwrap();
+        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
+        let look = e.judgments.iter().find(|j| j.method == "look").unwrap();
+        assert!(look.read.iter().any(|l| l == "[look] asset design/badge.png"), "{:?}", look.read);
+        std::fs::write(root.join("specs/x.probata"), spec.replace("design/*.png", "design/*.jpg")).unwrap();
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = context(&ws.model, &root).unwrap();
+        let error = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).err().unwrap();
+        assert_eq!(error, "asset `design/*.jpg` of x/badge matches no tracked file");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

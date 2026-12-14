@@ -155,6 +155,28 @@ class Judgments(unittest.TestCase):
         self.assertEqual(self.judgments(), [("look", "missing")])
         self.assertIn("matches no file", self.cli(1, "judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING))
 
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/rules-rest-on-approved-assets [cli]
+    def test_a_new_version_of_an_asset_reopens_the_rule(self):
+        (self.root / "design").mkdir()
+        design = self.root / "design" / "cart.png"
+        design.write_bytes(b"\x89PNG approved")
+        subprocess.run(["git", "add", "design"], cwd=self.root, check=True)
+        self.edit('  evidence:', '  assets: ["design/*.png"]\n  evidence:')
+        self.cli(0, "check")
+        self.cli(1, "verify")
+        self.cli(0, "judge", RULE, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", "A total without shipping")
+        self.cli(0, "judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING)
+        self.cli(0, "validate")
+        items = json.loads(self.cli(0, "validate", "--json"))["items"]
+        self.assertEqual(items, [])
+        design.write_bytes(b"\x89PNG approved again")
+        kinds = sorted((i["kind"], i["state"]) for i in json.loads(self.cli(1, "validate", "--json"))["items"])
+        self.assertEqual(kinds, [("judgment", "stale"), ("test", "stale")])
+        self.edit('"design/*.png"', '"design/*.svg"')
+        self.assertIn("asset `design/*.svg` of cart/total-includes-shipping matches no tracked file", self.cli(2, "validate"))
+        self.edit('["design/*.svg"]', '["../design.png"]')
+        self.assertIn("error[P126]", self.cli(1, "check"))
+
 
 unittest.main(argv=["judgments"], verbosity=2)
 PY
