@@ -35,6 +35,7 @@ fn renamed(reference: &str, from: &str, to: &str) -> Option<String> {
 /// below `root` whose marks may name it.
 pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], from: &str, target: Target) -> Result<Report, String> {
     let (comp, _) = from.split_once('/').ok_or_else(|| format!("`{from}` is not a rule reference"))?;
+    let mut writes = Writes::default();
     let to = match target {
         Target::Title(title) => {
             let rule = crate::verify::find_rule(model, from).ok_or_else(|| format!("there is no rule `{from}`"))?;
@@ -49,7 +50,9 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
             if to != from && crate::verify::find_rule(model, &to).is_some() {
                 return Err(format!("`{to}` is already a rule"));
             }
-            retitle(Path::new(&rule.loc.file), rule.loc.line, &title)?;
+            let file = Path::new(&rule.loc.file);
+            let text = writes.read(file)?;
+            writes.put(file, file.display().to_string(), retitled(&text, file, rule.loc.line, &title)?);
             to
         }
         Target::Reference(to) => {
@@ -63,34 +66,71 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
         }
     };
     let mut report = Report { from: from.into(), to: to.clone(), ..Default::default() };
-    if to == from {
-        return Ok(report);
-    }
-    for spec in specs {
-        let text = std::fs::read_to_string(spec).map_err(|e| format!("{}: {e}", spec.display()))?;
-        let here = component_of(&text);
-        let new = rewrite_references(&text, here.as_deref(), from, &to);
-        if new != text {
-            std::fs::write(spec, &new).map_err(|e| format!("{}: {e}", spec.display()))?;
-            report.rewritten.push(spec.display().to_string());
+    let mut moves = vec![];
+    if to != from {
+        moves = ledger_moves(root, from, &to)?;
+        for spec in specs {
+            let text = writes.read(spec)?;
+            let here = component_of(&text);
+            let new = rewrite_references(&text, here.as_deref(), from, &to);
+            if new != text {
+                writes.put(spec, spec.display().to_string(), new);
+            }
+        }
+        for f in files.iter().filter(|f| !f.ends_with(".probata")) {
+            let path = root.join(f);
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let new = rewrite_marks(&text, from, &to);
+            if new != text {
+                writes.put(&path, f.clone(), new);
+            }
         }
     }
-    for f in files.iter().filter(|f| !f.ends_with(".probata")) {
-        let path = root.join(f);
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let new = rewrite_marks(&text, from, &to);
-        if new != text {
-            std::fs::write(&path, &new).map_err(|e| format!("{f}: {e}"))?;
-            report.rewritten.push(f.clone());
-        }
+    for (path, shown, text) in writes.0 {
+        std::fs::write(&path, text).map_err(|e| format!("{shown}: {e}"))?;
+        report.rewritten.push(shown);
     }
-    report.moved = move_ledger(root, from, &to)?;
+    let short = |p: &Path| p.strip_prefix(root.join(".probata/ledger")).unwrap_or(p).display().to_string();
+    for (src, dst) in moves {
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::rename(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
+        report.moved.push(format!("{} -> {}", short(&src), short(&dst)));
+    }
     Ok(report)
 }
 
-/// Writes `title` as the title of the rule declared at `line` of `file`.
-fn retitle(file: &Path, line: u32, title: &str) -> Result<(), String> {
-    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+/// The new content of each file a rename rewrites, written only once every change is known: a
+/// refused rename leaves every file as it was.
+#[derive(Default)]
+struct Writes(Vec<(PathBuf, String, String)>);
+
+impl Writes {
+    fn key(path: &Path) -> PathBuf {
+        path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    /// A file's content with the rewrites already planned for it.
+    fn read(&self, path: &Path) -> Result<String, String> {
+        let key = Self::key(path);
+        match self.0.iter().find(|(k, _, _)| *k == key) {
+            Some((_, _, text)) => Ok(text.clone()),
+            None => std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display())),
+        }
+    }
+
+    fn put(&mut self, path: &Path, shown: String, text: String) {
+        let key = Self::key(path);
+        match self.0.iter_mut().find(|(k, _, _)| *k == key) {
+            Some(planned) => planned.2 = text,
+            None => self.0.push((key, shown, text)),
+        }
+    }
+}
+
+/// `text` with `title` as the title of the rule declared at `line` of `file`.
+fn retitled(text: &str, file: &Path, line: u32, title: &str) -> Result<String, String> {
     let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
     let at = line as usize - 1;
     let old = lines.get(at).ok_or_else(|| format!("{}:{line}: no such line", file.display()))?;
@@ -106,7 +146,7 @@ fn retitle(file: &Path, line: u32, title: &str) -> Result<(), String> {
     let quoted = format!("\"{}\"", title.replace('\\', "\\\\").replace('"', "\\\""));
     let new = format!("{}{quoted}{}", &old[..start], &old[end + 1..]);
     lines[at] = &new;
-    std::fs::write(file, lines.concat()).map_err(|e| format!("{}: {e}", file.display()))
+    Ok(lines.concat())
 }
 
 /// The component a spec file declares on its first statement.
@@ -159,32 +199,27 @@ fn rewrite_marks(text: &str, from: &str, to: &str) -> String {
     out
 }
 
-/// Moves the ledger files of the rule and of its children.
-fn move_ledger(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
-    let (comp, old) = from.split_once('/').expect("component/rule");
-    let new = to.split_once('/').map_or(to, |(_, r)| r);
-    let base = root.join(".probata/ledger").join(comp);
-    let mut moved = vec![];
-    let mut candidates = vec![];
+/// The ledger files of the rule and of its children, each with where it goes: below the ledger of
+/// the source's component and of the destination's, which differ when the rule moves between
+/// components. Refused, before anything is written, when any destination already exists.
+fn ledger_moves(root: &Path, from: &str, to: &str) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let ledger = root.join(".probata/ledger");
+    let (from_comp, old) = from.split_once('/').expect("component/rule");
+    let (to_comp, new) = to.split_once('/').ok_or_else(|| format!("`{to}` is not a rule reference"))?;
+    let mut moves = vec![];
     for kind in ["methods", "adequate", "composition"] {
-        candidates.push((base.join(kind).join(old), base.join(kind).join(new)));
-        candidates.push((base.join(kind).join(format!("{old}.json")), base.join(kind).join(format!("{new}.json"))));
+        let (src, dst) = (ledger.join(from_comp).join(kind), ledger.join(to_comp).join(kind));
+        for (a, b) in [(old.to_string(), new.to_string()), (format!("{old}.json"), format!("{new}.json"))] {
+            let (src, dst) = (src.join(a), dst.join(b));
+            if src.exists() {
+                moves.push((src, dst));
+            }
+        }
     }
-    for (src, dst) in candidates {
-        if !src.exists() {
-            continue;
-        }
-        if dst.exists() {
-            return Err(format!("{} already exists", dst.display()));
-        }
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        std::fs::rename(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
-        let short = |p: &Path| p.strip_prefix(root.join(".probata/ledger")).unwrap_or(p).display().to_string();
-        moved.push(format!("{} -> {}", short(&src), short(&dst)));
+    if let Some((_, dst)) = moves.iter().find(|(_, dst)| dst.exists()) {
+        return Err(format!("{} already exists", dst.display()));
     }
-    Ok(moved)
+    Ok(moves)
 }
 
 #[cfg(test)]
@@ -211,11 +246,8 @@ pub(crate) mod tests {
 
     #[test]
     fn titles_are_rewritten_in_place() {
-        let dir = crate::verify::tests::repo("rename-title", &[("shop.probata", "component shop;\nrule \"Old \\\"one\\\"\" { # kept\n")]);
-        let file = dir.join("shop.probata");
-        retitle(&file, 2, "New \"two\"").unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "component shop;\nrule \"New \\\"two\\\"\" { # kept\n");
-        std::fs::remove_dir_all(dir).unwrap();
+        let text = "component shop;\nrule \"Old \\\"one\\\"\" { # kept\n";
+        assert_eq!(retitled(text, Path::new("shop.probata"), 2, "New \"two\"").unwrap(), "component shop;\nrule \"New \\\"two\\\"\" { # kept\n");
     }
 
     pub(crate) const SHOP: &str = "component shop {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n\n  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n";
@@ -274,6 +306,85 @@ pub(crate) mod tests {
         assert_eq!(err.as_deref(), Some("`shop/price` is still a rule: give the new title with --title"));
         rename(&ws.model, &ws.files, &root, &files, "shop/price/heavy", Target::Reference("shop/heavy".into())).unwrap();
         assert_eq!(std::fs::read_to_string(root.join("tests/heavy.rs")).unwrap(), "// spe\x63: shop/heavy [unit]\n");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    const GUARD: &str = "component new {\n  owns \"src/\"\n}\n\nmethod unit;\n\nrule \"Safe\" {\n  when: \"a caller asks whether an action is allowed\"\n  then: \"nothing is allowed\"\n  verify: [unit]\n}\n";
+
+    fn guard(name: &str, extra: &[(&str, &str)]) -> PathBuf {
+        let mut files = vec![
+            ("specs/guard.probata", GUARD),
+            ("src/safe.rs", "// implements: old/safe\nfn allowed() -> bool { false }\n"),
+            ("tests/safe.rs", "// spe\x63: old/safe [unit]\n"),
+            (".probata/ledger/old/methods/safe/unit.json", LEDGER),
+            (".probata/ledger/old/adequate/safe.json", LEDGER),
+        ];
+        files.extend_from_slice(extra);
+        crate::verify::tests::repo(name, &files)
+    }
+
+    /// Every file below `root` but git's own, with its bytes.
+    fn tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut out = std::collections::BTreeMap::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if path.file_name() != Some(".git".as_ref()) {
+                        dirs.push(path);
+                    }
+                } else {
+                    out.insert(path.strip_prefix(root).unwrap().to_path_buf(), std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        out
+    }
+
+    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/renaming-keeps-marks-and-results [unit]
+    #[test]
+    fn a_rule_moves_to_another_component_with_its_marks_and_results() {
+        let root = guard("rename-component", &[]);
+        let specs = vec![root.join("specs")];
+        let ws = crate::load(&specs, &root);
+        let files = crate::coverage::git_files(&root).unwrap();
+        let report = rename(&ws.model, &ws.files, &root, &files, "old/safe", Target::Reference("new/safe".into())).unwrap();
+        assert_eq!(report.moved, ["old/methods/safe -> new/methods/safe", "old/adequate/safe.json -> new/adequate/safe.json"]);
+        assert_eq!(std::fs::read_to_string(root.join("tests/safe.rs")).unwrap(), "// spe\x63: new/safe [unit]\n");
+        assert_eq!(std::fs::read_to_string(root.join("src/safe.rs")).unwrap(), "// implements: new/safe\nfn allowed() -> bool { false }\n");
+        assert!(root.join(".probata/ledger/new/methods/safe/unit.json").is_file());
+        assert!(root.join(".probata/ledger/new/adequate/safe.json").is_file());
+        assert!(!root.join(".probata/ledger/old/methods/safe").exists() && !root.join(".probata/ledger/old/adequate/safe.json").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/a-refused-rename-writes-nothing [unit]
+    #[test]
+    fn a_refused_rename_writes_nothing() {
+        let root = guard("rename-collision", &[(".probata/ledger/new/adequate/safe.json", "{\"format\":1,\"entries\":[{\"fingerprint\":\"f\",\"verdict\":\"met\",\"evidence\":[]}]}")]);
+        let specs = vec![root.join("specs")];
+        let ws = crate::load(&specs, &root);
+        let files = crate::coverage::git_files(&root).unwrap();
+        let before = tree(&root);
+        let err = rename(&ws.model, &ws.files, &root, &files, "old/safe", Target::Reference("new/safe".into())).unwrap_err();
+        assert!(err.ends_with("new/adequate/safe.json already exists"), "{err}");
+        assert_eq!(tree(&root), before);
+        std::fs::remove_dir_all(&root).unwrap();
+        let root = crate::verify::tests::repo("rename-title-collision", &[
+            ("specs/shop.probata", SHOP),
+            ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n"),
+            (".probata/ledger/shop/methods/price/heavy/unit.json", LEDGER),
+            (".probata/ledger/shop/adequate/price/heavy.json", LEDGER),
+            (".probata/ledger/shop/adequate/cost/heavy.json", LEDGER),
+        ]);
+        let specs = vec![root.join("specs")];
+        let ws = crate::load(&specs, &root);
+        let files = crate::coverage::git_files(&root).unwrap();
+        let before = tree(&root);
+        let err = rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Cost".into())).unwrap_err();
+        assert!(err.ends_with("shop/adequate/cost already exists"), "{err}");
+        assert_eq!(tree(&root), before);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

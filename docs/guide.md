@@ -163,7 +163,8 @@ rule "Shipping price" {
 A child is a rule of its own: its ID is its parent's followed by the slug of its own title,
 `checkout/shipping-price/heavy-parcels`, and a test cites it by that ID. Two children with the
 same title under different parents are different rules; moving a rule to another parent changes
-its ID, and `probata rename <old> --to <new>` rewrites the marks and moves its results. A parent may hold no properties of its own, as a plain heading; its
+its ID, and `probata rename <old> --to <new>` rewrites the marks and moves its results, to another component's ledger too when the rule
+moved there. A rename that would overwrite results already recorded is refused and writes nothing. A parent may hold no properties of its own, as a plain heading; its
 children then prove it. Whoever validates a parent also reviews that it and its direct children
 say what it promises (see [Judging](#judging)).
 
