@@ -12,6 +12,12 @@ rule "Programs can use Probata as a library" {
     verify: [unit]
   }
 
+  rule "A proposal reads only what the folder would" {
+    when: "A proposal adds or replaces a file that reading the folder would not read once it is written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, or without the `.probata` extension"
+    then: "That file is not part of the model nor of the files read, and a W114 warning names it. Reading the proposal gives the same model and files as writing it to disk and reading the folder, so a spec moved out of the spec paths leaves the model."
+    verify: [unit]
+  }
+
   rule "Reading runs and writes nothing" {
     when: "A program reads specs whose methods name a runner, from any of the three sources"
     then: "No runner, extension or test starts, and no file of the project changes: running and recording are separate calls."

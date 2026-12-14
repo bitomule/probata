@@ -16,10 +16,9 @@ import unittest
 PROBATA = sys.argv.pop()
 SPEC = '''component cart {
   owns "src/"
-  screens [cart, checkout]
 }
 
-method shots sees snapshot;
+method shots;
 method look judged capture;
 method review judged person;
 
@@ -31,7 +30,6 @@ rule "Total includes shipping" {
   when: "A basket holds items that ship"
   then: "The cart screen shows the total with shipping"
   verify: [shots, look]
-  seen in: app
   criteria: ["The total line says that shipping is included"]
   evidence: ["captures/cart-*.png"]
 }
@@ -93,17 +91,13 @@ class Judgments(unittest.TestCase):
     # spec: verification/people-and-agents-judge-what-tests-cannot/declare-judgment-methods [cli]
     def test_judgment_methods_say_what_they_look_at_and_who_judges(self):
         self.cli(0, "check")
-        for wrong in ["method look judged capture sees app;", "method look judged robot;",
+        for wrong in ["method look judged capture video;", "method look judged robot;",
                       "method look judged agent by person;", "method look judged capture by robot;",
                       "method look judged capture uses ui/shots;", "method manual judged person;"]:
             self.spec.write_text(SPEC.replace("method look judged capture;", wrong))
             self.assertIn("error[P119]", self.cli(1, "check"), wrong)
         self.spec.write_text(SPEC + "\nmachine Basket {\n  verify: [look];\n  states open*, paid!;\n  pay: open -> paid;\n}\n")
         self.assertEqual(self.check("P119"), 1)
-        # An agent or a person sees test, below a rule seen in app; a capture sees app.
-        self.spec.write_text(SPEC.replace("verify: [shots, look]", "verify: [shots, review]")
-                             .replace('  evidence: ["captures/cart-*.png"]\n', ""))
-        self.assertIn("error[P132]", self.cli(1, "check"))
         self.spec.write_text(SPEC.replace("method look judged capture;", "method look judged video by person;"))
         self.cli(0, "check")
 
@@ -120,9 +114,9 @@ class Judgments(unittest.TestCase):
             self.spec.write_text(SPEC.replace('["captures/cart-*.png"]', value))
             self.assertEqual(self.check("P124"), 1, value)
         # Criteria and evidence belong to rules a judge reads.
-        self.spec.write_text(SPEC.replace("verify: [shots, look]", "verify: [shots]").replace("seen in: app", "seen in: snapshot"))
+        self.spec.write_text(SPEC.replace("verify: [shots, look]", "verify: [shots]"))
         self.assertEqual((self.check("P123"), self.check("P124")), (1, 1))
-        self.spec.write_text(SPEC.replace("verify: [shots, look]", "verify: [shots, review]").replace("seen in: app", "seen in: snapshot"))
+        self.spec.write_text(SPEC.replace("verify: [shots, look]", "verify: [shots, review]"))
         self.assertEqual((self.check("P123"), self.check("P124")), (0, 1))
 
     # spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [cli]
@@ -176,6 +170,103 @@ class Judgments(unittest.TestCase):
         self.assertIn("asset `design/*.svg` of cart/total-includes-shipping matches no tracked file", self.cli(2, "validate", "--list"))
         self.edit('["design/*.svg"]', '["../design.png"]')
         self.assertIn("error[P126]", self.cli(1, "check"))
+
+
+GUARD = '''component old {
+  owns "src/"
+}
+
+method review judged agent;
+
+rule "Safe" {
+  when: "A caller asks whether an action is allowed"
+  then: "Nothing is allowed"
+  verify: [review]
+  criteria: ["allowed() never returns true"]
+}
+'''
+
+
+class CodeJudgments(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "old.probata").write_text(GUARD)
+        (self.root / "src").mkdir()
+        self.code = self.root / "src" / "safe.rs"
+        self.code.write_text("// " + "implements: old/safe\nfn allowed() -> bool {false}\n")
+        (self.root / "lib").mkdir()
+        self.unrelated = self.root / "lib" / "unrelated.rs"
+        self.unrelated.write_text("fn unrelated() {}\n")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+
+    def cli(self, expected, *args):
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
+        return p.stdout
+
+    def judgments(self):
+        items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
+        return [(i["method"], i["state"]) for i in items if i["kind"] == "judgment"]
+
+    # spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-rests-on-the-code-it-reads [cli]
+    def test_a_code_judgment_reopens_when_its_implementation_changes(self):
+        self.assertEqual(self.judgments(), [("review", "missing")])
+        self.cli(0, "judge", "old/safe", "met", "--method", "review", "--by", "agent", "--reasoning", "checked")
+        self.cli(0, "validate", "--list")
+        self.unrelated.write_text("fn unrelated() { 1; }\n")
+        self.cli(0, "validate", "--list")
+        self.code.write_text(self.code.read_text().replace("{false}", "{true}"))
+        self.assertEqual(self.judgments(), [("review", "stale")])
+
+
+ORCHARD = '''component orchard {
+  owns "src/"
+}
+
+method banana;
+method kiwi judged person;
+method unit;
+
+rule "Ripe fruit is sold first" {
+  when: "A crate holds ripe and unripe fruit"
+  then: "The ripe fruit is offered first"
+  verify: [banana, kiwi, unit]
+  criteria: ["The shelf shows the ripe fruit before the rest"]
+}
+'''
+
+
+class ProjectMethods(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "orchard.probata").write_text(ORCHARD)
+        (self.root / "src").mkdir()
+        (self.root / "src" / "orchard.py").write_text("ripe = True\n")
+        (self.root / "orchard_test.py").write_text("# " + "spe" + "c: orchard/ripe-fruit-is-sold-first [unit]\n")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+
+    def cli(self, expected, *args):
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
+        return p.stdout
+
+    # spec: verification/projects-name-their-own-methods [cli]
+    def test_a_rule_requires_every_method_its_project_names(self):
+        self.assertFalse((self.root / "extensions").exists())
+        self.cli(0, "check")
+        items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
+        listed = sorted((i["subject"], i["method"], i["kind"]) for i in items)
+        self.assertEqual(listed, [
+            ("orchard/ripe-fruit-is-sold-first", "banana", "untested"),
+            ("orchard/ripe-fruit-is-sold-first", "kiwi", "judgment"),
+            ("orchard/ripe-fruit-is-sold-first", "unit", "unrun"),
+        ])
 
 
 unittest.main(argv=["judgments"], verbosity=2)

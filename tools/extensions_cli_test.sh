@@ -101,6 +101,52 @@ class Extensions(unittest.TestCase):
         self.assertIn("unknown limit `wall`", self.cli(1, "install", str(limited)))
         self.assertFalse((self.root / "extensions" / "suite").exists(), "a refused extension installs nothing")
 
+    def tree(self, folder):
+        return {str(p.relative_to(folder)): (p.read_bytes(), p.stat().st_mode) for p in sorted(folder.rglob("*")) if p.is_file()}
+
+    def variant(self, name, version, command=None):
+        folder = self.tmp / name
+        shutil.copytree(self.sources / "suite", folder)
+        descriptor = json.loads((folder / "extension.json").read_text())
+        descriptor["version"] = version
+        if command:
+            for cap in descriptor["capabilities"].values():
+                cap.update(resolve=command, run=command, evidence=command)
+            (folder / "probata-suite").rename(folder / command)
+        (folder / "extension.json").write_text(json.dumps(descriptor))
+        return folder
+
+    # spec: extensions/projects-install-extensions-and-see-what-each-offers/install-only-a-complete-copy [cli]
+    def test_install_refuses_a_copy_that_would_leave_a_command_out(self):
+        extensions = self.root / "extensions"
+        linked = self.variant("linked", "2.0.0")
+        (linked / "probata-suite").unlink()
+        (linked / "probata-suite").symlink_to(self.sources / "suite" / "probata-suite")
+        self.assertIn("probata-suite is a link", self.cli(1, "install", str(linked)))
+        self.assertFalse(extensions.exists(), "a refused first install leaves nothing behind")
+
+        self.cli(0, "install", str(self.sources / "suite"))
+        before = self.tree(extensions / "suite")
+        self.assertIn("probata-suite is a link", self.cli(1, "install", str(linked), "--replace"))
+        hidden = self.variant("hidden", "2.0.0", command=".probata-suite")
+        self.assertIn("missing command .probata-suite", self.cli(1, "install", str(hidden), "--replace"))
+        self.assertEqual(self.tree(extensions / "suite"), before, "the previous installation is untouched")
+        self.assertEqual(sorted(p.name for p in extensions.iterdir()), ["suite"], "no staging folder remains")
+        suite, = json.loads(self.cli(0, "extensions", "--json"))["extensions"]
+        self.assertEqual((suite["version"], suite["problem"]), ("1.0.0", None))
+
+    # spec: extensions/projects-install-extensions-and-see-what-each-offers/install-only-a-complete-copy [cli]
+    def test_a_complete_copy_replaces_the_installed_version(self):
+        extensions = self.root / "extensions"
+        self.cli(0, "install", str(self.sources / "suite"))
+        newer = self.variant("newer", "2.0.0")
+        self.assertIn("installed suite 2.0.0", self.cli(0, "install", str(newer), "--replace"))
+        self.assertEqual(self.tree(extensions / "suite"), self.tree(newer))
+        self.assertTrue(os.access(extensions / "suite" / "probata-suite", os.X_OK))
+        self.assertEqual(sorted(p.name for p in extensions.iterdir()), ["suite"])
+        suite, = json.loads(self.cli(0, "extensions", "--json"))["extensions"]
+        self.assertEqual((suite["version"], suite["problem"]), ("2.0.0", None))
+
     # spec: extensions/projects-install-extensions-and-see-what-each-offers/list-what-is-installed [cli]
     def test_extensions_lists_capabilities_and_the_methods_that_use_them(self):
         self.install_all()
