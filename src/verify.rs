@@ -3,13 +3,13 @@
 //! - What a test proves is a **unit**: a rule, or an event of a state machine. A rule lists the
 //!   methods that prove it (`verify: [unit]`), and a machine lists those of its events.
 //! - A test cites the unit and the method it proves (`spec: component/rule [unit]`). The runner of
-//!   that method knows how to run it and read whether it passed. `probata verify` runs the pending
+//!   that method knows how to run it and read whether it passed. `probata validate` runs the pending
 //!   checks and writes a pass per check at its fingerprint. Nobody types "pass".
 //! - Passing checks prove a unit only if they really check it: an **adequate** judgement.
 //! - A parent rule is proven by its children only if they cover it: a **composition** judgement.
 //!
 //! `probata validate` lists every item that is not valid; a validator (an agent that did not write
-//! the work, per the validation skill) runs `verify` and records judgements with `probata judge`.
+//! the work, per the validation skill) runs `validate` and records judgements with `probata judge`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -508,7 +508,7 @@ pub struct Item {
 ///
 /// - `untested`: a method of a unit that no test cites. Its author writes the test.
 /// - `unrun`: a cited method with no runner installed.
-/// - `test`: a check with no pass at its current fingerprint: `probata verify`.
+/// - `test`: a check with no pass at its current fingerprint: `probata validate`.
 /// - `manual`: a reminder for a person; it never blocks.
 /// - `adequate`, `composition`: a judgement to make: `probata judge`.
 pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {

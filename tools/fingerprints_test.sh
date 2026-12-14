@@ -106,7 +106,7 @@ class Fingerprints(unittest.TestCase):
         (self.root / "runner").chmod(0o755)
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         for unit in [TOTAL, SHIPPING]:
             self.cli(0, "judge", unit, "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
         self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
@@ -129,7 +129,7 @@ class Fingerprints(unittest.TestCase):
         return sorted((i["kind"], i["subject"]) for i in json.loads(p.stdout)["items"])
 
     def reverified(self):
-        p = subprocess.run([PROBATA, "verify"], cwd=self.root, capture_output=True, text=True, timeout=15)
+        p = subprocess.run([PROBATA, "validate"], cwd=self.root, capture_output=True, text=True, timeout=15)
         self.assertIn(p.returncode, (0, 1), p.stderr)
         return self.pending()
 
@@ -143,7 +143,7 @@ class Fingerprints(unittest.TestCase):
         review = json.loads((self.root / ".probata/ledger/shop/adequate/checkout/total.json").read_text())["entries"][0]
         self.assertIn(("test-function", "tests/shop_test.rs#total"), {(i["role"], i["id"]) for i in review["inputs"]})
         self.write("src/shop/total.rs", "3", "4")
-        self.cli(0, "verify")
+        self.cli(0, "validate")
         entries = json.loads((self.root / ".probata/ledger/shop/methods/checkout/total/unit.json").read_text())["entries"]
         self.assertEqual((len(entries), bool(entries[0]["inputs"]), "inputs" in entries[1]), (2, True, False))
 

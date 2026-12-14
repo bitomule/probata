@@ -456,7 +456,8 @@ assert re.search(r"^name: probata-validation$", header, re.M)
 assert re.search(r"^description: .+", header, re.M)
 for kind in ["untested", "unrun", "test", "manual", "adequate", "composition"]:
     assert re.search(r"^\| `" + kind + r"` \| .+", body, re.M), kind
-assert body.index("probata validate") < body.index("probata verify") < body.index("probata judge") < body.rindex("probata validate")
+assert body.index("probata validate") < body.index("probata validate --all") < body.index("probata judge") < body.rindex("probata validate")
+assert "probata verify" not in body
 commands = [s for s in body.replace("\\\n", "").splitlines() if s.startswith("probata judge")]
 for kind in ["adequate", "composition"]:
     cmd, = [c for c in commands if "--kind " + kind in c]

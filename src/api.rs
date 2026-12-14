@@ -9,11 +9,23 @@ use crate::changes::Baseline;
 use crate::diag::{Diagnostic, Severity};
 use crate::{Source, Workspace, changes, context, coverage, graph, ledger, lint, methods, rename, syntax, verify, view};
 
-/// What a verification ran and what it left.
-pub struct Verified {
+/// What `validate` does before it lists what is left.
+#[derive(Clone, Copy, Default)]
+pub enum Validation<'a> {
+    /// Runs nothing.
+    #[default]
+    List,
+    /// Runs the pending checks of each method through its runner and records each pass; `all`
+    /// runs every check. `report` also writes the results for CI to that file.
+    Run { all: bool, report: Option<&'a Path> },
+    /// Records the results of a trusted CI report.
+    Import(&'a Path),
+}
+
+/// What a validation ran and every item it left not valid.
+pub struct Validated {
     pub runs: Vec<verify::FileRun>,
-    /// Every item not valid after the runs, as `validate` lists them.
-    pub remaining: Vec<verify::Item>,
+    pub items: Vec<verify::Item>,
 }
 
 impl Workspace {
@@ -30,16 +42,23 @@ impl Workspace {
         out
     }
 
-    /// Every item that is not valid: checks to run and rules to judge. Runs nothing.
-    pub fn validate(&self, root: &Path) -> Result<Vec<verify::Item>, String> {
+    /// Does what `how` says (nothing, runs checks, or imports a CI report), then lists every item
+    /// that is not valid: checks to run and rules to judge.
+    pub fn validate(&self, root: &Path, how: Validation) -> Result<Validated, String> {
+        let runs = match how {
+            Validation::List => vec![],
+            Validation::Run { all, report } => self.run_checks(root, all, report)?,
+            Validation::Import(report) => methods::report::import(&verify::context(&self.model, root)?, report, self)?,
+        };
+        if !matches!(how, Validation::List) {
+            self.ensure_current()?;
+        }
         let cx = verify::context(&self.model, root)?;
         cx.memoize_hashes();
-        verify::validate(&cx)
+        Ok(Validated { runs, items: verify::validate(&cx)? })
     }
 
-    /// Runs the pending checks of each method through its runner and records each pass; `all`
-    /// runs every check. `report` also writes the results for CI to that file.
-    pub fn verify(&self, root: &Path, all: bool, report: Option<&Path>) -> Result<Verified, String> {
+    fn run_checks(&self, root: &Path, all: bool, report: Option<&Path>) -> Result<Vec<verify::FileRun>, String> {
         let cx = verify::context(&self.model, root)?;
         let mut runs = vec![];
         if !self.model.runners.is_empty() {
@@ -50,21 +69,7 @@ impl Workspace {
             self.ensure_current()?;
             methods::report::publish(&verify::context(&self.model, root)?, report)?;
         }
-        Ok(Verified { runs, remaining: self.remaining(root)? })
-    }
-
-    /// Records the results of a trusted CI report.
-    pub fn import(&self, root: &Path, report: &Path) -> Result<Verified, String> {
-        let cx = verify::context(&self.model, root)?;
-        let runs = methods::report::import(&cx, report, self)?;
-        Ok(Verified { runs, remaining: self.remaining(root)? })
-    }
-
-    fn remaining(&self, root: &Path) -> Result<Vec<verify::Item>, String> {
-        self.ensure_current()?;
-        let cx = verify::context(&self.model, root)?;
-        cx.memoize_hashes();
-        methods::remaining(&cx)
+        Ok(runs)
     }
 
     /// Records a validator's judgement; returns the ledger file written.

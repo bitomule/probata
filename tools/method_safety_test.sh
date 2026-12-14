@@ -148,7 +148,7 @@ class Methods(unittest.TestCase):
         checks.write_text(checks.read_text().replace('shop/','shop/parent/'))
         nested=tuple(r.replace('shop/','shop/parent/') for r in RULES)
         subprocess.run(['git','add','.'],cwd=self.root,check=True)
-        self.cli(1,'verify')
+        self.cli(1,'validate')
         self.assertEqual(self.pending()['shop/parent'],'composition')
         self.cli(0,'judge','shop/parent','met','--kind','composition','--reasoning','Both actions are present','--nearest-wrong','Missing refund')
         rows=json.loads(self.cli(0,'graph'))['rules']
@@ -164,7 +164,7 @@ class Methods(unittest.TestCase):
         self.assertEqual(rows[0]['composition'],'stale')
 
     def approved_baseline(self):
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
         for rule in RULES:
             self.cli(0, "judge", rule, "met", "--kind", "adequate",
@@ -177,7 +177,7 @@ class Methods(unittest.TestCase):
         for mode in ("foreign", "duplicate"):
             with self.subTest(mode=mode):
                 self.mode.write_text(mode)
-                self.cli(1, "verify")
+                self.cli(1, "validate")
                 self.assertEqual((self.root / "last-target").read_text(), "suite-a")
                 self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
 
@@ -185,7 +185,7 @@ class Methods(unittest.TestCase):
     def test_omitted_result_cannot_reuse_previous_pass(self):
         self.approved_baseline()
         self.mode.write_text("omit")
-        self.cli(1, "verify", "--all")
+        self.cli(1, "validate", "--all")
         self.assertEqual(self.pending().get("shop/refund"), "test")
         self.cli(1, "status", "--strict")
 
@@ -193,7 +193,7 @@ class Methods(unittest.TestCase):
     def test_changed_rule_does_not_get_credit(self):
         self.approved_baseline()
         self.mode.write_text("rewrite")
-        self.cli(1, "verify", "--all")
+        self.cli(1, "validate", "--all")
         self.assertIn("Cancel the order", self.spec.read_text())
         self.assertEqual(self.pending().get("shop/charge"), "test")
         # Reverting the edit must not revive the interrupted rerun either.
@@ -211,7 +211,7 @@ class Methods(unittest.TestCase):
         self.approved_baseline()
         self.spec.write_text(SPEC.replace("suite-a", "suite-b"))
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.assertEqual((self.root / "last-target").read_text(), "suite-b")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
 
@@ -221,7 +221,7 @@ class Methods(unittest.TestCase):
         self.approved_baseline()
         (self.root / "project.cfg").write_text("different targets")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/manual-checks-are-reminders [cli]
@@ -234,7 +234,7 @@ rule "Haptic feedback" {
   verify: [manual]
 }
 ''')
-        self.cli(0, "verify")
+        self.cli(0, "validate")
         report = json.loads(self.cli(0, "validate", "--list", "--json"))
         self.assertEqual(report["status"], "clean")
         [reminder] = report["items"]

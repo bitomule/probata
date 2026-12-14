@@ -604,18 +604,6 @@ fn evaluations(cx: &Context) -> Result<Vec<Evaluation>, String> {
     }
     Ok(out)
 }
-pub fn remaining(cx: &Context) -> Result<Vec<Item>, String> {
-    let mut items:Vec<_>=evaluations(cx)?.into_iter().flat_map(|e| e.items).collect();
-    for c in cx.model.components.values(){
-        for r in c.rules.iter().filter(|r| r.has_children){
-            let review=crate::reviews::composition(cx,c,r)?;
-            if review.state!="met"{
-                items.push(Item{method:None,kind:"composition",subject:format!("{}/{}",c.id,r.id),state:review.state,read:review.read,changed:review.changed});
-            }
-        }
-    }
-    Ok(items)
-}
 
 #[derive(Deserialize, Serialize)]
 struct Task {

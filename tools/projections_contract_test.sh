@@ -74,7 +74,7 @@ machine Bill {
 }
 '''
 PAY = "shop/take-payment"
-PROPS = {"when": "Ready", "then": "Pay", "verify": ["unit", "cli"]}
+PROPS = {"when": "Ready", "then": "Pay", "validate": ["unit", "cli"]}
 MARK = "# " + "spec: "
 TEST = "pass\n" + MARK + PAY + " [unit]\n"
 
@@ -351,7 +351,7 @@ print(json.dumps(reply))
     def test_graph_methods(self):
         self.configure()
         self.write("fail", "unit")
-        self.cli("verify", exit=1, output=False)
+        self.cli("validate", exit=1, output=False)
         graph = self.cli("graph")
         [test] = graph["tests"]
         self.assertEqual(test["file"], "test.py")
@@ -368,7 +368,7 @@ print(json.dumps(reply))
     # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/explain-method-invalidation [cli]
     def test_reopens(self):
         self.configure()
-        self.cli("verify", exit=1, output=False)
+        self.cli("validate", exit=1, output=False)
         self.cli("judge", PAY, "met", "--kind", "adequate", "--reasoning", "Synthetic review",
                  "--nearest-wrong", "Repeated payments may charge twice", output=False)
         for file, expected in [

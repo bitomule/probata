@@ -39,13 +39,12 @@ for graph, context and revision comparisons.
    even when the caller supplied a reason. Require reasoning and a plausible
    nearest wrong implementation for adequacy. Persist the discussion separately
    under .probata/runs. A client decides who acts on this request.
-4. `validate --json` returns an object with status clean or pending and items,
-   each carrying kind, subject, state, read and method when applicable. Return
-   0 for no blocking items, 1 for pending and 2 for unreadable input. It never
-   executes method runners. `verify` resolves and executes pending checks and reports remaining work.
-   `--all` includes current passes. A pending method review still gives exit 1.
-   Use validate or status --strict to gate the project, since verify only
-   reports execution. Never interpret advice as a pass.
+4. `validate --json` returns an object with status clean or pending, the checks
+   it ran and items, each carrying kind, subject, state, read and method when
+   applicable. Return 0 for no blocking items, 1 for pending or a failed check
+   and 2 for unreadable input. It first resolves and executes pending checks;
+   `--list` never executes method runners and `--all` includes current passes.
+   A pending method review still gives exit 1. Never interpret advice as a pass.
 5. The ledger, status, graph and read commands must agree on each rule's state.
    A failed method cannot be masked by a successful method. On retry avoid
    rerunning a current success. If the review fingerprint remains identical,

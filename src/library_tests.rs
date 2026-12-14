@@ -162,7 +162,7 @@ fn every_operation_runs_from_the_library() {
     let checked = ws.check(Some(&files), &lint::Limits { owned_files: 0 });
     assert!(checked.iter().any(|d| d.code == "W112") && checked.iter().any(|d| d.code == "W104"), "{checked:?}");
 
-    let items = ws.validate(&root).unwrap();
+    let items = ws.validate(&root, crate::Validation::List).unwrap().items;
     assert!(items.iter().any(|i| i.subject.starts_with("billing/reembolso-rapido")), "{:?}", items.iter().map(|i| &i.subject).collect::<Vec<_>>());
     assert!(!ws.status(&root).unwrap().is_empty());
     let graph = ws.graph(&root, None).unwrap();

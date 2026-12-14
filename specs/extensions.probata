@@ -32,7 +32,7 @@ rule "Projects install extensions and see what each offers" {
 
 rule "Validation runs what a runner can and lists the rest" {
   when: "A developer runs `probata validate` with checks a runner can do pending"
-  then: "Run them as `verify` does, then list what is still not valid, with each check run under `ran` in the JSON. `validate --list` runs nothing and only lists."
+  then: "Run them through their runners, then list what is still not valid, with each check run under `ran` in the JSON. `validate --list` runs nothing and only lists."
   verify: [cli]
 }
 

@@ -80,25 +80,25 @@ class Corpus(unittest.TestCase):
         self.assertEqual(out.count("warning["), 1, out)
 
     def test_the_global_suite_runs_with_the_marks_and_shared_targets_run_once(self):
-        # Every check passes; the adequate reviews are left, so verify still exits 1.
-        self.cli(1, "verify")
+        # Every check passes; the adequate reviews are left, so validate still exits 1.
+        self.cli(1, "validate")
         self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test",
                                        "//tests:shipping_test", "//tests:smoke_test"])
         self.assertEqual([i for i in self.items() if i[0] == "test"], [])
 
     def test_a_failing_test_of_the_suite_alone_credits_no_check_of_its_method(self):
-        self.cli(1, "verify", env={"FAIL": "//tests:smoke_test"})
+        self.cli(1, "validate", env={"FAIL": "//tests:smoke_test"})
         open_tests = sorted((s, m) for k, s, m, _ in self.items() if k == "test")
         self.assertEqual(open_tests, [("billing/refund-what-is-left", "unit"), ("billing/refunds-are-recorded", "unit")])
 
     def test_a_judgment_stays_valid_until_what_it_read_changes(self):
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         for rule, wrong in [("billing/refund-what-is-left", "Paying the whole amount again"),
                             ("billing/refunds-are-recorded", "Recording the refund without its order")]:
             self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
         refunds = self.root / "tests" / "refunds_test.py"
         refunds.write_text(refunds.read_text().replace('"order-1", 20', '"order-2", 20'))
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         adequate = sorted((s, st) for k, s, _, st in self.items() if k == "adequate")
         self.assertEqual(adequate, [("billing/refunds-are-recorded", "stale"),
                                     ("shipping/parcels-are-weighed", "missing"),
@@ -128,7 +128,7 @@ class Corpus(unittest.TestCase):
         billing_test = self.root / "tests" / "billing_test.py"
         refunds = self.root / "src" / "billing" / "refunds.py"
         # The approved specs, validated: nothing is left.
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         judge_all()
         self.cli(0, "validate", "--list")
         self.git("add", ".")
@@ -155,7 +155,7 @@ class Corpus(unittest.TestCase):
                     "def test_a_refund_names_its_reason():\n"
                     "    from src.billing.refunds import record_with_reason\n"
                     "    assert record_with_reason([], 'order-1', 5, 'damaged') == [('order-1', 5, 'damaged')]\n")
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.assertEqual([i for i in self.items() if i[0] in ("test", "untested")], [])
         # The review: the changed rule's test checks the amount, not where it goes, so a refund
         # paid back to the card would pass it. It is unmet and delivery stays blocked.
@@ -179,24 +179,24 @@ class Corpus(unittest.TestCase):
                     "    paid = refund_what_is_left(30, 10, card='card-1')\n"
                     "    assert paid['to'] != 'card-1'\n"
                     "    assert paid == {'to': 'shop balance', 'amount': 20}\n")
-        out = self.cli(1, "verify", stdout=True)
+        out = self.cli(1, "validate", stdout=True)
         self.assertIn((refund, "unmet"), self.unit_checks())
         line = next(l for l in out.splitlines() if l.startswith(f"\u2717 {refund}[unit]"))
         self.assertIn("//tests:billing_test", line)
         # Paid to the shop balance, the test passes, and the review names the card case it rules out.
         refunds.write_text(refunds.read_text().replace("'to': card", "'to': 'shop balance'"))
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.assertEqual([i for i in self.items() if i[0] in ("test", "untested")], [])
         self.assertEqual(adequate(refund), ["stale"])
         wrongs[refund] = card
         judge_all()
         self.cli(0, "validate", "--list")
-        # A plain verify and --all agree: nothing is left to run, and running everything again
+        # A plain validate and --all agree: nothing is left to run, and running everything again
         # changes nothing.
         self.runs()
-        self.cli(0, "verify")
+        self.cli(0, "validate")
         self.assertEqual(self.runs(), [])
-        self.cli(0, "verify", "--all")
+        self.cli(0, "validate", "--all")
         self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test",
                                        "//tests:shipping_test", "//tests:smoke_test"])
         # Delivery is allowed: validate finds nothing left and the ledger is committed with the work.
@@ -207,7 +207,7 @@ class Corpus(unittest.TestCase):
 
     # spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/a-change-only-the-suite-reads-is-found-incrementally [cli]
     def test_a_change_only_the_suite_reads_fails_its_checks_incrementally(self):
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         for rule, wrong in WRONG.items():
             self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
         self.cli(0, "validate", "--list")
@@ -219,13 +219,13 @@ class Corpus(unittest.TestCase):
         both = ["billing/refund-what-is-left", "billing/refunds-are-recorded"]
         self.assertEqual(self.unit_checks(), [(rule, "stale") for rule in both])
         self.assertIn("changed suite src/shipping/parcels.py", self.cli(1, "validate", "--list", "--why"))
-        out = self.cli(1, "verify", stdout=True)
-        self.assertIn("//tests:smoke_test", self.runs(), "a plain verify runs the suite again")
+        out = self.cli(1, "validate", stdout=True)
+        self.assertIn("//tests:smoke_test", self.runs(), "a plain validate runs the suite again")
         self.assertEqual(self.unit_checks(), [(rule, "unmet") for rule in both])
         for rule in both:
             line = next(l for l in out.splitlines() if l.startswith(f"\u2717 {rule}[unit]"))
             self.assertIn("//tests:smoke_test", line)
-        self.cli(1, "verify", "--all")
+        self.cli(1, "validate", "--all")
         self.assertEqual(self.unit_checks(), [(rule, "unmet") for rule in both], "--all agrees")
 
     def commit(self, message):

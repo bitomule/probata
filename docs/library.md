@@ -30,8 +30,8 @@ Reading never starts a runner or an extension and never writes a file.
 | Call | What it does |
 |---|---|
 | `ws.check(Some(&versioned_files), &lint::Limits::default())` | The diagnostics `probata check` prints, with the warnings about validations that rest on too much (`W112`, `W113`). |
-| `ws.validate(&root)` | Every item not valid, as `probata validate` lists them. Runs nothing. |
-| `ws.verify(&root, all, report)` / `ws.import(&root, report)` | Runs the pending checks through their runners (or records a trusted CI report) and writes each pass to the ledger. |
+| `ws.validate(&root, Validation::List)` | Every item not valid, as `probata validate --list` lists them. Runs nothing. |
+| `ws.validate(&root, Validation::Run { all, report })` / `ws.validate(&root, Validation::Import(report))` | Runs the pending checks through their runners, every check with `all` (or records a trusted CI report), writes each pass to the ledger, then lists what is left, as `probata validate` does. |
 | `ws.judge(&root, &JudgeArgs { … })` | Records a validator's judgement. |
 | `ws.status(&root)` | Every rule as passed, failed, stale or not verified. |
 | `ws.graph(&root, base)` / `ws.views(&root, only, base)` | `probata.graph/0` and `probata.views/0`, marked against a baseline when given. |
@@ -41,4 +41,4 @@ Reading never starts a runner or an extension and never writes a file.
 | `probata::format(text)` | The canonical text: comments, Unicode and meaning kept. |
 | `probata::merge_ledger(ours, theirs)` | The join of two versions of one ledger file. |
 
-`verify`, `judge` and `rename` write to the project; the others only read.
+`validate` (unless `Validation::List`), `judge` and `rename` write to the project; the others only read.

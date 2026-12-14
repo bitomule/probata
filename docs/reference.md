@@ -82,8 +82,8 @@ for execution, staleness and review.
 See [architecture decision records](contracts/language.md#append-only-architecture-decision-records).
 The optional `probata check --against REV` reports P125 when an existing ADR
 is removed or edited. Use a new record with `supersedes` to revise a decision.
-See [CI exchange](method-protocol.md) for `verify --report NEW_FILE` and
-`verify --import TRUSTED_FILE`. The latter imports method results without test
+See [CI exchange](method-protocol.md) for `validate --report NEW_FILE` and
+`validate --import TRUSTED_FILE`. The latter imports method results without test
 execution. For runner discovery see [Bazel](../extensions/bazel/README.md).
 
 ## 2. Lexical rules
@@ -602,8 +602,7 @@ probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
 probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
-probata validate [specs…] [--root dir] [--json] [--why]
-probata verify [specs…] [--root dir] [--all] [--report new.json | --import trusted.json]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--root dir] [specs…]
 probata status [specs…] [--root dir] [--json] [--strict]
 probata merge-ledger <base> <ours> <theirs> [path]
@@ -748,13 +747,14 @@ relative to `--root`.
 ### `validate`
 
 ```text
-probata validate [specs…] [--root dir] [--json] [--why] [--list]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
 ```
 
-Runs the pending `test` checks through their runners, as `verify` does, then lists every item
-that is still not valid at the current fingerprints (§14), as one round of work: what is left
-needs a test that does not exist yet, a judge or a person. With `--list` it runs nothing and only
-lists, which is what a gate that may not start tests uses (the library's `validate` is this list).
+Runs the pending `test` checks through their runners (see [Running checks](#running-checks)), then
+lists every item that is still not valid at the current fingerprints (§14), as one round of work:
+what is left needs a test that does not exist yet, a judge or a person. With `--list` it runs
+nothing and only lists, which is what a gate that may not start tests uses (the library's
+`validate` with `Validation::List`).
 With `--json` it prints `{ "status", "ran", "items" }`: `ran` holds each check run, with
 `check`, `passed` and `detail` (empty with `--list`). Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
 `--root` (default `.`), like `coverage`.
@@ -805,7 +805,7 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 A unit is offered as `adequate` only once every automated check of it passed, and a parent as
@@ -825,32 +825,23 @@ A `stale` item carries `changed`: what was added, removed or changed since its n
 `why: …`. An entry recorded before Probata kept its inputs says `recorded before Probata kept its
 inputs`.
 
-| Exit | When |
-|---|---|
-| 0 | Clean: nothing but `manual` reminders. |
-| 1 | At least one item is pending. |
-| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, `git` cannot be run, or the root is not inside a git repository. |
+#### Running checks
 
-### `verify`
-
-```text
-probata verify [specs…] [--root dir] [--all] [--report new.json | --import trusted.json]
-```
-
-Runs every `test` check through the runner of its method, and writes a pass to the ledger (§14)
-for each that passes. For each method it asks the runner to resolve the pending checks into tasks,
-then runs each task ([method protocol](method-protocol.md)). Reads the specs (default `specs/` if
-present, otherwise the root) and measures the files git tracks under `--root` (default `.`), like
-`coverage`. A runner is trusted code and runs with the caller's permissions.
+For each method with pending `test` checks, `validate` asks the runner to resolve them into tasks,
+runs each task ([method protocol](method-protocol.md)) and writes a pass to the ledger (§14) for
+each check that passes. Nothing runs when no `test` item is pending. A runner is trusted code and
+runs with the caller's permissions.
 
 | Option | Meaning |
 |---|---|
+| `--list` | Run nothing, only list. Takes neither `--all`, `--report` nor `--import`. |
 | `--all` | Run every check, even one that already passed at its current fingerprint. |
 | `--root <dir>` | The repository root to measure, run from and write under (default `.`). |
-| `--report <file>` | Write the complete method results to a new file for a CI job to exchange; never overwrites one. |
-| `--import <file>` | Restore the passes and failures a trusted CI job reported for identical inputs, without running anything or importing a judgement. |
+| `--report <file>` | Also write the complete method results to a new file for a CI job to exchange; never overwrites one. |
+| `--import <file>` | Restore the passes and failures a trusted CI job reported for identical inputs, without running anything or importing a judgement. Takes neither `--all` nor `--report`. |
 
-Before each task it prints `▶ <method> / <task> (<n> checks)` on stderr; then one line per check:
+Before each task it prints `▶ <method> / <task> (<n> checks)` on stderr; then one line per check,
+before the items still not valid:
 
 ```text
 ▶ unit / bazel-unit (2 checks)
@@ -862,18 +853,16 @@ The line ends with what the runner reported, `✗` instead of `✓` for a check 
 fails, and no pass is written, when its runner omits it, when a command cannot start, exits with
 a status other than 0 or runs out of time, or when its fingerprint changed while it ran. A
 response that repeats a check, names one that was not requested or breaks the protocol is
-rejected whole and the checks stay pending. Each run writes the complete results to
-`<root>/.probata/runs/results.json`, which is never committed; `verify` creates
-`<root>/.probata/.gitignore` with `runs/` when it does not exist.
-
-When every check passed and nothing else is pending it prints `all automated method checks and
-reviews passed`; `nothing to run: no rule or machine names a method` when nothing names a method.
+rejected whole and the checks stay pending; `validate` says why on stderr (`not run: …`) and still
+lists what is left. Each run writes the complete results to `<root>/.probata/runs/results.json`,
+which is never committed, and creates `<root>/.probata/.gitignore` with `runs/` when it does not
+exist.
 
 | Exit | When |
 |---|---|
-| 0 | Every check that ran passed, and no review is pending (also when nothing ran). |
-| 1 | A spec has an error (nothing runs), a check did not pass, a review is still pending, or a ledger file cannot be read or written. |
-| 2 | `git` cannot be run, or the root is not inside a git repository. |
+| 0 | Clean: nothing but `manual` reminders, and every check that ran passed. |
+| 1 | At least one item is pending, a check that ran failed, or the checks or the import could not be run or recorded. |
+| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, `git` cannot be run, the root is not inside a git repository, or the options do not go together. |
 
 ### `judge`
 
@@ -1244,9 +1233,9 @@ spec are `null` (single values) or `[]` (lists).
 
 ## 14. Ledger
 
-`probata verify` and `probata judge` (§10) write what verified each check and each judgement in
+`probata validate` and `probata judge` (§10) write what verified each check and each judgement in
 the repository, one small JSON file each, under `<root>/.probata/ledger/`. Commit the folder;
-there is no database. `<root>/.probata/runs/` holds the results of the last `verify`
+there is no database. `<root>/.probata/runs/` holds the results of the last `validate` that ran checks
 (`results.json`), run logs and the reasoning of judgements (`judgements.jsonl`), and is ignored by
 git.
 
@@ -1384,7 +1373,7 @@ re-run the join, so the ledger is joined rather than conflicted.
 ## 15. Diagnostics
 
 Codes are stable, and each appears once below. `P` codes are errors from `check` (and block `view`,
-`coverage`, `validate`, `verify`, `judge` and `status`), `W` codes are warnings, and `C` codes are problems found by
+`coverage`, `validate`, `judge` and `status`), `W` codes are warnings, and `C` codes are problems found by
 `coverage`.
 
 ### Errors (`P`)

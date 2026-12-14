@@ -49,12 +49,12 @@ when you want to keep edits unstaged. Run the following from the project root.
 probata check
 probata coverage --json
 probata graph
+probata validate --list
 probata validate
-probata verify
 ```
 
 Validation lists missing links, methods without runners and outstanding checks.
-Run verify only in a trusted checkout. It executes project tools. Passing tests
+Run `validate` without `--list` only in a trusted checkout. It executes project tools. Passing tests
 still require a joint adequacy review. A parent has a separate composition
 review of its direct children. Reviewers should read the validation skill.
 

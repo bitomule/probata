@@ -358,8 +358,8 @@ runner e2e "tools/e2e.sh" {
 
 A runner speaks the [method protocol](method-protocol.md). The settings block is optional: `inputs`
 lists files whose changes re-open the checks, and `timeout` limits a run (`"90s"`, `"10min"`,
-`"2h"`). A runner is trusted code and runs with your permissions: only run `verify` in a checkout
-you trust.
+`"2h"`). A runner is trusted code and runs with your permissions: only run `validate` in a checkout
+you trust, or `validate --list`, which runs nothing.
 
 ## Linking code and tests with `spec:` marks
 
@@ -536,7 +536,7 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 Each item has a kind, a state and what to read:
@@ -544,7 +544,7 @@ Each item has a kind, a state and what to read:
 - `untested`: a check no test cites with its method. Only its author can resolve it, by writing
   the test; a validator reports it and moves on.
 - `unrun`: a test cites the check, but its method has no runner. Declare one.
-- `test`: a check with a test but no pass at its current fingerprint. `probata verify` runs it.
+- `test`: a check with a test but no pass at its current fingerprint. `probata validate` runs it.
 - `manual`: a reminder for a person. It blocks nothing and is never recorded as passed.
 - `judgment`: a check of a judgment method waiting for its judge (see "Judging what tests
   cannot" below).
@@ -566,7 +566,7 @@ test, but its mark misspells the rule (`fre-over-50`), so nothing valid cites it
 Fix the mark in `examples/shop/tests/shipping_test.rs` (`fre-over-50` → `free-over-50`), then:
 
 ```sh
-probata verify --root examples/shop
+probata validate --root examples/shop
 ```
 
 ```text
@@ -576,14 +576,13 @@ probata verify --root examples/shop
 ✓ checkout/shipping-price/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
 ```
 
-`verify` asks the runner to group the pending checks into tasks, runs each task, and writes a pass
+`validate` asks the runner to group the pending checks into tasks, runs each task, and writes a pass
 to the ledger for each check that passes. The fingerprint of a check covers the test files that
 cite it, the code its component owns, the rule's scope, the runner and the meaning of the rule.
 Run it again with nothing changed and nothing runs. `--all` runs every check, even those that
-already passed. The complete results of each run go to `.probata/runs/results.json`, which `verify`
+already passed. The complete results of each run go to `.probata/runs/results.json`, which `validate`
 keeps out of git. A check that fails or runs out of time is recorded `unmet` at its fingerprint, so `validate` lists
-it as unmet and `verify` does not run it again until something it rests on changes, and `verify`
-exits `1`. If its files change while it runs, a check that passed writes nothing either: the pass would
+it as unmet, does not run it again until something it rests on changes, and exits `1`. If its files change while it runs, a check that passed writes nothing either: the pass would
 claim code it never saw.
 
 ### Judging
@@ -709,12 +708,12 @@ A unit takes the worst state of its parts. `status` exits `1` when a unit failed
 Change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs`, the code `checkout` owns:
 
 ```sh
-probata validate --root examples/shop
+probata validate --list --root examples/shop
 ```
 
 The checks of `heavy-parcels`, `free-over-50` and `Order/pay` are `test stale` again and need
-`verify`, because every pass belongs to the old fingerprint and no longer counts. Their adequate
-judgements still hold: neither the rules nor the tests changed. `probata verify` runs the checks
+a run, because every pass belongs to the old fingerprint and no longer counts. Their adequate
+judgements still hold: neither the rules nor the tests changed. `probata validate` runs the checks
 again; the order test passes, the shipping tests fail, and nothing is written for them:
 
 ```text
@@ -799,7 +798,7 @@ probata fmt --check specs           # in CI: exits 1 if a file is not canonical
 probata view specs --ref checkout   # the views as JSON, for a client to draw
 probata coverage --root .           # who cites which rule, and the deletion test
 probata validate --root .           # runs pending checks, then lists tests to write and units to judge
-probata verify --root .             # run the checks whose pass is missing or stale
+probata validate --list --root .    # only lists, runs nothing
 probata judge c/rule met --kind adequate --reasoning "…" --nearest-wrong "…"
 probata status --root .             # what passed, failed, went stale or is not verified
 probata context src/checkout/       # what applies to some code before working on it
@@ -811,9 +810,9 @@ probata context src/checkout/       # what applies to some code before working o
 - Run `fmt` before committing. The layout has no options: two-space indent, one fact per line,
   every block unfolded even when it holds one fact, no aligned columns. Comments are kept.
 - Before a pull request whose specs or code changed, have someone who did not write it run a
-  round (`validate`, `verify`, `judge`; the skill `skills/probata-validation/SKILL.md` guides an
+  round (`validate`, `judge`; the skill `skills/probata-validation/SKILL.md` guides an
   agent through it), and commit `.probata/ledger/` with the code it verified.
-- `view`, `coverage`, `validate`, `verify`, `judge` and `status` refuse to run while `check` finds
+- `view`, `coverage`, `validate`, `judge` and `status` refuse to run while `check` finds
   errors.
 - In this repository, `bazelisk test //...` runs the unit tests and checks that the example
   passes `check` and `fmt --check`.

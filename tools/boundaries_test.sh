@@ -158,7 +158,7 @@ class Boundaries(unittest.TestCase):
         self.assertEqual(owners["tools/report.py"], "runners")
         self.assertEqual(owners["src/host/plan.rs"], "host")
         self.assertNotIn("specs/host.probata", {f for f, c in owners.items() if c})
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.cli(0, "judge", "host/resolve", "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
         self.cli(0, "judge", "runners/keep-the-ledger", "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
         self.cli(0, "validate", "--list")

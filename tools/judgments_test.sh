@@ -122,7 +122,7 @@ class Judgments(unittest.TestCase):
     # spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [cli]
     def test_a_judgment_is_recorded_until_what_it_judged_changes(self):
         self.assertEqual(self.judgments(), [("look", "missing")])
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         # Pending judgments do not hold back the adequate review of the tests.
         self.cli(0, "judge", RULE, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", "A total without shipping")
         self.assertEqual(self.judgments(), [("look", "missing")])
@@ -157,7 +157,7 @@ class Judgments(unittest.TestCase):
         subprocess.run(["git", "add", "design"], cwd=self.root, check=True)
         self.edit('  evidence:', '  assets: ["design/*.png"]\n  evidence:')
         self.cli(0, "check")
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.cli(0, "judge", RULE, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", "A total without shipping")
         self.cli(0, "judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING)
         self.cli(0, "validate", "--list")

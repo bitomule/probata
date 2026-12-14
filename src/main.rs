@@ -7,7 +7,7 @@ mod lsp;
 use probata::diag::{self, Diagnostic, Severity};
 use probata::model::{self, Builder, Model};
 use probata::{changes, context, coverage, ledger, links, lint, rename, syntax, timing, verify};
-use probata::{Workspace, default_specs, load, spec_files};
+use probata::{Validation, Workspace, default_specs, load, spec_files};
 
 const USAGE: &str = "\
 probata — an open spec language
@@ -28,14 +28,12 @@ usage:
   probata coverage [specs…] [--root dir] [--json]
                                 which artifacts cite which rules, and the deletion test over the files
                                 git tracks under --root (default: .)
-  probata validate [specs…] [--root dir] [--json] [--why] [--list]
-                                run the pending checks a runner can do, then list every item still not
-                                valid: checks that failed or have no test, rules to judge
-                                (0 clean, 1 pending, 2 unreadable); --list runs nothing
-  probata verify [specs…] [--root dir] [--all] [--report new.json | --import trusted.json]
-                                run the pending checks of each method through its runner and write a pass to
-                                the ledger for each that passes; --report and --import exchange method results
-                                with CI, never judgements or media
+  probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
+                                run the pending checks a runner can do and write a pass to the ledger for each
+                                that passes, then list every item still not valid: checks that failed or have
+                                no test, rules to judge (0 clean, 1 pending or failed, 2 unreadable); --list
+                                runs nothing, --all runs every check; --report and --import exchange method
+                                results with CI, never judgements or media
   probata rename <c/rule> (--title TEXT | --to <c/rule>) [specs…] [--root dir]
                                 give a rule a new title, or, after moving it in its spec, its new reference;
                                 rewrites the marks and [[references]] to it and its children and moves their
@@ -309,7 +307,7 @@ fn load_checked(specs: &[PathBuf], root: &Path) -> Option<Workspace> {
     None
 }
 
-/// Verify, judge, validate and status need the files git tracks under the root: exit 2 without.
+/// Validate, judge and status need the files git tracks under the root: exit 2 without.
 fn verification(ws: &Workspace, root: &Path) -> Result<(), ExitCode> {
     verify::context(&ws.model, root).map(|_| ()).map_err(|e| {
         eprintln!("{e}");
@@ -321,56 +319,6 @@ fn root_and_specs(opts: &[(String, String)], pos: &[String]) -> (PathBuf, Vec<Pa
     let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
     let specs = if pos.is_empty() { vec![default_specs(&root)] } else { pos.iter().map(PathBuf::from).collect() };
     (root, specs)
-}
-
-fn cmd_verify(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--report", "--import"], &["--all"]);
-    let io: Vec<_> = opts.iter().filter(|(k,_)| k != "--root").collect();
-    if io.len() > 1 || args.last().is_some_and(|s|matches!(s.as_str(), "--report" | "--import"))
-        || io.iter().any(|(k,p)|p.starts_with("--") || (k=="--import" && !on.is_empty())) {
-        eprintln!("choose --report NEW_FILE or --import TRUSTED_FILE without --all");
-        return ExitCode::from(2);
-    }
-    let import = io.first().filter(|(k,_)|k=="--import").map(|(_,p)| Path::new(p));
-    let export = io.first().filter(|(k,_)|k=="--report").map(|(_,p)| Path::new(p));
-    let (root, specs) = root_and_specs(&opts, &pos);
-    let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
-    if let Err(code) = verification(&ws, &root) {
-        return code;
-    }
-    let all = on.iter().any(|x| x == "--all");
-    if args.iter().any(|a| a=="--bundle") {
-        eprintln!("verify writes .probata/runs/results.json automatically");
-        return ExitCode::from(2);
-    }
-    let verified = match import {
-        Some(path) => ws.import(&root, path),
-        None => ws.verify(&root, all, export),
-    };
-    let probata::Verified { runs, remaining } = match verified {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let has_methods = ws.model.components.values().any(|c| c.rules.iter().any(|r| r.methods().is_some() || r.has_children) || c.machines.iter().any(|m| !m.verify.is_empty()));
-    if runs.is_empty() && !has_methods {
-        println!("nothing to run: no rule or machine names a method");
-        return ExitCode::SUCCESS;
-    }
-    for r in &runs {
-        println!("{} {}  {}", if r.passed { "✓" } else { "✗" }, r.file, r.detail);
-    }
-    let mut pending = false;
-    if has_methods {
-        for i in remaining {
-            pending |= i.kind != "manual";
-            print_item(&i);
-        }
-        if !pending { println!("all automated method checks and reviews passed"); }
-    }
-    if pending || runs.iter().any(|r| !r.passed) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
@@ -407,44 +355,71 @@ fn cmd_judge(args: &[String]) -> ExitCode {
 }
 
 fn cmd_validate(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root"], &["--json", "--why", "--list"]);
+    let (opts, on, pos) = options(args, &["--root", "--report", "--import"], &["--json", "--why", "--list", "--all"]);
     let why = on.iter().any(|o| o == "--why");
     let json = on.iter().any(|o| o == "--json");
+    let list = on.iter().any(|o| o == "--list");
+    let all = on.iter().any(|o| o == "--all");
+    let io: Vec<_> = opts.iter().filter(|(k, _)| k != "--root").collect();
+    if io.len() > 1 || args.last().is_some_and(|s| matches!(s.as_str(), "--report" | "--import"))
+        || io.iter().any(|(k, p)| p.starts_with("--") || (k == "--import" && all)) {
+        eprintln!("choose --report NEW_FILE or --import TRUSTED_FILE without --all");
+        return ExitCode::from(2);
+    }
+    if list && (all || !io.is_empty()) {
+        eprintln!("--list runs nothing: drop --all, --report and --import");
+        return ExitCode::from(2);
+    }
+    let import = io.first().filter(|(k, _)| k == "--import").map(|(_, p)| Path::new(p));
+    let report = io.first().filter(|(k, _)| k == "--report").map(|(_, p)| Path::new(p));
     let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::from(2) };
     if let Err(code) = verification(&ws, &root) {
         return code;
     }
-    // Without --list, the checks a runner can do run first: what is left is what needs a person,
-    // an agent or a test that does not exist yet.
-    let mut ran = vec![];
-    if !on.iter().any(|o| o == "--list") && !ws.model.runners.is_empty() {
-        let pending = ws.validate(&root).map(|items| items.iter().any(|i| i.kind == "test")).unwrap_or(false);
-        if pending {
-            match ws.verify(&root, false, None) {
-                Ok(v) => ran = v.runs,
-                Err(e) => eprintln!("not run: {e}"),
+    // Unless told otherwise, the checks a runner can do run first: what is left is what needs a
+    // person, an agent or a test that does not exist yet.
+    let how = match (import, all || report.is_some()) {
+        (Some(path), _) => Validation::Import(path),
+        (None, true) => Validation::Run { all, report },
+        (None, false) if list || ws.model.runners.is_empty() => Validation::List,
+        (None, false) => match ws.validate(&root, Validation::List) {
+            Ok(v) if v.items.iter().any(|i| i.kind == "test") => Validation::Run { all: false, report: None },
+            _ => Validation::List,
+        },
+    };
+    let mut failed = false;
+    let validated = match ws.validate(&root, how) {
+        Ok(v) => v,
+        Err(e) if !matches!(how, Validation::List) => {
+            eprintln!("not run: {e}");
+            failed = true;
+            match ws.validate(&root, Validation::List) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::from(2);
+                }
             }
         }
-        if !json {
-            for r in &ran {
-                println!("{} {}  {}", if r.passed { "✓" } else { "✗" }, r.file, r.detail);
-            }
-        }
-    }
-    let items = match ws.validate(&root) {
-        Ok(i) => i,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
+    let probata::Validated { runs: ran, items } = validated;
+    failed |= ran.iter().any(|r| !r.passed);
+    if !json {
+        for r in &ran {
+            println!("{} {}  {}", if r.passed { "✓" } else { "✗" }, r.file, r.detail);
+        }
+    }
     let pending = items.iter().any(|i| i.kind != "manual");
     if json {
         let ran: Vec<_> = ran.iter().map(|r| serde_json::json!({ "check": r.file, "passed": r.passed, "detail": r.detail })).collect();
         println!("{}", serde_json::json!({ "status": if pending { "pending" } else { "clean" }, "ran": ran, "items": items }));
     } else {
-        for i in &items { print_item_why(i, why); }
+        for i in &items { print_item(i, why); }
         if !pending {
             println!("clean: no automated checks or judgements pending");
         } else {
@@ -454,18 +429,14 @@ fn cmd_validate(args: &[String]) -> ExitCode {
                 0 => String::new(),
                 k => format!("{k} linked without a runner, "),
             };
-            println!("\npending: {} untested (its author writes the test), {linked}{} checks to run (probata verify), {} judgments to make (probata judge --method), {} adequate to judge (probata judge)",
+            println!("\npending: {} untested (its author writes the test), {linked}{} checks to run (probata validate), {} judgments to make (probata judge --method), {} adequate to judge (probata judge)",
                 n("untested"), n("test"), n("judgment"), n("adequate"));
         }
     }
-    if pending { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+    if pending || failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
-fn print_item(i: &verify::Item) {
-    print_item_why(i, false);
-}
-
-fn print_item_why(i: &verify::Item, why: bool) {
+fn print_item(i: &verify::Item, why: bool) {
     print!("{:8} {:7} {}", i.kind, i.state, i.subject);
     if let Some(method) = &i.method { print!(" [{method}]"); }
     println!();
@@ -708,7 +679,6 @@ fn main() -> ExitCode {
         Some("coverage") => cmd_coverage(&args[1..]),
         Some("graph") => cmd_graph(&args[1..]),
         Some("context") => cmd_context(&args[1..]),
-        Some("verify") => cmd_verify(&args[1..]),
         Some("judge") => cmd_judge(&args[1..]),
         Some("rename") => cmd_rename(&args[1..]),
         Some("validate") => cmd_validate(&args[1..]),

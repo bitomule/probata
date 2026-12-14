@@ -117,7 +117,7 @@ mod tests {
     fn a_ledger_the_other_build_recorded_is_valid() {
         let root = project("canonical-shared", &[(LEDGER_PATH, LEDGER)]);
         let ws = crate::load(&[root.join("specs")], &root);
-        let open: Vec<_> = ws.validate(&root).unwrap().into_iter().filter(|i| i.subject == "billing/refund").map(|i| (i.state, i.changed)).collect();
+        let open: Vec<_> = ws.validate(&root, crate::Validation::List).unwrap().items.into_iter().filter(|i| i.subject == "billing/refund").map(|i| (i.state, i.changed)).collect();
         let _ = std::fs::remove_dir_all(&root);
         assert!(open.is_empty(), "{open:?}");
     }

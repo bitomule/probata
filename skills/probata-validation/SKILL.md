@@ -24,7 +24,7 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 
 ## Run pending tests
 
-Run `probata verify` once for the selected scope and wait for completion. Runners may batch checks. Use `--all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Method rules can cause exit 1 even when all tests passed because an adequacy review is still pending. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
+`probata validate` runs the pending checks itself; when some are left, run it once more for the selected scope and wait for completion. Runners may batch checks. Use `probata validate --all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Method rules can cause exit 1 even when all tests passed because an adequacy review is still pending. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
 
 ## Review composition
 

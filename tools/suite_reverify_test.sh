@@ -99,23 +99,23 @@ class SuiteReverify(unittest.TestCase):
     # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reverify-a-suite-when-a-file-it-covers-changes [cli]
     # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
     def test_a_change_only_the_suite_reads_reopens_and_fails_the_check(self):
-        self.cli("verify")
+        self.cli("validate")
         self.assertEqual(self.check(), [], "the first verification credits the check")
         self.assertEqual(self.runs(), ["//shop:total_test", "//pay:smoke_test"])
         (self.root / "src/pay/rate.txt").write_text("6\n")
         self.assertEqual(self.check(), ["stale"], "another component's file the suite reads reopens the check")
         self.assertIn("why: changed suite src/pay/rate.txt", self.cli("validate", "--list", "--why"))
-        self.cli("verify")
-        self.assertEqual(self.runs()[2:], ["//shop:total_test", "//pay:smoke_test"], "a plain verify runs the suite again")
+        self.cli("validate")
+        self.assertEqual(self.runs()[2:], ["//shop:total_test", "//pay:smoke_test"], "a plain validate runs the suite again")
         self.assertEqual(self.check(), ["unmet"])
-        self.cli("verify", "--all")
+        self.cli("validate", "--all")
         self.assertEqual(self.check(), ["unmet"], "--all agrees")
 
     # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reverify-a-suite-when-a-file-it-covers-changes [cli]
     def test_without_a_suite_another_components_file_reopens_nothing(self):
         spec = self.root / "specs/shop.probata"
         spec.write_text(spec.read_text().replace('  suite: ["//..."]\n', ""))
-        self.cli("verify")
+        self.cli("validate")
         self.assertEqual(self.check(), [])
         (self.root / "src/pay/rate.txt").write_text("6\n")
         self.assertEqual(self.check(), [])

@@ -209,7 +209,7 @@ The text is for reading; its layout is not part of the protocol. Parse the JSON.
 - **An editor panel.** On opening a file, show its component's rules and their states; on save,
   show `reopens` for that file.
 - **A CI comment.** On a pull request, `probata context --changed origin/main --json` and comment
-  the rules touched, their states and what must be rerun (`probata verify`) or judged again
+  the rules touched, their states and what must be rerun (`probata validate`) or judged again
   (`probata judge`).
 
 The command never runs tests or writes the ledger.

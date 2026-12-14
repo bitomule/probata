@@ -189,7 +189,7 @@ impl Workspace {
         if spec_files(&self.spec_roots) != self.files || self.files.iter().zip(&self.source_hashes).any(|(file, expected)| {
             std::fs::read(file).map_or(true, |s| blake3::hash(&s) != *expected)
         }) {
-            return Err("specs changed during verification, run probata verify again".into());
+            return Err("specs changed during verification, run probata validate again".into());
         }
         Ok(())
     }
