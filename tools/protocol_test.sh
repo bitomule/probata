@@ -61,7 +61,7 @@ print(json.dumps(reply))
     P('proof').write_bytes(b'abc')
     P('escape').symlink_to(binary)
     subprocess.run(['git','add','a','b','cfg','bridge','spec.probata'],check=True)
-    # spec: protocol/partition-checks-before-running [cli]
+    # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/partition-checks-before-running [cli]
     for mode in ('duplicate','omit','wrong','input'):
         P('mode').write_text(mode)
         P('log').write_text('')
@@ -69,13 +69,13 @@ print(json.dumps(reply))
         log=P('log').read_text()
         assert 'resolve flow' in log and 'run ' not in log, log
         assert len(pending())==3
-    # spec: protocol/keep-artifact-digests [cli]
+    # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/keep-artifact-digests [cli]
     for mode in ('missing','../outside','escape'):
         P('mode').write_text(mode)
         cli(1,'verify')
         assert len(pending())==3 and all(i['kind']=='test' for i in pending())
-    # spec: protocol/exchange-checks-with-independent-tools [cli]
-    # spec: protocol/combine-the-evidence [cli]
+    # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/exchange-checks-with-independent-tools [cli]
+    # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/combine-the-evidence [cli]
     P('mode').write_text('fail')
     P('log').write_text('')
     cli(1,'verify')
@@ -93,7 +93,7 @@ print(json.dumps(reply))
     assert sorted((i['subject'],i['kind']) for i in pending())==[('cart/buy','adequate'),('cart/return','adequate')]
     cli(0,*judge)
     assert [i['subject'] for i in pending()]==['cart/return']
-    # spec: protocol/browse-evidence-without-committing-media [cli]
+    # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/browse-evidence-without-committing-media [cli]
     def artifacts():
         return next(m['artifacts'] for t in json.loads(cli(0,'graph'))['tests']
                     for m in t.get('methods',[]) if m['rule']=='cart/buy' and m['method']=='flow')
@@ -115,7 +115,7 @@ print(json.dumps(reply))
     assert bundle['protocol']=='probata.results/1' and len(bundle['results'])==3
     assert {x['id']:x['passed'] for x in bundle['results']}=={
         'cart/buy[unit]':False,'cart/buy[flow]':True,'cart/return[flow]':True}
-    # spec: protocol/publish-evidence-automatically [cli]
+    # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/publish-evidence-automatically [cli]
     latest=P('.probata/runs/results.json')
     latest.unlink()
     cli(1,'verify')
@@ -132,7 +132,7 @@ print(json.dumps(reply))
             assert recording[:128] not in p.read_bytes(),p
             if 'ledger' in p.parts:
                 assert b'"proof"' not in p.read_bytes()
-    # spec: protocol/reject-incompatible-reports [cli]
+    # spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/reject-incompatible-reports [cli]
     P('protected').write_text('preserve me')
     cli(1,'verify','--report','protected')
     assert P('protected').read_text()=='preserve me'
@@ -159,7 +159,7 @@ print(json.dumps(reply))
     cli(1,'verify','--import','ci.json')
     assert not list(P('.probata/ledger').rglob('*.json'))
     P('cfg').write_text('v1')
-    # spec: protocol/reuse-a-trusted-ci-run [cli]
+    # spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/reuse-a-trusted-ci-run [cli]
     cli(1,'verify','--import','ci.json')
     assert P('log').read_text()==''
     assert sorted((i['subject'],i['kind'],i['state']) for i in pending())==[
@@ -172,7 +172,7 @@ print(json.dumps(reply))
     assert not list(P('.probata/ledger').rglob('adequate/*.json'))
     assert P('.probata/.gitignore').read_text()=='custom/\n'
     assert subprocess.run(['git','check-ignore','-q','.probata/runs/artifacts/example.json']).returncode==0
-    # spec: adapters/bind-methods-to-installed-capabilities [cli]
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/bind-methods-to-installed-capabilities [cli]
     P('spec.probata').write_text('''component cart;
 method unit uses sample/test;
 rule "Buy" { when: "Pay" then: "Deliver" verify: [unit] }

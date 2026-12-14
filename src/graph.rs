@@ -334,8 +334,9 @@ mod tests {
 
 #[cfg(test)]
 mod nested_tests {
+    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/child-rules-extend-their-parent-s-reference [unit]
     #[test]
-    fn child_references_are_component_scoped() {
+    fn child_references_extend_their_parents() {
         let src = r#"component x;
 method unit;
 rule "Parent" {
@@ -351,8 +352,9 @@ rule "Parent" {
         assert!(d.is_empty(), "{d:?}");
         let g = super::graph(&m, None, None).unwrap();
         let rules = &g["rules"];
-        assert_eq!(rules[2]["ref"], "x/leaf");
-        assert_eq!(rules[2]["parent"], "x/middle");
+        assert_eq!(rules[2]["ref"], "x/parent/middle/leaf");
+        assert_eq!(rules[2]["parent"], "x/parent/middle");
+        assert_eq!(rules[1]["ref"], "x/parent/middle");
         assert_eq!(rules[1]["parent"], "x/parent");
         assert_eq!(rules[0]["composition"], "unreviewed");
         assert!(rules[0]["tests"].as_array().unwrap().is_empty());

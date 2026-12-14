@@ -76,26 +76,40 @@ fn is_ref_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '/'
 }
 
+/// Each `spec:` mark of a line: where its reference starts, the reference, and what follows it.
+fn spec_words(line: &str) -> Vec<(usize, &str, &str)> {
+    let mut out = vec![];
+    let mut from = 0;
+    while let Some(off) = line[from..].find("spec:") {
+        let at = from + off;
+        from = at + 5;
+        let before = line[..at].trim_end();
+        if !COMMENT_OPENERS.iter().any(|o| before.ends_with(o)) {
+            continue;
+        }
+        let rest = line[at + 5..].trim_start();
+        let start = line.len() - rest.len();
+        // The mark is the next word, without a comment closer or sentence punctuation after it.
+        let word = rest.split_whitespace().next().unwrap_or_default();
+        let word = word.strip_suffix("*/").or_else(|| word.strip_suffix("-->")).unwrap_or(word);
+        let word = word.trim_end_matches(['.', ',', ';', ':', ')']).trim_end_matches('/');
+        if !word.is_empty() {
+            out.push((start, word, rest));
+        }
+    }
+    out
+}
+
+/// The byte ranges of the references the `spec:` marks of a line name.
+pub fn mark_spans(line: &str) -> Vec<(usize, usize)> {
+    spec_words(line).into_iter().filter(|(_, w, _)| w.chars().all(is_ref_char)).map(|(s, w, _)| (s, s + w.len())).collect()
+}
+
 /// The marks of a file, and the marks that hold characters no reference has (line, message).
 pub fn scan_marks(file: &str, text: &str) -> (Vec<Mark>, Vec<(u32, String)>) {
     let (mut out, mut bad) = (vec![], vec![]);
     for (i, line) in text.lines().enumerate() {
-        let mut from = 0;
-        while let Some(off) = line[from..].find("spec:") {
-            let at = from + off;
-            from = at + 5;
-            let before = line[..at].trim_end();
-            if !COMMENT_OPENERS.iter().any(|o| before.ends_with(o)) {
-                continue;
-            }
-            let rest = line[at + 5..].trim_start();
-            // The mark is the next word, without a comment closer or sentence punctuation after it.
-            let word = rest.split_whitespace().next().unwrap_or_default();
-            let word = word.strip_suffix("*/").or_else(|| word.strip_suffix("-->")).unwrap_or(word);
-            let word = word.trim_end_matches(['.', ',', ';', ':', ')']).trim_end_matches('/');
-            if word.is_empty() {
-                continue;
-            }
+        for (_, word, rest) in spec_words(line) {
             if let Some(c) = word.chars().find(|c| !is_ref_char(*c)) {
                 bad.push((
                     i as u32 + 1,
@@ -247,11 +261,12 @@ fn unmatched_owns(model: &Model, files: &[String]) -> Vec<Problem> {
     out
 }
 
-/// The unit a reference names: `comp/rule`, or `comp/Machine/event` for a transition.
+/// The unit a reference names: `comp/rule` (`comp/parent/child` for a child), or
+/// `comp/Machine/event` for a transition.
 fn resolve(model: &Model, r: &str) -> Result<(), String> {
     let parts: Vec<&str> = r.split('/').collect();
     let (comp, rule) = match parts.as_slice() {
-        [c, rl] | [c, rl, _] => (*c, *rl),
+        [c, rl, ..] => (*c, *rl),
         _ => return Err(format!("`{r}` is not a reference: use `component/rule` or `component/Machine/event`")),
     };
     let Some(c) = model.components.get(comp) else {
@@ -279,9 +294,7 @@ fn resolve(model: &Model, r: &str) -> Result<(), String> {
         }
         return Ok(());
     }
-    if parts.len() == 3 {
-        return Err(format!("`{r}` is not a reference: use `component/rule` or `component/Machine/event`"));
-    }
+    let rule = parts[1..].join("/");
     if !c.rules.iter().any(|x| x.id == rule) {
         return Err(format!("`{r}`: component `{comp}` has no rule `{rule}`"));
     }

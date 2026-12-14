@@ -281,7 +281,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         let id = format!("{reference}[{method}]");
         let config = crate::rules::props_json(&d.settings);
         let config=package.map_or(config,|p|json!({"uses":p.uses}));
-        let fp = digest(json!([PROTOCOL, id, meaning, d.path, config, hashes]));
+        let fp = digest(json!([PROTOCOL, method, meaning, d.path, config, hashes]));
         selection.insert(method, json!([d.path, settings(d)?.0, cx.file_hash(&d.path)]));
         read.push(format!("[{method}] runner {}:{}", d.loc.file, d.loc.line));
         let path = cx
@@ -328,7 +328,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
     }
     let mut review = None;
     if !checks.is_empty() && items.iter().all(|i| i.kind == "manual") {
-        let fp = digest(json!(["method-review/1", reference, meaning, selection, review_inputs]));
+        let fp = digest(json!(["method-review/1", meaning, selection, review_inputs]));
         let current = state(&ledger::adequate_path(&cx.root, &c.id, &ledger_id), &fp)?;
         if current != "valid" {
             items.push(Item {

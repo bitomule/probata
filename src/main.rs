@@ -11,6 +11,7 @@ mod model;
 mod places;
 mod methods;
 mod render;
+mod rename;
 mod ledger;
 mod syntax;
 mod timing;
@@ -52,6 +53,10 @@ usage:
                                 run the pending checks of each method through its runner and write a pass to
                                 the ledger for each that passes; --report and --import exchange method results
                                 with CI, never judgements or media
+  probata rename <c/rule> (--title TEXT | --to <c/rule>) [specs…] [--root dir]
+                                give a rule a new title, or, after moving it in its spec, its new reference;
+                                rewrites the marks and [[references]] to it and its children and moves their
+                                ledger files, so what passed stays passed
   probata judge <c/rule> <met|unmet> --kind adequate|composition --reasoning TEXT [--nearest-wrong TEXT]
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata status [specs…] [--root dir] [--json] [--strict]
@@ -704,6 +709,42 @@ fn cmd_merge_ledger(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_rename(args: &[String]) -> ExitCode {
+    let (opts, _, pos) = options(args, &["--root", "--title", "--to"], &[]);
+    let value = |flag: &str| opts.iter().find(|(f, _)| f == flag).map(|(_, v)| v.clone());
+    let target = match (value("--title"), value("--to")) {
+        (Some(title), None) => rename::Target::Title(title),
+        (None, Some(to)) => rename::Target::Reference(to),
+        _ => {
+            eprintln!("probata rename <c/rule> needs --title TEXT or --to <c/rule>");
+            return ExitCode::from(2);
+        }
+    };
+    let Some((from, specs)) = pos.split_first() else {
+        eprintln!("probata rename needs the reference of the rule to rename");
+        return ExitCode::from(2);
+    };
+    let (root, specs) = root_and_specs(&opts, specs);
+    let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
+    let result = coverage::git_files(&root).and_then(|files| rename::rename(&ws.model, &ws.files, &root, &files, from, target));
+    match result {
+        Ok(report) => {
+            println!("{} -> {}", report.from, report.to);
+            for f in &report.rewritten {
+                println!("  rewrote {f}");
+            }
+            for m in &report.moved {
+                println!("  moved {m}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("probata rename: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn cmd_register(args: &[String]) -> ExitCode {
     let (opts, _, pos) = options(args, &["--root"], &[]);
     let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
@@ -739,6 +780,7 @@ fn main() -> ExitCode {
         Some("context") => cmd_context(&args[1..]),
         Some("verify") => cmd_verify(&args[1..]),
         Some("judge") => cmd_judge(&args[1..]),
+        Some("rename") => cmd_rename(&args[1..]),
         Some("validate") => cmd_validate(&args[1..]),
         Some("status") => cmd_status(&args[1..]),
         Some("merge-ledger") => cmd_merge_ledger(&args[1..]),

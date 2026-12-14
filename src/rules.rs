@@ -58,17 +58,51 @@ pub fn props_json(props: &[Prop]) -> Value {
     Value::Object(props.iter().map(|p| (p.name.clone(), p.value.to_json())).collect())
 }
 
-/// The id of a title: lowercase ASCII letters and digits, every other run of characters one `-`.
+/// The id of a title: lowercase ASCII letters and digits, accented Latin letters without their
+/// accent, every other run of characters one `-`.
 pub fn slug(title: &str) -> String {
     let mut out = String::new();
     for c in title.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
+        let plain = unaccented(c);
+        if !plain.is_empty() {
+            out.push_str(&plain.to_ascii_lowercase());
         } else if !out.ends_with('-') && !out.is_empty() {
             out.push('-');
         }
     }
     out.trim_end_matches('-').to_string()
+}
+
+/// A letter or digit in ASCII: itself, or an accented Latin letter without its accent; empty
+/// for anything else.
+fn unaccented(c: char) -> String {
+    if c.is_ascii_alphanumeric() {
+        return c.to_string();
+    }
+    let lower = c.to_lowercase().next().unwrap_or(c);
+    let plain = match lower {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'ç' | 'ć' | 'č' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' => "e",
+        'ğ' => "g",
+        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'į' | 'ı' => "i",
+        'ł' | 'ľ' => "l",
+        'ñ' | 'ń' | 'ň' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => "o",
+        'ŕ' | 'ř' => "r",
+        'ś' | 'š' | 'ş' => "s",
+        'ť' | 'ţ' => "t",
+        'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' | 'ų' => "u",
+        'ý' | 'ÿ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        'ß' => "ss",
+        'æ' => "ae",
+        'œ' => "oe",
+        'þ' => "th",
+        _ => "",
+    };
+    plain.to_string()
 }
 
 /// A bare name: letters, digits, `-` and `_`, starting with a letter.
@@ -189,12 +223,15 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
 mod tests {
     use super::*;
 
-    // spec: language/titles-yield-readable-references [unit]
+    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/titles-yield-readable-references [unit]
     #[test]
     fn titles_slug_into_ids() {
         assert_eq!(slug("A logged-out user logs in before the chatbot opens"), "a-logged-out-user-logs-in-before-the-chatbot-opens");
         assert_eq!(slug("Opens the chatbot with source, sourceInfo and message"), "opens-the-chatbot-with-source-sourceinfo-and-message");
         assert_eq!(slug("  Ignores unknown keys!  "), "ignores-unknown-keys");
+        assert_eq!(slug("Pagar en línea: ÁRBOL, señal y Straße"), "pagar-en-linea-arbol-senal-y-strasse");
+        assert_eq!(slug("Zahlung über 50 €"), "zahlung-uber-50");
+        assert_eq!(slug("買い物"), "");
     }
 
     #[test]

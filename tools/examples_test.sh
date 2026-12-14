@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spec: distribution/ship-working-examples [cli]
+# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/ship-working-examples [cli]
 # Every folder under examples/ is its own workspace: its specs pass `probata check` and are
 # already canonical.
 set -euo pipefail

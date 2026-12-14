@@ -152,7 +152,7 @@ mod tests {
         e.entries.iter().map(|j| j.fingerprint.as_str()).collect()
     }
 
-    // spec: ledger/keep-recent-passes-from-both-branches [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [unit]
     #[test]
     fn entries_join_alternating_newest_first_and_keep_eight() {
         assert_eq!(fps(&join_judged(&s(&["a2", "a1", "base"]), &s(&["b1", "base"]))), ["a2", "b1", "a1", "base"]);
@@ -161,14 +161,14 @@ mod tests {
         assert_eq!(join_judged(&s(&m), &s(&[])).entries.len(), KEEP);
     }
 
-    // spec: ledger/keep-recent-passes-from-both-branches [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [unit]
     #[test]
     fn joining_with_itself_changes_nothing() {
         let a = s(&["a", "b"]);
         assert_eq!(join_judged(&a, &a), a);
     }
 
-    // spec: ledger/a-rejection-survives-a-conflicting-approval [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval [unit]
     #[test]
     fn on_the_same_fingerprint_unmet_wins() {
         let j = |v: &str, e: &str| JudgedEntry { format: 1, entries: vec![Judgement { fingerprint: "f".into(), verdict: v.into(), evidence: vec![e.into()] }] };
@@ -183,7 +183,7 @@ mod tests {
         }
     }
 
-    // spec: ledger/refuse-unknown-ledger-fields [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
     #[test]
     fn unknown_fields_are_not_a_ledger_entry() {
         assert!(serde_json::from_str::<JudgedEntry>(r#"{"format":1,"entries":[],"note":"x"}"#).is_err());

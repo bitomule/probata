@@ -121,7 +121,7 @@ class Projections(unittest.TestCase):
         self.assertEqual(Path(row["source"]["file"]), Path("specs") / (name + ".probata"))
         self.assertEqual(row["source"]["line"], line)
 
-    # spec: projections/account-for-tracked-text [cli]
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/account-for-tracked-text [cli]
     def test_inventory(self):
         report = self.cli("coverage", "--json")
         self.assertEqual(report["versioned_files"], 7)
@@ -135,9 +135,9 @@ class Projections(unittest.TestCase):
         self.assertIsNone(rows["src/generated/api"]["component"])
         self.assertIs(rows["src/generated/api"]["exempt"], True)
 
-    # spec: projections/trace-the-exact-citation [cli]
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/trace-the-exact-citation [cli]
     def test_citations(self):
-        extra = ["bank/fees", "bank/large", "bank/Bill/pay"]
+        extra = ["bank/fees", "bank/fees/large", "bank/Bill/pay"]
         self.write("test.py", TEST + "".join(MARK + ref + "\n" for ref in extra)
                    + 'text = "spec: shop/refund [unit]"\n')
         report = self.cli("coverage", "--json")
@@ -147,10 +147,10 @@ class Projections(unittest.TestCase):
         self.assertEqual(rules["shop/refund"]["cited_by"], [])
         for line, ref in enumerate(extra[:2], 3):
             self.assertEqual(rules[ref]["cited_by"], [{"file": "test.py", "line": line, "ref": ref}])
-        self.assertEqual(rules["bank/small"]["cited_by"], [])
+        self.assertEqual(rules["bank/fees/small"]["cited_by"], [])
         self.assertEqual(report["machines"], [{"ref": "bank/Bill", "events": [["pay", 1]]}])
 
-    # spec: projections/diagnose-broken-citations [cli]
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/diagnose-broken-citations [cli]
     def test_invalid_mark(self):
         bad = TEST + MARK + "shop/refund_bad\n"
         self.write("test.py", bad)
@@ -163,7 +163,7 @@ class Projections(unittest.TestCase):
                          [("test.py", 3, "C008", "warning"), ("test.py", 4, "C003", "error")])
         self.assertEqual(index(report["files"], "file")["test.py"]["cites"], [PAY])
 
-    # spec: projections/connect-the-graph [cli]
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/connect-the-graph [cli]
     def test_links(self):
         graph = self.cli("graph")
         self.assertEqual(graph["schema"], "probata.graph/0")
@@ -179,7 +179,7 @@ class Projections(unittest.TestCase):
             for field in ("state", "why"):
                 self.assertEqual(row[field], status[ref][field])
 
-    # spec: projections/zoom-in-on-a-rule [cli]
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/zoom-in-on-a-rule [cli]
     def test_rule_view(self):
         view = self.cli("view", "--ref", PAY)
         self.assertEqual(view["schema"], "probata.views/0")
@@ -191,11 +191,11 @@ class Projections(unittest.TestCase):
         [fees] = self.cli("view", "--ref", "bank/fees")["views"]
         self.assertEqual((fees["view"], fees["ref"], fees["properties"]["then"]), ("rule", "bank/fees", "Price the fee"))
         self.source(fees, "bank", 20)
-        [large] = self.cli("view", "--ref", "bank/large")["views"]
+        [large] = self.cli("view", "--ref", "bank/fees/large")["views"]
         self.assertEqual((large["parent"], large["properties"]["when"]), ("bank/fees", "Large order"))
         self.source(large, "bank", 25)
 
-    # spec: projections/draw-machine-transitions [cli]
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/draw-machine-transitions [cli]
     def test_machine(self):
         [event] = self.cli("graph")["events"]
         self.assertEqual(event["ref"], "bank/Bill/pay")
@@ -208,7 +208,7 @@ class Projections(unittest.TestCase):
         self.assertEqual((edge["event"], edge["from"], edge["to"]), ("pay", "open", "paid"))
         self.source(edge, "bank", 40)
 
-    # spec: projections/explain-the-scope-of-a-file [cli]
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/explain-the-scope-of-a-file [cli]
     def test_context(self):
         report = self.cli("context", "src/pay.rs", "other", "--json")
         self.assertEqual(report["schema"], "probata.context/0")
@@ -226,7 +226,7 @@ class Projections(unittest.TestCase):
         self.assertEqual(dependency["component"], "shop")
         self.assertEqual(list(index(dependency["rules"])), [PAY, "shop/refund"])
 
-    # spec: projections/find-the-proof-from-a-test [cli]
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/find-the-proof-from-a-test [cli]
     def test_proof(self):
         [shop] = self.cli("context", "test.py", "--json")["components"]
         self.assertFalse(shop["complete"])
@@ -239,7 +239,7 @@ class Projections(unittest.TestCase):
         self.assertTrue(complete["complete"])
         self.assertEqual(list(index(complete["rules"])), [PAY, "shop/refund"])
 
-    # spec: projections/scope-changes-from-the-merge-base [cli]
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/scope-changes-from-the-merge-base [cli]
     def test_changed(self):
         self.git("checkout", "-qb", "other-side")
         self.write("other", "theirs")
@@ -257,7 +257,7 @@ class Projections(unittest.TestCase):
         self.assertEqual(index(report["files"], "file")["specs/shop.probata"]["spec_of"], ["shop"])
         self.cli("context", "--changed", "unknown-revision", "--json", exit=2)
 
-    # spec: projections/compare-rule-meanings [cli]
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/compare-rule-meanings [cli]
     def test_rule_diff(self):
         self.write("specs/bank.probata", "# heading\n\n" + BANK)
         self.git("add", "specs/bank.probata")
@@ -276,7 +276,7 @@ class Projections(unittest.TestCase):
             self.assertEqual({ref: r["change"] for ref, r in rows.items()}, {
                 PAY: "changed", "shop/refund": "removed", "shop/cancel": "new",
                 "bank/audit": "unchanged", "bank/fees": "unchanged", "bank/ignore": "unchanged",
-                "bank/large": "unchanged", "bank/small": "unchanged"})
+                "bank/fees/large": "unchanged", "bank/fees/small": "unchanged"})
             self.assertEqual(rows[PAY]["was"], {"properties": PROPS})
             self.assertEqual(rows[PAY]["properties"]["then"], "Wait")
             self.assertEqual(rows["shop/refund"]["properties"]["then"], "Refund")
@@ -284,7 +284,7 @@ class Projections(unittest.TestCase):
             self.cli(cmd, "--against", "unknown-revision", exit=2)
             self.assertEqual(snapshot(), before)
 
-    # spec: projections/compare-rules-and-decisions [cli]
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/compare-rules-and-decisions [cli]
     def test_detail_diff(self):
         self.write("specs/bank.probata", BANK.replace("Large order", "Huge order")
                    .replace("Store a receipt", "Keep a payment ID"))
@@ -302,9 +302,9 @@ class Projections(unittest.TestCase):
             self.assertEqual(row["was"], {"title": "Store a receipt"})
         rules = [index(graph["rules"]), index([v for v in view["views"] if v["view"] == "rule"])]
         for rows in rules:
-            self.assertEqual(rows["bank/large"]["change"], "changed")
-            self.assertEqual(rows["bank/large"]["was"]["properties"]["when"], "Large order")
-            self.assertEqual(rows["bank/small"]["change"], "unchanged")
+            self.assertEqual(rows["bank/fees/large"]["change"], "changed")
+            self.assertEqual(rows["bank/fees/large"]["was"]["properties"]["when"], "Large order")
+            self.assertEqual(rows["bank/fees/small"]["change"], "unchanged")
         for event in (graph["events"][0], views["state-machine"]["edges"][0]):
             self.assertEqual(event["change"], "unchanged")
 
@@ -335,7 +335,7 @@ print(json.dumps(reply))
         self.git("add", "runner", "other-runner", "settings", "specs", "test.py")
         self.git("commit", "-qm", "configured methods")
 
-    # spec: projections/compare-runner-configuration [cli]
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/compare-runner-configuration [cli]
     def test_compare_configuration(self):
         self.configure()
         spec = self.root / "specs/shop.probata"
@@ -347,7 +347,7 @@ print(json.dumps(reply))
                 self.assertEqual(changes["reopens"], {"tests":["test.py"], "judgements":
                     [{"kind":"adequate", "ref":PAY}] if review else []})
 
-    # spec: projections/inspect-shared-method-evidence [cli]
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/inspect-shared-method-evidence [cli]
     def test_graph_methods(self):
         self.configure()
         self.write("fail", "unit")
@@ -365,7 +365,7 @@ print(json.dumps(reply))
             self.assertEqual(changes["reopens"], {"tests": ["test.py"], "judgements": [
                 {"kind": "adequate", "ref": PAY}]})
 
-    # spec: projections/explain-method-invalidation [cli]
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/explain-method-invalidation [cli]
     def test_reopens(self):
         self.configure()
         self.cli("verify", exit=1, output=False)

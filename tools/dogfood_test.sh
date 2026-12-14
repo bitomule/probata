@@ -38,7 +38,7 @@ rule "  Open inbox --- 42?!  " {
 spec.write_text(original)
 ref = "mail/open-inbox-42"
 
-# spec: language/titles-yield-readable-references [cli]
+# spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/titles-yield-readable-references [cli]
 views = json.loads(run(0, "view"))["views"]
 assert [v["ref"] for v in views if v["view"] == "rule"] == [ref], views
 for title, slug in [("007", "007"), ("V2Beta42", "v2beta42")]:
@@ -47,7 +47,7 @@ for title, slug in [("007", "007"), ("V2Beta42", "v2beta42")]:
     assert [v["ref"] for v in views if v["view"] == "rule"] == ["mail/" + slug], views
 spec.write_text(original)
 
-# spec: language/duplicate-names-identify-both-declarations [cli]
+# spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/duplicate-names-identify-both-declarations [cli]
 duplicate = Path("specs/second.probata")
 duplicate.write_text(original.replace("  Open inbox --- 42?!  ", "Open inbox 42"))
 message = run(1, "check")
@@ -55,13 +55,13 @@ assert "error[P070]" in message and ref in message, message
 assert "second.probata:2:" in message and "mail.probata:2" in message, message
 duplicate.unlink()
 
-# spec: language/report-errors-after-a-missing-colon [cli]
+# spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/report-errors-after-a-missing-colon [cli]
 spec.write_text(original.replace("when:", "when").replace('"Open the inbox"', "42"))
 message = run(1, "check")
 for line, code in [(3, "P110"), (4, "P114")]:
     assert any(f"mail.probata:{line}:" in s and f"error[{code}]" in s for s in message.splitlines()), message
 
-# spec: language/resolve-methods-across-files [cli]
+# spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/resolve-methods-across-files [cli]
 for names in ("[unit, unit]", "[unknown]"):
     spec.write_text(original.replace("[unit, cli]", names))
     assert "error[P119]" in run(1, "check")
@@ -77,7 +77,7 @@ def missing():
     return {i["method"] for i in report["items"] if i["subject"] == ref and i["kind"] == "untested"}
 
 
-# spec: discovery/prefer-the-project-specs [cli]
+# spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/prefer-the-project-specs [cli]
 demo = Path("demo.probata")
 demo.write_text("not a component;\n")
 assert missing() == {"unit", "cli"}
@@ -92,7 +92,7 @@ assert sorted((i["subject"], i["method"]) for i in selected["items"]) == [
 ], selected
 spec.write_text(original)
 
-# spec: discovery/match-each-method-independently [cli]
+# spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/match-each-method-independently [cli]
 test = Path("tests with spaces.py")
 marker = "# " + "spec: " + ref
 test.write_text(f"{marker}\n")
@@ -103,7 +103,7 @@ assert missing() == {"unit"}
 test.write_text(f"{marker} [unit]\n")
 assert missing() == {"cli"}
 
-# spec: discovery/follow-edits-to-tracked-tests [cli]
+# spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/follow-edits-to-tracked-tests [cli]
 test.write_text(f"\n\n{marker} [unit]\n{marker} [cli]\n")
 assert missing() == set()
 items = json.loads(run(1, "validate", "--json"))["items"]
@@ -129,7 +129,7 @@ def merge(ours, theirs, expected=0):
     return json.loads(left.read_text())
 
 
-# spec: ledger/keep-recent-passes-from-both-branches [cli]
+# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [cli]
 def passes(*fingerprints):
     return {"format": 1, "entries": [{"fingerprint": f, "verdict": "met", "evidence": []} for f in fingerprints]}
 
@@ -139,7 +139,7 @@ second = passes("x", "common", "y", "z", "w", "v")
 joined = [e["fingerprint"] for e in merge(first, second)["entries"]]
 assert joined == ["a", "x", "common", "b", "y", "c", "z", "d"], joined
 
-# spec: ledger/a-rejection-survives-a-conflicting-approval [cli]
+# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval [cli]
 accepted = {"format": 1, "entries": [{"fingerprint": "f", "verdict": "met", "evidence": ["a", "b"]}]}
 rejected = {"format": 1, "entries": [{"fingerprint": "f", "verdict": "unmet", "evidence": ["b", "c"]}]}
 for left, right in [(accepted, rejected), (rejected, accepted)]:
@@ -147,7 +147,7 @@ for left, right in [(accepted, rejected), (rejected, accepted)]:
     assert entry["verdict"] == "unmet" and entry["fingerprint"] == "f", entry
     assert sorted(entry["evidence"]) == ["a", "b", "c"], entry
 
-# spec: ledger/refuse-unknown-ledger-fields [cli]
+# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [cli]
 for valid in [first, accepted]:
     invalid = dict(valid, unexpected="preserve this")
     merge(valid, invalid, expected=1)

@@ -63,7 +63,7 @@ A method can be declared once anywhere in the loaded specs. No executable is nee
 texts and a non-empty `verify` list. All listed methods are required. The title supplies the
 rule's id, its slug (§5).
 
-A test comment such as `// spec: formatting/formatting-is-stable [unit]` supplies
+A test comment such as `// spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]` supplies
 one link. The bracketed method must match exactly. A bare reference supplies no method.
 Only Git-tracked files count. Use `git add -N` to include a new test without staging its contents.
 
@@ -212,7 +212,7 @@ References:
 
 | Reference | Names |
 |---|---|
-| `component/id` | A rule, term, machine or ADR of a component (`checkout/shipping-price`, `checkout/hold-payments`). A child rule has its own flat id: `checkout/heavy-parcels`. |
+| `component/id` | A rule, term, machine or ADR of a component (`checkout/shipping-price`, `checkout/hold-payments`). A child rule's id is its parent's followed by the slug of its own title: `checkout/shipping-price/heavy-parcels`. |
 | `component/Machine/event` | The transitions of a machine that share an event (`checkout/Order/pay`). |
 
 Inside its own component, a reference may leave out the component: `shipping-price`,
@@ -418,7 +418,7 @@ meaning.
 
 - **The title is the rule.** Its id is the title's slug: lowercase ASCII letters and digits, every
   other run of characters one `-` (`"Free over 50"` → `free-over-50`). `spec:` marks cite that id
-  (`spec: checkout/free-over-50 [unit]`), and it shares the component's namespace with every other
+  (`spec: checkout/shipping-price/free-over-50 [unit]`), and it shares the component's namespace with every other
   declaration (`P070`). A title with no letter or digit is `P110`.
 - **Properties** are `<name>: <value>`; the name is every word up to the colon, so `rests on` is
   one. Each appears once (`P116`), and a name not listed below is `P112`.
@@ -431,9 +431,9 @@ meaning.
 | `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`) that is not superseded (`P097`: rest on its successor); another component's needs `depends on` (`P091`). |
 
 - **`scope`** entries come before the properties and the child rules (§4, `scope`).
-- **Child rules.** A rule may hold nested `rule "Title" { … }` blocks after its properties. A child
-  has its own flat id, the slug of its own title, never prefixed by its parent's, and its parent
-  is recorded: `heavy-parcels` has `parent` `shipping-price`. A child inherits the scopes of its
+- **Child rules.** A rule may hold nested `rule "Title" { … }` blocks after its properties. A child's
+  id is its parent's id, `/`, and the slug of its own title, and its parent is recorded:
+  `shipping-price/heavy-parcels` has `parent` `checkout/shipping-price`. A child inherits the scopes of its
   parents and of its component. Any other block in a rule is `P110`.
 - **A parent that only groups.** A rule with child rules and no property at all is a heading: it
   needs no `when`, `then` or `verify`, and its children prove it. Any parent also gets a
@@ -619,7 +619,7 @@ the reference names, that sit under it, or that contain it:
 
 - `--ref checkout` keeps everything of the component, including its glossary.
 - `--ref checkout/shipping-price` keeps the rule view of that rule; a child rule is cited the same
-  way (`--ref checkout/heavy-parcels`).
+  way (`--ref checkout/shipping-price/heavy-parcels`).
 - `--ref checkout/peak` (a term) keeps its glossary.
 - `--ref checkout/Order` or `--ref checkout/Order/pay` (a machine or one of its events) keeps the
   state-machine view.
@@ -727,9 +727,9 @@ before anything ran:
 ```text
 untested missing checkout/shipping-price [unit]
                  examples/shop/specs/checkout.probata:19
-test     missing checkout/heavy-parcels [unit]
+test     missing checkout/shipping-price/heavy-parcels [unit]
                  tests/shipping_test.rs:3
-untested missing checkout/free-over-50 [unit]
+untested missing checkout/shipping-price/free-over-50 [unit]
                  examples/shop/specs/checkout.probata:30
 manual   advice  checkout/buyer-completes-purchase [manual]
                  examples/shop/specs/checkout.probata:46
@@ -746,8 +746,8 @@ untested missing checkout/Order/cancel [unit]
                  examples/shop/specs/checkout.probata:42
 composition missing checkout/shipping-price
                  checkout/shipping-price examples/shop/specs/checkout.probata:19
-                 checkout/free-over-50 examples/shop/specs/checkout.probata:30
-                 checkout/heavy-parcels examples/shop/specs/checkout.probata:24
+                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.probata:30
+                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
 pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 adequate to judge (probata judge)
@@ -793,7 +793,7 @@ Before each task it prints `▶ <method> / <task> (<n> checks)`; then one line p
 
 ```text
 ▶ unit / bazel-unit (2 checks)
-✓ checkout/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
+✓ checkout/shipping-price/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
 ✓ checkout/Order/pay[unit]  Bazel passed: //examples/shop:order_test
 ```
 
@@ -870,10 +870,10 @@ Computes the state of every unit, rules and machine events, from the ledger agai
 · checkout/Order/deliver             not verified (unit) — unit untested missing
 · checkout/Order/pay                 not verified (unit) — unit test missing
 · checkout/Order/ship                not verified (unit) — unit untested missing
-· checkout/free-over-50              not verified (unit) — unit untested missing
-· checkout/heavy-parcels             not verified (unit) — unit test missing
+· checkout/shipping-price/free-over-50              not verified (unit) — unit untested missing
+· checkout/shipping-price/heavy-parcels             not verified (unit) — unit test missing
 · checkout/refund-window             not verified (unit) — unit untested missing
-· checkout/shipping-price            not verified (unit, composition missing, checkout/heavy-parcels, checkout/free-over-50) — unit untested missing
+· checkout/shipping-price            not verified (unit, composition missing, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — unit untested missing
 ! checkout/buyer-completes-purchase  manual (manual) — manual manual advice
 1 manual checks
 
@@ -959,7 +959,7 @@ A test links itself to a rule or a machine event, and the method it exercises, w
 comment:
 
 ```text
-// spec: checkout/heavy-parcels [unit]
+// spec: checkout/shipping-price/heavy-parcels [unit]
 # spec: checkout/shipping-price [unit, cli]
 // spec: checkout/Order/pay [unit]
 ```
@@ -1048,8 +1048,8 @@ are listed apart with their reason. Problems are printed last as
   "versioned_files": 8,                  // every file git tracks under the root
   "rules": [
     {
-      "ref": "checkout/heavy-parcels",
-      "cited_by": [ { "method": "unit", "file": "tests/shipping_test.rs", "line": 3, "ref": "checkout/heavy-parcels" } ]
+      "ref": "checkout/shipping-price/heavy-parcels",
+      "cited_by": [ { "method": "unit", "file": "tests/shipping_test.rs", "line": 3, "ref": "checkout/shipping-price/heavy-parcels" } ]
     }
   ],
   "machines": [
@@ -1057,7 +1057,7 @@ are listed apart with their reason. Problems are printed last as
   ],
   "files": [
     { "file": "src/checkout/shipping.rs", "lines": 12, "component": "checkout",
-      "cites": [], "implements": ["checkout/shipping-price", "checkout/heavy-parcels", "checkout/free-over-50"],
+      "cites": [], "implements": ["checkout/shipping-price", "checkout/shipping-price/heavy-parcels", "checkout/shipping-price/free-over-50"],
       "exempt": false }
   ],
   "problems": [
@@ -1364,7 +1364,7 @@ events, the tests that cite them and the runners that run those tests, with ever
   ],
   "rules": [
     {
-      "ref": "checkout/heavy-parcels",
+      "ref": "checkout/shipping-price/heavy-parcels",
       "component": "checkout",
       "title": "Heavy parcels",
       "parent": "checkout/shipping-price",
@@ -1459,7 +1459,7 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
   },
   "reopens": {
     "tests": ["tests/shipping_test.rs"],
-    "judgements": [ { "ref": "checkout/heavy-parcels", "kind": "adequate" } ]
+    "judgements": [ { "ref": "checkout/shipping-price/heavy-parcels", "kind": "adequate" } ]
   }
 }
 ```

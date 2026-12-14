@@ -76,7 +76,7 @@ class Places(unittest.TestCase):
         self.assertIn(old, text)
         self.spec.write_text(text.replace(old, new))
 
-    # spec: verification/screens-need-a-place [cli]
+    # spec: verification/rules-are-proved-where-they-are-seen/screens-need-a-place [cli]
     def test_a_component_with_screens_needs_a_place(self):
         self.cli(0, "check")
         self.edit("  seen in: snapshot\n", "")
@@ -85,7 +85,7 @@ class Places(unittest.TestCase):
         self.edit('  screens [cart, checkout]\n', '  screens [cart, checkout]\n  seen in snapshot\n')
         self.cli(0, "check")
 
-    # spec: verification/invalid-places-and-screens [cli]
+    # spec: verification/rules-are-proved-where-they-are-seen/invalid-places-and-screens [cli]
     def test_unknown_places_and_screen_ids_are_refused(self):
         for old, new, line in [
             ("seen in: snapshot", "seen in: browser", 17),
@@ -99,7 +99,7 @@ class Places(unittest.TestCase):
                 self.assertIn(f"cart.probata:{line}:", self.cli(1, "check"))
                 self.assertIn("error[P131]", self.cli(1, "check"))
 
-    # spec: verification/methods-must-see-the-place [cli]
+    # spec: verification/rules-are-proved-where-they-are-seen/methods-must-see-the-place [cli]
     def test_a_rule_proved_below_its_place_fails_check_before_anything_runs(self):
         self.edit("seen in: snapshot", "seen in: app")
         message = self.cli(1, "check")
@@ -111,7 +111,7 @@ class Places(unittest.TestCase):
         self.edit("verify: [shots]", "verify: [unit]")
         self.assertIn("error[P132]", self.cli(1, "check"))
 
-    # spec: verification/outputs-carry-the-places [cli]
+    # spec: verification/rules-are-proved-where-they-are-seen/outputs-carry-the-places [cli]
     def test_validate_graph_and_view_carry_the_places(self):
         want = {
             "methods": {"unit": "test", "shots": "snapshot"},
@@ -122,7 +122,7 @@ class Places(unittest.TestCase):
         self.assertEqual(json.loads(self.cli(0, "graph"))["places"], want)
         self.assertEqual(json.loads(self.cli(0, "view"))["places"], want)
 
-    # spec: verification/places-are-read [cli]
+    # spec: verification/rules-are-proved-where-they-are-seen/places-are-read [cli]
     def test_places_are_canonical_as_written(self):
         self.cli(0, "fmt", "--check", "cart.probata")
         self.spec.write_text(SPEC.replace("screens [cart, checkout]", "screens [ cart ,checkout ]")
@@ -130,7 +130,7 @@ class Places(unittest.TestCase):
         self.cli(0, "fmt", "cart.probata")
         self.assertEqual(self.spec.read_text(), SPEC)
 
-    # spec: verification/places-stay-out-of-fingerprints [cli]
+    # spec: verification/rules-are-proved-where-they-are-seen/places-stay-out-of-fingerprints [cli]
     def test_adding_or_changing_a_place_reopens_nothing(self):
         self.edit("  seen in: snapshot\n", "")
         self.edit('  screens [cart, checkout]\n', "")

@@ -136,7 +136,7 @@ mod tests {
         format!("{METHODS}\nrule \"Shows the total\" {{\n  when: \"w\"\n  then: \"t\"\n  verify: [{verify}]\n{seen}}}\n")
     }
 
-    // spec: verification/places-are-read [unit]
+    // spec: verification/rules-are-proved-where-they-are-seen/places-are-read [unit]
     #[test]
     fn places_are_read_from_methods_rules_and_components() {
         let src = "component x {\n  owns \"src/\"\n  seen in snapshot\n  screens [cart, checkout]\n}\n\nmethod unit uses bazel/test sees snapshot;\nmethod plain;\n\nrule \"Own\" {\n  when: \"w\"\n  then: \"t\"\n  verify: [unit]\n  seen in: test\n}\n\nrule \"Inherited\" {\n  when: \"w\"\n  then: \"t\"\n  verify: [unit]\n}\n";
@@ -152,7 +152,7 @@ mod tests {
         assert_eq!(v["rules"]["x/inherited"], json!({ "seen_in": "snapshot", "from": "component" }));
     }
 
-    // spec: verification/screens-need-a-place [unit]
+    // spec: verification/rules-are-proved-where-they-are-seen/screens-need-a-place [unit]
     #[test]
     fn a_component_with_screens_needs_a_place_for_every_rule() {
         let with_screens = rule("", "unit").replace("component x;", "component x {\n  screens [cart]\n}");
@@ -162,7 +162,7 @@ mod tests {
         assert!(codes(&defaulted).is_empty(), "{:?}", codes(&defaulted));
     }
 
-    // spec: verification/invalid-places-and-screens [unit]
+    // spec: verification/rules-are-proved-where-they-are-seen/invalid-places-and-screens [unit]
     #[test]
     fn unknown_places_and_invalid_screens_are_refused() {
         assert_eq!(codes(&rule("  seen in: browser\n", "unit")), [("P131".to_string(), 11)]);
@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(codes("component x;\n\nmethod manual sees app;\n"), [("P119".to_string(), 3)]);
     }
 
-    // spec: verification/methods-must-see-the-place [unit]
+    // spec: verification/rules-are-proved-where-they-are-seen/methods-must-see-the-place [unit]
     #[test]
     fn a_rule_proved_only_below_its_place_is_an_error() {
         for (seen, verify, want) in [
@@ -196,14 +196,14 @@ mod tests {
         assert!(diags[0].message.contains("unit sees test, shots sees snapshot"), "{}", diags[0].message);
     }
 
-    // spec: verification/grouping-rules-have-no-place [unit]
+    // spec: verification/rules-are-proved-where-they-are-seen/grouping-rules-have-no-place [unit]
     #[test]
     fn a_rule_that_only_groups_others_takes_no_place() {
         let src = format!("{METHODS}\nrule \"Group\" {{\n  seen in: app\n\n  rule \"Child\" {{\n    when: \"w\"\n    then: \"t\"\n    verify: [flow]\n  }}\n}}\n");
         assert_eq!(codes(&src), [("P131".to_string(), 7)]);
     }
 
-    // spec: verification/places-stay-out-of-fingerprints [unit]
+    // spec: verification/rules-are-proved-where-they-are-seen/places-stay-out-of-fingerprints [unit]
     #[test]
     fn the_place_stays_out_of_the_rule_fingerprint() {
         let hash = |src: String| {

@@ -454,17 +454,7 @@ impl<'a> Builder<'a> {
                 }
                 comp.terms.push(Term { id, says: says.unwrap_or_default(), loc: self.loc(s) });
             }
-            Some("rule") => {
-                if let Some(r) = self.method_rule(s, &comp.id) {
-                    let parent = format!("{}/{}", comp.id, r.id);
-                    comp.rules.push(r);
-                    for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("rule")) {
-                        let index = comp.rules.len();
-                        self.top(comp, child);
-                        if let Some(r) = comp.rules.get_mut(index) { r.parent = Some(parent.clone()); }
-                    }
-                }
-            }
+            Some("rule") => self.rule_tree(comp, s, None),
             Some("machine") => {
                 if let Some(m) = self.machine(s) {
                     comp.machines.push(m);
@@ -567,6 +557,20 @@ impl<'a> Builder<'a> {
             seen_in,
             loc: self.loc(s),
         })
+    }
+
+    /// A rule and the rules inside it. A child's id is its parent's id, `/`, and its own slug.
+    fn rule_tree(&mut self, comp: &mut Component, s: &Stmt, parent: Option<&str>) {
+        let Some(mut r) = self.method_rule(s, &comp.id) else { return };
+        if let Some(parent) = parent {
+            r.id = format!("{parent}/{}", r.id);
+            r.parent = Some(format!("{}/{parent}", comp.id));
+        }
+        let id = r.id.clone();
+        comp.rules.push(r);
+        for child in s.body.iter().flatten().filter(|x| x.keyword() == Some("rule")) {
+            self.rule_tree(comp, child, Some(&id));
+        }
     }
 
     /// `runner <method> "<path>" [{ setting: value … }]`.
@@ -807,11 +811,25 @@ mod tests {
         diags.iter().map(|d| format!("{}@{}: {}", d.code, d.pos.line, d.message)).collect()
     }
 
-    // spec: language/duplicate-names-identify-both-declarations [unit]
+    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/duplicate-names-identify-both-declarations [unit]
     #[test]
     fn duplicate_id_reports_the_later_declaration() {
         let src = "component x;\nmethod unit;\n\nterm plan {\n  says \"A plan.\";\n}\n\nrule \"Plan\" {\n  when: \"a [[plan]] is made\"\n  then: \"it is kept\"\n  verify: [unit]\n}\n";
         assert_eq!(codes(src), ["P070@8: `x/plan` is already declared at x.probata:4"]);
+    }
+
+    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/child-rules-extend-their-parent-s-reference [unit]
+    #[test]
+    fn children_with_one_title_under_two_parents_are_two_rules() {
+        let rule = |title: &str, body: &str| format!("rule \"{title}\" {{\n{body}}}\n");
+        let leaf = rule("Pago en línea", "  when: \"a\"\n  then: \"b\"\n  verify: [unit]\n");
+        let one = format!("component x;\nmethod unit;\n{}", rule("Cards", &leaf));
+        let two = format!("component x;\n{}{}", rule("Transfers", &leaf), rule("Cards", &leaf));
+        let (m, d) = crate::analyze(&[("one.probata".into(), one), ("two.probata".into(), two)]);
+        let ids: Vec<&str> = m.components["x"].rules.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["cards", "cards/pago-en-linea", "transfers", "transfers/pago-en-linea", "cards", "cards/pago-en-linea"]);
+        let got: Vec<String> = d.iter().map(|d| format!("{}@{}:{}", d.code, d.file, d.pos.line)).collect();
+        assert_eq!(got, ["P070@two.probata:9", "P070@two.probata:10"]);
     }
 
     #[test]

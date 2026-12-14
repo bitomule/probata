@@ -293,7 +293,8 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
                 why.entry(comp_of(r)).or_default().insert(tag);
                 // A mark may name an event (`Machine/event`): only rules are listed.
                 let unit: Vec<&str> = r.splitn(3, '/').collect();
-                touched.entry(comp_of(r)).or_default().insert(unit[..unit.len().min(2)].join("/"));
+                let machine = unit.get(1).is_some_and(|u| u.starts_with(|ch: char| ch.is_ascii_uppercase()));
+                touched.entry(comp_of(r)).or_default().insert(if machine { unit[..2].join("/") } else { r.clone() });
             }
         }
     }
@@ -310,7 +311,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
         for r in rs {
             if model.components.contains_key(&r.component) {
                 why.entry(r.component.clone()).or_default().insert("reopens");
-                touched.entry(r.component.clone()).or_default().extend(r.rules.iter().filter(|u| u.matches('/').count() == 1).cloned());
+                touched.entry(r.component.clone()).or_default().extend(r.rules.iter().filter(|u| !u.split('/').nth(1).is_some_and(|x| x.starts_with(|ch: char| ch.is_ascii_uppercase()))).cloned());
             }
         }
     }

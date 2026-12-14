@@ -550,7 +550,7 @@ mod tests {
         assert_eq!(f.stmts[2].props.as_ref().unwrap()[0].name, "test");
     }
 
-    // spec: language/report-errors-after-a-missing-colon [unit]
+    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/report-errors-after-a-missing-colon [unit]
     #[test]
     fn a_property_without_a_colon_is_reported_and_skipped() {
         let f = parse("component x;\n\nrule \"R\" {\n  when \"no colon\"\n  then: \"ok\"\n}\n");

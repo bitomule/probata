@@ -60,8 +60,10 @@ pub fn resolve_ref(model: &Model, comp: &Component, r: &str) -> Result<String, S
                 || c.machines.iter().any(|x| x.id == *id)
                 || c.decisions.iter().any(|x| x.id == *id)
         }
-        [owner, event] => c.machines.iter().find(|m| m.id == *owner).is_some_and(|m| m.transitions.iter().any(|t| t.event == *event)),
-        _ => false,
+        [owner, event] if owner.starts_with(|ch: char| ch.is_ascii_uppercase()) => {
+            c.machines.iter().find(|m| m.id == *owner).is_some_and(|m| m.transitions.iter().any(|t| t.event == *event))
+        }
+        _ => c.rules.iter().any(|x| x.id == rest.join("/")),
     };
     if found { Ok(format!("{}/{}", c.id, rest.join("/"))) } else { Err(format!("`[[{r}]]` names nothing declared in `{}`", c.id)) }
 }

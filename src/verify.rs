@@ -28,7 +28,8 @@ fn hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex()[..32].to_string()
 }
 
-/// Fingerprint of a rule's meaning: its model without locations.
+/// Fingerprint of a rule's meaning: its model without locations, and without its id, title and
+/// parent, so a rename keeps what was proven.
 pub fn rule_hash(rule: &Rule) -> String {
     fn strip(v: &mut Value) {
         match v {
@@ -43,7 +44,9 @@ pub fn rule_hash(rule: &Rule) -> String {
     let mut v = serde_json::to_value(rule).unwrap_or_default();
     strip(&mut v);
     if let Value::Object(m) = &mut v {
-        m.remove("seen_in");
+        for name in ["seen_in", "id", "title", "parent"] {
+            m.remove(name);
+        }
     }
     hash(v.to_string().as_bytes())
 }
@@ -61,7 +64,40 @@ pub fn event_hash(m: &Machine, event: &str) -> String {
 }
 
 fn file_hash(root: &Path, f: &str) -> String {
-    std::fs::read(root.join(f)).map(|b| hash(&b)).unwrap_or_else(|_| "missing".into())
+    std::fs::read(root.join(f)).map(|b| hash(&without_mark_references(b))).unwrap_or_else(|_| "missing".into())
+}
+
+/// A file's bytes with the reference of each `spec:` and `implements:` mark left out: which rule
+/// a file marks is a link, not its content, so renaming a rule keeps the fingerprints of the
+/// files that mark it.
+fn without_mark_references(bytes: Vec<u8>) -> Vec<u8> {
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    if !has(b"spec:") && !has(b"implements:") {
+        return bytes;
+    }
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => return e.into_bytes(),
+    };
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let mut spans: Vec<(usize, usize)> = coverage::mark_spans(line);
+        spans.extend(crate::impact::mark_spans(line));
+        if spans.is_empty() {
+            out.push_str(line);
+            continue;
+        }
+        spans.sort();
+        let mut at = 0;
+        for (start, end) in spans {
+            if start >= at {
+                out.push_str(&line[at..start]);
+                at = end;
+            }
+        }
+        out.push_str(&line[at..]);
+    }
+    out.into_bytes()
 }
 
 fn owned(c: &Component, f: &str) -> bool {
@@ -540,7 +576,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // spec: verification/machine-events-are-checks [unit]
+    // spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/machine-events-are-checks [unit]
     #[test]
     fn each_event_of_a_machine_is_a_check_of_its_methods() {
         let root = monorepo("events");

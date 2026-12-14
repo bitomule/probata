@@ -202,8 +202,7 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
         }
     }
     let (cid, local) = match name.split_once('/') {
-        Some((c, n)) if !n.contains('/') => (c, n),
-        Some(_) => return None,
+        Some((c, n)) => (c, n),
         None => (comp, name),
     };
     let c = model.components.get(cid)?;
