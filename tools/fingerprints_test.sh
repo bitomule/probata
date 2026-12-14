@@ -145,7 +145,7 @@ class Fingerprints(unittest.TestCase):
         self.write("src/shop/total.rs", "3", "4")
         self.cli(0, "validate")
         entries = json.loads((self.root / ".probata/ledger/shop/methods/checkout/total/unit.json").read_text())["entries"]
-        self.assertEqual((len(entries), bool(entries[0]["inputs"]), "inputs" in entries[1]), (2, True, False))
+        self.assertEqual((len(entries), len(entries[0]["inputs"]) > 1, [i["role"] for i in entries[1]["inputs"]]), (2, True, ["kind"]))
 
     # spec: verification/results-say-what-they-rest-on/validate-says-why [cli]
     def test_validate_says_what_changed(self):
