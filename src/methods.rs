@@ -5,7 +5,7 @@ use crate::coverage::path_matches;
 use crate::process;
 use crate::ledger::{self, Inputs, JudgedEntry, Judgement};
 use crate::model::{Component, Machine, Model, Rule, RunnerDecl};
-use crate::verify::{self, Context, FileRun, Item, RuleStatus, State};
+use crate::verify::{self, Context, FileRun, Item, MISSING, RuleStatus, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -284,7 +284,11 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
             return Err(format!("asset `{pattern}` of {}/{} matches no tracked file", c.id, r.id));
         }
         for f in matched {
-            assets.insert(f.clone(), cx.file_hash(f));
+            let h = cx.file_hash(f);
+            if h == MISSING {
+                return Err(format!("asset `{f}` of {}/{} is missing or unreadable", c.id, r.id));
+            }
+            assets.insert(f.clone(), h);
         }
     }
     if !assets.is_empty() {
@@ -320,6 +324,11 @@ pub fn evaluate_event(cx: &Context, c: &Component, m: &Machine, event: &str) -> 
     })
 }
 
+/// The first file of `role` that git tracks but whose content cannot be read, said as a reason.
+fn unreadable(role: &str, hashes: &BTreeMap<String, String>) -> Option<String> {
+    hashes.iter().find(|(_, h)| h.as_str() == MISSING).map(|(f, _)| format!("{role} `{f}` is missing or unreadable"))
+}
+
 fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Evaluation, String> {
     let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder, criteria, evidence, assets } = subject;
     let mut items = vec![];
@@ -352,6 +361,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                     files.insert(f.clone(), cx.file_hash(f));
                 }
             }
+            if missing.is_none() {
+                missing = unreadable("evidence", &files);
+            }
             let mut ji = Inputs::default();
             ji.add("meaning", "rule", meaning.clone());
             ji.add("method", method, digest(json!(["judgment/1", j.kind, j.by])));
@@ -365,9 +377,12 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 if code.is_empty() && missing.is_none() {
                     missing = Some("no code to read: no file implements it, matches its scopes or belongs to its component".into());
                 }
-                for f in code {
+                let code: Vec<(String, String)> = code.into_iter().map(|f| { let h = cx.file_hash(&f); (f, h) }).collect();
+                if missing.is_none() {
+                    missing = code.iter().find(|(_, h)| h == MISSING).map(|(f, _)| format!("code `{f}` is missing or unreadable"));
+                }
+                for (f, h) in code {
                     item.read.push(format!("[{method}] code {f}"));
-                    let h = cx.file_hash(&f);
                     ji.add("code", f, h);
                 }
             }
@@ -463,7 +478,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         let mut fpi = Inputs::default();
         for (role, f) in &roles {
             let h = cx.file_hash(f);
-            if h == "missing" {
+            if h == MISSING {
                 return Err(format!("runner {method}: missing or unreadable input {f}"));
             }
             fpi.add(role, f.clone(), h);
