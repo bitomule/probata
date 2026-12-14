@@ -161,6 +161,17 @@ pub fn scope(c:&Component,r:&Rule)->BTreeSet<String>{
     paths
 }
 
+/// The code an agent or a person judge reads: the files that implement the unit and the files its
+/// scopes match, or every file its component owns when nothing implements it.
+fn code_read(cx: &Context, c: &Component, reference: &str, scopes: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut files: BTreeSet<String> = match cx.implementations.get(reference) {
+        Some(linked) => linked.clone(),
+        None => cx.owned_files(c).iter().cloned().collect(),
+    };
+    files.extend(cx.files.iter().filter(|f| scopes.iter().any(|p| path_matches(p, f))).cloned());
+    files
+}
+
 /// What a check proves: a rule, or an event of a machine.
 struct Subject<'a> {
     reference: String,
@@ -279,7 +290,13 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                     files.insert(f.clone(), cx.file_hash(f));
                 }
             }
-            let fp = digest(json!(["judgment/1", method, j.kind, j.by, meaning, criteria, files]));
+            let fp = if j.looks_at_files() {
+                digest(json!(["judgment/1", method, j.kind, j.by, meaning, criteria, files]))
+            } else {
+                let code: BTreeMap<_, _> = code_read(cx, c, &reference, &scopes).into_iter().map(|f| { let h = cx.file_hash(&f); (f, h) }).collect();
+                item.read.extend(code.keys().map(|f| format!("[{method}] code {f}")));
+                digest(json!(["judgment/1", method, j.kind, j.by, meaning, criteria, files, code]))
+            };
             let path = cx.root.join(".probata/ledger").join(&c.id).join("methods").join(&ledger_id).join(format!("{method}.json"));
             item.read.extend(criteria.iter().map(|t| format!("[{method}] criterion: {t}")));
             item.read.extend(files.keys().map(|f| format!("[{method}] evidence {f}")));

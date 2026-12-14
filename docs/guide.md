@@ -163,7 +163,8 @@ rule "Shipping price" {
 A child is a rule of its own: its ID is its parent's followed by the slug of its own title,
 `checkout/shipping-price/heavy-parcels`, and a test cites it by that ID. Two children with the
 same title under different parents are different rules; moving a rule to another parent changes
-its ID, and `probata rename <old> --to <new>` rewrites the marks and moves its results. A parent may hold no properties of its own, as a plain heading; its
+its ID, and `probata rename <old> --to <new>` rewrites the marks and moves its results, to another component's ledger too when the rule
+moved there. A rename that would overwrite results already recorded is refused and writes nothing. A parent may hold no properties of its own, as a plain heading; its
 children then prove it. Whoever validates a parent also reviews that it and its direct children
 say what it promises (see [Judging](#judging)).
 
@@ -646,7 +647,10 @@ probata judge checkout/the-receipt-reads-well met --method look --by agent \
 ```
 
 The judgment rests on the rule, its criteria, the method and its judge, and the content of each
-evidence file: a new capture asks for it again. When the rule must match an approved design, name
+evidence file: a new capture asks for it again. An `agent` or a `person` judgment also rests on the
+code it reads: the files marked `implements:` the rule (or its component or a parent rule) and the
+files its scopes match, or every file the component owns when nothing is marked as implementing
+the rule. A change to that code asks for it again; a change elsewhere does not. When the rule must match an approved design, name
 it with `assets: ["design/receipt.png"]`: its content becomes part of what the rule means, so a
 new version of the design reopens the rule's tests and judgments, and the judge reads it beside
 the captures. It does not hold back the adequate judgement of
