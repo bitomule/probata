@@ -74,7 +74,7 @@ machine Bill {
 }
 '''
 PAY = "shop/take-payment"
-PROPS = {"when": "Ready", "then": "Pay", "validate": ["unit", "cli"]}
+PROPS = {"when": "Ready", "then": "Pay", "verify": ["unit", "cli"]}
 MARK = "# " + "spec: "
 TEST = "pass\n" + MARK + PAY + " [unit]\n"
 
