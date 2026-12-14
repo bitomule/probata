@@ -44,7 +44,7 @@ pub fn rule_hash(rule: &Rule) -> String {
     let mut v = serde_json::to_value(rule).unwrap_or_default();
     strip(&mut v);
     if let Value::Object(m) = &mut v {
-        for name in ["seen_in", "id", "title", "parent"] {
+        for name in ["id", "title", "parent"] {
             m.remove(name);
         }
     }
@@ -678,8 +678,12 @@ pub(crate) mod tests {
         let root = repo("judgment", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("src/x.rs", "fn x() {}\n"), ("notes.txt", "n")]);
         let [look, read] = <[String; 2]>::try_from(judgment_fingerprints(&root)).unwrap();
         std::fs::write(root.join("notes.txt"), "changed").unwrap();
-        std::fs::write(root.join("src/x.rs"), "fn x() { 1; }\n").unwrap();
         assert_eq!(judgment_fingerprints(&root), [look.clone(), read.clone()]);
+        std::fs::write(root.join("src/x.rs"), "fn x() { 1; }\n").unwrap();
+        let edited = judgment_fingerprints(&root);
+        assert_eq!(edited[0], look, "a capture judge does not read the code");
+        assert_ne!(edited[1], read, "an agent judge reads the code its component owns");
+        let read = edited[1].clone();
         std::fs::write(root.join("shots/a.png"), "second").unwrap();
         let after = judgment_fingerprints(&root);
         assert_ne!(after[0], look);
@@ -700,6 +704,45 @@ pub(crate) mod tests {
         judge(&cx, &args("read", "agent")).unwrap();
         let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
         assert!(e.items.is_empty() && e.review.is_none(), "{:?}", e.items);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    const CODE_JUDGED: &str = "component x {\n  owns \"src/\"\n}\n\nmethod read judged agent;\n\nrule \"Safe\" {\n  scope \"shared/flags.rs\"\n\n  when: \"a request arrives\"\n  then: \"it is refused\"\n  verify: [read]\n  criteria: [\"Nothing is allowed\"]\n}\n";
+
+    // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-rests-on-the-code-it-reads [unit]
+    #[test]
+    fn a_code_judgment_rests_on_the_code_it_reads() {
+        let linked = concat!("// ", "implements: x/safe\nfn allowed() -> bool { false }\n");
+        let root = repo("code-judgment", &[
+            ("specs/x.probata", CODE_JUDGED),
+            ("src/safe.rs", linked),
+            ("src/other.rs", "fn other() {}\n"),
+            ("shared/flags.rs", "const FLAG: bool = false;\n"),
+            ("lib/z.rs", "fn z() {}\n"),
+        ]);
+        let judgment = || {
+            let ws = crate::load(&[root.join("specs")], &root);
+            let cx = context(&ws.model, &root).unwrap();
+            let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/safe").unwrap()).unwrap();
+            let j = e.judgments.into_iter().next().unwrap();
+            (j.fingerprint, j.read)
+        };
+        let (before, read) = judgment();
+        assert!(read.iter().any(|l| l == "[read] code src/safe.rs") && read.iter().any(|l| l == "[read] code shared/flags.rs"), "{read:?}");
+        assert!(!read.iter().any(|l| l == "[read] code src/other.rs"), "{read:?}");
+        std::fs::write(root.join("lib/z.rs"), "fn z() { 1; }\n").unwrap();
+        std::fs::write(root.join("src/other.rs"), "fn other() { 1; }\n").unwrap();
+        assert_eq!(judgment().0, before, "neither linked nor in scope");
+        std::fs::write(root.join("src/safe.rs"), linked.replace("false", "true")).unwrap();
+        let implementation = judgment().0;
+        assert_ne!(implementation, before, "the linked implementation");
+        std::fs::write(root.join("shared/flags.rs"), "const FLAG: bool = true;\n").unwrap();
+        let scoped = judgment().0;
+        assert_ne!(scoped, implementation, "a scoped file");
+        std::fs::write(root.join("src/safe.rs"), "fn allowed() -> bool { true }\n").unwrap();
+        let unlinked = judgment().0;
+        std::fs::write(root.join("src/other.rs"), "fn other() { 2; }\n").unwrap();
+        assert_ne!(judgment().0, unlinked, "without a link, every file the component owns");
         let _ = std::fs::remove_dir_all(&root);
     }
 
