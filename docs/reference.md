@@ -608,7 +608,11 @@ probata status [specs…] [--root dir] [--json] [--strict]
 probata merge-ledger <base> <ours> <theirs> [path]
 probata register-merge-driver [program] [--root dir]
 probata lsp
+probata version
 ```
+
+Every command takes `--help` or `-h`: it prints that command's usage and exits 0 without doing
+anything else. `probata --help` lists every command.
 
 Spec paths default to `specs/` if present, otherwise the project root. Folders are searched for `.probata` files as described in §1. Under
 `bazel run`, the tool changes to the directory where the command was typed

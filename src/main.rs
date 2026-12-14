@@ -56,11 +56,37 @@ usage:
                                 does and the methods that use it; reads descriptors, runs nothing
   probata install <folder> [--root dir] [--replace]
                                 check an extension's descriptor and copy it to extensions/<name>; runs nothing
+  probata merge-ledger <base> <ours> <theirs> [path]
+                                git merge driver for ledger files: join the two versions into <ours>
   probata register-merge-driver [program] [--root dir]
                                 route .probata/ledger through `probata merge-ledger` in this repo
   probata lsp                   language server over stdio (diagnostics, formatting, completion, hover,
                                 go to definition), for VS Code or any LSP editor
+  probata version               print the version (also --version)
+
+every command takes --help or -h: print its usage and do nothing else
 ";
+
+fn asks_for_help(arg: &String) -> bool {
+    arg == "--help" || arg == "-h"
+}
+
+fn usage_of(command: &str) -> Option<String> {
+    let mut wanted = false;
+    let mut text = String::new();
+    for line in USAGE.lines() {
+        if let Some(entry) = line.strip_prefix("  probata ") {
+            wanted = entry.split_whitespace().next() == Some(command);
+        } else if !line.starts_with("   ") {
+            wanted = false;
+        }
+        if wanted {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    (!text.is_empty()).then(|| format!("usage:\n{text}"))
+}
 
 
 fn cmd_check(args: &[String]) -> ExitCode {
@@ -668,6 +694,17 @@ fn main() -> ExitCode {
         let _ = std::env::set_current_dir(dir);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((command, rest)) = args.split_first() {
+        if asks_for_help(command) {
+            print!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        let command = if command == "--version" { "version" } else { command };
+        if rest.iter().any(asks_for_help) && let Some(usage) = usage_of(command) {
+            print!("{usage}");
+            return ExitCode::SUCCESS;
+        }
+    }
     match args.first().map(String::as_str) {
         Some("--version" | "version") => {
             println!("probata {}", env!("CARGO_PKG_VERSION"));
