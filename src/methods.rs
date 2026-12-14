@@ -17,7 +17,7 @@ pub mod package;
 
 const PROTOCOL: &str = "probata.methods/1";
 pub fn digest(v: Value) -> String {
-    blake3::hash(v.to_string().as_bytes()).to_hex()[..32].to_string()
+    blake3::hash(crate::canonical::json(&v).as_bytes()).to_hex()[..32].to_string()
 }
 
 fn relative(p: &str) -> bool {

@@ -58,6 +58,36 @@ rust_test(
     edition = "2024",
 )
 
+# The library as a program that turns on serde_json's `preserve_order` links it. Its golden tests
+# must see the same fingerprints and ledger bytes as the default build.
+rust_library(
+    name = "lib_preserve_order",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = [
+            "src/main.rs",
+            "src/lsp.rs",
+        ],
+    ),
+    crate_name = "probata",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    version = "0.3.2",
+    deps = [
+        "@crates_preserve_order//:blake3",
+        "@crates_preserve_order//:serde",
+        "@crates_preserve_order//:serde_json",
+    ],
+)
+
+rust_test(
+    name = "preserve_order_test",
+    size = "small",
+    args = ["canonical::"],
+    crate = ":lib_preserve_order",
+    edition = "2024",
+)
+
 # Unit tests of the command line and the language server.
 rust_test(
     name = "cli_test",

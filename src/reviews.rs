@@ -30,7 +30,7 @@ fn contract(cx: &Context, c: &Component, r: &Rule) -> Value {
     for field in ["parent", "has_children", "rests_on"] {
         meaning.remove(field);
     }
-    json!({"kind":"rule","ref":format!("{}/{}",c.id,r.id),"digest":blake3::hash(json!([meaning,decisions]).to_string().as_bytes()).to_hex().to_string()})
+    json!({"kind":"rule","ref":format!("{}/{}",c.id,r.id),"digest":blake3::hash(crate::canonical::json(&json!([meaning,decisions])).as_bytes()).to_hex().to_string()})
 }
 
 pub fn composition(cx: &Context, c: &Component, r: &Rule) -> Result<Composition, String> {

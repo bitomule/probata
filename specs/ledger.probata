@@ -1,5 +1,6 @@
 component ledger {
   owns "src/ledger.rs"
+  owns "src/canonical.rs"
 }
 
 rule "Merging branches keeps recent passes and preserves objections" {
@@ -20,4 +21,10 @@ rule "Merging branches keeps recent passes and preserves objections" {
     then: "Refuse the merge and leave our file untouched so the developer can resolve the conflict."
     verify: [unit, cli]
   }
+}
+
+rule "Every program that links Probata reads the same ledger" {
+  when: "Two programs record and read the same ledger, and another dependency of one of them turns on serde_json's `preserve_order` feature"
+  then: "Both compute the same fingerprints and write the same ledger bytes, so what one records as valid the other reads as valid: every fingerprint digests JSON with the keys of each object sorted at every depth and arrays in their order"
+  verify: [unit]
 }

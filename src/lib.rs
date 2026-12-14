@@ -3,6 +3,7 @@
 //! Reading never runs a method nor writes a file. The command line and the language server are
 //! the `cli` feature's binary.
 
+pub mod canonical;
 pub mod changes;
 pub mod context;
 pub mod coverage;

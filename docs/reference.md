@@ -1297,6 +1297,11 @@ keeps it, and changing its title, its parent, any property or the ADRs it rests 
 event's meaning is hashed over its transitions (sources, target and guard) and the methods its
 machine lists. A file is hashed over its bytes. Only files git tracks count.
 
+Every JSON value a fingerprint hashes is written with the keys of each object sorted at every
+depth and arrays in their order, whatever serde_json features the program that links Probata turns
+on, so the command line and any program that links the library compute the same fingerprints and
+read the same ledger.
+
 - A **method check's fingerprint**, for one rule or event and one method, covers the check's
   identity, the meaning of the rule or event, the runner and its settings, and every versioned
   file the check can depend on: the test files that cite it for that method (`test`), the files

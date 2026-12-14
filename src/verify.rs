@@ -48,19 +48,19 @@ pub fn rule_hash(rule: &Rule) -> String {
             m.remove(name);
         }
     }
-    hash(v.to_string().as_bytes())
+    hash(crate::canonical::json(&v).as_bytes())
 }
 
 /// Fingerprint of a decision's meaning: its status, texts and links, without locations.
 pub fn decision_hash(d: &crate::model::Decision) -> String {
     let v = serde_json::json!({ "status": d.status, "title": d.title, "body": d.body, "supersedes": d.supersedes.as_ref().map(|l| &l.path), "superseded_by": d.superseded_by });
-    hash(v.to_string().as_bytes())
+    hash(crate::canonical::json(&v).as_bytes())
 }
 
 /// Fingerprint of an event's meaning: its transitions and the methods that prove it.
 pub fn event_hash(m: &Machine, event: &str) -> String {
     let meaning: Vec<_> = m.transitions.iter().filter(|t| t.event == event).map(|t| (&t.from, &t.to, &t.guard)).collect();
-    hash(serde_json::json!([meaning, m.verify]).to_string().as_bytes())
+    hash(crate::canonical::json(&serde_json::json!([meaning, m.verify])).as_bytes())
 }
 
 /// A file's text as it is hashed, with the references of its marks left out; `None` when it is
