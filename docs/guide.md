@@ -581,8 +581,9 @@ to the ledger for each check that passes. The fingerprint of a check covers the 
 cite it, the code its component owns, the rule's scope, the runner and the meaning of the rule.
 Run it again with nothing changed and nothing runs. `--all` runs every check, even those that
 already passed. The complete results of each run go to `.probata/runs/results.json`, which `verify`
-keeps out of git. A check that fails or runs out of time writes nothing and makes `verify` exit
-`1`. If its files change while it runs, a check that passed writes nothing either: the pass would
+keeps out of git. A check that fails or runs out of time is recorded `unmet` at its fingerprint, so `validate` lists
+it as unmet and `verify` does not run it again until something it rests on changes, and `verify`
+exits `1`. If its files change while it runs, a check that passed writes nothing either: the pass would
 claim code it never saw.
 
 ### Judging
@@ -737,8 +738,8 @@ that item rests on:
 
 So a change re-opens only the items that rest on it. Above, the code changed but neither the rule
 nor the tests did: the checks must run again, and the adequate judgements still hold. Changing one
-component re-opens only that component's items; everything else stays valid. A change to an ADR
-re-opens the judgements of the rules that rest on it, not their checks. Moving a rule or
+component re-opens only that component's items; everything else stays valid. An ADR is part of the
+meaning of the rules that rest on it, so a change to it re-opens their checks and judgements. Moving a rule or
 reformatting its file changes nothing, because a rule's meaning is its model without positions.
 Nothing stays green by inertia.
 

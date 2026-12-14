@@ -1331,8 +1331,8 @@ Validation is therefore incremental: a change re-opens only the items whose fing
 A change to one component's code, tests or rules re-opens that component's checks; every other
 check stays valid. A change to the code re-opens the checks, not the adequate judgement; a change to
 a test re-opens both for the units it cites; a change to a file in scope re-opens the checks of
-the rules whose scope includes it; a change to an ADR re-opens the adequate judgements of the
-rules that rest on it, not their checks; a change to a child rule re-opens the composition
+the rules whose scope includes it; a change to an ADR, part of the meaning of the rules that
+rest on it, re-opens their checks and judgements; a change to a child rule re-opens the composition
 judgement of its parent.
 
 ### States
