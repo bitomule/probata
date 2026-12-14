@@ -5,7 +5,7 @@ use crate::coverage::path_matches;
 use crate::process;
 use crate::ledger::{self, JudgedEntry, Judgement};
 use crate::model::{Component, Machine, Model, Rule, RunnerDecl};
-use crate::verify::{self, Context, FileRun, Item, RuleStatus, State};
+use crate::verify::{self, Context, FileRun, Item, MISSING, RuleStatus, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -224,7 +224,11 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
             return Err(format!("asset `{pattern}` of {}/{} matches no tracked file", c.id, r.id));
         }
         for f in matched {
-            assets.insert(f.clone(), cx.file_hash(f));
+            let h = cx.file_hash(f);
+            if h == MISSING {
+                return Err(format!("asset `{f}` of {}/{} is missing or unreadable", c.id, r.id));
+            }
+            assets.insert(f.clone(), h);
         }
     }
     if !assets.is_empty() {
@@ -260,6 +264,11 @@ pub fn evaluate_event(cx: &Context, c: &Component, m: &Machine, event: &str) -> 
     })
 }
 
+/// The first file of `role` that git tracks but whose content cannot be read, said as a reason.
+fn unreadable(role: &str, hashes: &BTreeMap<String, String>) -> Option<String> {
+    hashes.iter().find(|(_, h)| h.as_str() == MISSING).map(|(f, _)| format!("{role} `{f}` is missing or unreadable"))
+}
+
 fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Evaluation, String> {
     let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder, criteria, evidence, assets } = subject;
     let mut items = vec![];
@@ -291,6 +300,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                     files.insert(f.clone(), cx.file_hash(f));
                 }
             }
+            if missing.is_none() {
+                missing = unreadable("evidence", &files);
+            }
             let fp = if j.looks_at_files() {
                 digest(json!(["judgment/1", method, j.kind, j.by, meaning, criteria, files]))
             } else {
@@ -298,6 +310,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 let code: BTreeMap<_, _> = code_read(cx, c, &reference, &scopes).into_iter().map(|f| { let h = cx.file_hash(&f); (f, h) }).collect();
                 if code.is_empty() && missing.is_none() {
                     missing = Some("no code to read: no file implements it, matches its scopes or belongs to its component".into());
+                }
+                if missing.is_none() {
+                    missing = unreadable("code", &code);
                 }
                 item.read.extend(code.keys().map(|f| format!("[{method}] code {f}")));
                 digest(json!(["judgment/1", method, j.kind, j.by, meaning, criteria, files, code]))
@@ -376,7 +391,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         }
         inputs.insert(d.path.clone());
         let hashes: BTreeMap<_, _> = inputs.iter().map(|f| (f, cx.file_hash(f))).collect();
-        if let Some((file, _)) = hashes.iter().find(|(_, h)| h.as_str() == "missing") {
+        if let Some((file, _)) = hashes.iter().find(|(_, h)| h.as_str() == MISSING) {
             return Err(format!("runner {method}: missing or unreadable input {file}"));
         }
         let id = format!("{reference}[{method}]");
