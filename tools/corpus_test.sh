@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration [cli]
+# spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/each-hard-case-gives-what-the-readme-says [cli]
 # The parity corpus (corpus/parity): each hard case gives what its README says, through the CLI.
 set -euo pipefail
 bin="${1:-probata}"
@@ -20,6 +20,12 @@ import unittest
 PROBATA = sys.argv.pop()
 BAZEL = Path(sys.argv.pop())
 CORPUS = Path(sys.argv.pop())
+WRONG = {
+    "billing/refund-what-is-left": "Paying the whole amount again",
+    "billing/refunds-are-recorded": "Recording the refund without its order",
+    "shipping/refunds-are-recorded": "Recording the shipping refund without its parcel",
+    "shipping/parcels-are-weighed": "One price for every parcel",
+}
 REASONING = ("--reasoning", "The test feeds the case and checks the outcome the rule names")
 
 
@@ -58,6 +64,9 @@ class Corpus(unittest.TestCase):
 
     def checks_of(self, subject):
         return [(m, s) for k, sub, m, s in self.items() if k == "test" and sub == subject]
+
+    def unit_checks(self):
+        return [(sub, s) for k, sub, m, s in self.items() if k == "test" and m == "unit"]
 
     def test_titles_that_collide_across_files_are_two_rules(self):
         self.assertEqual(self.checks_of("billing/refunds-are-recorded"), [("unit", "missing")])
@@ -103,6 +112,29 @@ class Corpus(unittest.TestCase):
         self.assertEqual(changes["billing/refunds-name-their-reason"], "new")
         self.assertEqual(changes["shipping/refunds-are-recorded"], "unchanged")
         self.assertIn("tests/billing_test.py", graph["against"]["reopens"]["tests"])
+
+    # spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/a-change-only-the-suite-reads-is-found-incrementally [cli]
+    def test_a_change_only_the_suite_reads_fails_its_checks_incrementally(self):
+        self.cli(1, "verify")
+        for rule, wrong in WRONG.items():
+            self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
+        self.cli(0, "validate", "--list")
+        self.runs()
+        parcels = self.root / "src" / "shipping" / "parcels.py"
+        parcels.write_text(parcels.read_text().replace("return 4 if", "return 5 if"))
+        shipping = self.root / "tests" / "shipping_test.py"
+        shipping.write_text(shipping.read_text().replace("price(1) == 4", "price(1) == 5"))
+        both = ["billing/refund-what-is-left", "billing/refunds-are-recorded"]
+        self.assertEqual(self.unit_checks(), [(rule, "stale") for rule in both])
+        self.assertIn("changed suite src/shipping/parcels.py", self.cli(1, "validate", "--list", "--why"))
+        out = self.cli(1, "verify", stdout=True)
+        self.assertIn("//tests:smoke_test", self.runs(), "a plain verify runs the suite again")
+        self.assertEqual(self.unit_checks(), [(rule, "unmet") for rule in both])
+        for rule in both:
+            line = next(l for l in out.splitlines() if l.startswith(f"\u2717 {rule}[unit]"))
+            self.assertIn("//tests:smoke_test", line)
+        self.cli(1, "verify", "--all")
+        self.assertEqual(self.unit_checks(), [(rule, "unmet") for rule in both], "--all agrees")
 
 
 unittest.main(argv=["corpus"], verbosity=2)
