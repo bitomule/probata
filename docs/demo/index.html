@@ -103,7 +103,7 @@ footer { margin-top: 60px; font-size: 0.85rem; color: var(--muted); }
 <main>
 
 <h1>Probata, explicado paso a paso</h1>
-<p class="lead">Qué es, cómo se usa, qué se hizo en esta pila de cambios y una demostración real de principio a fin. Todo lo que aparece en las terminales de esta página salió de ejecutar de verdad <code>probata</code> 0.3.2.</p>
+<p class="lead">Qué es, cómo se usa, qué se hizo en esta pila de cambios y una demostración real de principio a fin. Todo lo que aparece en las terminales de esta página salió de ejecutar de verdad <code>probata</code> construido desde la cabeza de esta pila (0.3.2 con sus cambios).</p>
 
 <nav class="toc" aria-label="Índice">
 <strong>Índice</strong>
@@ -188,7 +188,7 @@ rule "Refund what is left" {
 
 <h3>2.2. Los comandos</h3>
 
-<p>Estos son los comandos que de verdad existen en <code>probata</code> 0.3.2 (sacados de <code>probata --help</code> y del código):</p>
+<p>Estos son los comandos que de verdad existen en <code>probata</code> en la cabeza de esta pila (sacados de <code>probata --help</code> y del código):</p>
 
 <table>
 <thead><tr><th>Comando</th><th>Qué hace</th></tr></thead>
@@ -196,8 +196,7 @@ rule "Refund what is left" {
 <tr><td><code>check</code></td><td>Lee todas las specs y avisa de errores y advertencias, con código y línea.</td></tr>
 <tr><td><code>fmt</code></td><td>Reescribe las specs con un único formato; <code>--check</code> solo dice cuáles no lo cumplen.</td></tr>
 <tr><td><code>coverage</code></td><td>Qué tests citan qué reglas, marcas rotas, y la «prueba del borrado»: qué código no vigila ninguna spec.</td></tr>
-<tr><td><code>validate</code></td><td>Ejecuta lo pendiente que un runner sabe ejecutar y lista lo que sigue sin validar. <code>--list</code> no ejecuta nada; <code>--why</code> dice por qué se reabrió cada cosa; <code>--json</code> lo da como datos.</td></tr>
-<tr><td><code>verify</code></td><td>Ejecuta los tests pendientes a través de su runner y apunta el resultado en el registro. <code>--all</code> lo ejecuta todo; <code>--report</code> e <code>--import</code> intercambian resultados con la integración continua.</td></tr>
+<tr><td><code>validate</code></td><td>Ejecuta a través de su runner los tests pendientes, apunta cada resultado en el registro y lista lo que sigue sin validar. <code>--list</code> no ejecuta nada; <code>--all</code> lo ejecuta todo; <code>--why</code> dice por qué se reabrió cada cosa; <code>--json</code> lo da como datos; <code>--report</code> e <code>--import</code> intercambian resultados con la integración continua.</td></tr>
 <tr><td><code>judge</code></td><td>Apunta un juicio: <code>--kind adequate</code> (los tests de verdad comprueban la regla), <code>--kind composition</code> (madre e hijas encajan) o <code>--method NOMBRE --by agent|person</code> (un método de juicio).</td></tr>
 <tr><td><code>status</code></td><td>Cada regla como pasada ✓, fallida ✗, caducada ⟳, sin verificar · o recordatorio !.</td></tr>
 <tr><td><code>context</code></td><td>Antes de tocar un archivo: qué reglas le afectan, cómo se demuestran, en qué estado están y qué se reabriría si cambia.</td></tr>
@@ -217,9 +216,9 @@ rule "Refund what is left" {
 
 <ul>
   <li><code>probata::read(&amp;source, &amp;spec_paths, &amp;root)</code> lee las specs y devuelve un <code>Workspace</code>. La fuente puede ser <code>Source::Folder</code> (los archivos del disco), <code>Source::Commit("main")</code> (los de una versión de git, sin tocar la carpeta) o <code>Source::Proposed { base, files }</code> (archivos propuestos encima de otra fuente). Leer nunca ejecuta nada ni escribe nada.</li>
-  <li>Sobre ese <code>Workspace</code>: <code>check</code>, <code>validate</code> (solo lista), <code>verify</code> e <code>import</code>, <code>judge</code>, <code>status</code>, <code>graph</code>, <code>views</code>, <code>diff</code> (qué cambió por significado respecto a una base), <code>context</code> y <code>rename</code>.</li>
+  <li>Sobre ese <code>Workspace</code>: <code>check</code>, <code>validate</code> (según se le pida: solo lista, ejecuta lo pendiente o todo, o importa un informe de la integración continua), <code>judge</code>, <code>status</code>, <code>graph</code>, <code>views</code>, <code>diff</code> (qué cambió por significado respecto a una base), <code>context</code> y <code>rename</code>.</li>
   <li>Funciones sueltas: <code>probata::format(text)</code> (el formato único), <code>probata::merge_ledger(ours, theirs)</code> (la unión de dos registros) y <code>probata::baseline(…)</code> (una versión de referencia para comparar).</li>
-  <li>Solo <code>verify</code>, <code>judge</code> y <code>rename</code> escriben en el proyecto; el resto solo lee.</li>
+  <li>Solo <code>validate</code> (cuando ejecuta o importa), <code>judge</code> y <code>rename</code> escriben en el proyecto; el resto solo lee.</li>
 </ul>
 
 <!-- ============================================================ -->
@@ -228,8 +227,7 @@ rule "Refund what is left" {
 <ol class="cycle">
   <li><b>Spec</b>Alguien escribe la regla: cuándo, qué debe pasar, cómo se demuestra.</li>
   <li><b>Marcas</b>El test lleva <code>spec: comp/regla [método]</code>; el código, <code>implements:</code>.</li>
-  <li><b>validate</b>Lista lo que falta: tests por escribir, tests por ejecutar, juicios por hacer.</li>
-  <li><b>verify</b>Ejecuta los tests mediante el runner o la extensión y apunta cada aprobado.</li>
+  <li><b>validate</b>Ejecuta los tests pendientes mediante el runner o la extensión, apunta cada aprobado y lista lo que falta: tests por escribir, tests que fallaron, juicios por hacer.</li>
   <li><b>Juicios</b>Alguien que no escribió el trabajo dice si los tests de verdad comprueban la regla.</li>
   <li><b>Registro</b>Todo queda en <code>.probata/ledger/</code> y se sube a git con el código.</li>
 </ol>
@@ -241,7 +239,7 @@ rule "Refund what is left" {
 <tbody>
 <tr><td><code>untested</code></td><td>Ningún test cita la regla con ese método.</td><td>El autor, escribiendo el test.</td></tr>
 <tr><td><code>unrun</code></td><td>Hay test, pero el método no tiene runner.</td><td>Quien configura el proyecto.</td></tr>
-<tr><td><code>test</code></td><td>Hay test y runner, pero no hay un aprobado para el código de ahora.</td><td><code>probata verify</code>.</td></tr>
+<tr><td><code>test</code></td><td>Hay test y runner, pero no hay un aprobado para el código de ahora.</td><td><code>probata validate</code>, que lo ejecuta.</td></tr>
 <tr><td><code>adequate</code></td><td>Todos los tests de la regla pasaron; falta que alguien diga si de verdad la comprueban.</td><td>Un validador, con <code>judge --kind adequate</code>.</td></tr>
 <tr><td><code>composition</code></td><td>Una regla madre: falta juzgar si ella y sus hijas encajan.</td><td>Un validador, con <code>judge --kind composition</code>.</td></tr>
 <tr><td><code>judgment</code></td><td>Un método de juicio (captura, vídeo, agente, persona) espera su veredicto.</td><td>El juez que nombra el método, con <code>judge --method</code>.</td></tr>
@@ -306,12 +304,34 @@ test verify::tests::a_code_judgment_is_refused_without_code_to_read ... FAILED
  right: [("missing", ["[review] criterion: the check is implemented", "[review] no code to read: no file implements it, matches its scopes or belongs to its component"])]
 //:probata_test                                                          FAILED in 0.6s
 Executed 1 out of 1 test: 1 fails locally.</pre>
-<p>Con los dos arreglos puestos, la validación completa de la rama <code>probata-corpus-walk</code> pasó entera:</p>
+</div>
+
+<div class="box">
+<p><strong>(c) En #3: un archivo que git sigue pero que ya no está en el disco no cuenta como leído.</strong></p>
+<p>Si un archivo de código, una captura de evidencia o un diseño aprobado se movía o se borraba sin pasar el borrado a git, Probata lo seguía viendo en la lista de git y le daba una huella de relleno («missing»): un juicio se podía apuntar como cumplido sobre un contenido que nadie había leído, y <code>validate</code> lo daba por limpio. Ahora <code>validate</code> nombra ese archivo y deja el juicio pendiente, y <code>judge</code> lo rechaza hasta que vuelva, aunque los demás archivos sí se puedan leer; los runners ya hacían lo mismo con sus entradas.</p>
+<p class="file">.scratch/without-fix.log (extracto, sin el arreglo)</p>
+<pre class="term">test verify::tests::a_judgment_is_refused_while_an_evidence_file_is_gone_from_disk ... FAILED
+test verify::tests::a_code_judgment_is_refused_while_a_file_it_reads_is_gone_from_disk ... FAILED
+test verify::tests::a_new_version_of_an_asset_reopens_the_rule ... FAILED
+test verify::tests::a_code_judgment_is_refused_while_its_scope_matches_no_file ... FAILED
+  left: ("missing", "[look] evidence shots/b.png")
+ right: ("missing", "[look] evidence `shots/b.png` is missing or unreadable")
+  left: [("missing", "[review] criterion: the check is implemented")]
+ right: [("missing", "[review] code `src/file.rs` is missing or unreadable")]
+  left: [("stale", "[review] criterion: the check is implemented")]
+ right: [("missing", "[review] code `src/code.rs` is missing or unreadable")]
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 70 filtered out; finished in 1.11s</pre>
+</div>
+
+<div class="box">
+<p><strong>(d) En #10: <code>verify</code> desaparece y <code>validate</code> hace las dos cosas.</strong></p>
+<p><code>validate</code> ya ejecutaba lo pendiente antes de listar, así que <code>verify</code> repetía lo mismo. Ahora hay un solo comando: <code>validate</code> toma <code>--all</code>, <code>--report</code> e <code>--import</code>, y en la biblioteca <code>Workspace::validate</code> recibe qué hacer (<code>Validation::List</code>, <code>Run</code> o <code>Import</code>) y devuelve lo que ejecutó y lo que queda.</p>
+<p>Con todos los arreglos puestos, la validación completa de la rama <code>probata-corpus-walk</code> pasó entera:</p>
 <p class="file">.scratch/stack-probata-corpus-walk.log (extracto)</p>
-<pre class="term">//:corpus_test                                                           PASSED in 29.8s
-//:judgments_test                                                        PASSED in 5.2s
-//:preserve_order_test                                                   PASSED in 0.5s
-//:probata_test                                                          PASSED in 9.1s
+<pre class="term">//:corpus_test                                                           PASSED in 31.5s
+//:judgments_test                                                        PASSED in 11.1s
+//:preserve_order_test                                                   PASSED in 0.7s
+//:probata_test                                                          PASSED in 6.6s
 Executed 22 out of 26 tests: 26 tests pass.</pre>
 </div>
 
@@ -404,7 +424,7 @@ Executed 22 out of 26 tests: 26 tests pass.</pre>
 <!-- ============================================================ -->
 <h2 id="demo">7. Una feature de punta a punta</h2>
 
-<p>Un proyecto pequeño, nuevo, con su propio <code>git init</code>, basado en el ejemplo de reembolsos del corpus de paridad. Todo lo que sale en las terminales es la salida exacta de <code>probata</code> 0.3.2; <code>[exit N]</code> es el código con el que terminó (0 es «todo bien», 1 es «queda algo pendiente o falló», 2 es «no se pudo leer»).</p>
+<p>Un proyecto pequeño, nuevo, con su propio <code>git init</code>, basado en el ejemplo de reembolsos del corpus de paridad. Todo lo que sale en las terminales es la salida exacta de <code>probata</code> construido desde la cabeza de esta pila; <code>[exit N]</code> es el código con el que terminó (0 es «todo bien», 1 es «queda algo pendiente o falló», 2 es «no se pudo leer»).</p>
 
 <p>Además de la spec del apartado 2.1, el proyecto tiene este código:</p>
 <p class="file">src/billing/refunds.py</p>
@@ -450,7 +470,7 @@ print(json.dumps(reply))</pre>
 untested missing billing/refund-what-is-left [unit]
                  ./specs/billing.probata:16
 
-pending: 1 untested (its author writes the test), 0 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 1 untested (its author writes the test), 0 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <p>La spec es correcta, pero ningún test cita la regla: <code>untested</code>. Solo el autor puede resolverlo, escribiendo el test.</p>
 </div>
@@ -469,15 +489,17 @@ def test_only_what_is_left_is_paid():
 test     missing billing/refund-what-is-left [unit]
                  tests/billing_test.py:4
 
-pending: 0 untested (its author writes the test), 1 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 0 untested (its author writes the test), 1 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
-<pre class="term"><span class="cmd">$ probata verify</span>
+<pre class="term"><span class="cmd">$ probata validate</span>
 ▶ unit / billing/refund-what-is-left[unit] (1 checks)
 ✓ billing/refund-what-is-left[unit]  tests passed: tests/billing_test.py
 adequate missing billing/refund-what-is-left
                  ./specs/billing.probata:16
                  [unit] runner ./specs/billing.probata:7
                  [unit] tests/billing_test.py:4
+
+pending: 0 untested (its author writes the test), 0 checks to run (probata validate), 0 judgments to make (probata judge --method), 1 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <pre class="term"><span class="cmd">$ probata status</span>
 · billing/refund-what-is-left  not verified (unit, adequate) — adequate missing
@@ -547,10 +569,7 @@ clean: no automated checks or judgements pending
 ✓ billing/refund-what-is-left  passed (unit, adequate)
 
 1 rules and events: 1 passed, 0 failed, 0 stale, 0 not verified
-<span class="exit">[exit 0]</span>
-
- src/billing/refunds.py | 3 ++-
- 1 file changed, 2 insertions(+), 1 deletion(-)</pre>
+<span class="exit">[exit 0]</span></pre>
 <p>Todo limpio. El juez dejó escrito el hueco que el test no cubre: el destino del dinero. Se sube a git el código junto con <code>.probata/ledger/</code>.</p>
 </div>
 
@@ -566,12 +585,12 @@ test     stale   billing/refund-what-is-left [unit]
                  why: changed implementation src/billing/refunds.py
                  why: changed owned src/billing/refunds.py
 
-pending: 0 untested (its author writes the test), 1 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 0 untested (its author writes the test), 1 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
-<pre class="term"><span class="cmd">$ probata verify</span>
+<pre class="term"><span class="cmd">$ probata validate</span>
 ▶ unit / billing/refund-what-is-left[unit] (1 checks)
 ✓ billing/refund-what-is-left[unit]  tests passed: tests/billing_test.py
-all automated method checks and reviews passed
+clean: no automated checks or judgements pending
 <span class="exit">[exit 0]</span></pre>
 <p>Solo se reabre el test, porque cambió el código del que dependía. El juicio de adecuación sigue valiendo: ni la regla ni el test cambiaron.</p>
 </div>
@@ -584,15 +603,17 @@ test     stale   billing/refund-what-is-left [unit]
                  tests/billing_test.py:4
                  why: changed meaning rule
 
-pending: 0 untested (its author writes the test), 1 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 0 untested (its author writes the test), 1 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
-<pre class="term"><span class="cmd">$ probata verify</span>
+<pre class="term"><span class="cmd">$ probata validate</span>
 ▶ unit / billing/refund-what-is-left[unit] (1 checks)
 ✓ billing/refund-what-is-left[unit]  tests passed: tests/billing_test.py
 adequate stale   billing/refund-what-is-left
                  ./specs/billing.probata:16
                  [unit] runner ./specs/billing.probata:7
                  [unit] tests/billing_test.py:4
+
+pending: 0 untested (its author writes the test), 0 checks to run (probata validate), 0 judgments to make (probata judge --method), 1 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <pre class="term"><span class="cmd">$ probata validate --list --why</span>
 adequate stale   billing/refund-what-is-left
@@ -601,7 +622,7 @@ adequate stale   billing/refund-what-is-left
                  [unit] tests/billing_test.py:4
                  why: changed meaning rule
 
-pending: 0 untested (its author writes the test), 0 checks to run (probata verify), 0 judgments to make (probata judge --method), 1 adequate to judge (probata judge)
+pending: 0 untested (its author writes the test), 0 checks to run (probata validate), 0 judgments to make (probata judge --method), 1 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <p>Cambió el significado de la regla, así que se reabren el test y el juicio. El test vuelve a pasar, pero solo comprueba la cantidad, no adónde va el dinero. El validador lo marca como insuficiente:</p>
 <pre class="term"><span class="cmd">$ probata judge billing/refund-what-is-left unmet --kind adequate --reasoning "the rule now says the refund goes to the shop balance, but the test checks only the amount" --nearest-wrong "paying what is left back to the card that paid instead of the shop balance passes the test"</span>
@@ -613,7 +634,7 @@ adequate unmet   billing/refund-what-is-left
                  [unit] runner ./specs/billing.probata:7
                  [unit] tests/billing_test.py:4
 
-pending: 0 untested (its author writes the test), 0 checks to run (probata verify), 0 judgments to make (probata judge --method), 1 adequate to judge (probata judge)
+pending: 0 untested (its author writes the test), 0 checks to run (probata validate), 0 judgments to make (probata judge --method), 1 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <pre class="term"><span class="cmd">$ probata status</span>
 ✗ billing/refund-what-is-left  failed (unit, adequate) — adequate unmet
@@ -633,19 +654,21 @@ pending: 0 untested (its author writes the test), 0 checks to run (probata verif
 def test_what_is_left_goes_to_the_shop_balance():
     from src.billing.refunds import refund_what_is_left
     assert refund_what_is_left(30, 10, card="card-1") == {"to": "shop balance", "amount": 20}</pre>
-<pre class="term"><span class="cmd">$ probata verify</span>
+<pre class="term"><span class="cmd">$ probata validate</span>
 ▶ unit / billing/refund-what-is-left[unit] (1 checks)
 ✗ billing/refund-what-is-left[unit]  assertion failed in tests/billing_test.py
 test     unmet   billing/refund-what-is-left [unit]
                  tests/billing_test.py:10
                  tests/billing_test.py:4
+
+pending: 0 untested (its author writes the test), 1 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <pre class="term"><span class="cmd">$ probata validate --list --why</span>
 test     unmet   billing/refund-what-is-left [unit]
                  tests/billing_test.py:10
                  tests/billing_test.py:4
 
-pending: 0 untested (its author writes the test), 1 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 0 untested (its author writes the test), 1 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <pre class="term"><span class="cmd">$ probata status</span>
 ✗ billing/refund-what-is-left  failed (unit) — unit test unmet
@@ -658,7 +681,7 @@ pending: 0 untested (its author writes the test), 1 checks to run (probata verif
 <div class="step">
 <h4>Paso 7. Se arregla el código y se vuelve a juzgar</h4>
 <p>El código pasa a devolver <code>{"to": "shop balance", …}</code>.</p>
-<pre class="term"><span class="cmd">$ probata verify</span>
+<pre class="term"><span class="cmd">$ probata validate</span>
 ▶ unit / billing/refund-what-is-left[unit] (1 checks)
 ✓ billing/refund-what-is-left[unit]  tests passed: tests/billing_test.py
 adequate stale   billing/refund-what-is-left
@@ -666,6 +689,8 @@ adequate stale   billing/refund-what-is-left
                  [unit] runner ./specs/billing.probata:7
                  [unit] tests/billing_test.py:10
                  [unit] tests/billing_test.py:4
+
+pending: 0 untested (its author writes the test), 0 checks to run (probata validate), 0 judgments to make (probata judge --method), 1 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <pre class="term"><span class="cmd">$ probata validate --list --why</span>
 adequate stale   billing/refund-what-is-left
@@ -676,7 +701,7 @@ adequate stale   billing/refund-what-is-left
                  why: changed test-function tests/billing_test.py#test_only_what_is_left_is_paid
                  why: added test-function tests/billing_test.py#test_what_is_left_goes_to_the_shop_balance
 
-pending: 0 untested (its author writes the test), 0 checks to run (probata verify), 0 judgments to make (probata judge --method), 1 adequate to judge (probata judge)
+pending: 0 untested (its author writes the test), 0 checks to run (probata validate), 0 judgments to make (probata judge --method), 1 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <pre class="term"><span class="cmd">$ probata judge billing/refund-what-is-left met --kind adequate --reasoning "the second test refunds what is left of an order paid by card and expects it in the shop balance, with the amount" --nearest-wrong "a refund split between card and balance is not tested"</span>
 judged billing/refund-what-is-left adequate met: ./.probata/ledger/billing/adequate/refund-what-is-left.json
@@ -715,7 +740,7 @@ judgment missing billing/refund-receipts-name-the-balance [review]
                  [review] criterion: The receipt names the shop balance, never the card
                  [review] scope `src/receipts/` matches no file
 
-pending: 0 untested (its author writes the test), 0 checks to run (probata verify), 1 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 0 untested (its author writes the test), 0 checks to run (probata validate), 1 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <pre class="term"><span class="cmd">$ probata judge billing/refund-receipts-name-the-balance met --method review --by agent --reasoning "nothing to read yet"</span>
 not judged: scope `src/receipts/` matches no file: add it before judging
@@ -735,7 +760,7 @@ judgment missing billing/refund-receipts-name-the-balance [review]
                  [review] code src/receipts/receipt.py
                  [review] criterion: The receipt names the shop balance, never the card
 
-pending: 0 untested (its author writes the test), 0 checks to run (probata verify), 1 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 0 untested (its author writes the test), 0 checks to run (probata validate), 1 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <pre class="term"><span class="cmd">$ probata judge billing/refund-receipts-name-the-balance met --method review --by agent --reasoning "receipt.py writes the amount and 'to your shop balance'; no path names the card"</span>
 judged billing/refund-receipts-name-the-balance judgment met: ./.probata/ledger/billing/methods/refund-receipts-name-the-balance/review.json
@@ -761,7 +786,7 @@ judgment stale   billing/refund-receipts-name-the-balance [review]
                  [review] criterion: The receipt names the shop balance, never the card
                  why: changed code src/receipts/receipt.py
 
-pending: 0 untested (its author writes the test), 0 checks to run (probata verify), 1 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 0 untested (its author writes the test), 0 checks to run (probata validate), 1 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 <span class="exit">[exit 1]</span></pre>
 <p>(Después se deshizo el cambio y todo volvió a estar limpio sin ejecutar nada.)</p>
 </div>
@@ -787,7 +812,7 @@ billing — owns src/billing/
 </div>
 
 <footer>
-<p>Generado a partir de ejecuciones reales de <code>probata</code> 0.3.2 en un proyecto de prueba. Fuentes: <code>README.md</code>, <code>docs/guide.md</code>, <code>docs/reference.md</code>, <code>docs/library.md</code>, <code>src/api.rs</code>, <code>src/lib.rs</code> y las pull requests #2 a #10 de <code>bitomule/probata</code>.</p>
+<p>Generado a partir de ejecuciones reales de <code>probata</code>, construido desde la cabeza de esta pila, en un proyecto de prueba. Fuentes: <code>README.md</code>, <code>docs/guide.md</code>, <code>docs/reference.md</code>, <code>docs/library.md</code>, <code>src/api.rs</code>, <code>src/lib.rs</code> y las pull requests #2 a #10 de <code>bitomule/probata</code>.</p>
 </footer>
 
 </main>
