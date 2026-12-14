@@ -43,9 +43,6 @@ pub struct Model {
     /// The judgment methods: what each looks at and who judges it.
     #[serde(skip)]
     pub judged: BTreeMap<String, Judging>,
-    /// The place each method sees, when it says `sees <place>`.
-    #[serde(skip)]
-    pub sees: BTreeMap<String, crate::places::Place>,
     #[serde(skip)]
     pub packages: BTreeMap<String,crate::methods::package::Package>,
     pub components: BTreeMap<String, Component>,
@@ -81,12 +78,6 @@ pub struct Component {
     pub rules: Vec<Rule>,
     pub machines: Vec<Machine>,
     pub decisions: Vec<Decision>,
-    /// Where its rules are seen unless they say: `seen in <place>`.
-    #[serde(skip)]
-    pub seen_in: Option<(crate::places::Place, Loc)>,
-    /// The screens it draws: `screens [id, …]`. With any, every rule needs a place.
-    #[serde(skip)]
-    pub screens: Vec<(String, Loc)>,
     /// `owns rest`: it owns every versioned file no other component owns.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owns_rest: Option<Loc>,
@@ -187,9 +178,6 @@ pub struct Rule {
     /// The rule's properties, in the order written.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub props: Vec<crate::rules::Prop>,
-    /// Where the rule is seen (`seen in: <place>`); outside its properties and its fingerprint.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub seen_in: Option<crate::places::Place>,
     pub loc: Loc,
 }
 
@@ -337,8 +325,8 @@ impl<'a> Builder<'a> {
         // `component id { owns "…" … }`: the block holds ownership, exemptions and dependencies.
         for s in first.body.iter().flatten() {
             match s.keyword() {
-                Some("owns" | "exempt" | "depends" | "scope" | "seen" | "screens" | "regenerates") => self.top(&mut comp, s),
-                _ => self.err(s.pos, "P110", "a component block holds `owns \"path\"`, `owns not \"path\"`, `owns rest`, `exempt \"path\"`, `scope \"path\"`, `regenerates \"path\"`, `depends on <component>`, `seen in <place>` and `screens [id, …]`"),
+                Some("owns" | "exempt" | "depends" | "scope" | "regenerates") => self.top(&mut comp, s),
+                _ => self.err(s.pos, "P110", "a component block holds `owns \"path\"`, `owns not \"path\"`, `owns rest`, `exempt \"path\"`, `scope \"path\"`, `regenerates \"path\"` and `depends on <component>`"),
             }
         }
         for s in stmts {
@@ -433,72 +421,14 @@ impl<'a> Builder<'a> {
                     }
                     at = 2;
                 }
-                let mut sees = None;
-                if ok && rest.get(at) == Some(&Some("sees")) {
-                    match rest.get(at + 1).copied().flatten() {
-                        Some(p) if name != "manual" => match crate::places::Place::parse(p) {
-                            Some(place) => sees = Some(place),
-                            None => return self.err(s.pos, "P131", format!("method `{name}` sees `{p}`, which is not a place: {}", crate::places::PLACES)),
-                        },
-                        _ => ok = false,
-                    }
-                    at += 2;
-                }
-                if judging.is_some() && sees.is_some() {
-                    ok = false;
-                }
                 if !ok || at != rest.len() {
-                    self.err(s.pos, "P119", "declare a verification method with `method <kebab-case-name> [uses <package>/<capability>] [sees test|snapshot|app];`, or a judgment method with `method <name> judged capture|video [by agent|person];` or `judged agent|person;` (`manual` takes none)");
+                    self.err(s.pos, "P119", "declare a verification method with `method <kebab-case-name> [uses <package>/<capability>];`, or a judgment method with `method <name> judged capture|video [by agent|person];` or `judged agent|person;` (`manual` takes none)");
                 } else if let Some(first) = self.model.methods.get(name) {
                     self.err(s.pos, "P119", format!("method `{name}` already declared at {}:{}", first.file, first.line));
                 } else {
                     self.model.methods.insert(name.into(), self.loc(s));
                     if let Some(uses)=binding {self.model.bindings.insert(name.into(),uses.into());}
-                    if let Some(place) = sees { self.model.sees.insert(name.into(), place); }
-                    if let Some(j) = judging {
-                        let place = if j.looks_at_files() { crate::places::Place::App } else { crate::places::Place::Test };
-                        self.model.sees.insert(name.into(), place);
-                        self.model.judged.insert(name.into(), j);
-                    }
-                }
-            }
-            Some("seen") => match (word(s.head.get(1)), word(s.head.get(2)), s.head.len(), &s.body) {
-                (Some("in"), Some(p), 3, None) => match (crate::places::Place::parse(p), &comp.seen_in) {
-                    (Some(place), None) => comp.seen_in = Some((place, self.loc(s))),
-                    (Some(_), Some((_, first))) => {
-                        let at = format!("{}:{}", first.file, first.line);
-                        self.err(s.pos, "P131", format!("component `{}` already says where it is seen, at {at}", comp.id))
-                    }
-                    (None, _) => self.err(s.pos, "P131", format!("`{p}` is not a place: {}", crate::places::PLACES)),
-                },
-                _ => self.err(s.pos, "P131", "expected `seen in test|snapshot|app`"),
-            },
-            Some("screens") => {
-                let h = &s.head;
-                let listed = h.len() >= 3 && h[1].tok == Tok::Punct("[") && h[h.len() - 1].tok == Tok::Punct("]") && s.body.is_none();
-                let inner = if listed { &h[2..h.len() - 1] } else { &h[..0] };
-                if inner.is_empty() || inner.len() % 2 == 0 {
-                    return self.err(s.pos, "P131", "expected `screens [id, …]` with at least one kebab-case screen id");
-                }
-                for (i, t) in inner.iter().enumerate() {
-                    if i % 2 == 1 {
-                        if t.tok != Tok::Punct(",") {
-                            return self.err(s.pos, "P131", "screen ids are separated by commas: `screens [cart, checkout]`");
-                        }
-                        continue;
-                    }
-                    let id = match &t.tok {
-                        Tok::Word(w) if is_kebab(w) => w.clone(),
-                        other => {
-                            self.err(t.pos, "P131", format!("`{}` is not a screen id: use kebab-case like `task-detail`", render::tok(other)));
-                            continue;
-                        }
-                    };
-                    if comp.screens.iter().any(|(x, _)| *x == id) {
-                        self.err(t.pos, "P131", format!("screen `{id}` is listed twice in component `{}`", comp.id));
-                        continue;
-                    }
-                    comp.screens.push((id, self.loc(s)));
+                    if let Some(j) = judging { self.model.judged.insert(name.into(), j); }
                 }
             }
             Some("runner") if s.bare => self.runner_decl(s),
@@ -613,21 +543,6 @@ impl<'a> Builder<'a> {
                 _ => self.err(pos, "P096", "rests on expects a nonempty list of quoted decision identifiers"),
             }
         }
-        let mut props = props;
-        let mut seen_in = None;
-        {
-            if let Some(i) = props.iter().position(|p| p.name == "seen in") {
-                let p = props.remove(i);
-                let pos = Pos { line: p.line, col: 1 };
-                match &p.value {
-                    crate::rules::PValue::Name(n) => match crate::places::Place::parse(n) {
-                        Some(place) => seen_in = Some(place),
-                        None => self.err(pos, "P131", format!("`{n}` is not a place: {}", crate::places::PLACES)),
-                    },
-                    _ => self.err(pos, "P131", format!("`seen in` takes a place, unquoted: {}", crate::places::PLACES)),
-                }
-            }
-        }
         let mut scopes=vec![];
         for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("scope")) {self.scope(&mut scopes,child);}
         Some(Rule {
@@ -638,7 +553,6 @@ impl<'a> Builder<'a> {
             rests_on,
             title: title.clone(),
             props,
-            seen_in,
             loc: self.loc(s),
         })
     }

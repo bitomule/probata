@@ -215,6 +215,17 @@ pub fn scope(c:&Component,r:&Rule)->BTreeSet<String>{
     paths
 }
 
+/// The code an agent or a person judge reads: the files that implement the unit and the files its
+/// scopes match, or every file its component owns when nothing implements it.
+fn code_read(cx: &Context, c: &Component, reference: &str, scopes: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut files: BTreeSet<String> = match cx.implementations.get(reference) {
+        Some(linked) => linked.clone(),
+        None => cx.owned_files(c).iter().cloned().collect(),
+    };
+    files.extend(cx.files.iter().filter(|f| scopes.iter().any(|p| path_matches(p, f))).cloned());
+    files
+}
+
 /// What a check proves: a rule, or an event of a machine.
 struct Subject<'a> {
     reference: String,
@@ -341,6 +352,13 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             ji.add("criteria", "rule", digest(json!(criteria)));
             for (f, h) in &files {
                 ji.add("evidence", f.clone(), h.clone());
+            }
+            if !j.looks_at_files() {
+                for f in code_read(cx, c, &reference, &scopes) {
+                    item.read.push(format!("[{method}] code {f}"));
+                    let h = cx.file_hash(&f);
+                    ji.add("code", f, h);
+                }
             }
             let fp = ji.fingerprint();
             let path = cx.root.join(".probata/ledger").join(&c.id).join("methods").join(&ledger_id).join(format!("{method}.json"));
