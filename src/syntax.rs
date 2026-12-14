@@ -11,7 +11,7 @@ use crate::lexer::{Comment, Tok, Token, lex};
 pub const BLANK: &str = "\u{1}blank";
 
 /// The words that start an entry of a component block.
-const COMPONENT_ITEMS: &[&str] = &["owns", "exempt", "depends", "scope", "seen", "screens"];
+const COMPONENT_ITEMS: &[&str] = &["owns", "exempt", "depends", "scope"];
 
 #[derive(Debug, Clone)]
 pub struct Stmt {
@@ -273,7 +273,7 @@ impl Parser {
                         self.errors.push(Diagnostic::error(
                             at,
                             "P110",
-                            "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\"`, `depends on <component>`, `seen in <place>` and `screens [id, …]`",
+                            "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\"`, `scope \"path\"` and `depends on <component>`",
                         ));
                         self.i += 1;
                     }

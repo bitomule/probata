@@ -77,56 +77,6 @@ bind a runner with `runner cli "path/to/executable" { command: ["make", "test"] 
 See the [method protocol](method-protocol.md) and [runtime contract](contracts/runtime.md)
 for execution, staleness and review.
 
-### Where a rule is seen
-
-A behaviour is proved only where it can be seen. Places are ordered: `test` (a test of the
-code), `snapshot` (the screen drawn inside a test, as an image or as text) and `app` (the running
-app). A method sees one place, and every place below it:
-
-```probata
-component cart {
-  owns "App/Cart/"
-  seen in snapshot
-  screens [cart, checkout]
-}
-
-method unit uses bazel/test;
-method shots uses bazel/test sees snapshot;
-method flow sees app;
-
-rule "The total includes shipping" {
-  when: "A basket holds items that ship"
-  then: "The cart screen shows the total with shipping"
-  verify: [unit, shots]
-}
-
-rule "Paying opens the receipt" {
-  when: "A buyer pays"
-  then: "The receipt screen opens on top of the cart"
-  verify: [flow]
-  seen in: app
-}
-```
-
-- `method <name> [uses <package>/<capability>] [sees <place>];`: a method without `sees` sees
-  `test`. `manual` takes no place: a reminder proves nothing.
-- `seen in: <place>` in a method rule says where it is seen; `seen in <place>` in a component
-  gives the place of every rule that says none. Otherwise a rule is seen in `test`.
-- `screens [id, …]` in a component lists the screens it draws, each a kebab-case id. A component
-  with screens needs a place for every method rule, its own or the component's (`P130`).
-- A place that is not `test`, `snapshot` or `app`, a component place given twice, a screen id that
-  is not kebab-case or is listed twice, or `seen in` on a rule that only groups others is `P131`.
-- A rule whose methods (`manual` aside) all see below its place is `P132`, before anything runs:
-  its tests could pass while what it describes is wrong where it is seen.
-- The place is not part of the rule's meaning: it enters no fingerprint (§14), so adding or
-  changing a place reopens nothing. `check` decides it again on every reading.
-- `validate --json`, `graph` and `view` carry `places`: the place each method sees, the place
-  and screens of each component that declares them, and each method rule's place with where it
-  comes from (`rule`, `component` or `default`).
-
-Judgements of a capture or a video will count at any place, and those of an agent or a person only
-at `test`, once judgements are methods.
-
 ### Decision records and CI
 
 See [architecture decision records](contracts/language.md#append-only-architecture-decision-records).
@@ -247,9 +197,8 @@ component checkout {
 }
 ```
 
-Each entry starts with `owns`, `exempt`, `depends`, `scope`, `seen` or `screens` and means what the
-statement of the same name means (below; `seen in` and `screens` in §1); anything else in the block
-is `P110`.
+Each entry starts with `owns`, `exempt`, `depends` or `scope` and means what the statement of the
+same name means (below); anything else in the block is `P110`.
 
 ### `depends on`
 
@@ -286,13 +235,15 @@ specs, with a kebab-case name (`P119` otherwise). `uses <package>/<capability>` 
 installed package of the project's extensions (`extensions/bazel` offers `bazel/test`); without
 `uses`, a `runner` can still supply an executable. `manual` is reserved: a method a person checks,
 which gives a reminder and has no runner and no ledger pass.
+A method's name carries no meaning of its own and no method ranks above another: a rule requires
+every method its `verify` lists, and the reviewer judges whether their combined evidence
+demonstrates the rule.
 
 `judged <kind> [by <judge>]` declares a judgment method: a judge records a verdict with
 `probata judge --method` (§10) instead of a runner running a test. The kind says what the judge
-looks at: `capture` and `video` look at the rule's `evidence` files and see `app`; `agent` and
-`person` read the rule and its code and see `test` (§1, "Where a rule is seen"). A capture or a
-video is judged by an agent unless it says `by person`; an agent or a person method is judged by
-itself and takes no `by`. A judgment method takes no `uses`, `sees` or runner, `manual` cannot be
+looks at: `capture` and `video` look at the rule's `evidence` files; `agent` and `person` read the
+rule and its code. A capture or a video is judged by an agent unless it says `by person`; an agent
+or a person method is judged by itself and takes no `by`. A judgment method takes no `uses` or runner, `manual` cannot be
 one, and a machine's `verify` cannot list one: its events are proved by tests (`P119`). Obligation,
 criteria, evidence and judge stay apart: the rule's `verify` asks for the judgment, its `criteria`
 say what is judged, its `evidence` what is looked at, and the method who judges.
@@ -743,8 +694,7 @@ probata validate [specs…] [--root dir] [--json]
 ```
 
 Lists every item that is not valid at the current fingerprints (§14), as one round of work. It
-never runs a test. With `--json` it prints `{ "status", "items", "places" }`; `places` is the one
-`view` prints (§13). Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
+never runs a test. With `--json` it prints `{ "status", "items" }`. Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
 `--root` (default `.`), like `coverage`.
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
@@ -1141,12 +1091,7 @@ declaration, with the spec path as given on the command line.
       "rules": 4, "machines": 1, "decisions": 1
     }
   ],
-  "views": [ … ],
-  "places": {
-    "methods": { "unit": "test", "shots": "snapshot" },
-    "components": { "cart": { "seen_in": "snapshot", "screens": ["cart", "checkout"] } },
-    "rules": { "cart/the-total-includes-shipping": { "seen_in": "snapshot", "from": "component" } }
-  }
+  "views": [ … ]
 }
 ```
 
@@ -1366,7 +1311,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P114` | `p` is T, and a text was written | A value of the wrong type. |
 | `P116` | `p` is given twice in rule `r` | A property given twice. |
 | `P117` | a runner is declared as `runner <method> "<path>"` / not a valid runner name / a runner's path is relative to the root | A malformed runner declaration (§4). |
-| `P119` | invalid method declaration or verification list | Methods need unique kebab-case names, then optionally `uses <package>/<capability>` and `sees <place>` (`manual` takes neither). Each verify list names one or more distinct declared methods. |
+| `P119` | invalid method declaration or verification list | Methods need unique kebab-case names, then optionally `uses <package>/<capability>` (`manual` takes none), or `judged <kind> [by <judge>]` (§4). Each verify list names one or more distinct declared methods. |
 | `P120` | a table in `given` follows the step it belongs to / each step is a text or a table / a step needs text / `given` is a list of steps | A malformed `given` (§5). |
 | `P121` | every row of a table has the same number of cells / `examples` is a table | A table with rows of different widths, or `examples` that is not a table of a header and at least one row (§5). |
 | `P122` | `<name>` names no column of the rule's `examples` | A placeholder in `when`, `then` or `given` that is not a column of `examples` (§5). |
@@ -1374,9 +1319,6 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P124` | rule `r` is judged on a capture or a video: give `evidence` | `evidence` missing on a rule a capture or video method verifies, present on one none does, or not a list of relative paths (§5). |
 | `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with supersedes. |
 | `P126` | assets needs a non-empty list of paths or globs | `assets` that is not a non-empty list of relative paths inside the root (§5). |
-| `P130` | rule `r` needs a place because component `c` has screens | A method rule of a component with `screens` and no place of its own or of its component (§1). |
-| `P131` | `x` is not a place / … already says where it is seen / `x` is not a screen id / screen `s` is listed twice / expected `screens [id, …]` / rule `r` has no methods, so nothing proves it anywhere | A malformed place or screen list, or a place on a rule that only groups others (§1). |
-| `P132` | rule `r` is seen in `p`, but its methods look lower (…) | Every method of the rule sees below its place: add one that sees it (§1). |
 
 ### Warnings (`W`)
 
@@ -1456,8 +1398,7 @@ events, the tests that cite them and the runners that run those tests, with ever
     { "file": "tests/order_test.rs", "cites": ["checkout/Order/pay"],
       "methods": [ { "rule": "checkout/Order/pay", "method": "unit", "lines": [3],
                      "runner": "extensions/bazel/probata-bazel", "state": "missing" } ] }
-  ],
-  "places": { … }
+  ]
 }
 ```
 
