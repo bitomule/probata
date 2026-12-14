@@ -994,8 +994,12 @@ probata install <folder> [--root dir] [--replace]
 capability with its `uses` name, what it says it does and the methods that use it. A folder whose
 descriptor cannot be read, or that names another extension, is listed with its `problem` and the
 command exits 1. `install` checks the descriptor of the extension in `<folder>` and copies it to
-`extensions/<name>`; an installed one is replaced only with `--replace`. Neither runs any command
-of an extension ([method protocol](method-protocol.md)).
+`extensions/<name>`; an installed one is replaced only with `--replace`. The copy goes first to a
+staging folder beside it and is checked there: it refuses a link, copies no hidden file, and
+needs every command the descriptor declares, executable, in the copy. Only then does it take the
+place of the installed one, which is put back if the swap fails; a failed install changes nothing
+and leaves no staging folder. Neither runs any command of an extension
+([method protocol](method-protocol.md)).
 
 ### `register-merge-driver`
 

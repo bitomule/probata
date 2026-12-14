@@ -169,6 +169,9 @@ fn descriptor(dir: &Path) -> Result<Descriptor, String> {
             if !relative(cmd) || cmd.contains('\\') || !dir.join(cmd).is_file() {
                 return Err(format!("capability `{cap}`: missing command {cmd}"));
             }
+            if !executable(&dir.join(cmd)) {
+                return Err(format!("capability `{cap}`: command {cmd} is not executable"));
+            }
         }
         if let Some(bad) = c.limits.iter().find(|l| *l != "execution") {
             return Err(format!("capability `{cap}`: unknown limit `{bad}`: only `execution`"));
@@ -211,13 +214,29 @@ pub fn installed(model: &Model, root: &Path) -> Vec<Installed> {
         .collect()
 }
 
+#[cfg(unix)]
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+/// Copies plain files and folders, hidden entries aside; a link is refused, so what is checked is
+/// what is copied.
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
         let (src, dst) = (entry.path(), to.join(entry.file_name()));
         let kind = entry.file_type().map_err(|e| e.to_string())?;
-        if kind.is_symlink() || entry.file_name().to_string_lossy().starts_with('.') {
+        if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
+        }
+        if kind.is_symlink() {
+            return Err(format!("{} is a link: install copies only plain files, so put the file itself there", src.display()));
         }
         if kind.is_dir() {
             copy_tree(&src, &dst)?;
@@ -229,22 +248,58 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Copies `from` to `staged` and checks the copy, not the original: a command the copy leaves out
+/// fails here, before anything installed changes.
+fn stage(from: &Path, staged: &Path) -> Result<Descriptor, String> {
+    copy_tree(from, staged)?;
+    descriptor(staged).map_err(|e| format!("the copy would be incomplete ({e}); install copies no hidden files"))
+}
+
+/// Puts `staged` at `to`. An installation already there is set aside first and put back if the
+/// staged one cannot take its place.
+fn swap(staged: &Path, to: &Path, aside: &Path) -> Result<(), String> {
+    let previous = to.symlink_metadata().is_ok();
+    if previous {
+        let _ = std::fs::remove_dir_all(aside);
+        std::fs::rename(to, aside).map_err(|e| format!("cannot set aside {}: {e}", to.display()))?;
+    }
+    if let Err(e) = std::fs::rename(staged, to) {
+        if previous {
+            std::fs::rename(aside, to).map_err(|r| format!("cannot install in {}: {e}; the previous installation is in {}: {r}", to.display(), aside.display()))?;
+        }
+        return Err(format!("cannot install in {}: {e}", to.display()));
+    }
+    if previous {
+        let _ = std::fs::remove_dir_all(aside);
+    }
+    Ok(())
+}
+
 /// Copies the extension in `from` to `extensions/<name>` of `root`, after checking its
 /// descriptor; refuses to replace an installed one unless `replace`. Runs none of its commands.
+/// The copy is staged beside its place and checked there, so a failed install changes nothing.
 pub fn install(root: &Path, from: &Path, replace: bool) -> Result<String, String> {
     let d = descriptor(from)?;
-    let to = root.join("extensions").join(&d.name);
+    let extensions = root.join("extensions");
+    let to = extensions.join(&d.name);
     if from.canonicalize().ok() == to.canonicalize().ok() {
         return Err(format!("{} is already where it would be installed", from.display()));
     }
-    if to.exists() {
-        if !replace {
-            let current = descriptor(&to).map(|c| c.version).unwrap_or_else(|_| "unreadable".into());
-            return Err(format!("extensions/{} is installed (version {current}): pass --replace to install version {}", d.name, d.version));
-        }
-        std::fs::remove_dir_all(&to).map_err(|e| e.to_string())?;
+    if to.exists() && !replace {
+        let current = descriptor(&to).map(|c| c.version).unwrap_or_else(|_| "unreadable".into());
+        return Err(format!("extensions/{} is installed (version {current}): pass --replace to install version {}", d.name, d.version));
     }
-    copy_tree(from, &to)?;
+    let created = !extensions.exists();
+    std::fs::create_dir_all(&extensions).map_err(|e| e.to_string())?;
+    let staged = extensions.join(format!(".{}.installing-{}", d.name, std::process::id()));
+    let aside = extensions.join(format!(".{}.replaced-{}", d.name, std::process::id()));
+    let _ = std::fs::remove_dir_all(&staged);
+    let done = stage(from, &staged).and_then(|d| swap(&staged, &to, &aside).map(|()| d));
+    let _ = std::fs::remove_dir_all(&staged);
+    if done.is_err() && created {
+        let _ = std::fs::remove_dir(&extensions);
+    }
+    let d = done?;
     let uses: Vec<String> = d.capabilities.keys().map(|c| format!("method <name> uses {}/{c};", d.name)).collect();
     Ok(format!("installed {} {} in extensions/{}; declare: {}", d.name, d.version, d.name, uses.join(" or ")))
 }

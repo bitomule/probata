@@ -11,6 +11,12 @@ rule "Projects install extensions and see what each offers" {
     verify: [cli]
   }
 
+  rule "Install only a complete copy" {
+    when: "The folder given to `probata install` holds a link, or a command the copy leaves out, such as a hidden file"
+    then: "Install copies the folder to a staging folder beside `extensions/<name>`, refuses any link in it, and checks the staged descriptor and that each command it declares is there and executable before putting it in place; with `--replace` the previous installation is set aside and put back if the swap fails. When anything fails, install ends with 1 naming what is missing, the installed extension stays byte for byte as it was and no staging folder remains."
+    verify: [cli]
+  }
+
   rule "List what is installed" {
     when: "A developer runs `probata extensions`"
     then: "List each installed extension with its version and description, each capability as a method's `uses` names it with what it says it does and the methods that use it. A folder whose descriptor cannot be read or names another extension is listed with its problem, and the command ends with 1."

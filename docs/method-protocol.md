@@ -252,6 +252,7 @@ operation.
 `probata install <folder>` checks a descriptor (name, version, protocol, every
 capability's commands and limits) and copies the folder to `extensions/<name>`;
 it refuses to replace an installed one without `--replace` and runs none of its
-commands. `probata extensions` lists what is installed, each capability's
+commands. It checks the copy, staged beside its place, before swapping it in, so
+a link it refuses or a hidden command it leaves out installs nothing. `probata extensions` lists what is installed, each capability's
 `uses` name, what it says it does and the methods that use it.
 
