@@ -416,8 +416,9 @@ rule "Shipping price" {
 `rule "<Title>" { … }`, written without `;`; braces delimit the body and whitespace carries no
 meaning.
 
-- **The title is the rule.** Its id is the title's slug: lowercase ASCII letters and digits, every
-  other run of characters one `-` (`"Free over 50"` → `free-over-50`). `spec:` marks cite that id
+- **The title is the rule.** Its id is the title's slug: lowercase ASCII letters and digits,
+  accented Latin letters without their accent, every other run of characters one `-`
+  (`"Free over 50"` → `free-over-50`, `"Pago en línea"` → `pago-en-linea`). `spec:` marks cite that id
   (`spec: checkout/shipping-price/free-over-50 [unit]`), and it shares the component's namespace with every other
   declaration (`P070`). A title with no letter or digit is `P110`.
 - **Properties** are `<name>: <value>`; the name is every word up to the colon, so `rests on` is
@@ -425,18 +426,43 @@ meaning.
 
 | Property | Value | Notes |
 |---|---|---|
+| `given` | a non-empty list of steps: texts, each optionally followed by a table | Optional. What holds before `when`, in order. A table belongs to the step before it (`P120`). |
 | `when` | non-blank text | The condition. Required (`P113`, `P114`). |
 | `then` | non-blank text | What must happen. Required. |
 | `verify` | a non-empty list of distinct declared method names, unquoted: `[unit, flow]` | Every listed method is required. Required (`P113`, `P119`). |
-| `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`) that is not superseded (`P097`: rest on its successor); another component's needs `depends on` (`P091`). |
+| `examples` | a table: a header row and at least one more | Optional. Each `<name>` in `when`, `then` or `given` names one of its columns (`P122`); the rule holds for every row. Without `examples`, `<name>` is plain text. |
+| `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
+
+- **Tables** are triple-quoted text with one `| a | b |` row per line; every row has the same
+  number of cells (`P121`). Views and the graph give `given` as `[{ "text", "table"? }]` and
+  `examples` as `{ "columns", "rows" }`, cells as text, and take both out of `properties`.
+
+```probata
+rule "Heavy parcels" {
+  given: ["a basket", """
+    | item | kg |
+    | lamp | 31 |
+  """]
+  when: "the parcel weighs <kg> kg"
+  then: "shipping costs <price>"
+  verify: [unit]
+  examples: """
+    | kg | price |
+    | 31 | 12 €  |
+  """
+}
+```
 
 - **`scope`** entries come before the properties and the child rules (§4, `scope`).
 - **Child rules.** A rule may hold nested `rule "Title" { … }` blocks after its properties. A child's
   id is its parent's id, `/`, and the slug of its own title, and its parent is recorded:
   `shipping-price/heavy-parcels` has `parent` `checkout/shipping-price`. A child inherits the scopes of its
   parents and of its component. Any other block in a rule is `P110`.
-- **A parent that only groups.** A rule with child rules and no property at all is a heading: it
-  needs no `when`, `then` or `verify`, and its children prove it. Any parent also gets a
+- **Background.** A parent's `given` steps come first in each of its children, the farthest
+  ancestor's first (`background` in views and the graph), and are part of what each child means:
+  changing them reopens the children.
+- **A parent that only groups.** A rule with child rules and no property but `given` is a heading:
+  it needs no `when`, `then` or `verify`, and its children prove it. Any parent also gets a
   composition judgement of its own contract and the contracts of its direct children (§10,
   `judge`).
 
@@ -496,7 +522,7 @@ A property (§4 `runner` settings, §5 rules) is `<name>: <value>`. A value is o
 
 | Value | Written | Example |
 |---|---|---|
-| Text | a quoted string | `"a basket is checked out"` |
+| Text | a quoted string, or triple-quoted text over several lines | `"a basket is checked out"` |
 | Number | a whole number, optionally signed | `3`, `-3` |
 | Boolean | `true` or `false` | `true` |
 | Name | one bare word | `unit` |
@@ -1306,7 +1332,6 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P094` | expected an ADR with an identifier and a property block / an ADR holds title, body and optional supersedes as text / ADR `d` requires a nonblank title and body | A malformed ADR (§4). |
 | `P095` | decision `d` is superseded: name the decision that replaces it / decision `d` is accepted, not superseded / `superseded by x` names no decision / cannot be superseded by itself / `x` replaces `d` but is rejected itself / expected one `superseded by <decision>;` | A supersession that does not hold: a superseded decision must name a replacement that stands, and only a superseded one names one. |
 | `P096` | expected `rests on <decision>;` / `rests on c/d` names no decision / `rests on d` is already declared | A malformed, unknown or repeated `rests on`. |
-| `P097` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead / … which is rejected | A rule resting on a decision that no longer stands. |
 | `P110` | a rule is `rule "Title" { … }` / a property is `name: value` / `p` has a value that is not "text", a number, true or false, a name, or a list / put scope before properties and child rules / write properties before child rules / a component block holds `owns`, `owns not`, `exempt`, `scope` and `depends on` / needs a title with letters or digits | A malformed rule, property, value or component block (§5). |
 | `P112` | a `t` rule has no property `p` (it has …) | A property its type does not have. |
 | `P113` | a `t` rule needs `p: T`: … | A required property is missing. |
@@ -1314,6 +1339,9 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P116` | `p` is given twice in rule `r` | A property given twice. |
 | `P117` | a runner is declared as `runner <method> "<path>"` / not a valid runner name / a runner's path is relative to the root | A malformed runner declaration (§4). |
 | `P119` | invalid method declaration or verification list | Methods need unique kebab-case names, then optionally `uses <package>/<capability>` and `sees <place>` (`manual` takes neither). Each verify list names one or more distinct declared methods. |
+| `P120` | a table in `given` follows the step it belongs to / each step is a text or a table / a step needs text / `given` is a list of steps | A malformed `given` (§5). |
+| `P121` | every row of a table has the same number of cells / `examples` is a table | A table with rows of different widths, or `examples` that is not a table of a header and at least one row (§5). |
+| `P122` | `<name>` names no column of the rule's `examples` | A placeholder in `when`, `then` or `given` that is not a column of `examples` (§5). |
 | `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with supersedes. |
 | `P130` | rule `r` needs a place because component `c` has screens | A method rule of a component with `screens` and no place of its own or of its component (§1). |
 | `P131` | `x` is not a place / … already says where it is seen / `x` is not a screen id / screen `s` is listed twice / expected `screens [id, …]` / rule `r` has no methods, so nothing proves it anywhere | A malformed place or screen list, or a place on a rule that only groups others (§1). |
@@ -1327,6 +1355,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `W105` | state `s` of `M` has no way out and is not final | A dead end not marked `!`. |
 | `W106` | `depends on c` is never used | A dependency nothing in the component cites. |
 | `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
+| `W110` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead | A rule resting on an ADR that a later one superseded: the rule still checks, but what it was judged against no longer stands. |
 
 ### Coverage problems (`C`)
 
@@ -1342,7 +1371,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 
 Positions: syntax and structure errors carry the exact line and column. `P070`, the dependency and
 reference checks (`P090`–`P093`), the decision checks of `P095` that need the whole model,
-`P096` and `P097` (at the line of the `rests on`), the unused check `W107`, and the machine checks
+`P096` and `W110` (at the line of the `rests on`), the unused check `W107`, and the machine checks
 `P066`–`P068`, `W104` and `W105` point at column 1 of the line involved (for `W104` and `W105`,
 the machine's first line).
 

@@ -330,7 +330,7 @@ rule "Buyer completes purchase" {
   component is `"component/id"` and needs `depends on`.
 - A decision is never edited once it is recorded. To change one, write a new ADR with
   `supersedes: "hold-payments"`: the old one becomes `superseded`, keeps its text, and a rule
-  that still rests on it is an error (`P097`) that names the ADR to rest on instead.
+  that still rests on it gets a warning (`W110`) that names the ADR to rest on instead.
   `probata check --against HEAD` reports an ADR that was removed or edited since a revision
   (`P125`).
 - The meaning of the decisions a rule rests on is part of its adequate judgement, so changing

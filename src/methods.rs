@@ -175,6 +175,10 @@ struct Subject<'a> {
 
 pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, String> {
     let mut meaning = verify::rule_hash(r);
+    let background = crate::rules::background(c, r);
+    if !background.is_empty() {
+        meaning = digest(json!([meaning, background]));
+    }
     if !r.rests_on.is_empty() {
         let decisions: Vec<_> = r.rests_on.iter().map(|l| {
             crate::links::find_decision(cx.model, &l.path).map(verify::decision_hash)

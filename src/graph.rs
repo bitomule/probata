@@ -24,14 +24,13 @@ pub fn title(r: &Rule) -> String {
 
 /// A rule as the graph shows it, without its tests and states (those need the repository).
 pub fn rule_json(comp: &Component, r: &Rule) -> Value {
-    json!({
+    crate::rules::described(comp, r, json!({
         "ref": format!("{}/{}", comp.id, r.id),
         "component": comp.id,
         "title": r.title,
         "rests_on": r.rests_on.iter().map(|l| &l.path).collect::<Vec<_>>(),
-        "properties": crate::rules::props_json(&r.props),
         "source": source(&r.loc),
-    })
+    }))
 }
 
 pub fn decision_json(comp: &Component, d: &Decision, rested_on_by: Vec<String>) -> Value {

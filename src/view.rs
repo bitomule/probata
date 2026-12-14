@@ -15,7 +15,7 @@ fn source(loc: &Loc) -> Value {
 }
 
 fn rule_view(comp: &Component, r: &Rule) -> Value {
-    json!({
+    crate::rules::described(comp, r, json!({
         "view": "rule",
         "ref": format!("{}/{}", comp.id, r.id),
         "id": r.id,
@@ -23,9 +23,8 @@ fn rule_view(comp: &Component, r: &Rule) -> Value {
         "title": r.title,
         "parent": r.parent,
         "rests_on": r.rests_on.iter().map(|l| &l.path).collect::<Vec<_>>(),
-        "properties": crate::rules::props_json(&r.props),
         "source": source(&r.loc),
-    })
+    }))
 }
 
 fn decision_view(comp: &Component, d: &Decision, rested_on_by: Vec<String>) -> Value {

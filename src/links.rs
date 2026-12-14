@@ -200,10 +200,12 @@ fn derived_link(model: &Model, prior: &str, target: &str) -> bool {
         .is_some_and(|link| link.path == prior)
 }
 
-/// A rule can only rest on a decision that stands (P096 and P097).
+/// A rule rests on decisions that exist (P096); one resting on a superseded decision is warned
+/// (W110), since the decision it was judged against no longer stands.
 fn check_decisions(model: &Model, out: &mut Vec<Diagnostic>) {
     let diag = |out: &mut Vec<Diagnostic>, file: &str, line: u32, code: &'static str, msg: String| {
-        let mut d = Diagnostic::error(Pos { line, col: 1 }, code, msg);
+        let at = Pos { line, col: 1 };
+        let mut d = if code.starts_with('W') { Diagnostic::warning(at, code, msg) } else { Diagnostic::error(at, code, msg) };
         d.file = file.to_string();
         out.push(d);
     };
@@ -214,7 +216,7 @@ fn check_decisions(model: &Model, out: &mut Vec<Diagnostic>) {
                     None => diag(out, &r.loc.file, l.line, "P096", format!("`rests on {}` names no decision", l.path)),
                     Some(d) if d.status == "superseded" => {
                         let instead = d.superseded_by.as_ref().map(|s| format!(": rest on `{}` instead", s.path)).unwrap_or_default();
-                        diag(out, &r.loc.file, l.line, "P097", format!("rule `{}` rests on `{}`, which is {}{instead}", r.id, l.path, d.status))
+                        diag(out, &r.loc.file, l.line, "W110", format!("rule `{}` rests on `{}`, which is {}{instead}", r.id, l.path, d.status))
                     }
                     Some(_) => {}
                 }
@@ -286,7 +288,7 @@ mod tests {
         assert_eq!(
             diags(&bad),
             [
-                "P097@20: rule `r` rests on `x/old-way`, which is superseded: rest on `x/new-way` instead",
+                "W110@20: rule `r` rests on `x/old-way`, which is superseded: rest on `x/new-way` instead",
                 "P096@20: `rests on x/nope` names no decision",
             ]
         );

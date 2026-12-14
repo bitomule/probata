@@ -29,6 +29,12 @@ rule "Authors can combine declarations and locate invalid inputs" {
     verify: [cli]
   }
 
+  rule "Steps and examples" {
+    when: "A rule gives `given` steps or `examples`"
+    then: "Read `given` as an ordered list of steps, each a text or a table written between triple quotes with one `| a | b |` row per line. A table belongs to the step before it: one first or after another table is P120. A parent's steps come first in each of its children as their background, and a parent with only steps just groups its children. `examples` is one table with a header row and at least one more row. A table whose rows have different widths is P121. In a rule with examples, every `<name>` in its when, then or steps names one of their columns (P122); without examples, `<name>` is plain text. Views and the graph give tables as rows of cells, never as flattened text, and a change to a parent's steps changes what its children mean."
+    verify: [unit, cli]
+  }
+
   rule "Print canonical syntax" {
     when: "A developer formats a spec combining blocks, property lists, comments and facts"
     then: "Use two-space indentation, canonical punctuation and escaping, one fact or property per line and single blank lines between blocks. Preserve attached comments and meaning. Leave files with syntax errors untouched."
@@ -59,7 +65,7 @@ rule "Replacing a decision preserves the original and its history" {
 
   rule "Explain method rules with decisions" {
     when: "A titled method rule lists decisions it rests on"
-    then: "Resolve a nonempty list of distinct decision references. Require dependencies for external decisions, reject inactive or unknown decisions, and expose the rule title and links to clients."
+    then: "Resolve a nonempty list of distinct decision references. Require dependencies for external decisions, reject unknown decisions, warn with W110 on a superseded one, naming its successor, and expose the rule title and links to clients."
     verify: [cli]
   }
 

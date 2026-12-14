@@ -92,6 +92,20 @@ class Language(unittest.TestCase):
                     ("P093", 'method cli; rule "R" { when: "[[missing]]" then: "x" verify: [cli] }')])
         self.check(HEADER + 'depends on catalog;', "W106", "W107")
 
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [cli]
+    def test_steps_and_examples(self):
+        src = HEADER + 'method cli;\nrule "Ship" {\n  given: ["a basket", """\n    | item | kg |\n    | lamp | 31 |\n  """]\n  when: "it weighs <kg>"\n  then: "pay"\n  verify: [cli]\n  examples: """\n    | kg |\n    | 31 |\n  """\n}\n'
+        [rule] = self.view(src)
+        steps = [{"text": "a basket", "table": [["item", "kg"], ["lamp", "31"]]}]
+        examples = {"columns": ["kg"], "rows": [["31"]]}
+        self.assertEqual((rule["given"], rule["examples"]), (steps, examples))
+        self.assertNotIn("given", rule["properties"])
+        self.cli("fmt")
+        [again] = [v for v in json.loads(self.cli("view").stdout)["views"] if v["view"] == "rule"]
+        self.assertEqual((again["given"], again["examples"]), (steps, examples))
+        self.check(src.replace("<kg>", "<g>"), "P122")
+        self.check(src.replace('["a basket", ', '['), "P120")
+
     # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/check-method-rule-shape [cli]
     def test_methods(self):
         good = 'method cli; rule "Buy" { when: "Tap" then: "Pay" verify: [cli] }'
@@ -161,7 +175,7 @@ class Language(unittest.TestCase):
         self.assertEqual((third["status"], third["supersedes"]), ("accepted", "shop/second"))
         self.assertEqual(old.read_bytes(), original)
         self.check(src.replace("depends on history;", ""), "P091")
-        self.check(src + 'method cli; rule "R" { when: "A" then: "B" verify: [cli] rests on: ["second"] }', "P097")
+        self.check(src + 'method cli; rule "R" { when: "A" then: "B" verify: [cli] rests on: ["second"] }', "W110")
         for bad in ['"second"', '"third"', '"unknown"', '["shop/x"]', 'true']:
             self.check(src.replace('"history/first"', bad), "P095")
         self.check(src + 'adr fourth { title: "D" body: "Cost" supersedes: "second" }', "P095")
@@ -184,7 +198,7 @@ class Language(unittest.TestCase):
         self.assertEqual(row["rests_on"], ["shop/local", "ui/design"])
         self.assertEqual([d["rested_on_by"] for d in graph["decisions"]], [["shop/new-ui"]] * 2)
         self.check(src.replace("depends on ui;", ""), "P091")
-        self.check(src + 'adr next { title: "X" body: "Why" supersedes: "local" }', "P097")
+        self.check(src + 'adr next { title: "X" body: "Why" supersedes: "local" }', "W110")
         for bad in ['["local", "shop/local"]', '["missing"]', '[]', '"local"', '[local]']:
             self.check(src.replace('["local", "ui/design"]', bad), "P096")
 

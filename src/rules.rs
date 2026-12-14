@@ -105,6 +105,155 @@ fn unaccented(c: char) -> String {
     plain.to_string()
 }
 
+/// A table written as one `| a | b |` row per line: its rows of cells.
+pub fn table(text: &str) -> Option<Vec<Vec<String>>> {
+    let rows: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if rows.is_empty() || !rows.iter().all(|l| l.len() >= 2 && l.starts_with('|') && l.ends_with('|')) {
+        return None;
+    }
+    Some(rows.iter().map(|l| l[1..l.len() - 1].split('|').map(|c| c.trim().to_string()).collect()).collect())
+}
+
+/// The `<name>`s a text uses as placeholders for a column of the examples.
+fn placeholders(text: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut rest = text;
+    while let Some(open) = rest.find('<') {
+        rest = &rest[open + 1..];
+        let Some(close) = rest.find('>') else { break };
+        let name = &rest[..close];
+        if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-')) {
+            out.push(name);
+        }
+        rest = &rest[close..];
+    }
+    out
+}
+
+fn prop<'a>(r: &'a Rule, name: &str) -> Option<&'a PValue> {
+    r.props.iter().find(|p| p.name == name).map(|p| &p.value)
+}
+
+/// A rule's own steps, in order: `{text}`, with the `table` written after it when there is one.
+pub fn steps(r: &Rule) -> Vec<Value> {
+    let Some(PValue::List(items)) = prop(r, "given") else { return vec![] };
+    let mut out: Vec<Value> = vec![];
+    for item in items {
+        let PValue::Text(text) = item else { continue };
+        match (table(text), out.last_mut()) {
+            (Some(rows), Some(step)) if step.get("table").is_none() => step["table"] = json!(rows),
+            (Some(_), _) => {}
+            (None, _) => out.push(json!({ "text": text })),
+        }
+    }
+    out
+}
+
+/// The steps of a rule's ancestors, the farthest first: the background each of its runs starts from.
+pub fn background(c: &crate::model::Component, r: &Rule) -> Vec<Value> {
+    let mut chain = vec![];
+    let mut parent = r.parent.as_deref();
+    while let Some(reference) = parent {
+        let Some(p) = c.rules.iter().find(|x| format!("{}/{}", c.id, x.id) == reference) else { break };
+        chain.push(p);
+        parent = p.parent.as_deref();
+    }
+    chain.iter().rev().flat_map(|p| steps(p)).collect()
+}
+
+/// A rule as clients read it: its properties without its steps and examples, and, when it has
+/// them, its `background`, its `given` steps and its `examples`, tables as rows of cells.
+pub fn described(c: &crate::model::Component, r: &Rule, mut v: Value) -> Value {
+    let mut properties = props_json(&r.props);
+    if let Some(p) = properties.as_object_mut() {
+        p.remove("given");
+        p.remove("examples");
+    }
+    v["properties"] = properties;
+    for (key, value) in [("background", json!(background(c, r))), ("given", json!(steps(r))), ("examples", json!(examples(r)))] {
+        if !value.is_null() && value.as_array().is_none_or(|a| !a.is_empty()) {
+            v[key] = value;
+        }
+    }
+    v
+}
+
+/// A rule's examples: the header row as `columns`, the other rows as `rows`.
+pub fn examples(r: &Rule) -> Option<Value> {
+    let Some(PValue::Text(text)) = prop(r, "examples") else { return None };
+    let mut rows = table(text)?;
+    let columns = rows.remove(0);
+    Some(json!({ "columns": columns, "rows": rows }))
+}
+
+fn check_steps(r: &Rule, out: &mut Vec<Diagnostic>) {
+    let file = &r.loc.file;
+    let line = |name: &str| r.props.iter().find(|p| p.name == name).map_or(r.loc.line, |p| p.line);
+    let mut texts: Vec<&str> = vec![];
+    let mut cells: Vec<String> = vec![];
+    let well_formed = |rows: &[Vec<String>]| rows.iter().all(|row| row.len() == rows[0].len());
+    match prop(r, "given") {
+        None => {}
+        Some(PValue::List(items)) if !items.is_empty() => {
+            let mut after_text = false;
+            for item in items {
+                let PValue::Text(text) = item else {
+                    err(out, file, line("given"), "P120", "each step of `given` is a text or a table".into());
+                    continue;
+                };
+                match table(text) {
+                    Some(rows) => {
+                        if !after_text {
+                            err(out, file, line("given"), "P120", "a table in `given` follows the step it belongs to".into());
+                        }
+                        if !well_formed(&rows) {
+                            err(out, file, line("given"), "P121", "every row of a table has the same number of cells".into());
+                        }
+                        cells.extend(rows.into_iter().flatten());
+                        after_text = false;
+                    }
+                    None if text.trim().is_empty() => err(out, file, line("given"), "P120", "a step of `given` needs text".into()),
+                    None => {
+                        texts.push(text);
+                        after_text = true;
+                    }
+                }
+            }
+        }
+        Some(_) => err(out, file, line("given"), "P120", "`given` is a list of steps: `given: [\"…\", \"…\"]`".into()),
+    }
+    for key in ["when", "then"] {
+        if let Some(PValue::Text(t)) = prop(r, key) {
+            texts.push(t);
+        }
+    }
+    let columns: Vec<String> = match prop(r, "examples") {
+        None => vec![],
+        Some(PValue::Text(text)) => match table(text) {
+            Some(rows) if rows.len() >= 2 && well_formed(&rows) => rows[0].clone(),
+            Some(rows) if rows.len() >= 2 => {
+                err(out, file, line("examples"), "P121", "every row of a table has the same number of cells".into());
+                rows[0].clone()
+            }
+            _ => {
+                err(out, file, line("examples"), "P121", "`examples` is a table: a header row and at least one more, each `| a | b |`".into());
+                vec![]
+            }
+        },
+        Some(_) => {
+            err(out, file, line("examples"), "P121", "`examples` is a table between triple quotes".into());
+            vec![]
+        }
+    };
+    if prop(r, "examples").is_none() {
+        return;
+    }
+    let used: std::collections::BTreeSet<&str> = texts.iter().copied().chain(cells.iter().map(String::as_str)).flat_map(placeholders).collect();
+    for name in used.into_iter().filter(|name| !columns.iter().any(|c| c == name)) {
+        err(out, file, line("examples"), "P122", format!("`<{name}>` names no column of the rule's `examples`"));
+    }
+}
+
 /// A bare name: letters, digits, `-` and `_`, starting with a letter.
 fn is_name(w: &str) -> bool {
     w.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -116,7 +265,7 @@ pub fn parse_value(tokens: &[Token]) -> Option<PValue> {
         let tok = &t.get(*i)?.tok;
         *i += 1;
         match tok {
-            Tok::Str(s) => Some(PValue::Text(s.clone())),
+            Tok::Str(s) | Tok::Raw(s) => Some(PValue::Text(s.clone())),
             Tok::Word(w) if w == "true" => Some(PValue::Bool(true)),
             Tok::Word(w) if w == "false" => Some(PValue::Bool(false)),
             Tok::Word(w) if w.parse::<i64>().is_ok() => Some(PValue::Int(w.parse().unwrap())),
@@ -190,7 +339,8 @@ impl Rule {
 
 fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
     let file = &r.loc.file;
-    if r.has_children && r.props.is_empty() { return; }
+    check_steps(r, out);
+    if r.has_children && r.props.iter().all(|p| p.name == "given") { return; }
     for key in ["when", "then", "verify"] {
         if !r.props.iter().any(|p| p.name == key) {
             err(out, file, r.loc.line, "P113", format!("rule `{}` needs `{key}`", r.id));
@@ -199,7 +349,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
     for p in &r.props {
         match (p.name.as_str(), &p.value) {
             ("when" | "then", PValue::Text(s)) if !s.trim().is_empty() => {}
-            ("rests on", _) => {}
+            ("rests on" | "given" | "examples", _) => {}
             ("when" | "then", _) => err(out, file, p.line, "P114", format!("`{}` needs non-empty text", p.name)),
             ("verify", PValue::List(names)) if !names.is_empty() => {
                 let mut seen = std::collections::BTreeSet::new();
@@ -214,7 +364,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
                 }
             }
             ("verify", _) => err(out, file, p.line, "P119", "verify needs a non-empty list of method names".into()),
-            _ => err(out, file, p.line, "P112", format!("unknown property `{}`: expected when, then, verify or rests on", p.name)),
+            _ => err(out, file, p.line, "P112", format!("unknown property `{}`: expected given, when, then, examples, verify or rests on", p.name)),
         }
     }
 }
@@ -232,6 +382,81 @@ mod tests {
         assert_eq!(slug("Pagar en línea: ÁRBOL, señal y Straße"), "pagar-en-linea-arbol-senal-y-strasse");
         assert_eq!(slug("Zahlung über 50 €"), "zahlung-uber-50");
         assert_eq!(slug("買い物"), "");
+    }
+
+    const STEPS: &str = r#"component shop;
+method unit;
+
+rule "Shipping" {
+  given: ["a basket", """
+    | item | kg |
+    | lamp | 31 |
+  """, "the buyer lives abroad"]
+
+  rule "Heavy" {
+    given: ["the parcel weighs <kg> kg"]
+    when: "it is checked out"
+    then: "shipping costs <price>"
+    verify: [unit]
+    examples: """
+      | kg | price |
+      | 31 | 12 €  |
+      | 45 | 18 €  |
+    """
+  }
+}
+"#;
+
+    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [unit]
+    #[test]
+    fn steps_keep_their_order_and_tables_and_parents_give_the_background() {
+        let (model, diags) = crate::analyze(&[("shop.probata".into(), STEPS.into())]);
+        assert!(diags.is_empty(), "{diags:?}");
+        let c = &model.components["shop"];
+        let (parent, heavy) = (&c.rules[0], &c.rules[1]);
+        let first = json!([
+            { "text": "a basket", "table": [["item", "kg"], ["lamp", "31"]] },
+            { "text": "the buyer lives abroad" }
+        ]);
+        assert_eq!(json!(steps(parent)), first);
+        assert_eq!(json!(background(c, heavy)), first);
+        assert_eq!(json!(steps(heavy)), json!([{ "text": "the parcel weighs <kg> kg" }]));
+        assert_eq!(examples(heavy), Some(json!({ "columns": ["kg", "price"], "rows": [["31", "12 €"], ["45", "18 €"]] })));
+        let v = described(c, heavy, json!({}));
+        assert_eq!(v["properties"], json!({ "when": "it is checked out", "then": "shipping costs <price>", "verify": ["unit"] }));
+        assert_eq!(v["background"], first);
+        assert!(described(c, parent, json!({})).get("background").is_none());
+    }
+
+    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [unit]
+    #[test]
+    fn misplaced_tables_uneven_rows_and_unknown_placeholders_are_reported() {
+        let codes = |src: String| -> Vec<String> {
+            let (_, diags) = crate::analyze(&[("shop.probata".into(), src)]);
+            diags.iter().map(|d| format!("{}@{}", d.code, d.pos.line)).collect()
+        };
+        let edit = |from: &str, to: &str| codes(STEPS.replacen(from, to, 1));
+        assert_eq!(edit(r#"given: ["a basket", ""#, r#"given: [""#), ["P120@5"]);
+        assert_eq!(edit("| lamp | 31 |", "| lamp | 31 | x |"), ["P121@5"]);
+        assert_eq!(edit("| 45 | 18 €  |", "| 45 |"), ["P121@15"]);
+        assert_eq!(edit("<price>", "<cost>"), ["P122@15"]);
+        assert_eq!(edit("      | 31 | 12 €  |\n      | 45 | 18 €  |\n", ""), ["P121@15", "P122@15", "P122@15"]);
+        assert_eq!(edit("given: [\"the parcel", "given: [5, \"the parcel"), ["P120@11"]);
+        let plain: Vec<String> = vec![];
+        assert_eq!(edit("    examples: \"\"\"\n      | kg | price |\n      | 31 | 12 €  |\n      | 45 | 18 €  |\n    \"\"\"\n", ""), plain);
+    }
+
+    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [unit]
+    #[test]
+    fn a_parent_s_steps_are_part_of_what_its_children_mean() {
+        use crate::rename::tests::{SHOP, fingerprints};
+        let with = |steps: &str| SHOP.replace("rule \"Price\" {\n", &format!("rule \"Price\" {{\n  given: [\"{steps}\"]\n"));
+        let root = crate::verify::tests::repo("background", &[("specs/shop.probata", &with("a basket")), ("run.sh", "#!/bin/sh\n"), ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n")]);
+        let specs = vec![root.join("specs")];
+        let before = fingerprints(&root, &specs, "shop/price/heavy");
+        std::fs::write(root.join("specs/shop.probata"), with("an empty basket")).unwrap();
+        assert_ne!(fingerprints(&root, &specs, "shop/price/heavy"), before);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

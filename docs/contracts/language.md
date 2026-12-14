@@ -142,7 +142,7 @@ JSON values.
 ## Decisions and machines
 
 A rule may rest on distinct proposed or accepted decisions. Report missing or repeated
-support (P096) and inactive support (P097). Keep reverse rule links for decision views.
+support (P096) and warn on superseded support (W110). Keep reverse rule links for decision views.
 
 ### Append-only architecture decision records
 
@@ -202,7 +202,7 @@ Standalone ADRs need no supporting rule.
 
 Rules may use `rests on` with a nonempty list of quoted decision references.
 Normalize before checking uniqueness, resolve across all loaded files, and apply
-P091, P096 and P097. Preserve the title of a rule
+P091, P096 and W110. Preserve the title of a rule
 in its rule view. Expose the qualified links and their reverse links in graph.
 Graph and view show each ADR with `id`, `status`, `title`, `body`, `supersedes`
 (qualified predecessor or null), `superseded_by` and `rested_on_by`.

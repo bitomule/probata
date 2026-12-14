@@ -188,7 +188,7 @@ fn move_ledger(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -218,11 +218,11 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    const SHOP: &str = "component shop {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n\n  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n";
+    pub(crate) const SHOP: &str = "component shop {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n\n  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n";
 
     const LEDGER: &str = "{\"format\":1,\"entries\":[]}";
 
-    fn fingerprints(root: &Path, specs: &[PathBuf], reference: &str) -> Vec<String> {
+    pub(crate) fn fingerprints(root: &Path, specs: &[PathBuf], reference: &str) -> Vec<String> {
         let ws = crate::load(specs, root);
         let cx = crate::verify::context(&ws.model, root).unwrap();
         let (comp, _) = reference.split_once('/').unwrap();
