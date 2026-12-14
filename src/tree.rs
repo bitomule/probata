@@ -1,34 +1,93 @@
-//! Where a project's files are read from: its folder on disk, or a commit read from git's objects,
-//! which needs no working tree. Paths are relative to the project root and `/`-separated.
+//! Where a project's files are read from: a commit, or a working folder. Both give what git
+//! stores: a commit its blobs, a working folder what `git add` would make of each file, so line
+//! endings and clean filters never make the two differ. Paths are relative to the project root and
+//! `/`-separated.
 
 use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// How many links a path may go through before it is taken for a loop.
 const MAX_LINKS: usize = 40;
 
 #[derive(Debug)]
 pub enum Tree {
+    /// The bytes on disk, for what is parsed and never fingerprinted.
     Folder(PathBuf),
-    Commit(Commit),
+    Git(Git),
 }
 
+/// The files of a commit, or of a working folder as git would store them.
 #[derive(Debug)]
-pub struct Commit {
+pub struct Git {
     root: PathBuf,
     /// The nearest folder of the root that exists on disk, where git runs: a bare repository has
     /// none of the project's folders.
     dir: PathBuf,
+    /// The commit read; empty for a working folder.
     id: String,
     /// The root's place in the repository, empty at its top and in a bare repository.
     prefix: String,
-    /// Every entry of the commit, from the top of the repository: path → mode and object.
+    /// Every entry, from the top of the repository: path → mode and object.
     entries: BTreeMap<String, (String, String)>,
     objects: Mutex<Objects>,
+    work: Option<Work>,
 }
+
+#[derive(Debug)]
+struct Work {
+    top: PathBuf,
+    /// The versioned files under the root, a deleted one included.
+    listed: Vec<String>,
+    scratch: OnceLock<Result<Scratch, String>>,
+}
+
+/// A copy of the index and a folder for new objects, so that cleaning files as `git add` does
+/// writes nothing to the repository.
+#[derive(Debug)]
+struct Scratch {
+    dir: PathBuf,
+    env: Vec<(&'static str, OsString)>,
+}
+
+impl Scratch {
+    fn new(at: &Path) -> Result<Scratch, String> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let paths = git(at, &[], &["rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", "objects"])?;
+        let mut paths = paths.lines().map(PathBuf::from);
+        let (Some(index), Some(objects)) = (paths.next(), paths.next()) else { return Err("git names no index".into()) };
+        let dir = std::env::temp_dir().join(format!("probata-read-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_dir_all(&dir);
+        let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
+        std::fs::create_dir_all(dir.join("objects")).map_err(failed)?;
+        let env = vec![
+            ("GIT_INDEX_FILE", dir.join("index").into_os_string()),
+            ("GIT_OBJECT_DIRECTORY", dir.join("objects").into_os_string()),
+            ("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects.into_os_string()),
+        ];
+        let scratch = Scratch { dir: dir.clone(), env };
+        if index.is_file() {
+            // With its own time, so git still doubts the files written in the same instant.
+            let written = std::fs::metadata(&index).and_then(|m| m.modified()).map_err(failed)?;
+            std::fs::copy(&index, dir.join("index")).map_err(failed)?;
+            std::fs::File::options().write(true).open(dir.join("index")).and_then(|f| f.set_modified(written)).map_err(failed)?;
+        }
+        Ok(scratch)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Options that keep reading from failing or writing where `git add` would.
+const QUIET: [&str; 6] = ["-c", "core.safecrlf=false", "-c", "core.splitIndex=false", "-c", "core.hooksPath=/dev/null"];
 
 /// One `git cat-file --batch`, asked for one object at a time.
 #[derive(Debug)]
@@ -60,12 +119,52 @@ impl Drop for Objects {
     }
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
+fn command(at: &Path, env: &[(&'static str, OsString)], args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(at).args(QUIET).args(args).envs(env.iter().map(|(k, v)| (k, v)));
+    command
+}
+
+fn git(at: &Path, env: &[(&'static str, OsString)], args: &[&str]) -> Result<String, String> {
+    answer(command(at, env, args).output(), args)
+}
+
+/// Several questions that do not wait for each other.
+fn together<const N: usize>(at: &Path, asked: [&[&str]; N]) -> [Result<String, String>; N] {
+    let running = asked.map(|args| command(at, &[], args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn());
+    let mut args = asked.into_iter();
+    running.map(|child| answer(child.and_then(Child::wait_with_output), args.next().unwrap_or_default()))
+}
+
+fn answer(out: std::io::Result<std::process::Output>, args: &[&str]) -> Result<String, String> {
+    let out = out.map_err(|e| format!("cannot run git: {e}"))?;
     if !out.status.success() {
         return Err(format!("`git {}` failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn cat_file(at: &Path, env: &[(&'static str, OsString)]) -> Result<Mutex<Objects>, String> {
+    let mut child = Command::new("git").arg("-C").arg(at).args(["cat-file", "--batch"]).envs(env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|e| format!("cannot run git: {e}"))?;
+    let (ask, answer) = (child.stdin.take(), BufReader::new(child.stdout.take().expect("piped")));
+    Ok(Mutex::new(Objects { child, ask, answer }))
+}
+
+/// The entries of `ls-files -s` or `ls-tree -r`: mode, object and path.
+fn entries(listing: &str) -> impl Iterator<Item = (String, (String, String), bool)> + '_ {
+    listing.split('\0').filter_map(|line| {
+        let (meta, path) = line.split_once('\t')?;
+        let meta: Vec<&str> = meta.split(' ').collect();
+        let (mode, object) = match meta.as_slice() {
+            [mode, "blob" | "commit", object] => (mode, object),
+            [mode, object, _] => (mode, object),
+            _ => return None,
+        };
+        let conflict = meta[2] != "0" && meta[1] != "blob" && meta[1] != "commit";
+        Some((path.to_string(), (mode.to_string(), object.to_string()), conflict))
+    })
 }
 
 /// Where git runs for `root`, and the root's place in the repository. In a bare repository a
@@ -75,7 +174,7 @@ fn place(root: &Path) -> Result<(PathBuf, String), String> {
     let missing = root.strip_prefix(found).unwrap_or(Path::new(""));
     let dir = if found.as_os_str().is_empty() { Path::new(".") } else { found };
     let outside = |_| format!("{} is not inside a git repository", root.display());
-    let asked = git(dir, &["rev-parse", "--is-inside-git-dir", "--absolute-git-dir", "--show-prefix"]).map_err(outside)?;
+    let asked = git(dir, &[], &["rev-parse", "--is-inside-git-dir", "--absolute-git-dir", "--show-prefix"]).map_err(outside)?;
     let mut answers = asked.split('\n');
     let (inside, git_dir, shown) = (answers.next(), answers.next().unwrap_or_default(), answers.next().unwrap_or_default());
     let (dir, mut prefix) = if inside == Some("true") {
@@ -92,30 +191,50 @@ fn place(root: &Path) -> Result<(PathBuf, String), String> {
     Ok((dir, prefix))
 }
 
-impl Commit {
-    pub fn open(root: &Path, rev: &str) -> Result<Commit, String> {
+impl Git {
+    pub fn commit(root: &Path, rev: &str) -> Result<Git, String> {
         let (dir, prefix) = place(root)?;
         let dir = dir.as_path();
-        let id = git(dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{rev}^{{commit}}")])
+        let id = git(dir, &[], &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{rev}^{{commit}}")])
             .map_err(|_| format!("`{rev}` is not a revision git knows"))?
             .trim().to_string();
-        let entries: BTreeMap<String, (String, String)> = git(dir, &["ls-tree", "-r", "-z", "--full-tree", &id])?
-            .split('\0')
-            .filter_map(|line| {
-                let (meta, path) = line.split_once('\t')?;
-                let mut meta = meta.split(' ');
-                let (mode, _, object) = (meta.next()?, meta.next()?, meta.next()?);
-                Some((path.to_string(), (mode.to_string(), object.to_string())))
-            })
+        let entries: BTreeMap<String, (String, String)> = entries(&git(dir, &[], &["ls-tree", "-r", "-z", "--full-tree", &id])?)
+            .map(|(path, entry, _)| (path, entry))
             .collect();
         if !prefix.is_empty() && !entries.keys().any(|p| p.starts_with(&prefix)) {
             return Err(format!("`{rev}` holds nothing under {}", root.display()));
         }
-        let mut child = Command::new("git").arg("-C").arg(dir).args(["cat-file", "--batch"])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-            .spawn().map_err(|e| format!("cannot run git: {e}"))?;
-        let (ask, answer) = (child.stdin.take(), BufReader::new(child.stdout.take().expect("piped")));
-        Ok(Commit { root: root.to_path_buf(), dir: dir.to_path_buf(), id, prefix, entries, objects: Mutex::new(Objects { child, ask, answer }) })
+        Ok(Git { root: root.to_path_buf(), dir: dir.to_path_buf(), id, prefix, entries, objects: cat_file(dir, &[])?, work: None })
+    }
+
+    /// The working folder `root`: what `git add` of its versioned files would commit.
+    pub fn working(root: &Path) -> Result<Git, String> {
+        let index: &[&str] = &["ls-files", "-s", "-z", "--full-name", "--", ":/"];
+        let [places, real, changed] = together(root, [&["rev-parse", "--show-toplevel", "--show-prefix"], index, &["diff-files", "--name-only", "-z"]]);
+        let places = places.map_err(|_| format!("{} is not inside a git repository", root.display()))?;
+        let mut places = places.split('\n');
+        let (top, prefix) = (PathBuf::from(places.next().unwrap_or_default()), places.next().unwrap_or_default().to_string());
+        let real = real?;
+        let mut listed = vec![];
+        for (path, _, conflict) in entries(&real) {
+            let Some(below) = path.strip_prefix(&prefix) else { continue };
+            if conflict {
+                return Err(format!("unresolved git conflict in {below}"));
+            }
+            listed.push(below.to_string());
+        }
+        let work = Work { top: top.clone(), listed, scratch: OnceLock::new() };
+        // Files that differ from the index are cleaned by adding them to a copy of it.
+        let (added, env) = if !changed?.is_empty() {
+            let env = &work.scratch()?.env;
+            git(&top, env, &["add", "-u", "--", ":/"])?;
+            (git(root, env, index)?, env.clone())
+        } else {
+            (real, vec![])
+        };
+        let entries = entries(&added).map(|(path, entry, _)| (path, entry)).collect();
+        let objects = cat_file(root, &env)?;
+        Ok(Git { root: root.to_path_buf(), dir: root.to_path_buf(), id: String::new(), prefix, entries, objects, work: Some(work) })
     }
 
     /// Where git can run for this project.
@@ -133,7 +252,10 @@ impl Commit {
 
     /// The versioned files under the root, sorted as git lists them.
     pub fn files(&self) -> Vec<String> {
-        self.entries.keys().filter_map(|p| p.strip_prefix(&self.prefix)).map(str::to_string).collect()
+        match &self.work {
+            Some(work) => work.listed.clone(),
+            None => self.entries.keys().filter_map(|p| p.strip_prefix(&self.prefix)).map(str::to_string).collect(),
+        }
     }
 
     /// The blob of each plain file under the root: a link's blob is not the content it reads.
@@ -145,10 +267,18 @@ impl Commit {
 
     /// The files that hold a `spec:` or `implements:` mark, when git can say.
     pub fn with_marks(&self) -> Option<HashSet<String>> {
-        let out = Command::new("git").arg("-C").arg(&self.dir)
-            .args(["grep", "--full-name", "-l", "-z", "-F", "-e", "spec:", "-e", "implements:", &self.id])
+        let env = match &self.work {
+            Some(work) => work.scratch.get().and_then(|s| s.as_ref().ok()).map(|s| s.env.clone()).unwrap_or_default(),
+            None => vec![],
+        };
+        // What git stores, never the working files: a filter may make them hold other marks.
+        let of = if self.work.is_some() { "--cached" } else { &self.id };
+        let out = Command::new("git").arg("-C").arg(&self.dir).envs(env.iter().map(|(k, v)| (k, v)))
+            .args(["grep", "--full-name", "-l", "-z", "-F", "-e", "spec:", "-e", "implements:", of])
             .output().ok()?;
-        let found = |o: &[u8]| String::from_utf8_lossy(o).split('\0').filter_map(|s| s.split_once(':')?.1.strip_prefix(&self.prefix).map(str::to_string)).collect();
+        let found = |o: &[u8]| String::from_utf8_lossy(o).split('\0')
+            .filter_map(|s| if self.work.is_some() { Some(s) } else { s.split_once(':').map(|x| x.1) })
+            .filter_map(|p| p.strip_prefix(&self.prefix).map(str::to_string)).collect();
         matches!(out.status.code(), Some(0 | 1)).then(|| found(&out.stdout))
     }
 
@@ -185,6 +315,20 @@ impl Commit {
         self.entries.get(&self.resolve(rel)?)
     }
 
+    /// The bytes git would store for the file `rel`.
+    fn read(&self, rel: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(path) = self.resolve(rel) else { return Ok(None) };
+        match self.entries.get(&path) {
+            // A submodule is a folder on disk: nothing to read.
+            Some((mode, _)) if mode == "160000" => Err(format!("{rel}: is a submodule")),
+            Some((_, object)) => self.object(object).map(Some),
+            None => match &self.work {
+                Some(work) => work.unversioned(&path),
+                None => Ok(None),
+            },
+        }
+    }
+
     /// The files of the folder `rel`, named under it; `None` when it is not a folder.
     pub fn folder(&self, rel: &str) -> Option<Vec<String>> {
         let at = self.resolve(rel)?;
@@ -198,6 +342,31 @@ impl Commit {
     }
 }
 
+impl Work {
+    fn scratch(&self) -> Result<&Scratch, String> {
+        self.scratch.get_or_init(|| Scratch::new(&self.top)).as_ref().map_err(Clone::clone)
+    }
+
+    /// A file git does not track yet (a new spec, a result just recorded), by its path from the
+    /// top: cleaned as adding it would, but for the ledger, which is parsed and not fingerprinted.
+    fn unversioned(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        let file = self.top.join(path);
+        let failed = |e: std::io::Error| format!("{}: {e}", file.display());
+        match std::fs::metadata(&file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(failed(e)),
+            Ok(_) if path.split('/').any(|p| p == ".probata") => std::fs::read(&file).map(Some).map_err(failed),
+            Ok(_) => {
+                let env = &self.scratch()?.env;
+                let object = git(&self.top, env, &["hash-object", "-w", "--", path])?;
+                let out = Command::new("git").arg("-C").arg(&self.top).args(["cat-file", "blob", object.trim()])
+                    .envs(env.iter().map(|(k, v)| (k, v))).output().map_err(failed)?;
+                Ok(Some(out.stdout))
+            }
+        }
+    }
+}
+
 impl Tree {
     /// The bytes of a file, `None` when there is none.
     pub fn read(&self, rel: &str) -> Result<Option<Vec<u8>>, String> {
@@ -207,12 +376,7 @@ impl Tree {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(format!("{}: {e}", root.join(rel).display())),
             },
-            Tree::Commit(c) => match c.entry(rel) {
-                // A submodule is a folder on disk: nothing to read.
-                Some((mode, _)) if mode == "160000" => Err(format!("{rel}: is a submodule")),
-                Some((_, object)) => c.object(object).map(Some),
-                None => Ok(None),
-            },
+            Tree::Git(g) => g.read(rel),
         }
     }
 
@@ -220,7 +384,7 @@ impl Tree {
     pub fn read_at_path(&self, path: &Path) -> Result<Option<Vec<u8>>, String> {
         let root = match self {
             Tree::Folder(root) => root,
-            Tree::Commit(c) => &c.root,
+            Tree::Git(g) => &g.root,
         };
         let rel = path.strip_prefix(root).map_err(|_| format!("{} is outside {}", path.display(), root.display()))?;
         let parts: Vec<_> = rel.components().filter(|c| *c != Component::CurDir).map(|c| c.as_os_str().to_string_lossy()).collect();
@@ -230,7 +394,28 @@ impl Tree {
     pub fn is_file(&self, rel: &str) -> bool {
         match self {
             Tree::Folder(root) => root.join(rel).is_file(),
-            Tree::Commit(c) => c.entry(rel).is_some_and(|(mode, _)| mode != "160000"),
+            Tree::Git(g) => g.entry(rel).is_some_and(|(mode, _)| mode != "160000"),
+        }
+    }
+}
+
+/// Reads spec files on disk as git would store them, those of one repository; the bytes on disk
+/// outside a repository.
+pub fn stored(files: &[PathBuf]) -> impl Fn(&Path) -> std::io::Result<Vec<u8>> + use<> {
+    let folder = |f: &Path| f.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
+    let repository = files.first().and_then(|f| {
+        let top = git(&folder(f), &[], &["rev-parse", "--show-toplevel"]).ok()?;
+        let git = Git::working(Path::new(top.trim_end_matches('\n'))).ok()?;
+        Some((git.root.canonicalize().ok()?, git))
+    });
+    move |file| {
+        let inside = repository.as_ref().and_then(|(top, git)| {
+            let real = folder(file).canonicalize().ok()?.join(file.file_name()?);
+            Some((git, real.strip_prefix(top).ok()?.to_str()?.to_string()))
+        });
+        match inside {
+            Some((git, rel)) => git.read(&rel).map_err(std::io::Error::other)?.ok_or_else(|| std::io::ErrorKind::NotFound.into()),
+            None => std::fs::read(file),
         }
     }
 }

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::diag::{Diagnostic, Severity};
-use crate::tree::{Commit, Tree};
+use crate::diag::Diagnostic;
+use crate::tree::{Git, Tree};
 use crate::{Workspace, coverage, verify};
 
 pub struct Snapshot {
@@ -36,12 +36,12 @@ pub struct Record {
 /// Opens `rev` of the project at `root`, a folder of a repository or a bare repository. Its specs
 /// are those under `specs/` when the commit has it, else every spec, as the command line reads.
 pub fn open_at(root: &Path, rev: &str) -> Result<Snapshot, String> {
-    let commit = Commit::open(root, rev)?;
+    let commit = Git::commit(root, rev)?;
     let (under, names) = match commit.folder("specs") {
         Some(names) => (root.join("specs"), names),
         None => (root.to_path_buf(), commit.files()),
     };
-    let tree = Arc::new(Tree::Commit(commit));
+    let tree = Arc::new(Tree::Git(commit));
     let (mut texts, mut diags, mut spec_files) = (vec![], vec![], vec![]);
     let mut names: Vec<(PathBuf, String)> = names.into_iter().map(|n| (root.join(&n), n)).collect();
     names.sort();
@@ -65,7 +65,7 @@ pub fn open_at(root: &Path, rev: &str) -> Result<Snapshot, String> {
     diags.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
     let source_hashes = texts.iter().map(|(_, text)| blake3::hash(text.as_bytes())).collect();
     let workspace = Workspace { model, diags, files: spec_files, spec_roots: vec![under], source_hashes };
-    let (files, marks) = coverage::commit_marks(&tree);
+    let (files, marks) = coverage::tree_marks(&tree);
     Ok(Snapshot { workspace, root: root.to_path_buf(), tree, files, marks })
 }
 
@@ -83,17 +83,14 @@ impl Snapshot {
     /// The full id of the commit opened.
     pub fn commit(&self) -> &str {
         match &*self.tree {
-            Tree::Commit(c) => c.id(),
+            Tree::Git(g) => g.id(),
             Tree::Folder(_) => "",
         }
     }
 
     /// Specs with errors give a partial model, whose list would pass for complete.
     fn context(&self) -> Result<verify::Context<'_>, String> {
-        let errors: Vec<_> = self.workspace.diags.iter().filter(|d| d.severity == Severity::Error).map(|d| d.to_string()).collect();
-        if !errors.is_empty() {
-            return Err(format!("the specs of {} have errors:\n{}", self.commit(), errors.join("\n")));
-        }
+        self.workspace.refuse_errors()?;
         let cx = verify::context_from(&self.workspace.model, &self.root, self.tree.clone(), self.files.clone(), &self.marks)?;
         cx.memoize_hashes();
         Ok(cx)

@@ -6,11 +6,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use serde::Serialize;
 
 use crate::model::Model;
+use crate::tree::{Git, Tree};
 
 /// `spec:` must follow one of these comment openers on its line. `//!` and `/*!` are Rust's
 /// inner doc comments (`///` and `/**` already end in an opener); `#!` is a shebang, not one.
@@ -342,15 +343,6 @@ fn markable_text(root: &Path, f: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The marks of one versioned file, unresolved, as `report` scans them; `None` when it cannot be
-/// read.
-fn scan_file(root: &Path, f: &str) -> Option<Vec<Mark>> {
-    if f.ends_with(".probata") {
-        return Some(vec![]);
-    }
-    Some(scan_bytes(f, &std::fs::read(root.join(f)).ok()?))
-}
-
 fn scan_bytes(f: &str, bytes: &[u8]) -> Vec<Mark> {
     if f.ends_with(".probata") || bytes.len() > 4 << 20 || bytes.contains(&0) {
         return vec![];
@@ -367,52 +359,19 @@ pub fn resolves(model: &Model, r: &str) -> bool {
 }
 
 pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
-    // The three questions to git run at once.
-    let spawn = |args: &[&str]| {
-        Command::new("git").arg("-C").arg(root).args(args).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("cannot run git: {e}"))
-    };
-    let answer = |child: std::process::Child| -> Result<String, String> {
-        let out = child.wait_with_output().map_err(|e| format!("cannot run git: {e}"))?;
-        if !out.status.success() {
-            return Err(format!("{} is not inside a git repository", root.display()));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    };
-    let (staged, modified, common) = (spawn(&["ls-files", "-s", "-z"])?, spawn(&["diff-files", "--name-only", "-z", "--relative"])?, spawn(&["rev-parse", "--git-common-dir"])?);
-    let (staged, modified, common) = (answer(staged)?, answer(modified)?, answer(common).ok());
-    let mut files = vec![];
-    // Path → its blob, when the cache may answer for it.
-    let mut blob: HashMap<&str, Option<&str>> = HashMap::new();
-    for entry in staged.split('\0').filter(|e| !e.is_empty()) {
-        let Some((meta, path)) = entry.split_once('\t') else { continue };
-        let fields: Vec<&str> = meta.split(' ').collect();
-        if fields.get(2)!=Some(&"0"){return Err(format!("unresolved git conflict in {path}"))}
-        let cacheable = matches!(fields.as_slice(), [mode, _, "0"] if mode.starts_with("100"));
-        files.push(path.to_string());
-
-        blob.entry(path).and_modify(|b| *b = None).or_insert(cacheable.then(|| fields[1]));
-    }
-    let modified: HashSet<&str> = modified.split('\0').filter(|s| !s.is_empty()).collect();
-    let cache_path = common.map(|d| root.join(d.trim()).join("probata/marks-3"));
-    let grep = || {
-        let out = Command::new("git").arg("-C").arg(root).args(["grep", "-l", "-z", "-F", "-e", "spec:", "-e", "implements:"]).output().ok();
-        // Exit 1: no file holds it. Anything else: read every new blob.
-        out.filter(|o| matches!(o.status.code(), Some(0 | 1))).map(|o| String::from_utf8_lossy(&o.stdout).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect())
-    };
-    let cached = |f: &str| blob[f].filter(|_| !modified.contains(f));
-    let marks = marks_through_cache(&files, cached, cache_path.as_deref(), grep, |f| scan_file(root, f));
-    Ok((files, marks))
+    Ok(tree_marks(&Tree::Git(Git::working(root)?)))
 }
 
-/// `versioned_marks` of a commit, sharing its cache: the marks of a blob are the same anywhere.
-pub fn commit_marks(commit: &crate::tree::Tree) -> (Vec<String>, Vec<Mark>) {
-    let crate::tree::Tree::Commit(c) = commit else { return Default::default() };
-    let common = Command::new("git").arg("-C").arg(c.dir()).args(["rev-parse", "--git-common-dir"]).output().ok().filter(|o| o.status.success());
-    let cache_path = common.map(|o| c.dir().join(String::from_utf8_lossy(&o.stdout).trim()).join("probata/marks-3"));
-    let files = c.files();
-    let blob: HashMap<&str, Option<&str>> = c.blobs().collect();
-    let scan = |f: &str| commit.read(f).ok().flatten().map(|bytes| scan_bytes(f, &bytes));
-    let marks = marks_through_cache(&files, |f| blob[f], cache_path.as_deref(), || c.with_marks(), scan);
+/// The versioned files of a commit or a working folder, and their marks, as git stores them: the
+/// marks of a blob are the same anywhere, so both share one cache.
+pub(crate) fn tree_marks(tree: &Tree) -> (Vec<String>, Vec<Mark>) {
+    let Tree::Git(git) = tree else { return Default::default() };
+    let common = Command::new("git").arg("-C").arg(git.dir()).args(["rev-parse", "--git-common-dir"]).output().ok().filter(|o| o.status.success());
+    let cache_path = common.map(|o| git.dir().join(String::from_utf8_lossy(&o.stdout).trim()).join("probata/marks-4"));
+    let files = git.files();
+    let blob: HashMap<&str, Option<&str>> = git.blobs().collect();
+    let scan = |f: &str| tree.read(f).ok().flatten().map(|bytes| scan_bytes(f, &bytes));
+    let marks = marks_through_cache(&files, |f| blob.get(f).copied().flatten(), cache_path.as_deref(), || git.with_marks(), scan);
     (files, marks)
 }
 
@@ -496,7 +455,7 @@ fn write_marks_cache(path: &Path, cache: &MarksCache) {
     }
     let text=format!("{}\n{text}",blake3::hash(text.as_bytes()).to_hex());
     let Some(dir) = path.parent() else { return };
-    let tmp = dir.join(format!("marks-3.{}.tmp", std::process::id()));
+    let tmp = dir.join(format!("marks-4.{}.tmp", std::process::id()));
     if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }

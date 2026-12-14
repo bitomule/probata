@@ -71,6 +71,15 @@ class Judgments(unittest.TestCase):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
 
+    # spec: library/programs-can-use-probata-as-a-library/specs-with-errors-list-and-record-nothing [cli]
+    def test_specs_with_errors_list_and_record_nothing(self):
+        (self.root / "broken.probata").write_text("component broken {\n")
+        for command in (["validate", "--list"], ["status"], ["verify"], ["judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING]):
+            done = subprocess.run([PROBATA, *command, "--root", str(self.root), str(self.root)], capture_output=True, text=True)
+            self.assertNotEqual(done.returncode, 0, command)
+            self.assertIn("fix the errors first", done.stderr, command)
+        self.assertFalse((self.root / ".probata").exists(), "something was recorded")
+
     def cli(self, expected, *args):
         p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(p.returncode, expected, (args, self.spec.read_text(), p.stdout, p.stderr))

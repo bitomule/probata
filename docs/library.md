@@ -38,8 +38,14 @@ under one that does not exist on disk. `probata::open_at(&root, rev)` opens the 
 | `snapshot.fingerprint(subject, kind, method)` | The fingerprint of one result at that commit. |
 | `snapshot.ledger()` / `probata::ledger_at(&root, rev)` | Every entry of the ledger: subject, kind, method, fingerprint, verdict and file. |
 
-Files are read as git stores them. With Git LFS or line-ending conversion the working folder holds
-other bytes, so the fingerprints of those files differ from the folder's.
+A folder and the commit it makes give the same items and fingerprints: both read what git stores,
+a folder what `git add` would store of each versioned file, so `core.autocrlf`, `eol` and clean
+filters such as Git LFS change nothing. Uncommitted changes are cleaned on a copy of the index with
+a temporary object folder; this runs the clean filters git is configured with, as `git status`
+does. A link that leaves the repository reads as nothing in both.
+
+With errors in the specs, `validate`, `status`, `fingerprint`, `judge`, `verify`, `import`,
+`graph` and `context` refuse, of a folder or a commit.
 
 ## Operations
 

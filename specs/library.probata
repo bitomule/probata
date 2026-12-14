@@ -68,6 +68,18 @@ rule "Programs can use Probata as a library" {
     verify: [unit]
   }
 
+  rule "Line endings and filters change no fingerprint" {
+    when: "Git converts files between the repository and the working folder: line endings, `eol`, `autocrlf` or a clean and smudge filter such as Git LFS"
+    then: "A folder and the commit it makes give the same items and fingerprints, uncommitted changes included: the folder is read as `git add` would store it, and reading writes nothing to the index or the objects of the repository"
+    verify: [unit]
+  }
+
+  rule "Specs with errors list and record nothing" {
+    when: "A spec read has errors and a program or the command line lists what is pending, asks for a state or a fingerprint, or records a result, of a folder or of a commit"
+    then: "Each refuses and says the errors, and nothing is written"
+    verify: [unit, cli]
+  }
+
   rule "Leaves the JSON of the program alone" {
     when: "A program that writes JSON objects with serde_json depends on the library"
     then: "Its objects keep the key order they had without Probata: the library turns on no serde_json feature, such as `preserve_order`, that would change how every object of the program is ordered and hashed"

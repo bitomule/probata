@@ -828,6 +828,10 @@ while there is nothing to record (`untested`, `unrun`, `manual`, and a `judgment
 or whose evidence matches no file); `by`, on a `judgment`, is `agent`
 or `person`. Only `manual` items never make the status `pending`.
 
+Files are hashed as git stores them: a working folder is read as `git add` would store each
+versioned file, so line-ending conversion and clean filters (Git LFS) give the fingerprints of the
+commit it makes.
+
 A `stale` item carries `changed`: what was added, removed or changed since its newest entry
 (§14), each `added|removed|changed <role> <id>`, such as `changed owned src/shop/total.rs` or
 `changed test-function tests/shop_test.rs#total`. `--why` prints the same lines under each item as

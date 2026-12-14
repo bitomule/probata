@@ -24,7 +24,7 @@ use serde_json::Value;
 use crate::coverage::{self, path_matches};
 use crate::ledger::{self, Judgement};
 use crate::model::{Component, Machine, Model, Rule};
-use crate::tree::Tree;
+use crate::tree::{Git, Tree};
 
 fn hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex()[..32].to_string()
@@ -185,9 +185,10 @@ pub struct Context<'a> {
 /// The versioned files and their marks (`coverage::versioned_marks`: only the files the marks
 /// cache does not answer for are read).
 pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
-    let (files, marks) = coverage::versioned_marks(root)?;
+    let tree = Arc::new(Tree::Git(Git::working(root)?));
+    let (files, marks) = coverage::tree_marks(&tree);
     crate::timing::mark("versioned files and marks");
-    context_from(model, root, Arc::new(Tree::Folder(root.to_path_buf())), files, &marks)
+    context_from(model, root, tree, files, &marks)
 }
 
 /// The context of the versioned `files` of `project` and the `marks` found in them.
@@ -675,7 +676,7 @@ pub mod tests {
         let ws = monorepo_model(&root);
         // Cold: hundreds of new blobs, one `git grep` says which to read.
         let marks = same_as_reading_every_file(&ws.model, &root);
-        assert!(root.join(".git/probata/marks-3").is_file());
+        assert!(root.join(".git/probata/marks-4").is_file());
         assert_eq!(marks["tests/link_test.rs"], BTreeSet::from(["shop/hold".to_string()]), "a symlink is read");
         assert_eq!(marks["tests/tight_test.rs"], BTreeSet::from(["pay/charge".to_string()]));
         assert!(!marks.contains_key("data.bin") && !marks.contains_key("tests/unknown_test.rs"));
@@ -692,7 +693,7 @@ pub mod tests {
         stage(&root, &["add", "-A"]);
         assert!(same_as_reading_every_file(&ws.model, &root).contains_key("tests/new_test.rs"));
         // A cache that is not one is read as nothing known.
-        std::fs::write(root.join(".git/probata/marks-3"), "garbage\n\0\t:\n").unwrap();
+        std::fs::write(root.join(".git/probata/marks-4"), "garbage\n\0\t:\n").unwrap();
         same_as_reading_every_file(&ws.model, &root);
         let _ = std::fs::remove_dir_all(&root);
     }

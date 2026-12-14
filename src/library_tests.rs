@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::verify::tests::{repo, stage};
 use crate::ledger::{self, JudgedEntry};
+use crate::tree::{Git, Tree};
 use crate::verify::{Item, JudgeArgs};
 use crate::{Source, Workspace, baseline, format, ledger_at, lint, merge_ledger, open_at, read, validate_at};
 
@@ -205,6 +206,11 @@ fn commit(root: &Path, message: &str) {
 /// A committed project with marked tests (one reached through a link), evidence (one a link), an
 /// implementation, a runner package, and a result of each kind in its ledger.
 fn shop(name: &str, under: &str) -> (PathBuf, PathBuf) {
+    shop_in(name, under, |_| {})
+}
+
+/// `shop` in a repository `prepare` configures before anything is recorded.
+fn shop_in(name: &str, under: &str, prepare: impl Fn(&Path)) -> (PathBuf, PathBuf) {
     let marked = concat!("// ", "spec: shop/checkout/charge-once [unit]\n#[test]\nfn charges_once() {}\n");
     let ship = concat!("// ", "spec: shop/Order/ship [unit]\n#[test]\nfn ships() {}\n");
     let implemented = concat!("// ", "implements: shop/checkout/charge-once\nfn charge() {}\n");
@@ -225,6 +231,7 @@ fn shop(name: &str, under: &str) -> (PathBuf, PathBuf) {
     std::os::unix::fs::symlink("../media/badge.png", root.join("shots/badge.png")).unwrap();
     std::os::unix::fs::symlink("../shared/charge_test.rs", root.join("tests/charge_test.rs")).unwrap();
     stage(&repository, &["add", "-A"]);
+    prepare(&repository);
 
     let ws = crate::load(&[root.join("specs")], &root);
     assert!(ws.errors().next().is_none(), "{:?}", ws.diags);
@@ -432,7 +439,7 @@ fn a_judgment_with_nothing_to_judge_has_no_fingerprint_anywhere() {
         ("desk/no-shot", "look", Some("evidence `shots/*.png` matches no file")),
         ("desk/ready", "look", None),
     ];
-    for (place, items) in [("folder", ws.validate(&root).unwrap()), ("commit", snapshot.validate().unwrap())] {
+    for (place, items) in [("folder", ws.validate(&root, crate::Validation::List).unwrap().items), ("commit", snapshot.validate().unwrap())] {
         assert_eq!(items.len(), cases.len(), "{place}: {items:?}");
         for (subject, method, why) in cases {
             let item = items.iter().find(|i| i.subject == subject).unwrap();
@@ -454,4 +461,134 @@ fn a_judgment_with_nothing_to_judge_has_no_fingerprint_anywhere() {
         }
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Stands for Git LFS without a network: git stores a pointer, the working file has the content.
+fn pointer_filter(repository: &Path) {
+    let store = "s=\"$(git rev-parse --absolute-git-dir)/store\"; mkdir -p \"$s\";";
+    stage(repository, &["config", "filter.pointer.clean", &format!("{store} cat > \"$s/in.$$\"; h=$(git hash-object --no-filters \"$s/in.$$\"); mv \"$s/in.$$\" \"$s/$h\"; echo \"pointer $h\"")]);
+    stage(repository, &["config", "filter.pointer.smudge", &format!("{store} read -r _ h; cat \"$s/$h\"")]);
+    stage(repository, &["config", "filter.pointer.required", "true"]);
+}
+
+/// Stores every file as the attributes say, and checks it out again as they say.
+fn convert(repository: &Path, attributes: &str) {
+    std::fs::write(repository.join(".gitattributes"), attributes).unwrap();
+    stage(repository, &["add", "-A"]);
+    stage(repository, &["add", "--renormalize", "."]);
+    for file in crate::coverage::git_files(repository).unwrap() {
+        std::fs::remove_file(repository.join(file)).unwrap();
+    }
+    stage(repository, &["checkout-index", "-f", "-a"]);
+}
+
+/// The index and every object of a repository, to show that reading wrote neither.
+fn stored_by_git(repository: &Path) -> (Vec<u8>, BTreeMap<PathBuf, Vec<u8>>) {
+    (std::fs::read(repository.join(".git/index")).unwrap(), tree(&repository.join(".git/objects")))
+}
+
+fn append(file: &Path, text: &str) {
+    let mut bytes = std::fs::read(file).unwrap();
+    bytes.extend_from_slice(text.as_bytes());
+    std::fs::write(file, bytes).unwrap();
+}
+
+/// The folder and the commit list the same items with the same fingerprints.
+fn assert_folder_is_commit(repository: &Path, root: &Path, case: &str) -> Vec<Value> {
+    let before = stored_by_git(repository);
+    let folder = folder_items(root);
+    assert!(stored_by_git(repository) == before, "{case}: reading the folder wrote to the repository");
+    stage(repository, &["add", "-A"]);
+    stage(repository, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "--allow-empty", "-m", case]);
+    assert_eq!(folder, listed(&validate_at(root, "HEAD").unwrap(), root), "{case}");
+    folder
+}
+
+// spec: library/programs-can-use-probata-as-a-library/line-endings-and-filters-change-no-fingerprint [unit]
+#[test]
+fn a_folder_has_the_fingerprints_of_its_commit_whatever_git_converts() {
+    type Setup = fn(&Path);
+    let crlf: Setup = |repository| convert(repository, "* text=auto eol=crlf\n");
+    let lfs: Setup = |repository| {
+        pointer_filter(repository);
+        convert(repository, "*.png filter=pointer\n*.svg filter=pointer\n");
+    };
+    // Committed with CRLF before any attribute: `git add` keeps it, converting it would not.
+    let kept: Setup = |repository| {
+        let test = repository.join("shared/charge_test.rs");
+        std::fs::write(&test, std::fs::read_to_string(&test).unwrap().replace('\n', "\r\n")).unwrap();
+        commit(repository, "crlf");
+        std::fs::write(repository.join(".gitattributes"), "* text=auto eol=crlf\n").unwrap();
+        stage(repository, &["add", ".gitattributes"]);
+    };
+    // A filter on the specs themselves: what they mean is what git stores.
+    let specs: Setup = |repository| {
+        stage(repository, &["config", "filter.words.clean", "sed 's/the buyer pays/the buyer has paid/'"]);
+        stage(repository, &["config", "filter.words.smudge", "sed 's/the buyer has paid/the buyer pays/'"]);
+        convert(repository, "*.probata filter=words\n");
+    };
+    for (case, setup, converted) in [("specs", specs, "specs/shop.probata"), ("crlf", crlf, "shared/charge_test.rs"), ("lfs", lfs, "media/badge.png"), ("kept-crlf", kept, "shared/charge_test.rs")] {
+        let (repository, root) = shop_in(&format!("converted-{case}"), "", setup);
+        let blob = std::process::Command::new("git").arg("-C").arg(&repository).args(["cat-file", "blob", &format!("HEAD:{converted}")]).output().unwrap().stdout;
+        let on_disk = std::fs::read(root.join(converted)).unwrap();
+        match case {
+            "crlf" => assert!(on_disk.windows(2).any(|w| w == b"\r\n") && !blob.contains(&b'\r'), "{case}"),
+            "lfs" => assert!(on_disk == b"shot" && blob.starts_with(b"pointer "), "{case}: {blob:?}"),
+            "specs" => assert!(String::from_utf8_lossy(&blob).contains("has paid") && !String::from_utf8_lossy(&on_disk).contains("has paid"), "{case}"),
+            _ => assert!(blob.contains(&b'\r'), "{case}"),
+        }
+        // What was recorded from the folder is valid in the commit.
+        let items = assert_folder_is_commit(&repository, &root, case);
+        assert_eq!(states(&items), ["shop/checkout/show-the-badge judgment unmet", "shop/checkout/show-the-badge manual advice"], "{case}");
+        let snapshot = open_at(&root, "HEAD").unwrap();
+        for r in snapshot.ledger().unwrap() {
+            assert_eq!(snapshot.fingerprint(&r.subject, r.kind, r.method.as_deref()).unwrap(), r.fingerprint, "{case}: {r:?}");
+        }
+
+        // Uncommitted work reads as the commit it will make.
+        append(&root.join("shared/charge_test.rs"), "// more\r\n");
+        std::fs::write(root.join("media/badge.png"), "another shot").unwrap();
+        std::fs::write(root.join("specs/extra.probata"), "component extra;\r\n\r\nrule \"Look\" {\r\n  when: \"w\"\r\n  then: \"t\"\r\n  verify: [manual]\r\n}\r\n").unwrap();
+        stage(&repository, &["add", "-N", "specs/extra.probata"]);
+        let items = assert_folder_is_commit(&repository, &root, case);
+        assert!(states(&items).contains(&"shop/checkout/charge-once test stale".to_string()), "{case}: {:?}", states(&items));
+        // A file git does not track yet reads as adding it would store it.
+        if case == "crlf" {
+            std::fs::write(root.join("contract.txt"), "one\r\ntwo\r\n").unwrap();
+            let folder = Tree::Git(Git::working(&root).unwrap());
+            assert_eq!(folder.read("contract.txt").unwrap().unwrap(), b"one\ntwo\n");
+        }
+        let _ = std::fs::remove_dir_all(&repository);
+    }
+}
+
+// spec: library/programs-can-use-probata-as-a-library/specs-with-errors-list-and-record-nothing [unit]
+#[test]
+fn specs_with_errors_list_and_record_nothing_from_a_folder_or_a_commit() {
+    let (repository, root) = shop("errors", "");
+    std::fs::write(root.join("specs/broken.probata"), "component broken {\n").unwrap();
+    commit(&repository, "broken");
+    let ws = crate::load(&[root.join("specs")], &root);
+    assert!(ws.errors().next().is_some());
+    let before = tree(&root);
+    let args = JudgeArgs { reference: "shop/checkout".into(), kind: "composition".into(), verdict: "met".into(), reasoning: "read".into(), nearest_wrong: Some("none".into()), method: None, by: None };
+    let report = root.join("report.json");
+    let snapshot = open_at(&root, "HEAD").unwrap();
+    for (operation, result) in [
+        ("validate", ws.validate(&root, crate::Validation::List).map(drop)),
+        ("status", ws.status(&root).map(drop)),
+        ("fingerprint", ws.fingerprint(&root, "shop/checkout", "composition", None).map(drop)),
+        ("judge", ws.judge(&root, &args).map(drop)),
+        ("validate running checks", ws.validate(&root, crate::Validation::Run { all: true, report: None }).map(drop)),
+        ("import", ws.validate(&root, crate::Validation::Import(&report)).map(drop)),
+        ("graph", ws.graph(&root, None).map(drop)),
+        ("context", ws.context(&root, &crate::context::Scope::Component("shop".into())).map(drop)),
+        ("validate at commit", snapshot.validate().map(drop)),
+        ("fingerprint at commit", snapshot.fingerprint("shop/checkout", "composition", None).map(drop)),
+    ] {
+        let error = result.expect_err(operation);
+        assert!(error.contains("the specs have errors") && error.contains("broken.probata"), "{operation}: {error}");
+    }
+    assert_eq!(tree(&root), before, "something was recorded");
+    let _ = std::fs::remove_dir_all(&repository);
 }

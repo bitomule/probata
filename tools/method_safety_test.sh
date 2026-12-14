@@ -108,7 +108,7 @@ class Methods(unittest.TestCase):
         want={RULES[0]:['order.py'],RULES[1]:[]}
         self.assertEqual(files(),want)
         self.assertEqual(files(),want)
-        cache=self.root/'.git/probata/marks-3'
+        cache=self.root/'.git/probata/marks-4'
         self.assertTrue(cache.exists())
         cache.write_bytes(b'bad cache')
         self.assertEqual(files(),want)

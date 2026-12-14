@@ -138,9 +138,11 @@ pub fn sources(source: &Source, paths: &[PathBuf]) -> Result<(Vec<(String, Strin
     let (mut texts, diags) = match source {
         Source::Folder => {
             let (mut texts, mut diags) = (vec![], vec![]);
-            for f in spec_files(paths) {
+            let files = spec_files(paths);
+            let stored = tree::stored(&files);
+            for f in files {
                 let name = f.display().to_string();
-                match std::fs::read_to_string(&f) {
+                match stored(&f).and_then(|b| String::from_utf8(b).map_err(std::io::Error::other)) {
                     Ok(s) => texts.push((name, s)),
                     Err(e) => {
                         let mut d = Diagnostic::error(Default::default(), "P000", format!("cannot read: {e}"));
@@ -181,7 +183,11 @@ pub fn read(source: &Source, paths: &[PathBuf], root: &Path) -> Result<Workspace
     diags.extend(more);
     diags.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
     let files = texts.iter().map(|(n, _)| PathBuf::from(n)).collect();
-    let source_hashes = texts.iter().map(|(_, text)| blake3::hash(text.as_bytes())).collect();
+    // What `ensure_current` compares with later: the bytes on disk when the folder was read.
+    let source_hashes = texts.iter().map(|(name, text)| match source {
+        Source::Folder => std::fs::read(name).map_or_else(|_| blake3::hash(text.as_bytes()), |b| blake3::hash(&b)),
+        _ => blake3::hash(text.as_bytes()),
+    }).collect();
     Ok(Workspace { model, diags, files, spec_roots: paths.to_vec(), source_hashes })
 }
 

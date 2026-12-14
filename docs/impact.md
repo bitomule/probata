@@ -84,7 +84,7 @@ review of its direct children. Reviewers should read the validation skill.
 in `context --json` includes implementation and scope matches. Local review
 notes in graph output can contain private text. Inspect an export before sharing.
 
-The index under the Git common directory, `probata/marks-3`, uses blob IDs,
+The index under the Git common directory, `probata/marks-4`, uses blob IDs,
 a checksum and atomic replacement. Changed files are scanned from disk.
 A missing or corrupt index is rebuilt. Unresolved merge entries block
 verification. Keep run output local. A fresh checkout builds its own index.
