@@ -1,7 +1,8 @@
 //! The part of a test file an adequacy judgement rests on: the function a `spec:` mark names, the
-//! helpers of the same file it calls (and the helpers they call), and everything of the file
-//! outside its functions (imports, constants, fixtures). Only where that is reliable: a file whose
-//! functions cannot all be delimited, or a function that takes fixtures by name, is used whole.
+//! helpers of the same file it names, called or passed as a value (and the helpers they name), and
+//! everything of the file outside its functions (imports, constants, fixtures). Only where that is
+//! reliable: a file whose functions cannot all be delimited, a function that takes fixtures by name,
+//! or a test that uses a macro the file defines is used whole.
 
 use std::collections::BTreeSet;
 
@@ -13,6 +14,7 @@ struct Function {
     start: usize,
     end: usize,
     params: String,
+    macro_rules: bool,
 }
 
 const KEYWORDS: [&str; 5] = ["fn", "func", "def", "function", "macro_rules!"];
@@ -27,12 +29,13 @@ fn braces(path: &str) -> Option<bool> {
 }
 
 /// `fn name`, `pub async fn name`, `def name`, `func name`, `function name`, `macro_rules! name`.
-fn declared(line: &str) -> Option<(String, String)> {
+fn declared(line: &str) -> Option<(String, String, bool)> {
     let words: Vec<&str> = line.split(|c: char| c.is_whitespace()).filter(|w| !w.is_empty()).collect();
     let at = words.iter().position(|w| KEYWORDS.contains(w))?;
     if words[..at].iter().any(|w| !matches!(*w, "pub" | "pub(crate)" | "async" | "static" | "private" | "public" | "export" | "unsafe" | "const" | "override" | "@objc" | "fileprivate" | "internal" | "suspend")) {
         return None;
     }
+    let macro_rules = words[at] == "macro_rules!";
     let rest = words.get(at + 1)?;
     let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
     if name.is_empty() {
@@ -40,7 +43,7 @@ fn declared(line: &str) -> Option<(String, String)> {
     }
     let params = line.split_once('(').map(|x| x.1).unwrap_or_default();
     let params = params.split_once(')').map_or(params, |x| x.0).to_string();
-    Some((name, params))
+    Some((name, params, macro_rules))
 }
 
 fn indent(line: &str) -> usize {
@@ -87,7 +90,7 @@ fn functions(path: &str, lines: &[&str]) -> Option<Vec<Function>> {
     let mut out = vec![];
     let mut i = 0;
     while i < lines.len() {
-        let Some((name, params)) = declared(lines[i]) else {
+        let Some((name, params, macro_rules)) = declared(lines[i]) else {
             i += 1;
             continue;
         };
@@ -111,7 +114,7 @@ fn functions(path: &str, lines: &[&str]) -> Option<Vec<Function>> {
             }
             end
         };
-        out.push(Function { name, start, end, params });
+        out.push(Function { name, start, end, params, macro_rules });
         i = if brace { end + 1 } else { i + 1 };
     }
     Some(out)
@@ -120,44 +123,44 @@ fn functions(path: &str, lines: &[&str]) -> Option<Vec<Function>> {
 /// What a mark at `mark_line` (1-based) makes an adequacy judgement rest on: the marked function
 /// with its same-file helpers and the file's lines outside every function. `None` means the whole
 /// file: no function follows the mark within eight lines, the file's functions cannot all be
-/// delimited, or the function takes fixtures by name.
+/// delimited, the function takes fixtures by name, or a kept function names a macro the file
+/// defines, whose expansion can name helpers the source never spells out.
 pub fn slice(path: &str, text: &str, mark_line: u32) -> Option<(String, String)> {
     let lines: Vec<&str> = text.lines().collect();
     let fns = functions(path, &lines)?;
     let at = mark_line as usize;
-    let marked = fns.iter().find(|f| f.start >= at && f.start < at + 8)?;
-    if braces(path) == Some(false) && marked.params.split(',').map(str::trim).any(|p| !p.is_empty() && p != "self") {
+    let marked = fns.iter().position(|f| f.start >= at && f.start < at + 8)?;
+    if braces(path) == Some(false) && fns[marked].params.split(',').map(str::trim).any(|p| !p.is_empty() && p != "self") {
         return None;
     }
     let mut keep: BTreeSet<usize> = BTreeSet::new();
-    let mut queue = vec![marked.clone()];
+    let mut queue = vec![marked];
     let mut seen = BTreeSet::new();
-    while let Some(f) = queue.pop() {
-        if !seen.insert(f.name.clone()) {
+    while let Some(k) = queue.pop() {
+        if !seen.insert(k) {
             continue;
+        }
+        let f = &fns[k];
+        if f.macro_rules {
+            return None;
         }
         keep.extend(f.start..=f.end);
         let body = lines[f.start..=f.end].join("\n");
-        for g in fns.iter().filter(|g| g.name != f.name && calls(&body, &g.name)) {
-            queue.push(g.clone());
-        }
+        queue.extend(fns.iter().enumerate().filter(|(_, g)| names(&body, &g.name)).map(|(j, _)| j));
     }
     let inside: BTreeSet<usize> = fns.iter().flat_map(|f| f.start..=f.end).collect();
     let common: Vec<&str> = lines.iter().enumerate().filter(|(i, _)| !inside.contains(i)).map(|(_, l)| *l).collect();
     let mut part: Vec<&str> = keep.iter().map(|i| lines[*i]).collect();
     part.push("");
     part.extend(common);
-    Some((marked.name.clone(), part.join("\n")))
+    Some((fns[marked].name.clone(), part.join("\n")))
 }
 
-/// Whether a body calls a function or a macro by name: `name(` or `name!(` after a non-word
-/// character.
-fn calls(body: &str, name: &str) -> bool {
-    body.match_indices(name).any(|(i, _)| {
-        let before = body[..i].chars().last();
-        let after = &body[i + name.len()..];
-        !before.is_some_and(|c| c.is_alphanumeric() || c == '_') && (after.starts_with('(') || after.starts_with("!(") || after.starts_with("! ("))
-    })
+/// Whether a body names a function or a macro as a whole word, called (`name(`, `name!(`) or as a
+/// value (`for_each(name)`, `&name`, `"name"`).
+fn names(body: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    body.match_indices(name).any(|(i, _)| !body[..i].chars().last().is_some_and(word) && !body[i + name.len()..].chars().next().is_some_and(word))
 }
 
 #[cfg(test)]
@@ -176,6 +179,37 @@ mod tests {
         let (name, part) = slice("tests/cart.rs", RUST, 15).unwrap();
         assert_eq!(name, "empty");
         assert!(!part.contains("fn assert_total") && !part.contains("fn total()"), "{part}");
+    }
+
+    // spec: verification/results-say-what-they-rest-on/the-slice-keeps-every-helper-a-test-names [unit]
+    #[test]
+    fn a_helper_passed_as_a_value_is_part_of_the_slice() {
+        let src = "// spe\x63: c/r [unit]\n#[test]\nfn test() { [1].iter().for_each(check); }\nfn check(n: &i32) { assert_eq!(*n,1); }\n";
+        let (name, part) = slice("t.rs", src, 1).unwrap();
+        assert_eq!(name, "test");
+        assert!(part.contains("fn check"), "{part}");
+        let (_, without) = slice("t.rs", &src.replace("assert_eq!(*n,1);", ""), 1).unwrap();
+        assert_ne!(part, without);
+    }
+
+    // spec: verification/results-say-what-they-rest-on/the-slice-keeps-every-helper-a-test-names [unit]
+    #[test]
+    fn every_definition_of_a_colliding_name_is_part_of_the_slice() {
+        let src = "mod a {\n    pub fn check(n: i32) { assert_eq!(n, 1); }\n}\nmod b {\n    pub fn check(n: i32) { assert_eq!(n, 2); }\n}\n\n// spe\x63: c/r [unit]\n#[test]\nfn uses() {\n    a::check(1);\n}\n";
+        let (_, part) = slice("t.rs", src, 8).unwrap();
+        assert!(part.contains("assert_eq!(n, 1)") && part.contains("assert_eq!(n, 2)"), "{part}");
+        let (_, without) = slice("t.rs", &src.replace("assert_eq!(n, 2);", ""), 8).unwrap();
+        assert_ne!(part, without);
+    }
+
+    // spec: verification/results-say-what-they-rest-on/the-slice-keeps-every-helper-a-test-names [unit]
+    #[test]
+    fn a_test_that_uses_a_macro_of_its_file_counts_whole() {
+        let src = "macro_rules! check {\n    ($n:expr) => { assert_eq!($n, 1) };\n}\n\n// spe\x63: c/r [unit]\n#[test]\nfn uses() {\n    check!(1);\n}\n\n// spe\x63: c/other [unit]\n#[test]\nfn other() {\n    assert!(true);\n}\n";
+        assert_eq!(slice("t.rs", src, 5), None);
+        let (name, part) = slice("t.rs", src, 11).unwrap();
+        assert_eq!(name, "other");
+        assert!(!part.contains("check!(1)") && !part.contains("macro_rules!"), "{part}");
     }
 
     // spec: verification/results-say-what-they-rest-on/adequacy-follows-the-marked-test-function [unit]

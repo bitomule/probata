@@ -153,6 +153,12 @@ only affect execution. The host checks both lists against tracked files.
 The runner receives neither list. Executable name, bytes, remaining settings,
 linked files and any linked decisions also participate in the review.
 
+A runner that sets `suite` (a non-empty value the runner receives as is, such
+as Bazel's `["//..."]`) runs tests no mark names, and the host cannot tell
+which files they read. Each of its checks then rests on every tracked file
+outside .probata/ but the specs, whoever owns it: a change only a suite test
+reads reopens the checks, so a plain `probata verify` runs the suite again.
+
 ## Trusted CI exchange · probata.results/1
 
 In a trusted checkout export to a **new** file outside versioned inputs.
@@ -249,19 +255,3 @@ it refuses to replace an installed one without `--replace` and runs none of its
 commands. `probata extensions` lists what is installed, each capability's
 `uses` name, what it says it does and the methods that use it.
 
-## What a method sees
-
-```probata
-component testing;
-method unit uses bazel/test;
-method shots uses bazel/test sees snapshot;
-method flow sees app;
-```
-
-The project, not the package, says where a method's tests look: `sees test`
-(the default), `sees snapshot` or `sees app` ([reference §1](reference.md)).
-The same capability can back a method that sees `test` and another that sees
-`snapshot`, split by which test files each marks. No request or response of
-this protocol carries a place, and the place is outside every fingerprint:
-`check` compares it with the place of each rule on every reading and refuses a
-rule whose methods all look below it (`P132`), before any runner is asked.

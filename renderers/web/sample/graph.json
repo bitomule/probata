@@ -339,34 +339,6 @@
       ]
     }
   ],
-  "places": {
-    "methods": {
-      "unit": "test"
-    },
-    "components": {},
-    "rules": {
-      "checkout/buyer-completes-purchase": {
-        "seen_in": "test",
-        "from": "default"
-      },
-      "checkout/refund-window": {
-        "seen_in": "test",
-        "from": "default"
-      },
-      "checkout/shipping-price": {
-        "seen_in": "test",
-        "from": "default"
-      },
-      "checkout/shipping-price/free-over-50": {
-        "seen_in": "test",
-        "from": "default"
-      },
-      "checkout/shipping-price/heavy-parcels": {
-        "seen_in": "test",
-        "from": "default"
-      }
-    }
-  },
   "against": {
     "rev": "HEAD~1",
     "counts": {

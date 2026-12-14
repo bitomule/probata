@@ -12,7 +12,6 @@ pub mod fmt;
 pub mod graph;
 pub mod lexer;
 pub mod model;
-pub mod places;
 pub mod methods;
 pub mod render;
 pub mod boundaries;
@@ -33,6 +32,7 @@ pub mod api;
 #[cfg(test)]
 mod library_tests;
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use diag::Diagnostic;
@@ -40,11 +40,31 @@ use model::{Builder, Model};
 
 pub use api::*;
 
-/// Every `.probata` file under the given paths, sorted, skipping hidden dirs and `target`.
+/// A folder no reader enters: hidden ones, and build or package output.
+pub(crate) fn skipped_dir(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.starts_with('.') || name == "target" || name == "node_modules"
+}
+
+fn lexical(path: &Path) -> PathBuf {
+    path.components().filter(|c| *c != std::path::Component::CurDir).collect()
+}
+
+/// Whether reading the folder under `paths` reads the file named `name`, were it on disk.
+pub fn selects(paths: &[PathBuf], name: &Path) -> bool {
+    let name = lexical(name);
+    name.extension().is_some_and(|e| e == "probata")
+        && paths.iter().any(|p| {
+            name.strip_prefix(lexical(p))
+                .is_ok_and(|below| below.parent().into_iter().flat_map(Path::components).all(|c| !skipped_dir(c.as_os_str())))
+        })
+}
+
+/// Every `.probata` file under the given paths, sorted, skipping the folders `skipped_dir` names.
 pub fn spec_files(paths: &[PathBuf]) -> Vec<PathBuf> {
-    fn walk(p: &Path, out: &mut Vec<PathBuf>) {
+    fn walk(root: &PathBuf, p: &Path, out: &mut Vec<PathBuf>) {
         if p.is_file() {
-            if p.extension().is_some_and(|e| e == "probata") {
+            if selects(std::slice::from_ref(root), p) {
                 out.push(p.to_path_buf());
             }
             return;
@@ -58,26 +78,24 @@ pub fn spec_files(paths: &[PathBuf]) -> Vec<PathBuf> {
                 // `bazel-*` links into its output tree): following it would read each spec twice.
                 Ok(t) if t.is_symlink() && path.is_dir() => continue,
                 Ok(t) if t.is_dir() => {
-                    let name = e.file_name();
-                    let name = name.to_string_lossy();
-                    if name.starts_with('.') || name == "target" || name == "node_modules" {
+                    if skipped_dir(&e.file_name()) {
                         continue;
                     }
                 }
                 Ok(t) if t.is_file() => {
-                    if path.extension().is_some_and(|x| x == "probata") {
+                    if selects(std::slice::from_ref(root), &path) {
                         out.push(path);
                     }
                     continue;
                 }
                 _ => {}
             }
-            walk(&path, out);
+            walk(root, &path, out);
         }
     }
     let mut out = vec![];
     for p in paths {
-        walk(p, &mut out);
+        walk(p, p, &mut out);
     }
     out.sort();
     out.dedup();
@@ -100,7 +118,8 @@ pub enum Source<'a> {
     /// The files at a git revision, read through git without touching the working tree.
     Commit(&'a str),
     /// Proposed texts over another source: `Some(text)` replaces or adds the file of that name,
-    /// `None` removes it. Nothing is written.
+    /// `None` removes it. Nothing is written. A file the folder reader would not read once written
+    /// is left out, with a `W114` warning.
     Proposed { base: &'a Source<'a>, files: &'a [(String, Option<String>)] },
 }
 
@@ -125,11 +144,18 @@ pub fn sources(source: &Source, paths: &[PathBuf]) -> Result<(Vec<(String, Strin
         }
         Source::Commit(rev) => (changes::sources_at(rev, paths)?, vec![]),
         Source::Proposed { base, files } => {
-            let (mut texts, diags) = sources(base, paths)?;
+            let (mut texts, mut diags) = sources(base, paths)?;
             for (name, text) in files.iter() {
-                texts.retain(|(n, _)| Path::new(n) != Path::new(name));
-                if let Some(t) = text {
-                    texts.push((name.clone(), t.clone()));
+                texts.retain(|(n, _)| lexical(Path::new(n)) != lexical(Path::new(name)));
+                match text {
+                    Some(t) if selects(paths, Path::new(name)) => texts.push((name.clone(), t.clone())),
+                    Some(_) => {
+                        let message = format!("proposed file `{name}` is not a spec under the paths read: it is not read");
+                        let mut d = Diagnostic::warning(Default::default(), "W114", message);
+                        d.file = name.clone();
+                        diags.push(d);
+                    }
+                    None => {}
                 }
             }
             (texts, diags)
@@ -193,7 +219,6 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
     diags.extend(links::check(&model));
     diags.extend(methods::package::load(&mut model, root));
     diags.extend(rules::check(&model));
-    diags.extend(places::check(&model));
     diags.extend(boundaries::check(&model));
     timing::mark("parse and check specs");
     (model, diags)
