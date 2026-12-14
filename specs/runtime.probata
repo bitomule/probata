@@ -17,4 +17,10 @@ rule "Automation can distinguish command results from diagnostics" {
     then: "Exit 1 for pending automated validation, 2 for an unreadable spec during validation or an unknown command and 0 for clean validation."
     verify: [cli]
   }
+
+  rule "Help runs nothing" {
+    when: "Any command is given --help or -h"
+    then: "Print that command's usage on stdout and exit 0 without reading or writing anything. probata --help lists every command."
+    verify: [cli]
+  }
 }
