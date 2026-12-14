@@ -348,6 +348,20 @@ rule "Resolve" {
         assert!(warnings[0].contains("declares data `ledger`") && warnings[0].contains("method-execution/ledger"), "{warnings:?}");
     }
 
+    // spec: boundaries/components-say-what-crosses-their-boundaries/approval-diffs-name-the-boundary-that-changed [unit]
+    #[test]
+    fn a_renamed_boundary_changes_its_component() {
+        let analyze = |spec: &str| crate::analyze(&[("host.probata".into(), spec.into()), ("runners.probata".into(), RUNNERS.into())]).0;
+        let (before, after) = (analyze(SPEC), analyze(&SPEC.replace("method-execution", "new-boundary")));
+        let (change, was) = crate::changes::component_mark(&before, &after, "host");
+        assert_eq!(change, "changed");
+        let was = was.unwrap();
+        let now = crate::changes::component_meaning(&after.components["host"]);
+        assert_eq!(was["boundaries"][0]["id"], json!("method-execution"));
+        assert_eq!(now["boundaries"][0]["id"], json!("new-boundary"));
+        assert_eq!(was["boundaries"][0]["properties"], now["boundaries"][0]["properties"]);
+    }
+
     // spec: boundaries/components-own-what-is-left-and-say-what-they-regenerate/declare-regenerated-files [unit]
     #[test]
     fn regenerated_paths_are_relative() {

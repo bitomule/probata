@@ -166,7 +166,7 @@ pub fn component_meaning(c: &Component) -> Fields {
         m.insert("regenerates".into(), json!(c.regenerates.iter().map(|o| &o.path).collect::<Vec<_>>()));
     }
     if !c.boundaries.is_empty() {
-        m.insert("boundaries".into(), json!(c.boundaries.iter().map(|b| crate::rules::props_json(&b.props)).collect::<Vec<_>>()));
+        m.insert("boundaries".into(), json!(c.boundaries.iter().map(|b| json!({ "id": b.id, "properties": crate::rules::props_json(&b.props) })).collect::<Vec<_>>()));
     }
     m
 }
