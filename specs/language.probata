@@ -27,8 +27,14 @@ rule "Authors can reuse methods across files and find naming mistakes" {
 
   rule "Renaming keeps marks and results" {
     when: "A developer renames a rule with `probata rename <ref> --title <title>`, or moves it and runs `probata rename <old ref> --to <new ref>`"
-    then: "Write the new title in the spec, rewrite every `spec:` and `implements:` mark and every double-bracket reference to the rule and its children, and move their ledger files. What had passed or been judged stays valid: references and titles are not part of a fingerprint, and the reference inside a mark is not part of the file it marks."
+    then: "Write the new title in the spec, rewrite every `spec:` and `implements:` mark and every double-bracket reference to the rule and its children, and move their ledger files, from the ledger of the old reference's component to the ledger of the new one's, so a rule can move to another component. What had passed or been judged stays valid: references and titles are not part of a fingerprint, and the reference inside a mark is not part of the file it marks."
     verify: [unit, cli]
+  }
+
+  rule "A refused rename writes nothing" {
+    when: "A rename would move a ledger file onto one that already exists"
+    then: "Refuse it, naming the existing file, before writing anything: the spec, every mark and the ledger stay byte for byte as they were."
+    verify: [unit]
   }
 
   rule "Report errors after a missing colon" {

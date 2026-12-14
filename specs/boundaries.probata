@@ -21,6 +21,12 @@ rule "Components say what crosses their boundaries" {
     verify: [unit, cli]
   }
 
+  rule "Approval diffs name the boundary that changed" {
+    when: "A boundary is renamed, or its properties change, since the baseline"
+    then: "Its provider component is marked changed, and the previous value lists each boundary by its id with its properties, so a reviewer can tell which contract changed."
+    verify: [unit]
+  }
+
   rule "Views and the graph show boundaries" {
     when: "A client reads the view or the graph of a component with boundaries"
     then: "Each boundary appears with its provider, consumers, crossings, writers, contract and compatibility, and each crossing lists the rules that cross it."

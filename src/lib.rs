@@ -12,7 +12,6 @@ pub mod fmt;
 pub mod graph;
 pub mod lexer;
 pub mod model;
-pub mod places;
 pub mod methods;
 pub mod render;
 pub mod boundaries;
@@ -193,7 +192,6 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
     diags.extend(links::check(&model));
     diags.extend(methods::package::load(&mut model, root));
     diags.extend(rules::check(&model));
-    diags.extend(places::check(&model));
     diags.extend(boundaries::check(&model));
     timing::mark("parse and check specs");
     (model, diags)

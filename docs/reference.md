@@ -77,56 +77,6 @@ bind a runner with `runner cli "path/to/executable" { command: ["make", "test"] 
 See the [method protocol](method-protocol.md) and [runtime contract](contracts/runtime.md)
 for execution, staleness and review.
 
-### Where a rule is seen
-
-A behaviour is proved only where it can be seen. Places are ordered: `test` (a test of the
-code), `snapshot` (the screen drawn inside a test, as an image or as text) and `app` (the running
-app). A method sees one place, and every place below it:
-
-```probata
-component cart {
-  owns "App/Cart/"
-  seen in snapshot
-  screens [cart, checkout]
-}
-
-method unit uses bazel/test;
-method shots uses bazel/test sees snapshot;
-method flow sees app;
-
-rule "The total includes shipping" {
-  when: "A basket holds items that ship"
-  then: "The cart screen shows the total with shipping"
-  verify: [unit, shots]
-}
-
-rule "Paying opens the receipt" {
-  when: "A buyer pays"
-  then: "The receipt screen opens on top of the cart"
-  verify: [flow]
-  seen in: app
-}
-```
-
-- `method <name> [uses <package>/<capability>] [sees <place>];`: a method without `sees` sees
-  `test`. `manual` takes no place: a reminder proves nothing.
-- `seen in: <place>` in a method rule says where it is seen; `seen in <place>` in a component
-  gives the place of every rule that says none. Otherwise a rule is seen in `test`.
-- `screens [id, …]` in a component lists the screens it draws, each a kebab-case id. A component
-  with screens needs a place for every method rule, its own or the component's (`P130`).
-- A place that is not `test`, `snapshot` or `app`, a component place given twice, a screen id that
-  is not kebab-case or is listed twice, or `seen in` on a rule that only groups others is `P131`.
-- A rule whose methods (`manual` aside) all see below its place is `P132`, before anything runs:
-  its tests could pass while what it describes is wrong where it is seen.
-- The place is not part of the rule's meaning: it enters no fingerprint (§14), so adding or
-  changing a place reopens nothing. `check` decides it again on every reading.
-- `validate --json`, `graph` and `view` carry `places`: the place each method sees, the place
-  and screens of each component that declares them, and each method rule's place with where it
-  comes from (`rule`, `component` or `default`).
-
-Judgements of a capture or a video will count at any place, and those of an agent or a person only
-at `test`, once judgements are methods.
-
 ### Decision records and CI
 
 See [architecture decision records](contracts/language.md#append-only-architecture-decision-records).
@@ -247,9 +197,8 @@ component checkout {
 }
 ```
 
-Each entry starts with `owns`, `exempt`, `depends`, `scope`, `regenerates`, `seen` or `screens` and means what the
-statement of the same name means (below; `seen in` and `screens` in §1); anything else in the block
-is `P110`.
+Each entry starts with `owns`, `exempt`, `depends`, `scope` or `regenerates` and means what the
+statement of the same name means (below); anything else in the block is `P110`.
 
 ### `depends on`
 
@@ -286,13 +235,15 @@ specs, with a kebab-case name (`P119` otherwise). `uses <package>/<capability>` 
 installed package of the project's extensions (`extensions/bazel` offers `bazel/test`); without
 `uses`, a `runner` can still supply an executable. `manual` is reserved: a method a person checks,
 which gives a reminder and has no runner and no ledger pass.
+A method's name carries no meaning of its own and no method ranks above another: a rule requires
+every method its `verify` lists, and the reviewer judges whether their combined evidence
+demonstrates the rule.
 
 `judged <kind> [by <judge>]` declares a judgment method: a judge records a verdict with
 `probata judge --method` (§10) instead of a runner running a test. The kind says what the judge
-looks at: `capture` and `video` look at the rule's `evidence` files and see `app`; `agent` and
-`person` read the rule and its code and see `test` (§1, "Where a rule is seen"). A capture or a
-video is judged by an agent unless it says `by person`; an agent or a person method is judged by
-itself and takes no `by`. A judgment method takes no `uses`, `sees` or runner, `manual` cannot be
+looks at: `capture` and `video` look at the rule's `evidence` files; `agent` and `person` read the
+rule and its code. A capture or a video is judged by an agent unless it says `by person`; an agent
+or a person method is judged by itself and takes no `by`. A judgment method takes no `uses` or runner, `manual` cannot be
 one, and a machine's `verify` cannot list one: its events are proved by tests (`P119`). Obligation,
 criteria, evidence and judge stay apart: the rule's `verify` asks for the judgment, its `criteria`
 say what is judged, its `evidence` what is looked at, and the method who judges.
@@ -798,8 +749,7 @@ probata validate [specs…] [--root dir] [--json] [--why]
 ```
 
 Lists every item that is not valid at the current fingerprints (§14), as one round of work. It
-never runs a test. With `--json` it prints `{ "status", "items", "places" }`; `places` is the one
-`view` prints (§13). Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
+never runs a test. With `--json` it prints `{ "status", "items" }`. Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
 `--root` (default `.`), like `coverage`.
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
@@ -812,7 +762,7 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 | `unrun` | A check that a test cites but whose method has no runner. | The project declares a runner for the method (§4). | The test locations. |
 | `test` | A check that a test cites and a runner runs. | The ledger holds a pass at its current fingerprint. | The test locations. |
 | `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
-| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file. |
+| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads. |
 | `adequate` | A unit all of whose automated checks passed. | Its latest judgement at the current fingerprint is `met`. | The rule or event (`file:line`), each runner and every test location. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
@@ -940,7 +890,10 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
   (§4, `method`). `--by` must be the method's judge. It rests on the rule's meaning (with its
   parents' `given` and the ADRs it rests on), its `criteria`, the method, its kind and judge, and
   the content of every file its `evidence` matches; each of those files and its hash go to the
-  ledger entry as evidence. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
+  ledger entry as evidence. An `agent` or a `person` judgment also rests on the content of the code
+  it reads, each file whole (`code`), which `validate` lists as `[<method>] code <file>`: the files marked `implements:` the
+  rule, its component or a parent rule, and the files the rule's scopes match; when nothing is
+  marked as implementing the rule, every file its component owns instead. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
   like a test's pass. `validate` lists it as a `judgment` until it is recorded, again when any of
   those inputs changes, and as failed while it is `unmet`. A pending judgment does not hold back
   the `adequate` review of the rule's tests.
@@ -1202,12 +1155,7 @@ declaration, with the spec path as given on the command line.
       "rules": 4, "machines": 1, "decisions": 1
     }
   ],
-  "views": [ … ],
-  "places": {
-    "methods": { "unit": "test", "shots": "snapshot" },
-    "components": { "cart": { "seen_in": "snapshot", "screens": ["cart", "checkout"] } },
-    "rules": { "cart/the-total-includes-shipping": { "seen_in": "snapshot", "from": "component" } }
-  }
+  "views": [ … ]
 }
 ```
 
@@ -1338,11 +1286,12 @@ machine lists. A file is hashed over its bytes. Only files git tracks count.
   rests on (its status, texts and replacement), the selection of runners and every test that cites
   it. Where Probata can delimit the test file's functions (Rust, Swift, Go, JavaScript,
   TypeScript, Kotlin, Java, C, Objective-C and Python), a test counts as its marked function, the
-  helpers of the same file it calls (and theirs) and the file's lines outside every function
-  (`test-function`, `file#function`): editing another test of the file keeps the judgement, and
-  editing a helper it calls reopens it. A file whose functions cannot all be delimited, a mark with
-  no function in the eight lines after it, or a Python test that takes fixtures by name counts
-  whole (`test`).
+  helpers of the same file it names, called or passed as a value (every definition of each name,
+  and the helpers they name) and the file's lines outside every function (`test-function`,
+  `file#function`): editing another test of the file keeps the judgement, and editing a helper it
+  names reopens it. A file whose functions cannot all be delimited, a mark with no function in the
+  eight lines after it, a Python test that takes fixtures by name, or a test that uses a macro the
+  file defines counts whole (`test`).
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
   its direct children: their titles, properties and the ADRs they rest on.
 
@@ -1447,7 +1396,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P114` | `p` is T, and a text was written | A value of the wrong type. |
 | `P116` | `p` is given twice in rule `r` | A property given twice. |
 | `P117` | a runner is declared as `runner <method> "<path>"` / not a valid runner name / a runner's path is relative to the root | A malformed runner declaration (§4). |
-| `P119` | invalid method declaration or verification list | Methods need unique kebab-case names, then optionally `uses <package>/<capability>` and `sees <place>` (`manual` takes neither). Each verify list names one or more distinct declared methods. |
+| `P119` | invalid method declaration or verification list | Methods need unique kebab-case names, then optionally `uses <package>/<capability>` (`manual` takes none), or `judged <kind> [by <judge>]` (§4). Each verify list names one or more distinct declared methods. |
 | `P120` | a table in `given` follows the step it belongs to / each step is a text or a table / a step needs text / `given` is a list of steps | A malformed `given` (§5). |
 | `P121` | every row of a table has the same number of cells / `examples` is a table | A table with rows of different widths, or `examples` that is not a table of a header and at least one row (§5). |
 | `P122` | `<name>` names no column of the rule's `examples` | A placeholder in `when`, `then` or `given` that is not a column of `examples` (§5). |
@@ -1459,9 +1408,6 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P141` | consumer or writer `x` of boundary `b` names no component | A consumer or writer given by name that is not a component; quote an outside consumer (§4). |
 | `P142` | `x` names no operation, event or data of a boundary | A `crosses` entry that names no crossing, or that is not a list of quoted references (§5). |
 | `P143` | `c` owns the rest, and so does `d` | More than one component with `owns rest`, one that also names `owns` paths, or `owns rest` twice (§4). |
-| `P130` | rule `r` needs a place because component `c` has screens | A method rule of a component with `screens` and no place of its own or of its component (§1). |
-| `P131` | `x` is not a place / … already says where it is seen / `x` is not a screen id / screen `s` is listed twice / expected `screens [id, …]` / rule `r` has no methods, so nothing proves it anywhere | A malformed place or screen list, or a place on a rule that only groups others (§1). |
-| `P132` | rule `r` is seen in `p`, but its methods look lower (…) | Every method of the rule sees below its place: add one that sees it (§1). |
 
 ### Warnings (`W`)
 
@@ -1547,8 +1493,7 @@ events, the tests that cite them and the runners that run those tests, with ever
     { "file": "tests/order_test.rs", "cites": ["checkout/Order/pay"],
       "methods": [ { "rule": "checkout/Order/pay", "method": "unit", "lines": [3],
                      "runner": "extensions/bazel/probata-bazel", "state": "missing" } ] }
-  ],
-  "places": { … }
+  ]
 }
 ```
 
