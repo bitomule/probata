@@ -762,7 +762,7 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 | `unrun` | A check that a test cites but whose method has no runner. | The project declares a runner for the method (§4). | The test locations. |
 | `test` | A check that a test cites and a runner runs. | The ledger holds a pass at its current fingerprint. | The test locations. |
 | `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
-| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or the scope that matches no file, or that there is no code to read. |
+| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or the scope that matches no file, or that there is no code to read; or a file it reads that git tracks but that cannot be read from disk. |
 | `adequate` | A unit all of whose automated checks passed. | Its latest judgement at the current fingerprint is `met`. | The rule or event (`file:line`), each runner and every test location. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
@@ -915,7 +915,8 @@ A judgement is refused when:
 - `composition`: the rule has no child rules;
 - a judgment: the rule lists no judgment method of that name, `--by` is not the method's judge,
   an `evidence` pattern matches no file, or, for an agent or a person method, a scope matches no
-  file or there is no code to read.
+  file or there is no code to read, or an evidence or code file git tracks cannot be read from
+  disk (moved or deleted without staging it).
 
 A new judgement at the same fingerprint replaces the previous one.
 
