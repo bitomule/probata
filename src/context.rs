@@ -486,7 +486,9 @@ pub fn text(v: &Value) -> String {
                 (st, _) => word(st),
             };
             out.push_str(&format!("  {}\n    {} · {} · {}\n", s(&r["title"]), s(&r["type"]), ev, st));
-            for (k, x) in r["properties"].as_object().into_iter().flatten() {
+            let mut properties: Vec<_> = r["properties"].as_object().into_iter().flatten().collect();
+            properties.sort_by_key(|(k, _)| (["given", "when", "then"].iter().position(|x| *x == k.as_str()).unwrap_or(3), k.to_string()));
+            for (k, x) in properties {
                 out.push_str(&format!("    {k}: {}\n", value(x)));
             }
             for e in list(&r["examples"]) {

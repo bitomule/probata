@@ -35,6 +35,12 @@ rule "Programs can use Probata as a library" {
     then: "It checks, lists what is left to validate, runs and records checks, judges, reads states, the graph, the views, the difference against a baseline and the context of some code, renames and joins two ledger versions, with no language server built in. The command line and the language server are the `cli` feature."
     verify: [unit]
   }
+
+  rule "Leaves the JSON of the program alone" {
+    when: "A program that writes JSON objects with serde_json depends on the library"
+    then: "Its objects keep the key order they had without Probata: the library turns on no serde_json feature, such as `preserve_order`, that would change how every object of the program is ordered and hashed"
+    verify: [unit]
+  }
 }
 
 rule "Check warns about validations that rest on too much" {

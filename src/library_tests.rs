@@ -182,3 +182,11 @@ fn every_operation_runs_from_the_library() {
     assert!(!root.join("ran").exists(), "nothing ran but what was asked");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// spec: library/programs-can-use-probata-as-a-library/leaves-the-json-of-the-program-alone [unit]
+#[test]
+fn objects_of_a_program_keep_their_key_order() {
+    let mut object = json!({"b": 1, "a": 2, "c": 3});
+    object.as_object_mut().unwrap().remove("b");
+    assert_eq!(object.to_string(), r#"{"a":2,"c":3}"#);
+}

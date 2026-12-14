@@ -139,7 +139,7 @@ pub fn meaning<T: Serialize>(x: &T) -> Fields {
     fn strip(v: &mut Value) {
         match v {
             Value::Object(m) => {
-                m.shift_remove("loc");
+                m.remove("loc");
                 m.values_mut().for_each(strip);
             }
             Value::Array(a) => a.iter_mut().for_each(strip),
@@ -152,7 +152,7 @@ pub fn meaning<T: Serialize>(x: &T) -> Fields {
         Value::Object(m) => m,
         _ => Fields::new(),
     };
-    m.shift_remove("id");
+    m.remove("id");
     m
 }
 
@@ -308,8 +308,8 @@ pub fn rule_pairs(before: &Model, after: &Model) -> BTreeMap<String, (String, &'
     added.sort_by_key(|r| r.matches('/').count());
     let rest = |r: &Rule| {
         let mut m = rule_meaning(r);
-        m.shift_remove("title");
-        m.shift_remove("parent");
+        m.remove("title");
+        m.remove("parent");
         m
     };
     let (mut pairs, mut taken) = (BTreeMap::new(), BTreeMap::<String, String>::new());
