@@ -232,8 +232,9 @@ pub struct Judgment {
     pub fingerprint: String,
     /// Each evidence file and its hash.
     pub evidence: BTreeMap<String, String>,
-    /// An evidence pattern that matches no file.
-    pub unmatched: Option<String>,
+    /// What must exist before it can be judged: an evidence pattern or a scope that matches no
+    /// file, or, for a code judgment, any code to read.
+    pub missing: Option<String>,
     pub read: Vec<String>,
     pub inputs: Vec<ledger::Input>,
 }
@@ -315,11 +316,11 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             item.kind = "judgment";
             let patterns: &[String] = if j.looks_at_files() { &evidence } else { &[] };
             let mut files = BTreeMap::new();
-            let mut unmatched = None;
+            let mut missing = None;
             for pattern in patterns {
                 let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(pattern, f)).collect();
-                if matched.is_empty() && unmatched.is_none() {
-                    unmatched = Some(pattern.clone());
+                if matched.is_empty() && missing.is_none() {
+                    missing = Some(format!("evidence `{pattern}` matches no file"));
                 }
                 for f in matched {
                     files.insert(f.clone(), cx.file_hash(f));
@@ -333,7 +334,12 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 ji.add("evidence", f.clone(), h.clone());
             }
             if !j.looks_at_files() {
-                for f in code_read(cx, c, &reference, &scopes) {
+                missing = scopes.iter().find(|p| !cx.files.iter().any(|f| path_matches(p, f))).map(|p| format!("scope `{p}` matches no file"));
+                let code = code_read(cx, c, &reference, &scopes);
+                if code.is_empty() && missing.is_none() {
+                    missing = Some("no code to read: no file implements it, matches its scopes or belongs to its component".into());
+                }
+                for f in code {
                     item.read.push(format!("[{method}] code {f}"));
                     let h = cx.file_hash(&f);
                     ji.add("code", f, h);
@@ -346,9 +352,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             if j.looks_at_files() {
                 item.read.extend(assets.iter().map(|f| format!("[{method}] asset {f}")));
             }
-            item.state = match &unmatched {
-                Some(p) => {
-                    item.read.push(format!("[{method}] evidence `{p}` matches no file"));
+            item.state = match &missing {
+                Some(why) => {
+                    item.read.push(format!("[{method}] {why}"));
                     "missing"
                 }
                 None => {
@@ -357,7 +363,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                     s
                 }
             };
-            judgments.push(Judgment { method: method.into(), by: j.by.clone(), path, fingerprint: fp, evidence: files, unmatched, read: item.read.clone(), inputs: ji.list() });
+            judgments.push(Judgment { method: method.into(), by: j.by.clone(), path, fingerprint: fp, evidence: files, missing, read: item.read.clone(), inputs: ji.list() });
             if item.state != "valid" {
                 items.push(item);
             }
