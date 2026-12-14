@@ -103,6 +103,18 @@ sh_test(
     ] + glob(["examples/**/*.probata"], allow_empty = True),
 )
 
+# The parity corpus: every hard case of a migration gives what corpus/parity/README.md says.
+sh_test(
+    name = "corpus_test",
+    size = "small",
+    srcs = ["tools/corpus_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [
+        ":extensions",
+        ":probata",
+    ] + glob(["corpus/**"]),
+)
+
 # Probata's own specs pass `probata check` without warnings and are canonical.
 sh_test(
     name = "specs_test",

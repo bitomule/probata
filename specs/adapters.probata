@@ -62,7 +62,7 @@ rule "Projects can choose how to run each kind of check" {
 
     rule "Run shared targets once per pass" {
       when: "Two tasks of one verification run the same targets with the same command and flags"
-      then: "Bazel runs each target once in that pass and the later task reuses its summary; the next pass runs it again."
+      then: "Bazel runs each target once in that pass and the later task reuses its summary, also when it runs a suite whose patterns name the target; the next pass runs it again."
       verify: [cli]
     }
 

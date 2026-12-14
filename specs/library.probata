@@ -44,3 +44,9 @@ rule "Check warns about validations that rest on too much" {
     verify: [unit]
   }
 }
+
+rule "A synthetic corpus holds the hard cases of a migration" {
+  when: "A project moves its specs to Probata and its hard cases are read, run and judged: titles that collide across files, a whole suite run next to marked tests, a superseded ADR still cited, a valid and a stale judgment, an open proposal, and a test target that two components share"
+  then: "Each gives what the corpus's README says: two rules for two equal titles, no check credited while a test of the whole suite fails, a warning naming the successor ADR, only the judgment whose inputs changed reopened, the proposal's changes marked against the approved specs with the tests they reopen, and the shared target run once per pass"
+  verify: [cli]
+}

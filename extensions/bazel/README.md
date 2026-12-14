@@ -141,7 +141,8 @@ runner unit "extensions/bazel/probata-bazel" {
 ## Shared targets
 
 Within one `probata verify`, a target that two tasks share runs once when both
-use the same command and flags: the later task reuses its summary. The next
+use the same command and flags: the later task reuses its summary, and a suite
+pattern leaves it out (`-//pkg:test`) and counts its summary. The next
 verification runs it again.
 
 ## What does not count

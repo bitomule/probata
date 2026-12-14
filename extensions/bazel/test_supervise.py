@@ -173,6 +173,15 @@ class SuperviseTests(unittest.TestCase):
             self.run_with(task({"c/one[unit]": ["//:a"]}), [(5, summary("//:a")), (6, finished())], exit_at=6, pass_dir=str(Path(tmp) / "next"))
             self.assertEqual(self.started[-1][-1:], ["//:a"], "a new pass runs it again")
 
+    def test_the_suite_leaves_out_what_the_pass_already_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pass_dir = str(Path(tmp) / "pass")
+            self.run_with(task({"c/one[cli]": ["//:a"]}), [(1, summary("//:a")), (2, finished())], exit_at=2, pass_dir=pass_dir)
+            t = task({"c/two[unit]": ["//:a"]}, suite=["//..."])
+            results = self.run_with(t, [(3, summary("//other:x")), (4, finished())], exit_at=4, pass_dir=pass_dir)
+            self.assertEqual(self.started[-1][-3:], ["--", "//...", "-//:a"])
+            self.assertTrue(results[0]["passed"], results)
+
 
 if __name__ == "__main__":
     unittest.main()

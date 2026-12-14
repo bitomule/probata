@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration [cli]
+# The parity corpus (corpus/parity): each hard case gives what its README says, through the CLI.
+set -euo pipefail
+bin="${1:-probata}"
+if [[ ! -x "$bin" ]]; then bin="$(command -v "$bin")"; fi
+probata="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
+here="$(pwd)"
+unset BUILD_WORKING_DIRECTORY GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+python3 -I - "$here/corpus/parity" "$here/extensions/bazel" "$probata" <<'PY'
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PROBATA = sys.argv.pop()
+BAZEL = Path(sys.argv.pop())
+CORPUS = Path(sys.argv.pop())
+REASONING = ("--reasoning", "The test feeds the case and checks the outcome the rule names")
+
+
+class Corpus(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "parity"
+        # Runfiles are links: give the corpus and the extension the plain files a checkout has.
+        shutil.copytree(CORPUS, self.root, symlinks=False)
+        shutil.copytree(BAZEL, Path(tmp.name) / "bazel", symlinks=False)
+        self.git("init", "-q")
+        self.cli(0, "install", str(Path(tmp.name) / "bazel"))
+        self.git("add", ".")
+        self.git("-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-qm", "corpus")
+
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+
+    def cli(self, expected, *args, env=None, stdout=False):
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=120,
+                           env={**os.environ, **(env or {})})
+        self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
+        return p.stdout if stdout or "--json" in args else p.stdout + p.stderr
+
+    def items(self):
+        p = subprocess.run([PROBATA, "validate", "--list", "--json"], cwd=self.root, capture_output=True, text=True, timeout=60)
+        self.assertIn(p.returncode, (0, 1), p.stderr)
+        return sorted((i["kind"], i["subject"], i.get("method"), i["state"]) for i in json.loads(p.stdout)["items"])
+
+    def runs(self):
+        log = self.root / "bazel-runs.log"
+        runs = log.read_text().splitlines() if log.exists() else []
+        log.unlink(missing_ok=True)
+        return sorted(runs)
+
+    def checks_of(self, subject):
+        return [(m, s) for k, sub, m, s in self.items() if k == "test" and sub == subject]
+
+    def test_titles_that_collide_across_files_are_two_rules(self):
+        self.assertEqual(self.checks_of("billing/refunds-are-recorded"), [("unit", "missing")])
+        self.assertEqual(self.checks_of("shipping/refunds-are-recorded"), [("integration", "missing")])
+
+    def test_a_rule_on_a_superseded_adr_is_a_warning_naming_its_successor(self):
+        out = self.cli(0, "check")
+        self.assertIn("W110", out)
+        self.assertIn("billing/refund-to-balance", out)
+        self.assertNotIn("error[", out)
+        self.assertEqual(out.count("warning["), 1, out)
+
+    def test_the_global_suite_runs_with_the_marks_and_shared_targets_run_once(self):
+        # Every check passes; the adequate reviews are left, so verify still exits 1.
+        self.cli(1, "verify")
+        self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test",
+                                       "//tests:shipping_test", "//tests:smoke_test"])
+        self.assertEqual([i for i in self.items() if i[0] == "test"], [])
+
+    def test_a_failing_test_of_the_suite_alone_credits_no_check_of_its_method(self):
+        self.cli(1, "verify", env={"FAIL": "//tests:smoke_test"})
+        open_tests = sorted((s, m) for k, s, m, _ in self.items() if k == "test")
+        self.assertEqual(open_tests, [("billing/refund-what-is-left", "unit"), ("billing/refunds-are-recorded", "unit")])
+
+    def test_a_judgment_stays_valid_until_what_it_read_changes(self):
+        self.cli(1, "verify")
+        for rule, wrong in [("billing/refund-what-is-left", "Paying the whole amount again"),
+                            ("billing/refunds-are-recorded", "Recording the refund without its order")]:
+            self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
+        refunds = self.root / "tests" / "refunds_test.py"
+        refunds.write_text(refunds.read_text().replace('"order-1", 20', '"order-2", 20'))
+        self.cli(1, "verify")
+        adequate = sorted((s, st) for k, s, _, st in self.items() if k == "adequate")
+        self.assertEqual(adequate, [("billing/refunds-are-recorded", "stale"),
+                                    ("shipping/parcels-are-weighed", "missing"),
+                                    ("shipping/refunds-are-recorded", "missing")])
+
+    def test_an_open_proposal_reads_against_the_approved_specs(self):
+        shutil.copy(self.root / "proposal" / "billing.probata", self.root / "specs" / "billing.probata")
+        graph = json.loads(self.cli(0, "graph", "--against", "HEAD", stdout=True))
+        changes = {r["ref"]: r["change"] for r in graph["rules"]}
+        self.assertEqual(changes["billing/refund-what-is-left"], "changed")
+        self.assertEqual(changes["billing/refunds-name-their-reason"], "new")
+        self.assertEqual(changes["shipping/refunds-are-recorded"], "unchanged")
+        self.assertIn("tests/billing_test.py", graph["against"]["reopens"]["tests"])
+
+
+unittest.main(argv=["corpus"], verbosity=2)
+PY

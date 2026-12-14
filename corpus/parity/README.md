@@ -1,0 +1,18 @@
+# Parity corpus
+
+A small synthetic shop that holds the hard cases of moving a project's specs to Probata. Each case
+says what Probata gives for it; `tools/corpus_test.sh` checks every one through the command line,
+on a copy committed to a fresh git repository with the Bazel extension installed.
+
+`tools/bazel` stands in for `bazel test`: it runs the test files that `tests/targets.json` lists,
+writes the build events the Bazel extension reads, and appends each label it runs to
+`bazel-runs.log`. A label named in the `FAIL` environment variable fails.
+
+| Case | Where | What Probata gives |
+|---|---|---|
+| Titles that collide across files | "Refunds are recorded" in `specs/billing.probata` and `specs/shipping.probata` | Two rules, `billing/refunds-are-recorded` and `shipping/refunds-are-recorded`, each with its own checks. |
+| A whole suite next to marked tests | The `unit` runner's `suite: ["//..."]`; `tests/smoke_test.py` carries no mark | `probata verify` runs the smoke test with the marked ones; while it fails, no `unit` check is credited. |
+| A superseded ADR | `refund-to-balance` supersedes `refund-to-card`, which "Refunds are recorded" still rests on | `probata check` gives one warning, `W110`, naming `billing/refund-to-balance`. |
+| A valid and a stale judgment | Adequate judgments of `billing/refund-what-is-left` and `billing/refunds-are-recorded` | After `tests/refunds_test.py` changes, only the second is stale. |
+| An open proposal | `proposal/billing.probata`, the proposed version of `specs/billing.probata` | Over the approved specs, `probata graph --against HEAD` marks "Refund what is left" changed and "Refunds name their reason" new, and reopens `tests/billing_test.py`. |
+| A target two components share | `//tests:refunds_test` holds the marks of `billing` (`unit`) and `shipping` (`integration`) | One `probata verify` runs it once. |
