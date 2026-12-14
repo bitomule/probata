@@ -170,13 +170,17 @@ pub fn merge_driver(args: &[String]) -> Result<(), String> {
     let (ours, theirs) = (Path::new(ours), Path::new(theirs));
     let text_o = std::fs::read_to_string(ours).map_err(|e| e.to_string())?;
     let text_t = std::fs::read_to_string(theirs).map_err(|e| e.to_string())?;
-    let joined = if let (Ok(a), Ok(b)) = (serde_json::from_str::<JudgedEntry>(&text_o), serde_json::from_str::<JudgedEntry>(&text_t)) {
-        serde_json::to_string_pretty(&join_judged(&a, &b)).unwrap()
-    } else {
-        // Leave ours untouched: git reports the conflict.
-        return Err("invalid_ledger: one side is not a ledger entry Probata can read".into());
-    };
-    std::fs::write(ours, joined + "\n").map_err(|e| e.to_string())
+    // On an error ours is left untouched: git reports the conflict.
+    let joined = join_texts(&text_o, &text_t)?;
+    std::fs::write(ours, joined).map_err(|e| e.to_string())
+}
+
+/// The join of two texts of one ledger file, ending in a newline.
+pub fn join_texts(ours: &str, theirs: &str) -> Result<String, String> {
+    match (serde_json::from_str::<JudgedEntry>(ours), serde_json::from_str::<JudgedEntry>(theirs)) {
+        (Ok(a), Ok(b)) => Ok(serde_json::to_string_pretty(&join_judged(&a, &b)).unwrap() + "\n"),
+        _ => Err("invalid_ledger: one side is not a ledger entry Probata can read".into()),
+    }
 }
 
 /// Registers the merge driver in this repository's git config and makes sure .gitattributes

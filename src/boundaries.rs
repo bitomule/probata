@@ -254,7 +254,7 @@ pub fn owns(model: &Model, c: &Component, path: &str) -> bool {
 mod tests {
     use super::*;
 
-    pub(crate) const SPEC: &str = r#"component host {
+    pub const SPEC: &str = r#"component host {
   owns "src/host/"
 }
 
@@ -279,7 +279,7 @@ rule "Resolve" {
 }
 "#;
 
-    pub(crate) const RUNNERS: &str = "component runners {\n  owns rest\n}\n";
+    pub const RUNNERS: &str = "component runners {\n  owns rest\n}\n";
 
     fn codes(files: &[(&str, &str)]) -> Vec<String> {
         let inputs: Vec<(String, String)> = files.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();

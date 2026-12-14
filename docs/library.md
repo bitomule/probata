@@ -1,0 +1,41 @@
+# Probata as a library
+
+The `probata` crate is a library first. The command line and the language server are its `cli`
+feature, on by default; a program that only needs the library leaves them out:
+
+```toml
+probata = { git = "https://github.com/bitomule/probata", tag = "v0.3.0", default-features = false }
+```
+
+## Reading
+
+`probata::read(&source, &spec_paths, &root)` gives a `Workspace`: the model, its diagnostics and
+the files read. The source is one of:
+
+| Source | Reads |
+|---|---|
+| `Source::Folder` | The `.probata` files on disk under the spec paths. |
+| `Source::Commit("main")` | The same files at a git revision, through git; nothing is checked out. |
+| `Source::Proposed { base, files }` | `base` with each `(name, Some(text))` replacing or adding that file and each `(name, None)` removing it. |
+
+The three give the same model, diagnostics and file names for the same texts: a file is named as
+reading the folder names it, the spec path as given joined with the file's place under it.
+Reading never starts a runner or an extension and never writes a file.
+
+## Operations
+
+| Call | What it does |
+|---|---|
+| `ws.check(Some(&versioned_files), &lint::Limits::default())` | The diagnostics `probata check` prints, with the warnings about validations that rest on too much (`W112`, `W113`). |
+| `ws.validate(&root)` | Every item not valid, as `probata validate` lists them. Runs nothing. |
+| `ws.verify(&root, all, report)` / `ws.import(&root, report)` | Runs the pending checks through their runners (or records a trusted CI report) and writes each pass to the ledger. |
+| `ws.judge(&root, &JudgeArgs { … })` | Records a validator's judgement. |
+| `ws.status(&root)` | Every rule as passed, failed, stale or not verified. |
+| `ws.graph(&root, base)` / `ws.views(&root, only, base)` | `probata.graph/0` and `probata.views/0`, marked against a baseline when given. |
+| `probata::baseline(&source, &spec_paths, "main")` and `ws.diff(&root, &base)` | What changed by meaning: new, changed, renamed, moved, removed and unchanged, and what it reopens. |
+| `ws.context(&root, &scope)` | `probata.context/0` for some paths, a component or what changed. |
+| `ws.rename(&root, "c/rule", target)` | Renames a rule, rewriting its marks and moving its ledger files. |
+| `probata::format(text)` | The canonical text: comments, Unicode and meaning kept. |
+| `probata::merge_ledger(ours, theirs)` | The join of two versions of one ledger file. |
+
+`verify`, `judge` and `rename` write to the project; the others only read.

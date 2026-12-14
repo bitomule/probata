@@ -670,12 +670,18 @@ Any other first argument, or none, prints the usage to stderr and exits `2`.
 ### `check`
 
 ```text
-probata check [paths…] [--root dir] [--against git-rev]
+probata check [paths…] [--root dir] [--against git-rev] [--max-owned N]
 ```
 
 Reads every file, builds the model, and runs all checks: syntax, structure, names, methods,
 machines, namespaces and references. With `--against <git-rev>` it also compares the ADRs with
 the specs at that revision and reports `P125` for one that was removed or edited (§4, `adr`).
+It also warns about validations that rest on far more than they verify: a component whose rules
+or events a runner checks and that owns more than `N` versioned files (200 by default) is `W112`,
+since a change to any of them reopens every one of those checks; two methods that run the same
+runner with the same settings, other than `inputs` and `selectors`, are `W113` (without such
+settings each method runs only the tests marked with it). `W112` counts the files git tracks under the root, so
+outside a git repository it is not reported.
 Prints every diagnostic as
 
 ```text
@@ -1467,6 +1473,8 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
 | `W110` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead | A rule resting on an ADR that a later one superseded: the rule still checks, but what it was judged against no longer stands. |
 | `W111` | boundary `b` declares kind `x`, but no rule crosses it | A crossing of a boundary without a rule that says what it does (§4). |
+| `W112` | component `c` owns n files, more than N | Every check of its rules and events rests on all of them: split it or map each rule's implementation (§10, `check`). |
+| `W113` | methods `a` and `b` run `p` with the same settings | Each pass runs the same tests twice: verify the rules with one of them (§10, `check`). |
 
 ### Coverage problems (`C`)
 
@@ -1575,7 +1583,9 @@ with its mark, folds what did not change, and shows what each changed item held 
 |---|---|
 | `"change": "new"` | The baseline has no item with this reference. |
 | `"change": "changed"` | Its meaning differs. `"was"` holds the previous value of exactly the fields that changed, as the model holds them (`null` for a field the item lacked). |
-| `"change": "removed"` | The baseline had it and the working tree does not. It is kept, with its old content. |
+| `"change": "renamed"` | A rule only: the baseline held the same meaning under another reference in the same component and under the same parent, with another title. `"was"` holds its old `ref`, and its old `title` and `parent` when they differ. A parent's rename renames its children. |
+| `"change": "moved"` | A rule only: the baseline held it, same title and meaning, under another parent or component. `"was"` holds its old `ref` and `parent`. |
+| `"change": "removed"` | The baseline had it and the working tree does not, nor under another reference. It is kept, with its old content. |
 | `"change": "unchanged"` | Same meaning. |
 
 Items are compared by meaning (§14), never by layout: moving a rule, reformatting it or editing a
@@ -1597,7 +1607,7 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
   "rev": "HEAD~1",
   "counts": {
     "components": { "new": 0, "changed": 0, "removed": 0, "unchanged": 1 },
-    "rules":      { "new": 0, "changed": 1, "removed": 0, "unchanged": 4 },
+    "rules":      { "new": 0, "changed": 1, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 4 },
     "events":     { … }, "decisions": { … }
   },
   "reopens": {
@@ -1608,7 +1618,7 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
 ```
 
 `reopens` says what the change opens again in validation, in the working tree (§14): for each rule
-that is new or changed, the test files a runner runs that cite it and its adequate judgement; for
+that is new, changed, renamed or moved, the test files a runner runs that cite it and its adequate judgement; for
 each event new or changed, its tests and adequate judgement; for each ADR new, changed or removed,
 the adequate judgement of every rule that rests on it; for each rule whose runner settings
 changed, its tests (and its adequate judgement when the change alters which tests the runner

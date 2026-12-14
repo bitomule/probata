@@ -1,0 +1,46 @@
+component library {
+  owns "src/lib.rs"
+  owns "src/api.rs"
+  owns "src/lint.rs"
+  owns "src/library_tests.rs"
+}
+
+rule "Programs can use Probata as a library" {
+  rule "Read from a folder, a commit or proposed files" {
+    when: "A program reads the same spec texts from the folder on disk, from a git commit, or as proposed files laid over either"
+    then: "The model, the diagnostics and the file names are the same from all three. A proposed file replaces, adds or removes the file of its name, and a commit is read through git without checking anything out."
+    verify: [unit]
+  }
+
+  rule "Reading runs and writes nothing" {
+    when: "A program reads specs whose methods name a runner, from any of the three sources"
+    then: "No runner, extension or test starts, and no file of the project changes: running and recording are separate calls."
+    verify: [unit]
+  }
+
+  rule "Write what it read" {
+    when: "A program writes a spec it read in the canonical layout and reads it again"
+    then: "Comments, Unicode and every meaning are kept, the canonical text is a fixed point, and a text that does not parse is refused rather than rewritten."
+    verify: [unit]
+  }
+
+  rule "Every operation without the command line" {
+    when: "A program depends on the library without the `cli` feature"
+    then: "It checks, lists what is left to validate, runs and records checks, judges, reads states, the graph, the views, the difference against a baseline and the context of some code, renames and joins two ledger versions, with no language server built in. The command line and the language server are the `cli` feature."
+    verify: [unit]
+  }
+}
+
+rule "Check warns about validations that rest on too much" {
+  rule "A component too large to check by parts" {
+    when: "A component whose rules or events a runner checks owns more versioned files than the limit, 200 by default or `check --max-owned N`"
+    then: "Check warns W112 at its first `owns`, with the number of files and of checked rules and events: any change to one of them reopens every check. Outside a git repository there is nothing to count and no warning."
+    verify: [unit]
+  }
+
+  rule "Two methods that run the same" {
+    when: "Two methods run the same runner with the same settings, and those settings say what the runner runs"
+    then: "Check warns W113 at the second one: each pass would run the same tests twice. Methods whose runner has no settings but `inputs` and `selectors` run only the tests marked with each, and are not reported."
+    verify: [unit]
+  }
+}

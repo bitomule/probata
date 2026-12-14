@@ -270,7 +270,7 @@ class Projections(unittest.TestCase):
             data = self.cli(cmd, "--against", "HEAD")
             self.assertEqual(data["against"]["rev"], "HEAD")
             self.assertEqual(data["against"]["counts"]["rules"],
-                             {"changed": 1, "removed": 1, "new": 1, "unchanged": 5})
+                             {"changed": 1, "removed": 1, "new": 1, "moved": 0, "renamed": 0, "unchanged": 5})
             rows = index(data["rules"] if cmd == "graph" else
                          [r for r in data["views"] if r["view"] == "rule"])
             self.assertEqual({ref: r["change"] for ref, r in rows.items()}, {

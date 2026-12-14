@@ -12,11 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub(crate) mod report;
-pub(crate) mod package;
+pub mod report;
+pub mod package;
 
 const PROTOCOL: &str = "probata.methods/1";
-pub(crate) fn digest(v: Value) -> String {
+pub fn digest(v: Value) -> String {
     blake3::hash(v.to_string().as_bytes()).to_hex()[..32].to_string()
 }
 
@@ -155,24 +155,24 @@ pub struct Evaluation {
 
 impl Evaluation {
     /// State of a single declared method, independent of the joint review.
-    pub(crate) fn method_state(&self, method: &str) -> &'static str {
+    pub fn method_state(&self, method: &str) -> &'static str {
         self.items.iter().find(|i| i.method.as_deref() == Some(method)).map_or("valid", |i| i.state)
     }
 
     /// Where each check records its result, and at which fingerprint.
     #[cfg(test)]
-    pub(crate) fn fingerprints(&self) -> impl Iterator<Item = (&Path, &str)> {
+    pub fn fingerprints(&self) -> impl Iterator<Item = (&Path, &str)> {
         self.checks.iter().map(|(_, check, _)| (check.path.as_path(), check.fp.as_str()))
     }
 
     /// The exact hashed inputs of each runnable method. Keep the execution protocol private.
-    pub(crate) fn runs(&self) -> impl Iterator<Item = (&str, &str, &BTreeSet<String>, &BTreeSet<String>)> {
+    pub fn runs(&self) -> impl Iterator<Item = (&str, &str, &BTreeSet<String>, &BTreeSet<String>)> {
         self.checks.iter().map(|(method, check, _)| (method.as_str(), check.id.as_str(), &check.review_files, &check.inputs))
     }
 }
 
 /// A runner or shared input can reopen checks outside the selected files' owners.
-pub(crate) fn affected_runners(model: &Model, given: &BTreeSet<String>) -> Result<BTreeSet<String>, String> {
+pub fn affected_runners(model: &Model, given: &BTreeSet<String>) -> Result<BTreeSet<String>, String> {
     let mut affected = BTreeSet::new();
     for (name, runner) in &model.runners {
         let (_, patterns, _) = settings(runner)?;
