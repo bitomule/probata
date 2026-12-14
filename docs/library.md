@@ -36,7 +36,7 @@ under one that does not exist on disk. `probata::open_at(&root, rev)` opens the 
 |---|---|
 | `snapshot.validate()` | The items, as `validate_at`. |
 | `snapshot.fingerprint(subject, kind, method)` | The fingerprint of one result at that commit. |
-| `snapshot.ledger()` / `probata::ledger_at(&root, rev)` | Every entry of the ledger: subject, kind, method, fingerprint, verdict and file. |
+| `snapshot.ledger()` / `probata::ledger_at(&root, rev)` | Every entry of the ledger: subject, kind, method, fingerprint, verdict and file. A method's result is `test` or `judgment` as it was recorded, or `unknown` when its entry does not say (recorded before Probata kept it). |
 
 A folder and the commit it makes give the same items and fingerprints: both read what git stores,
 a folder what `git add` would store of each versioned file, so `core.autocrlf`, `eol` and clean

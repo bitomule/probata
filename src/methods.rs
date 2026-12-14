@@ -154,8 +154,8 @@ fn state_of(cx: &Context, path: &Path, fp: &str, now: &Inputs) -> Result<(&'stat
         return Ok((s, vec![]));
     }
     let entry = read_entry(cx, path)?;
-    let stored = entry.entries.first().map(|e| e.inputs.as_slice()).unwrap_or_default();
-    Ok((s, if stored.is_empty() { vec!["recorded before Probata kept its inputs".into()] } else { ledger::changes(stored, &now.list()) }))
+    let stored = entry.entries.first().map(Judgement::fingerprint_inputs).unwrap_or_default();
+    Ok((s, if stored.is_empty() { vec!["recorded before Probata kept its inputs".into()] } else { ledger::changes(&stored, &now.list()) }))
 }
 
 /// The boundaries of the components a component depends on: a change there reopens its checks
@@ -751,15 +751,9 @@ fn plan(cx: &Context, d: &RunnerDecl, checks: &[Check]) -> Result<Vec<Task>, Str
 
 fn record(c: &Check, verdict: &str, evidence: Vec<String>) -> Result<(), String> {
     let mut entry = stored_entry(&c.path)?;
-    ledger::add_judgement(
-        &mut entry,
-        Judgement {
-            fingerprint: c.fp.clone(),
-            verdict: verdict.into(),
-            evidence,
-            inputs: c.fingerprint_inputs.clone(),
-        },
-    );
+    let mut result = Judgement { fingerprint: c.fp.clone(), verdict: verdict.into(), evidence, inputs: c.fingerprint_inputs.clone() };
+    result.set_kind(Some("test"));
+    ledger::add_judgement(&mut entry, result);
     ledger::write(&c.path, &entry)
 }
 

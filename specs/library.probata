@@ -52,7 +52,7 @@ rule "Programs can use Probata as a library" {
 
   rule "List the ledger of a commit" {
     when: "A program lists the ledger of a revision"
-    then: "Each recorded entry gives its subject, kind, method, fingerprint, verdict and file, newest first within a file"
+    then: "Each recorded entry gives its subject, kind, method, fingerprint, verdict and file, newest first within a file. The kind of a method's result is the one recorded with it, or unknown, whatever the specs now declare"
     verify: [unit]
   }
 

@@ -1291,10 +1291,13 @@ git.
   path, a name, a reference, or `rule` for the unit itself) and a `digest`, never content. Older
   entries keep only their fingerprints, so the file stays small. `validate --why` (§10) compares
   the stored list with the current one.
+- Every entry of a method also keeps the input `{ "role": "kind", "id": "test" | "judgment",
+  "digest": "" }`: how its result was produced. It takes no part in the fingerprint, and older
+  builds read it. An entry without it is of unknown kind.
 
 ### Fingerprints
 
-Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs the entry stores,
+Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs the entry stores, `kind` apart,
 sorted by role and id; a child counts in its parent's composition by its meaning, not its
 reference, so renaming it keeps the parent's. A rule's meaning is hashed over its
 model without source locations, so moving a rule, reformatting the file or editing a `#` comment

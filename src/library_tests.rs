@@ -237,7 +237,8 @@ fn shop_in(name: &str, under: &str, prepare: impl Fn(&Path)) -> (PathBuf, PathBu
     assert!(ws.errors().next().is_none(), "{:?}", ws.diags);
     let record = |subject: &str, kind: &str, method: Option<&str>, path: &str, verdict: &str| {
         let fingerprint = ws.fingerprint(&root, subject, kind, method).unwrap();
-        let entry = json!({ "format": 1, "entries": [ { "fingerprint": fingerprint, "verdict": verdict } ] });
+        let inputs = method.map(|_| json!([{ "role": "kind", "id": kind, "digest": "" }])).unwrap_or(json!([]));
+        let entry = json!({ "format": 1, "entries": [ { "fingerprint": fingerprint, "verdict": verdict, "inputs": inputs } ] });
         let path = root.join(".probata/ledger/shop").join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, entry.to_string()).unwrap();
@@ -405,6 +406,40 @@ fn the_ledger_of_a_commit_lists_each_result() {
     for path in [repository, repository_only] {
         let _ = std::fs::remove_dir_all(path);
     }
+}
+
+const HISTORY: &str = "component desk {\n  owns \"src/reply.rs\"\n}\n\nmethod review judged agent;\n\nrule \"Reply\" {\n  when: \"w\"\n  then: \"t\"\n  verify: [review]\n  criteria: [\"c\"]\n}\n";
+
+// spec: library/programs-can-use-probata-as-a-library/list-the-ledger-of-a-commit [unit]
+#[test]
+fn a_recorded_judgment_stays_one_whatever_its_method_becomes() {
+    let root = repo("history", &[("specs/desk.probata", HISTORY), ("src/reply.rs", "fn reply() {}\n")]);
+    let ws = crate::load(&[root.join("specs")], &root);
+    let args = JudgeArgs { reference: "desk/reply".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "read".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()) };
+    let path = ws.judge(&root, &args).unwrap();
+    stage(&root, &["add", "-A"]);
+    commit(&root, "judged");
+    let recorded = || open_at(&root, "HEAD").unwrap().ledger().unwrap().into_iter().map(|r| (r.kind, r.verdict, r.fingerprint)).collect::<Vec<_>>();
+    let judged = recorded();
+    assert_eq!((judged.len(), judged[0].0), (1, "judgment"));
+    let automated = HISTORY.replace("method review judged agent;", "method review;").replace("  criteria: [\"c\"]\n", "");
+    let removed = HISTORY.replace("method review judged agent;\n\n", "").replace("verify: [review]", "verify: [unit]").replace("  criteria: [\"c\"]\n", "");
+    for (case, spec) in [("automated", automated.as_str()), ("removed", &removed)] {
+        std::fs::write(root.join("specs/desk.probata"), spec).unwrap();
+        commit(&root, case);
+        assert_eq!(recorded(), judged, "{case}");
+    }
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut entry: JudgedEntry = serde_json::from_str(&text).unwrap();
+    entry.entries[0].inputs.retain(|i| i.role != "kind");
+    ledger::write(&path, &entry).unwrap();
+    for (case, spec) in [("judged", HISTORY), ("automated", &automated)] {
+        std::fs::write(root.join("specs/desk.probata"), spec).unwrap();
+        commit(&root, &format!("older entry, {case}"));
+        assert_eq!(recorded()[0].0, "unknown", "{case}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 // spec: library/programs-can-use-probata-as-a-library/say-who-judges [unit]

@@ -398,7 +398,9 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
     };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry = ledger::read_judged(&path)?;
-    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs });
+    let mut judgement = Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs };
+    judgement.set_kind((a.kind == "judgment").then_some("judgment"));
+    ledger::add_judgement(&mut entry, judgement);
     ledger::write(&path, &entry)?;
     let runs = cx.root.join(".probata/runs");
     std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;

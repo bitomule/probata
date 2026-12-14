@@ -62,6 +62,11 @@ mod tests {
           "digest": "a28e8e511c516f8d4b3399e11b11625f"
         },
         {
+          "role": "kind",
+          "id": "judgment",
+          "digest": ""
+        },
+        {
           "role": "meaning",
           "id": "rule",
           "digest": "b44f2eeed39937c93812178ca6e5022c"

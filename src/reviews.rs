@@ -70,7 +70,7 @@ pub fn composition(cx: &Context, c: &Component, r: &Rule) -> Result<Composition,
         None => "stale",
     };
     let changed = match (state, entry.entries.first()) {
-        ("stale", Some(e)) if !e.inputs.is_empty() => ledger::changes(&e.inputs, &inputs.list()),
+        ("stale", Some(e)) if !e.fingerprint_inputs().is_empty() => ledger::changes(&e.fingerprint_inputs(), &inputs.list()),
         _ => vec![],
     };
     Ok(Composition {

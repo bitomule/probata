@@ -120,13 +120,12 @@ impl Snapshot {
             else {
                 continue;
             };
-            let (unit, kind, method) = match section {
-                "adequate" => (unit, "adequate", None),
-                "composition" => (unit, "composition", None),
+            let (unit, review, method) = match section {
+                "adequate" => (unit, Some("adequate"), None),
+                "composition" => (unit, Some("composition"), None),
                 "methods" => {
                     let Some((unit, method)) = unit.rsplit_once('/') else { continue };
-                    let kind = if self.workspace.model.judged.contains_key(method) { "judgment" } else { "test" };
-                    (unit, kind, Some(method.to_string()))
+                    (unit, None, Some(method.to_string()))
                 }
                 _ => continue,
             };
@@ -134,7 +133,11 @@ impl Snapshot {
             let entry = crate::methods::parse_entry(Path::new(path), &bytes)?;
             out.extend(entry.entries.into_iter().map(|j| Record {
                 subject: format!("{component}/{unit}"),
-                kind,
+                kind: review.unwrap_or_else(|| match j.kind() {
+                    Some("test") => "test",
+                    Some("judgment") => "judgment",
+                    _ => "unknown",
+                }),
                 method: method.clone(),
                 fingerprint: j.fingerprint,
                 verdict: j.verdict,

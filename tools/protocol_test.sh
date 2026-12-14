@@ -84,6 +84,7 @@ print(json.dumps(reply))
     assert len(log)==5 and len([l for l in log if l.startswith('run flow ')])==2,log
     entry=json.loads(P('.probata/ledger/cart/methods/buy/flow.json').read_text())['entries'][0]
     assert entry['evidence']==['blake3:6437b3ac38465133ffb63b75273a8db5','blake3:af1349b9f5f9a1a6a0404dea36dcc949'],entry
+    assert [i['id'] for i in entry['inputs'] if i['role']=='kind']==['test'],entry
     judge=['judge','cart/buy','met','--kind','adequate','--reasoning','paid delivery','--nearest-wrong','unpaid delivery']
     assert [(i['kind'],i['method']) for i in pending() if i['subject']=='cart/buy']==[('test','unit')]
     cli(1,*judge)
