@@ -76,6 +76,11 @@ fn settings(d: &RunnerDecl) -> Result<(Value, Vec<String>, Duration), String> {
     Ok((config, inputs, timeout))
 }
 
+/// Whether the runner also runs a suite (its `suite` setting): a suite's tests can read any file.
+fn runs_suite(d: &RunnerDecl) -> bool {
+    crate::rules::props_json(&d.settings).get("suite").is_some_and(|v| !v.is_null() && *v != json!([]))
+}
+
 pub fn check_runner(model: &Model, d: &RunnerDecl) -> Result<(), String> {
     if !model.methods.contains_key(&d.name) || d.name == "manual" {
         return Err(format!("runner `{}` needs a declared automated method", d.name));
@@ -215,6 +220,17 @@ pub fn scope(c:&Component,r:&Rule)->BTreeSet<String>{
     paths
 }
 
+/// The code an agent or a person judge reads: the files that implement the unit and the files its
+/// scopes match, or every file its component owns when nothing implements it.
+fn code_read(cx: &Context, c: &Component, reference: &str, scopes: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut files: BTreeSet<String> = match cx.implementations.get(reference) {
+        Some(linked) => linked.clone(),
+        None => cx.owned_files(c).iter().cloned().collect(),
+    };
+    files.extend(cx.files.iter().filter(|f| scopes.iter().any(|p| path_matches(p, f))).cloned());
+    files
+}
+
 /// What a check proves: a rule, or an event of a machine.
 struct Subject<'a> {
     reference: String,
@@ -342,6 +358,13 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             for (f, h) in &files {
                 ji.add("evidence", f.clone(), h.clone());
             }
+            if !j.looks_at_files() {
+                for f in code_read(cx, c, &reference, &scopes) {
+                    item.read.push(format!("[{method}] code {f}"));
+                    let h = cx.file_hash(&f);
+                    ji.add("code", f, h);
+                }
+            }
             let fp = ji.fingerprint();
             let path = cx.root.join(".probata/ledger").join(&c.id).join("methods").join(&ledger_id).join(format!("{method}.json"));
             item.read.extend(criteria.iter().map(|t| format!("[{method}] criterion: {t}")));
@@ -425,6 +448,12 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             roles.extend(pkg.files().into_iter().map(|f| ("package", f.clone())));
         }
         roles.push(("runner", d.path.clone()));
+        if runs_suite(d) {
+            let counted: BTreeSet<String> = roles.iter().map(|(_, f)| f.clone()).collect();
+            roles.extend(cx.files.iter()
+                .filter(|f| !f.starts_with(".probata/") && !f.ends_with(".probata") && !counted.contains(*f))
+                .map(|f| ("suite", f.clone())));
+        }
         let mut fpi = Inputs::default();
         for (role, f) in &roles {
             let h = cx.file_hash(f);

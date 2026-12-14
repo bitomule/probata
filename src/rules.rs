@@ -524,15 +524,15 @@ rule "Shipping" {
     fn judgment_methods_name_what_they_look_at_and_their_judge() {
         let (model, diags) = crate::analyze(&[("x.probata".into(), JUDGED.into())]);
         assert!(diags.is_empty(), "{diags:?}");
-        let got: Vec<(&str, &str, &str, bool, &str)> = model.judged.iter()
-            .map(|(m, j)| (m.as_str(), j.kind.as_str(), j.by.as_str(), j.looks_at_files(), model.sees[m].as_str())).collect();
+        let got: Vec<(&str, &str, &str, bool)> = model.judged.iter()
+            .map(|(m, j)| (m.as_str(), j.kind.as_str(), j.by.as_str(), j.looks_at_files())).collect();
         assert_eq!(got, [
-            ("ask", "person", "person", false, "test"),
-            ("film", "video", "person", true, "app"),
-            ("look", "capture", "agent", true, "app"),
-            ("read", "agent", "agent", false, "test"),
+            ("ask", "person", "person", false),
+            ("film", "video", "person", true),
+            ("look", "capture", "agent", true),
+            ("read", "agent", "agent", false),
         ]);
-        for wrong in ["method m judged;", "method m judged capture by;", "method m judged person by agent;", "method m judged capture sees app;", "method manual judged agent;"] {
+        for wrong in ["method m judged;", "method m judged capture by;", "method m judged person by agent;", "method m judged capture uses bazel/test;", "method manual judged agent;"] {
             assert_eq!(codes(wrong), ["P119@7"], "{wrong}");
         }
         assert_eq!(codes("machine M {\n  verify: [unit, look];\n  states a*, b!;\n  go: a -> b;\n}\n"), ["P119@8"]);

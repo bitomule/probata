@@ -60,6 +60,12 @@ rule "Projects can choose how to run each kind of check" {
       verify: [cli]
     }
 
+    rule "Reverify a suite when a file it covers changes" {
+      when: "A method runs a suite and a versioned file changes that only a test of the suite uses, even a file another component owns"
+      then: "Every check of the method is stale, so a plain `probata verify` runs the suite again and a suite test that now fails fails each check, as `--all` would. The host cannot tell which files a suite reads: its checks rest on every versioned file but the specs and `.probata/`."
+      verify: [cli]
+    }
+
     rule "Run shared targets once per pass" {
       when: "Two tasks of one verification run the same targets with the same command and flags"
       then: "Bazel runs each target once in that pass and the later task reuses its summary, also when it runs a suite whose patterns name the target; the next pass runs it again."

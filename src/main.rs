@@ -6,7 +6,7 @@ mod lsp;
 
 use probata::diag::{self, Diagnostic, Severity};
 use probata::model::{self, Builder, Model};
-use probata::{changes, context, coverage, ledger, links, lint, places, rename, syntax, timing, verify};
+use probata::{changes, context, coverage, ledger, links, lint, rename, syntax, timing, verify};
 use probata::{Workspace, default_specs, load, spec_files};
 
 const USAGE: &str = "\
@@ -442,7 +442,7 @@ fn cmd_validate(args: &[String]) -> ExitCode {
     let pending = items.iter().any(|i| i.kind != "manual");
     if json {
         let ran: Vec<_> = ran.iter().map(|r| serde_json::json!({ "check": r.file, "passed": r.passed, "detail": r.detail })).collect();
-        println!("{}", serde_json::json!({ "status": if pending { "pending" } else { "clean" }, "ran": ran, "items": items, "places": places::json(&ws.model) }));
+        println!("{}", serde_json::json!({ "status": if pending { "pending" } else { "clean" }, "ran": ran, "items": items }));
     } else {
         for i in &items { print_item_why(i, why); }
         if !pending {

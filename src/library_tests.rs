@@ -73,6 +73,45 @@ fn a_folder_a_commit_and_proposed_files_read_the_same() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// spec: library/programs-can-use-probata-as-a-library/a-proposal-reads-only-what-the-folder-would [unit]
+#[test]
+fn a_proposal_reads_what_the_folder_reads_once_written() {
+    let root = project("proposal-scope");
+    let specs = [root.join("specs")];
+    let at = |name: &str| root.join(name).display().to_string();
+    let stray = ["examples/demo.probata", "specs/target/tmp.probata", "specs/.drafts/x.probata", "specs/notes.txt"];
+    let mut proposal: Vec<(String, Option<String>)> = stray.iter().map(|n| (at(*n), Some("component stray;\n".to_string()))).collect();
+    proposal.push((at("specs/orders.probata"), None));
+    proposal.push((at("archive/orders.probata"), Some(ORDERS.to_string())));
+    proposal.push((at("specs/extra/shipping.probata"), Some("component shipping;\n".to_string())));
+
+    let over = read(&Source::Proposed { base: &Source::Folder, files: &proposal }, &specs, &root).unwrap();
+    for (name, text) in &proposal {
+        match text {
+            Some(t) => {
+                std::fs::create_dir_all(Path::new(name).parent().unwrap()).unwrap();
+                std::fs::write(name, t).unwrap();
+            }
+            None => std::fs::remove_file(name).unwrap(),
+        }
+    }
+    let written = read(&Source::Folder, &specs, &root).unwrap();
+
+    let (model, _, files) = seen(&over);
+    let (on_disk, disk_diags, disk_files) = seen(&written);
+    assert_eq!(files, disk_files);
+    assert_eq!(model, on_disk);
+    let others: Vec<String> = over.diags.iter().filter(|d| d.code != "W114").map(|d| format!("{d}")).collect();
+    assert_eq!(others, disk_diags);
+    assert_eq!(files, [root.join("specs/billing.probata"), root.join("specs/extra/shipping.probata")]);
+    assert!(!over.model.components.contains_key("orders") && !over.model.components.contains_key("stray"));
+    let warned: Vec<&str> = over.diags.iter().filter(|d| d.code == "W114").map(|d| d.file.as_str()).collect();
+    let mut expected: Vec<String> = stray.iter().chain(["archive/orders.probata"].iter()).map(|n| at(*n)).collect();
+    expected.sort();
+    assert_eq!(warned, expected, "{:?}", over.diags);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // spec: library/programs-can-use-probata-as-a-library/reading-runs-and-writes-nothing [unit]
 #[test]
 fn reading_runs_nothing_and_writes_nothing() {

@@ -12,6 +12,12 @@ rule "Programs can use Probata as a library" {
     verify: [unit]
   }
 
+  rule "A proposal reads only what the folder would" {
+    when: "A proposal adds or replaces a file that reading the folder would not read once it is written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, or without the `.probata` extension"
+    then: "That file is not part of the model nor of the files read, and a W114 warning names it. Reading the proposal gives the same model and files as writing it to disk and reading the folder, so a spec moved out of the spec paths leaves the model."
+    verify: [unit]
+  }
+
   rule "Reading runs and writes nothing" {
     when: "A program reads specs whose methods name a runner, from any of the three sources"
     then: "No runner, extension or test starts, and no file of the project changes: running and recording are separate calls."
@@ -55,6 +61,12 @@ rule "A synthetic corpus holds the hard cases of a migration" {
   rule "Walk a change end to end" {
     when: "A proposal changes a validated corpus: it is read against the approved specs, approved, run and judged"
     then: "Its difference names each changed and new rule; once approved, validation lists the new rule's missing test and the changed rule's stale one and refuses delivery; after the code, a passing run and the judgments, validation finds nothing left and allows it"
+    verify: [cli]
+  }
+
+  rule "A change only the suite reads is found incrementally" {
+    when: "In the validated corpus the price of a light parcel changes with its own marked test, while the smoke test, which no mark names and only the `unit` suite runs, still expects the old price"
+    then: "Before any run both `unit` checks are stale and their reason names the changed file; a plain `probata verify` runs the smoke test and fails both, each with a detail naming it; `probata verify --all` leaves the same states"
     verify: [cli]
   }
 }

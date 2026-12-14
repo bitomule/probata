@@ -84,10 +84,7 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<Vec<(String, String)>,
     let mut names: BTreeMap<PathBuf, String> = BTreeMap::new();
     for full in String::from_utf8_lossy(&listed).split('\0').filter(|n| n.ends_with(".probata")) {
         let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, below))) else { continue };
-        let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| {
-            let s = c.as_os_str().to_string_lossy();
-            s.starts_with('.') || s == "target" || s == "node_modules"
-        });
+        let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
         if !skipped {
             let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
             names.insert(name, full.to_string());
@@ -193,7 +190,7 @@ pub fn component_meaning(c: &Component) -> Fields {
         m.insert("regenerates".into(), json!(c.regenerates.iter().map(|o| &o.path).collect::<Vec<_>>()));
     }
     if !c.boundaries.is_empty() {
-        m.insert("boundaries".into(), json!(c.boundaries.iter().map(|b| crate::rules::props_json(&b.props)).collect::<Vec<_>>()));
+        m.insert("boundaries".into(), json!(c.boundaries.iter().map(|b| json!({ "id": b.id, "properties": crate::rules::props_json(&b.props) })).collect::<Vec<_>>()));
     }
     m
 }
