@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration [cli]
+# spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/each-hard-case-gives-what-the-readme-says [cli]
 # The parity corpus (corpus/parity): each hard case gives what its README says, through the CLI.
 set -euo pipefail
 bin="${1:-probata}"
@@ -20,6 +20,12 @@ import unittest
 PROBATA = sys.argv.pop()
 BAZEL = Path(sys.argv.pop())
 CORPUS = Path(sys.argv.pop())
+WRONG = {
+    "billing/refund-what-is-left": "Paying the whole amount again",
+    "billing/refunds-are-recorded": "Recording the refund without its order",
+    "shipping/refunds-are-recorded": "Recording the shipping refund without its parcel",
+    "shipping/parcels-are-weighed": "One price for every parcel",
+}
 REASONING = ("--reasoning", "The test feeds the case and checks the outcome the rule names")
 
 
@@ -103,6 +109,55 @@ class Corpus(unittest.TestCase):
         self.assertEqual(changes["billing/refunds-name-their-reason"], "new")
         self.assertEqual(changes["shipping/refunds-are-recorded"], "unchanged")
         self.assertIn("tests/billing_test.py", graph["against"]["reopens"]["tests"])
+
+    # spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/walk-a-change-end-to-end [cli]
+    def test_a_change_walks_from_proposal_to_delivery(self):
+        wrongs = dict(WRONG)
+
+        def judge_all():
+            for rule, wrong in wrongs.items():
+                self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
+
+        # The approved specs, validated: nothing is left.
+        self.cli(1, "verify")
+        judge_all()
+        self.cli(0, "validate")
+        self.git("add", ".")
+        self.commit("validated")
+        # Proposal: its difference with the approved specs and what it reopens.
+        shutil.copy(self.root / "proposal" / "billing.probata", self.root / "specs" / "billing.probata")
+        graph = json.loads(self.cli(0, "graph", "--against", "HEAD", stdout=True))
+        changed = sorted((r["ref"], r["change"]) for r in graph["rules"] if r["change"] != "unchanged")
+        self.assertEqual(changed, [("billing/refund-what-is-left", "changed"), ("billing/refunds-name-their-reason", "new")])
+        # Approval: the proposal is committed as the approved specs.
+        self.git("add", "specs")
+        self.commit("approve the proposal")
+        # Delivery is blocked: the new rule has no test and the changed one is open again.
+        listed = sorted((s, k, st) for k, s, _, st in self.items())
+        self.assertIn(("billing/refunds-name-their-reason", "untested", "missing"), listed)
+        self.assertIn(("billing/refund-what-is-left", "test", "stale"), listed)
+        self.cli(1, "validate")
+        # The work: code and a marked test for the new rule, then a run and the judgments.
+        with (self.root / "src" / "billing" / "refunds.py").open("a") as f:
+            f.write("\n\ndef record_with_reason(ledger, order, amount, reason):\n"
+                    "    ledger.append((order, amount, reason))\n    return ledger\n")
+        with (self.root / "tests" / "billing_test.py").open("a") as f:
+            f.write("\n\n# spe" "c: billing/refunds-name-their-reason [unit]\n"
+                    "def test_a_refund_names_its_reason():\n"
+                    "    from src.billing.refunds import record_with_reason\n"
+                    "    assert record_with_reason([], 'order-1', 5, 'damaged') == [('order-1', 5, 'damaged')]\n")
+        self.cli(1, "verify")
+        self.assertEqual([i for i in self.items() if i[0] in ("test", "untested")], [])
+        wrongs["billing/refunds-name-their-reason"] = "Recording the refund without why"
+        judge_all()
+        # Delivery is allowed: validate finds nothing left and the ledger is committed with the work.
+        self.cli(0, "validate")
+        self.git("add", ".")
+        self.commit("deliver")
+        self.cli(0, "validate", "--list")
+
+    def commit(self, message):
+        self.git("-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-qm", message)
 
 
 unittest.main(argv=["corpus"], verbosity=2)

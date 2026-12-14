@@ -16,3 +16,8 @@ writes the build events the Bazel extension reads, and appends each label it run
 | A valid and a stale judgment | Adequate judgments of `billing/refund-what-is-left` and `billing/refunds-are-recorded` | After `tests/refunds_test.py` changes, only the second is stale. |
 | An open proposal | `proposal/billing.probata`, the proposed version of `specs/billing.probata` | Over the approved specs, `probata graph --against HEAD` marks "Refund what is left" changed and "Refunds name their reason" new, and reopens `tests/billing_test.py`. |
 | A target two components share | `//tests:refunds_test` holds the marks of `billing` (`unit`) and `shipping` (`integration`) | One `probata verify` runs it once. |
+
+The same test walks a change end to end: the validated corpus takes the proposal, `graph --against`
+shows its difference, a commit approves it, `validate` refuses delivery while the new rule has no
+test and the changed one is stale, and allows it once the code, a passing run and the judgments are
+in. Run it with an installed CLI from a Probata checkout: `tools/corpus_test.sh probata`.
