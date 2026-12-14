@@ -74,7 +74,7 @@ class Judgments(unittest.TestCase):
     # spec: library/programs-can-use-probata-as-a-library/specs-with-errors-list-and-record-nothing [cli]
     def test_specs_with_errors_list_and_record_nothing(self):
         (self.root / "broken.probata").write_text("component broken {\n")
-        for command in (["validate", "--list"], ["status"], ["verify"], ["judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING]):
+        for command in (["validate", "--list"], ["status"], ["validate"], ["judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING]):
             done = subprocess.run([PROBATA, *command, "--root", str(self.root), str(self.root)], capture_output=True, text=True)
             self.assertNotEqual(done.returncode, 0, command)
             self.assertIn("fix the errors first", done.stderr, command)
