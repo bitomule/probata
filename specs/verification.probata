@@ -51,8 +51,14 @@ rule "Rules are proved where they are seen" {
 
   rule "Methods must see the place" {
     when: "Every method of a rule, manual aside, sees below the place where the rule is seen"
-    then: "Report P132 in check, naming what each method sees, so no test runs for it. The point that says what each method sees is where judgement methods will get theirs: a capture or a video sees app, an agent or a person sees test."
+    then: "Report P132 in check, naming what each method sees, so no test runs for it."
     verify: [unit, cli]
+  }
+
+  rule "Judgements count where they look" {
+    when: "A judged rule is seen in a place, its own or its component's"
+    then: "A capture or a video counts at any place; an agent or a person only at test. Report P132 when the judgement looks below the place."
+    verify: [unit]
   }
 
   rule "Grouping rules have no place" {

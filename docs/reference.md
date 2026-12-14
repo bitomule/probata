@@ -122,10 +122,12 @@ rule "Paying opens the receipt" {
   changing a place reopens nothing. `check` decides it again on every reading.
 - `validate --json`, `graph` and `view` carry `places`: the place each method sees, the place
   and screens of each component that declares them, and each method rule's place with where it
-  comes from (`rule`, `component` or `default`).
+  comes from (`rule`, `component` or `default`), judged rules included.
 
-Judgements of a capture or a video will count at any place, and those of an agent or a person only
-at `test`, once judgements are methods.
+A judged rule takes its component's place. A judgement by `capture` or `video` counts at any
+place; one by an agent (`judge`) or a `person` reads the test, so such a rule in a component seen
+in `snapshot` or `app` is `P132`: judge it by capture or video, or move it to a component seen in
+`test`.
 
 ### Decision records and CI
 
@@ -1873,7 +1875,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with supersedes. |
 | `P130` | rule `r` needs a place because component `c` has screens | A method rule of a component with `screens` and no place of its own or of its component (§1). |
 | `P131` | `x` is not a place / … already says where it is seen / `x` is not a screen id / screen `s` is listed twice / expected `screens [id, …]` / rule `r` has no methods, so nothing proves it anywhere | A malformed place or screen list, or a place on a rule that only groups others (§1). |
-| `P132` | rule `r` is seen in `p`, but its methods look lower (…) | Every method of the rule sees below its place: add one that sees it (§1). |
+| `P132` | rule `r` is seen in `p`, but its methods look lower (…) / a judgement by `j` looks at `test` | Every method of the rule sees below its place, or an agent or person judges a rule seen above `test`: add a method that sees it, or judge it by capture or video (§1). |
 | `P104` | expected `runner bazel;` or `runner mav;`, once per extension / `k` configures a runner: declare `runner …;` first / `command` is the program and its leading arguments, each quoted / `runs` is one quoted glob / `param <name> "program" "arg"…;` gives a mav flow parameter the output of a command / `timeout` is a duration / extension `e` has a runner but no `runs "…";` | A malformed runner (§4). |
 
 ### Warnings (`W`)

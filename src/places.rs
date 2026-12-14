@@ -42,10 +42,18 @@ impl Place {
     }
 }
 
-/// The highest place a method sees. Judgement methods will see `app` (a capture or a video)
-/// or `test` (an agent or a person) once the language has them.
+/// The highest place a method sees.
 pub fn sees(model: &Model, method: &str) -> Place {
     model.sees.get(method).copied().unwrap_or(Place::Test)
+}
+
+/// The highest place a judgement sees: a capture or a video shows the running screen, an agent
+/// or a person reads the test.
+pub fn judgement_sees(by: &str) -> Place {
+    match by {
+        "capture" | "video" => Place::App,
+        _ => Place::Test,
+    }
 }
 
 /// Where a rule is seen, and whether the rule or its component said so.
@@ -69,7 +77,19 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         for r in &c.rules {
             let reference = format!("{}/{}", c.id, r.id);
             let Some(methods) = r.methods() else {
-                if r.seen_in.is_some() {
+                if let Some(j) = &r.judged {
+                    let (place, _) = rule_place(c, r);
+                    let seen = judgement_sees(&j.by);
+                    if seen < place {
+                        err(&mut out, &r.loc.file, r.loc.line, "P132", format!(
+                            "rule `{reference}` is seen in `{}`, but a judgement by {} looks at `{}`: judge it by capture or video, or move it to a component seen in `{}`",
+                            place.as_str(),
+                            j.by,
+                            seen.as_str(),
+                            seen.as_str()
+                        ));
+                    }
+                } else if r.seen_in.is_some() {
                     err(&mut out, &r.loc.file, r.loc.line, "P131", format!(
                         "rule `{reference}` has no methods, so nothing proves it anywhere: give `seen in` to the rules that verify it, or to the component"
                     ));
@@ -113,7 +133,7 @@ pub fn json(model: &Model) -> Value {
                 "screens": c.screens.iter().map(|s| &s.0).collect::<Vec<_>>(),
             }));
         }
-        for r in c.rules.iter().filter(|r| r.methods().is_some()) {
+        for r in c.rules.iter().filter(|r| r.methods().is_some() || r.judged.is_some()) {
             let (place, from) = rule_place(c, r);
             rules.insert(format!("{}/{}", c.id, r.id), json!({ "seen_in": place.as_str(), "from": from }));
         }
@@ -201,6 +221,19 @@ mod tests {
     fn a_rule_that_only_groups_others_takes_no_place() {
         let src = format!("{METHODS}\nrule \"Group\" {{\n  seen in: app\n\n  rule \"Child\" {{\n    when: \"w\"\n    then: \"t\"\n    verify: [flow]\n  }}\n}}\n");
         assert_eq!(codes(&src), [("P131".to_string(), 7)]);
+    }
+
+    // spec: verification/judgements-count-where-they-look [unit]
+    #[test]
+    fn a_capture_or_video_judgement_counts_anywhere_and_an_agent_or_person_only_in_test() {
+        let classic = |by: &str| format!("component x {{\n  seen in app\n}}\n\nrule shows-total {{\n  says \"The summary shows the total.\";\n  judged by {by};\n  evidence \"shots/total.{ext}\";\n  criteria {{ \"The total includes shipping.\"; }}\n}}\n", ext = if by == "video" { "mp4" } else { "png" });
+        assert!(codes(&classic("capture")).is_empty(), "{:?}", codes(&classic("capture")));
+        assert!(codes(&classic("video")).is_empty(), "{:?}", codes(&classic("video")));
+        let typed = |component: &str| format!("{component}\n\nrule \"Reads well\": judge {{\n  looks at: \"the order summary\"\n  evidence: [\"shots/*.png\"]\n  criteria: [\"The total includes shipping.\"]\n}}\n");
+        assert!(codes(&typed("component x;")).is_empty(), "{:?}", codes(&typed("component x;")));
+        assert!(codes(&typed("component x {\n  seen in test\n}")).is_empty());
+        assert_eq!(codes(&typed("component x {\n  seen in snapshot\n}")), [("P132".to_string(), 5)]);
+        assert_eq!(codes(&typed("component x {\n  seen in app\n}")), [("P132".to_string(), 5)]);
     }
 
     // spec: verification/places-stay-out-of-fingerprints [unit]
