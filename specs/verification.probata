@@ -59,4 +59,10 @@ rule "People and agents judge what tests cannot" {
     then: "Refuse a judge other than the method's. Record the verdict at a fingerprint of the rule's meaning and criteria, the method, its judge and the evidence files it names. Validate lists the judgment until it is recorded, again when any of those changes, and as failed while it is unmet. Pending judgments do not hold back the adequate review of the rule's tests."
     verify: [unit, cli]
   }
+
+  rule "A code judgment rests on the code it reads" {
+    when: "An agent or a person method judges a rule, and a file changes"
+    then: "Its fingerprint also rests on the content of the files marked `implements:` the rule, its component or a parent rule, and of the files the rule's scopes match; when nothing is marked as implementing the rule, on every file its component owns instead. A change to one of those files reopens the judgment, and a change to any other file leaves it valid. Validate lists those files for the judge to read."
+    verify: [unit, cli]
+  }
 }

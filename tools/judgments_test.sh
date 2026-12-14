@@ -172,6 +172,56 @@ class Judgments(unittest.TestCase):
         self.assertIn("error[P126]", self.cli(1, "check"))
 
 
+GUARD = '''component old {
+  owns "src/"
+}
+
+method review judged agent;
+
+rule "Safe" {
+  when: "A caller asks whether an action is allowed"
+  then: "Nothing is allowed"
+  verify: [review]
+  criteria: ["allowed() never returns true"]
+}
+'''
+
+
+class CodeJudgments(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "old.probata").write_text(GUARD)
+        (self.root / "src").mkdir()
+        self.code = self.root / "src" / "safe.rs"
+        self.code.write_text("// " + "implements: old/safe\nfn allowed() -> bool {false}\n")
+        (self.root / "lib").mkdir()
+        self.unrelated = self.root / "lib" / "unrelated.rs"
+        self.unrelated.write_text("fn unrelated() {}\n")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+
+    def cli(self, expected, *args):
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
+        return p.stdout
+
+    def judgments(self):
+        items = json.loads(self.cli(1, "validate", "--json"))["items"]
+        return [(i["method"], i["state"]) for i in items if i["kind"] == "judgment"]
+
+    # spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-rests-on-the-code-it-reads [cli]
+    def test_a_code_judgment_reopens_when_its_implementation_changes(self):
+        self.assertEqual(self.judgments(), [("review", "missing")])
+        self.cli(0, "judge", "old/safe", "met", "--method", "review", "--by", "agent", "--reasoning", "checked")
+        self.cli(0, "validate")
+        self.unrelated.write_text("fn unrelated() { 1; }\n")
+        self.cli(0, "validate")
+        self.code.write_text(self.code.read_text().replace("{false}", "{true}"))
+        self.assertEqual(self.judgments(), [("review", "stale")])
+
+
 ORCHARD = '''component orchard {
   owns "src/"
 }

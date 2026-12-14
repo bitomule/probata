@@ -707,7 +707,7 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 | `unrun` | A check that a test cites but whose method has no runner. | The project declares a runner for the method (§4). | The test locations. |
 | `test` | A check that a test cites and a runner runs. | The ledger holds a pass at its current fingerprint. | The test locations. |
 | `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
-| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file. |
+| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads. |
 | `adequate` | A unit all of whose automated checks passed. | Its latest judgement at the current fingerprint is `met`. | The rule or event (`file:line`), each runner and every test location. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
@@ -829,7 +829,10 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
   (§4, `method`). `--by` must be the method's judge. It rests on the rule's meaning (with its
   parents' `given` and the ADRs it rests on), its `criteria`, the method, its kind and judge, and
   the content of every file its `evidence` matches; each of those files and its hash go to the
-  ledger entry as evidence. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
+  ledger entry as evidence. An `agent` or a `person` judgment also rests on the content of the code
+  it reads, which `validate` lists as `[<method>] code <file>`: the files marked `implements:` the
+  rule, its component or a parent rule, and the files the rule's scopes match; when nothing is
+  marked as implementing the rule, every file its component owns instead. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
   like a test's pass. `validate` lists it as a `judgment` until it is recorded, again when any of
   those inputs changes, and as failed while it is `unmet`. A pending judgment does not hold back
   the `adequate` review of the rule's tests.
