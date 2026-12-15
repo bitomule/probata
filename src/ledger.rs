@@ -26,7 +26,8 @@ pub struct Judgement {
     pub fingerprint: String,
     /// met or unmet.
     pub verdict: String,
-    /// `blake3:<hash>` of each file the judgement rests on.
+    /// A method check: `blake3:<hash>` of each artifact its runner reported. A capture or video
+    /// judgment: `<path> <digest>` of each evidence file. Empty for other judgements.
     #[serde(default)]
     pub evidence: Vec<String>,
 }

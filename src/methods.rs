@@ -188,6 +188,8 @@ struct Subject<'a> {
     evidence: Vec<String>,
     /// The approved assets the rule must match.
     assets: Vec<String>,
+    /// An asset git tracks that cannot be read: every check of the rule waits for it.
+    gone: Option<String>,
 }
 
 /// A judgment a judgment method asks for: where it is recorded, at which fingerprint, and the
@@ -218,6 +220,7 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
         meaning = digest(json!([meaning, decisions]));
     }
     let mut assets = BTreeMap::new();
+    let mut gone = None;
     for pattern in crate::rules::texts(r, "assets") {
         let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).collect();
         if matched.is_empty() {
@@ -225,8 +228,8 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
         }
         for f in matched {
             let h = cx.file_hash(f);
-            if h == MISSING {
-                return Err(format!("asset `{f}` of {}/{} is missing or unreadable", c.id, r.id));
+            if h == MISSING && gone.is_none() {
+                gone = Some(format!("asset `{f}` is missing or unreadable"));
             }
             assets.insert(f.clone(), h);
         }
@@ -245,6 +248,7 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
         criteria: crate::rules::texts(r, "criteria"),
         assets: assets.into_keys().collect(),
         evidence: crate::rules::texts(r, "evidence"),
+        gone,
     })
 }
 
@@ -261,6 +265,7 @@ pub fn evaluate_event(cx: &Context, c: &Component, m: &Machine, event: &str) -> 
         criteria: vec![],
         evidence: vec![],
         assets: vec![],
+        gone: None,
     })
 }
 
@@ -270,7 +275,7 @@ fn unreadable(role: &str, hashes: &BTreeMap<String, String>) -> Option<String> {
 }
 
 fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Evaluation, String> {
-    let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder, criteria, evidence, assets } = subject;
+    let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder, criteria, evidence, assets, gone } = subject;
     let mut items = vec![];
     let mut judgments = vec![];
     let mut checks = vec![];
@@ -317,6 +322,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 item.read.extend(code.keys().map(|f| format!("[{method}] code {f}")));
                 digest(json!(["judgment/1", method, j.kind, j.by, meaning, criteria, files, code]))
             };
+            if missing.is_none() {
+                missing.clone_from(&gone);
+            }
             let path = cx.root.join(".probata/ledger").join(&c.id).join("methods").join(&ledger_id).join(format!("{method}.json"));
             item.read.extend(criteria.iter().map(|t| format!("[{method}] criterion: {t}")));
             item.read.extend(files.keys().map(|f| format!("[{method}] evidence {f}")));
@@ -353,6 +361,12 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             items.push(item);
             continue;
         };
+        if let Some(why) = &gone {
+            item.kind = "test";
+            item.read.push(format!("[{method}] {why}"));
+            items.push(item);
+            continue;
+        }
         let links: Vec<_> = locations
             .iter()
             .map(|loc| {
