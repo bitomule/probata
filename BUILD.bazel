@@ -22,34 +22,24 @@ rust_test(
     data = glob(["examples/**/*.probata", "src/**/*.rs"], allow_empty = True) + [
         "docs/reference.md",
         "//examples/shop:specs",
-        ":deeplink",
         ":extensions",
     ],
     edition = "2024",
 )
 
-# The typed-rules example, with its fake app, flows, tools and the extensions it runs.
-filegroup(
-    name = "deeplink",
-    srcs = glob(["examples/deeplink/**"]),
-)
-
-# The extensions that speak probata.extension/1 (docs/extension-protocol.md).
+# The method packages that speak probata.methods/1 (docs/method-protocol.md).
 filegroup(
     name = "extensions",
     srcs = glob(["extensions/**"]),
 )
 
-# The e2e and unit extensions: their own tests, Python 3 standard library only.
+# The method packages' own tests, Python 3 standard library only.
 sh_test(
     name = "extensions_test",
     tags = ["probata-data-tests"],
     size = "small",
     srcs = ["tools/extensions_test.sh"],
-    data = [
-        ":deeplink",
-        ":extensions",
-    ],
+    data = [":extensions"],
 )
 
 # Two branches verifying in parallel merge through `probata merge-ledger` with no conflict.
@@ -68,11 +58,19 @@ sh_test(
     srcs = ["tools/examples_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [
-        ":deeplink",
         ":extensions",
         ":probata",
         "//examples/shop:specs",
     ] + glob(["examples/**/*.probata"], allow_empty = True),
+)
+
+# Probata's own specs pass `probata check` without warnings and are canonical.
+sh_test(
+    name = "specs_test",
+    size = "small",
+    srcs = ["tools/specs_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"] + glob(["specs/*.probata"]),
 )
 
 sh_test(
@@ -116,6 +114,14 @@ sh_test(
     name = "method_safety_test",
     size = "small",
     srcs = ["tools/method_safety_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "judgments_test",
+    size = "small",
+    srcs = ["tools/judgments_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
 )

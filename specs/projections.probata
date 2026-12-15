@@ -13,8 +13,8 @@ rule "Developers can trace a file to its rules and tests" {
   }
 
   rule "Trace the exact citation" {
-    when: "A tracked file cites a method, a rule, a case and a machine event"
-    then: "Return the file, line, reference and optional method for each rule citation. Count only direct marks on each case and event. Ignore lookalikes outside comments."
+    when: "A tracked file cites a method, a rule and a machine event"
+    then: "Return the file, line, reference and optional method for each citation. Count only direct marks on each event. Ignore lookalikes outside comments."
     verify: [cli]
   }
 
@@ -52,7 +52,7 @@ rule "Reviewers can explore behavior and see what changed" {
 
   rule "Zoom in on a rule" {
     when: "A client selects a rule reference in view"
-    then: "Keep the component overview and show only the selected rule and its decision table if it has cases. Preserve properties, first-match order, fallback and source locations."
+    then: "Keep the component overview and show only the selected rule. Preserve its properties and source location."
     verify: [cli]
   }
 
@@ -75,9 +75,9 @@ rule "Reviewers can explore behavior and see what changed" {
       verify: [cli]
     }
 
-    rule "Compare parts and decisions" {
-      when: "A case condition and a decision change in an existing component"
-      then: "Mark the changed case and decision in both graph and view with their previous fields. Count each change once and leave unrelated machine events unchanged."
+    rule "Compare rules and decisions" {
+      when: "A rule's condition and an ADR change in an existing component"
+      then: "Mark the changed rule and ADR in both graph and view with their previous fields. Count each change once and leave unrelated machine events unchanged."
       verify: [cli]
     }
 

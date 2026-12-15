@@ -11,7 +11,6 @@ impl Order {
         Order { state: "delivered" }
     }
 
-    // spec: checkout/Order/pay
     pub fn pay(self) -> Self {
         assert_eq!(self.state, "placed");
         Order { state: "paid" }

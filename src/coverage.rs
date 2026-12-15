@@ -10,27 +10,13 @@ use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
-use crate::model::{Component, ExtFact, Model, Rule};
+use crate::model::{Component, Model};
 
 /// `spec:` must follow one of these comment openers on its line. `//!` and `/*!` are Rust's
 /// inner doc comments (`///` and `/**` already end in an opener); `#!` is a shebang, not one.
 const COMMENT_OPENERS: &[&str] = &["//", "//!", "#", "--", "/*", "/*!", "*", "<!--", ";"];
 
 // ---------- globs ----------
-
-/// An evidence path with its `{Dimension}` places left open: `shots/total-{Lang}.png` → `shots/total-*.png`.
-pub fn open_slots(pattern: &str) -> String {
-    let mut out = String::new();
-    let mut rest = pattern;
-    while let Some(i) = rest.find('{') {
-        let Some(j) = rest[i..].find('}') else { break };
-        out.push_str(&rest[..i]);
-        out.push('*');
-        rest = &rest[i + j + 1..];
-    }
-    out.push_str(rest);
-    out
-}
 
 /// A file, a folder ending in `/` (everything under it), or a glob where `*` stays
 /// inside one folder and `**` crosses folders.
@@ -67,29 +53,6 @@ fn wildcard(p: &[u8], s: &[u8]) -> bool {
     }
 }
 
-/// `**/__Snapshots__/{test}/*.png` with `test: "CardTests"` → `**/__Snapshots__/CardTests/*.png`.
-/// A field the use leaves out matches anything in its place.
-fn fill(pattern: &str, args: &[crate::model::Arg]) -> String {
-    let mut out = String::new();
-    let mut rest = pattern;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let Some(close) = rest[open..].find('}') else { break };
-        let name = &rest[open + 1..open + close];
-        let value = args.iter().find(|a| a.name == name).map(|a| match a.tokens.as_slice() {
-            [t] => match &t.tok {
-                crate::lexer::Tok::Str(s) | crate::lexer::Tok::Word(s) => s.clone(),
-                _ => a.value.clone(),
-            },
-            _ => a.value.clone(),
-        });
-        out.push_str(&value.unwrap_or_else(|| "*".to_string()));
-        rest = &rest[open + close + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
 // ---------- marks ----------
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,26 +76,40 @@ fn is_ref_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '/'
 }
 
+/// Each `spec:` mark of a line: where its reference starts, the reference, and what follows it.
+fn spec_words(line: &str) -> Vec<(usize, &str, &str)> {
+    let mut out = vec![];
+    let mut from = 0;
+    while let Some(off) = line[from..].find("spec:") {
+        let at = from + off;
+        from = at + 5;
+        let before = line[..at].trim_end();
+        if !COMMENT_OPENERS.iter().any(|o| before.ends_with(o)) {
+            continue;
+        }
+        let rest = line[at + 5..].trim_start();
+        let start = line.len() - rest.len();
+        // The mark is the next word, without a comment closer or sentence punctuation after it.
+        let word = rest.split_whitespace().next().unwrap_or_default();
+        let word = word.strip_suffix("*/").or_else(|| word.strip_suffix("-->")).unwrap_or(word);
+        let word = word.trim_end_matches(['.', ',', ';', ':', ')']).trim_end_matches('/');
+        if !word.is_empty() {
+            out.push((start, word, rest));
+        }
+    }
+    out
+}
+
+/// The byte ranges of the references the `spec:` marks of a line name.
+pub fn mark_spans(line: &str) -> Vec<(usize, usize)> {
+    spec_words(line).into_iter().filter(|(_, w, _)| w.chars().all(is_ref_char)).map(|(s, w, _)| (s, s + w.len())).collect()
+}
+
 /// The marks of a file, and the marks that hold characters no reference has (line, message).
 pub fn scan_marks(file: &str, text: &str) -> (Vec<Mark>, Vec<(u32, String)>) {
     let (mut out, mut bad) = (vec![], vec![]);
     for (i, line) in text.lines().enumerate() {
-        let mut from = 0;
-        while let Some(off) = line[from..].find("spec:") {
-            let at = from + off;
-            from = at + 5;
-            let before = line[..at].trim_end();
-            if !COMMENT_OPENERS.iter().any(|o| before.ends_with(o)) {
-                continue;
-            }
-            let rest = line[at + 5..].trim_start();
-            // The mark is the next word, without a comment closer or sentence punctuation after it.
-            let word = rest.split_whitespace().next().unwrap_or_default();
-            let word = word.strip_suffix("*/").or_else(|| word.strip_suffix("-->")).unwrap_or(word);
-            let word = word.trim_end_matches(['.', ',', ';', ':', ')']).trim_end_matches('/');
-            if word.is_empty() {
-                continue;
-            }
+        for (_, word, rest) in spec_words(line) {
             if let Some(c) = word.chars().find(|c| !is_ref_char(*c)) {
                 bad.push((
                     i as u32 + 1,
@@ -163,11 +140,8 @@ fn dedupe(v: &mut Vec<String>) {
 pub struct RuleCoverage {
     #[serde(rename = "ref")]
     pub reference: String,
-    /// Artifacts that cite the rule or one of its cases/examples.
+    /// Artifacts that cite the rule.
     pub cited_by: Vec<Mark>,
-    /// Cases and examples, each with the artifacts that cite it.
-    pub parts: Vec<(String, usize)>,
-    pub judged_by: Option<String>,
 }
 
 /// A machine's events, each with how many marks cite it.
@@ -184,12 +158,12 @@ pub struct FileCoverage {
     pub lines: usize,
     /// The component that owns it, if any.
     pub component: Option<String>,
-    /// Rules (or cases) the file cites.
+    /// Rules and events the file cites.
     pub cites: Vec<String>,
     #[serde(skip_serializing_if="Vec::is_empty")]
     pub implements: Vec<String>,
-    /// Left out of the deletion test, with the reason given.
-    pub exempt: Option<String>,
+    /// Left out of the deletion test.
+    pub exempt: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -219,9 +193,8 @@ pub struct Report {
     pub machines: Vec<MachineCoverage>,
     pub files: Vec<FileCoverage>,
     pub problems: Vec<Problem>,
-    /// Every mark that names something declared, and every evidence file an extension found
-    /// (line 0). Verification reads only the files it needs (`verify::scoped_context`); a test
-    /// checks that it finds these.
+    /// Every mark that names something declared. Verification reads only the files it needs
+    /// (`verify::context`); a test checks that it finds these.
     #[serde(skip)]
     #[cfg_attr(not(test), allow(dead_code))]
     pub marks: Vec<Mark>,
@@ -231,7 +204,7 @@ impl Report {
     /// (rule-linked, owned only, no spec) as (files, lines).
     pub fn tiers(&self) -> [(usize, usize); 3] {
         let mut t = [(0, 0); 3];
-        for f in self.files.iter().filter(|f| f.exempt.is_none()) {
+        for f in self.files.iter().filter(|f| !f.exempt) {
             let i = if !f.cites.is_empty() || !f.implements.is_empty() { 0 } else if f.component.is_some() { 1 } else { 2 };
             t[i].0 += 1;
             t[i].1 += f.lines;
@@ -288,12 +261,13 @@ fn unmatched_owns(model: &Model, files: &[String]) -> Vec<Problem> {
     out
 }
 
-/// Which artifacts or rules a reference names: `comp/rule`, or `comp/rule/part` (case or example).
-fn resolve<'a>(model: &'a Model, r: &str) -> Result<(String, Option<String>), String> {
+/// The unit a reference names: `comp/rule` (`comp/parent/child` for a child), or
+/// `comp/Machine/event` for a transition.
+fn resolve(model: &Model, r: &str) -> Result<(), String> {
     let parts: Vec<&str> = r.split('/').collect();
     let (comp, rule) = match parts.as_slice() {
-        [c, rl] | [c, rl, _] => (*c, *rl),
-        _ => return Err(format!("`{r}` is not a reference: use `component/rule` or `component/rule/case`")),
+        [c, rl, ..] => (*c, *rl),
+        _ => return Err(format!("`{r}` is not a reference: use `component/rule` or `component/Machine/event`")),
     };
     let Some(c) = model.components.get(comp) else {
         return Err(format!("`{r}`: there is no component `{comp}`"));
@@ -318,20 +292,13 @@ fn resolve<'a>(model: &'a Model, r: &str) -> Result<(String, Option<String>), St
                 ts.len()
             ));
         }
-        return Ok((format!("{comp}/{rule}"), Some(event.to_string())));
+        return Ok(());
     }
-    let Some(rl) = c.rules.iter().find(|x| x.id == rule) else {
+    let rule = parts[1..].join("/");
+    if !c.rules.iter().any(|x| x.id == rule) {
         return Err(format!("`{r}`: component `{comp}` has no rule `{rule}`"));
-    };
-    let base = format!("{comp}/{rule}");
-    if let [_, _, part] = parts.as_slice() {
-        let known = rl.cases.iter().map(|x| &x.id).chain(rl.examples.iter().map(|x| &x.id)).any(|x| x == part);
-        if !known {
-            return Err(format!("`{r}`: rule `{base}` has no case or example `{part}`"));
-        }
-        return Ok((base, Some(part.to_string())));
     }
-    Ok((base, None))
+    Ok(())
 }
 
 /// A versioned file's text, where marks are looked for: not a spec, not binary, not over 4 MiB
@@ -368,32 +335,6 @@ pub fn resolves(model: &Model, r: &str) -> bool {
     resolve(model, r).is_ok()
 }
 
-/// Each use of an extension fact, with its evidence pattern filled in and the versioned files that
-/// match it: the evidence the extension finds for the rule. File names only; nothing is read.
-pub fn fact_evidence<'m, 'f>(model: &'m Model, files: &'f [String]) -> Vec<(&'m Component, &'m Rule, &'m ExtFact, String, Vec<&'f String>)> {
-    let mut out = vec![];
-    for c in model.components.values() {
-        for r in &c.rules {
-            for f in &r.facts {
-                let ext = c.uses.iter().filter_map(|u| crate::types::find_extension(model, c, &u.component)).find(|(_, e)| e.facts.iter().any(|d| d.name == f.name));
-                let Some((_, ext)) = ext else { continue }; // `check` already reported it
-                for pattern in &ext.evidence {
-                    let filled = fill(pattern, &f.args);
-                    let found: Vec<&String> = files.iter().filter(|p| path_matches(&filled, p)).collect();
-                    out.push((c, r, f, filled, found));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// The versioned files under `root`, as `git_files` lists them, and every mark in them, unresolved:
-/// what `report` finds, without reading every file. Marks depend only on a file's content, so they
-/// are kept per git blob id in a cache under the git directory (`probata/marks-3`, shared by every
-/// worktree). A file is read only when the cache does not know its blob, when it differs from the
-/// index (`git diff-files`), or when it is a link or a conflicted path. When many blobs are new
-/// (the first run, a large pull), one `git grep -l spec:` says which of them can hold a mark.
 pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
     // The three questions to git run at once.
     let spawn = |args: &[&str]| {
@@ -533,7 +474,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
             problems.push(Problem::error(e.loc.file.clone(), e.loc.line, "C004", format!("`exempt {}` matches no versioned file", e.path)));
         }
     }
-    let exempt_reason = |f: &str| exempts.iter().find(|(e, _)| path_matches(&e.path, f)).map(|(e, _)| e.because.clone());
+    let is_exempt = |f: &str| exempts.iter().any(|(e, _)| path_matches(&e.path, f));
 
     // Marks in every versioned text file except the specs themselves.
     let mut marks = vec![];
@@ -542,7 +483,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         let Some(text) = markable_text(root, f) else { continue };
         // An exempt file answers to no spec, so it cites none either: its `spec:` lines are quoted
         // text (documentation, another workspace's tests, test fixtures), not marks.
-        let (found, bad) = if exempt_reason(f).is_some() { (vec![], vec![]) } else { scan_marks(f, &text) };
+        let (found, bad) = if is_exempt(f) { (vec![], vec![]) } else { scan_marks(f, &text) };
         problems.extend(bad.into_iter().map(|(line, msg)| Problem::warning(f.clone(), line, "C008", msg)));
         let mut cites = vec![];
         for m in &found {
@@ -554,8 +495,8 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         dedupe(&mut cites);
         marks.extend(found);
         let component = owner.get(f.as_str()).map(|s| s.to_string());
-        let exempt = exempt_reason(f);
-        if let (Some(c), Some(_)) = (&component, &exempt) {
+        let exempt = is_exempt(f);
+        if let (Some(c), true) = (&component, exempt) {
             problems.push(Problem::error(
                 f.clone(),
                 0,
@@ -564,7 +505,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
             ));
         }
         let mut implements=vec![];
-        if exempt.is_none(){
+        if !exempt {
             for m in crate::impact::scan(f,&text){
                 match crate::impact::resolve(model,&m){
                     Ok(())=>implements.push(m.reference),
@@ -576,91 +517,12 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         file_rows.push(FileCoverage { implements, file: f.clone(), lines: text.lines().count(), component, cites, exempt });
     }
 
-    // Evidence found by extensions: each use of an extension fact fills `{field}` in the
-    // extension's patterns; every versioned file that matches is an artifact of the rule.
-    for (c, r, f, filled, found) in fact_evidence(model, &files) {
-        if found.is_empty() {
-            problems.push(Problem::error(
-                r.loc.file.clone(),
-                f.line,
-                "C007",
-                format!("`{}` in `{}/{}` expects evidence at `{filled}`, and no versioned file matches", f.name, c.id, r.id),
-            ));
-        }
-        for p in found {
-            marks.push(Mark { method: None, file: p.clone(), line: 0, reference: format!("{}/{}", c.id, r.id) });
-        }
-    }
-
-    // C010: every `watches` must match a versioned file, or the tests that cite the rule would
-    // rest on nothing.
-    for c in model.components.values() {
-        for r in &c.rules {
-            for w in r.watches.iter().filter(|w| !files.iter().any(|f| path_matches(&w.path, f))) {
-                problems.push(Problem::error(
-                    r.loc.file.clone(),
-                    w.line,
-                    "C010",
-                    format!("`watches {}` in `{}/{}` matches no versioned file", w.path, c.id, r.id),
-                ));
-            }
-        }
-    }
-
-    // A judged rule's own `evidence` must not repeat what its extension facts already find.
-    for c in model.components.values() {
-        for r in &c.rules {
-            let Some(j) = &r.judged else { continue };
-            let base = format!("{}/{}", c.id, r.id);
-            let found: BTreeSet<&str> = marks.iter().filter(|m| m.line == 0 && m.reference == base).map(|m| m.file.as_str()).collect();
-            for e in &j.evidence {
-                let glob = open_slots(e);
-                if let Some(f) = files.iter().find(|f| path_matches(&glob, f) && found.contains(f.as_str())) {
-                    problems.push(Problem::error(
-                        r.loc.file.clone(),
-                        r.loc.line,
-                        "C009",
-                        format!("`evidence {e}` in `{base}` names {f}, which its extension fact already finds: drop the `evidence` line"),
-                    ));
-                }
-            }
-        }
-    }
-
-    // A file an extension found as evidence cites that rule too.
-    for row in &mut file_rows {
-        for m in marks.iter().filter(|m| m.file == row.file && m.line == 0) {
-            if !row.cites.contains(&m.reference) {
-                row.cites.push(m.reference.clone());
-            }
-        }
-    }
-
     let mut rules = vec![];
     for c in model.components.values() {
         for r in &c.rules {
             let base = format!("{}/{}", c.id, r.id);
-            let cited_by: Vec<Mark> = marks
-                .iter()
-                .filter(|m| m.reference == base || m.reference.starts_with(&format!("{base}/")))
-                .cloned()
-                .collect();
-            let parts = r
-                .cases
-                .iter()
-                .map(|x| &x.id)
-                .chain(r.examples.iter().map(|x| &x.id))
-                .map(|p| {
-                    let full = format!("{base}/{p}");
-                    (p.clone(), cited_by.iter().filter(|m| m.reference == full).count())
-                })
-                .collect();
-            rules.push(RuleCoverage {
-                cited_by,
-                parts,
-                judged_by: r.judged.as_ref().map(|j| j.by.clone()),
-                reference: base,
-            });
+            let cited_by: Vec<Mark> = marks.iter().filter(|m| m.reference == base).cloned().collect();
+            rules.push(RuleCoverage { cited_by, reference: base });
         }
     }
     problems.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
@@ -685,7 +547,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
             machines.push(MachineCoverage { reference: base, events });
         }
     }
-    marks.retain(|m| m.line == 0 || resolve(model, &m.reference).is_ok());
+    marks.retain(|m| resolve(model, &m.reference).is_ok());
     Ok(Report { root: root.display().to_string(), versioned_files: files.len(), rules, machines, files: file_rows, problems, marks })
 }
 
@@ -695,18 +557,11 @@ pub fn print(rep: &Report) {
     let w = rep.rules.iter().map(|r| r.reference.len()).max().unwrap_or(0);
     for r in &rep.rules {
         let n = r.cited_by.iter().map(|m| &m.file).collect::<std::collections::BTreeSet<_>>().len();
-        let status = match (n, &r.judged_by) {
-            (0, Some(by)) => format!("judged by {by}"),
-            (0, None) => "— no artifact cites it".to_string(),
-            (n, _) => format!("{n} artifact{}", if n == 1 { "" } else { "s" }),
+        let status = match n {
+            0 => "— no artifact cites it".to_string(),
+            n => format!("{n} artifact{}", if n == 1 { "" } else { "s" }),
         };
-        let parts = if r.parts.is_empty() {
-            String::new()
-        } else {
-            let ps: Vec<String> = r.parts.iter().map(|(p, k)| format!("{p} {}", if *k > 0 { "✓" } else { "·" })).collect();
-            format!("   [{}]", ps.join(", "))
-        };
-        println!("  {:w$}  {status}{parts}", r.reference);
+        println!("  {:w$}  {status}", r.reference);
     }
     if !rep.machines.is_empty() {
         println!("\nMachines (transitions cited by event)");
@@ -723,7 +578,7 @@ pub fn print(rep: &Report) {
         let list: Vec<&str> = rep
             .files
             .iter()
-            .filter(|f| f.exempt.is_none())
+            .filter(|f| !f.exempt)
             .filter(|f| match i {
                 0 => !f.cites.is_empty() || !f.implements.is_empty(),
                 1 => f.cites.is_empty() && f.implements.is_empty() && f.component.is_some(),
@@ -738,11 +593,11 @@ pub fn print(rep: &Report) {
     if total > 0 {
         println!("  → {}% of the lines have no spec ({} of {})", (t[2].1 * 100 + total / 2) / total, t[2].1, total);
     }
-    let exempt: Vec<&FileCoverage> = rep.files.iter().filter(|f| f.exempt.is_some()).collect();
+    let exempt: Vec<&FileCoverage> = rep.files.iter().filter(|f| f.exempt).collect();
     if !exempt.is_empty() {
         println!("\nExempt (left out of the test)");
         for f in exempt {
-            println!("  {}  — {}", f.file, f.exempt.as_deref().unwrap_or_default());
+            println!("  {}", f.file);
         }
     }
     if !rep.problems.is_empty() {
@@ -772,21 +627,11 @@ mod tests {
     }
 
     #[test]
-    fn open_slots_leave_each_dimension_open() {
-        assert_eq!(open_slots("shots/total-{Lang}-{Theme}.png"), "shots/total-*-*.png");
-        assert_eq!(open_slots("shots/total.png"), "shots/total.png");
-        assert_eq!(open_slots("shots/{Lang}/a.png"), "shots/*/a.png");
-        assert_eq!(open_slots("shots/{unclosed.png"), "shots/{unclosed.png");
-        assert!(path_matches(&open_slots("shots/total-{Lang}.png"), "shots/total-es.png"));
-        assert!(!path_matches(&open_slots("shots/total-{Lang}.png"), "shots/es/total.png"));
-    }
-
-    #[test]
     fn transitions_are_cited_by_event_and_ambiguous_events_are_refused() {
-        let src = "component x;\n\nmachine Phase {\n  states a*, b, done!, gone!;\n  go: a -> b;\n  drained: b -> done [to complete];\n  drained: b -> gone [to cancel];\n}\n";
+        let src = "component x;\nmethod unit;\n\nmachine Phase {\n  verify: [unit];\n  states a*, b, done!, gone!;\n  go: a -> b;\n  drained: b -> done [to complete];\n  drained: b -> gone [to cancel];\n}\n";
         let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
         assert!(diags.is_empty(), "{diags:?}");
-        assert_eq!(resolve(&model, "x/Phase/go").unwrap(), ("x/Phase".to_string(), Some("go".to_string())));
+        assert_eq!(resolve(&model, "x/Phase/go"), Ok(()));
         assert!(resolve(&model, "x/Phase/drained").unwrap_err().contains("different guards"));
         assert!(resolve(&model, "x/Phase/nope").unwrap_err().contains("events: drained, go"));
     }

@@ -3,8 +3,7 @@
 This is the draft wire contract for [the protocol rules](../specs/protocol.probata).
 The host owns references, discovery, pending work, persistence and review.
 A runner maps checks to tasks and executes those tasks. Any executable language
-works. The [older typed protocol](extension-protocol.md) remains available for
-projects that delegate the shape of the rule itself to a tool.
+works.
 
 ## Starting without code
 

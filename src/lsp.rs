@@ -12,18 +12,10 @@ use lsp_server::{Connection, Message, Notification, Request, Response};
 use serde_json::{Value, json};
 
 use crate::diag::Severity;
-use crate::model::{Component, JUDGES, Loc, Model};
-use crate::types::BUILTINS;
+use crate::model::{Loc, Model};
 
-const TOP: &[&str] = &["component", "depends", "uses", "term", "kind", "rule", "machine", "decision", "adr", "extension", "method", "runner", "owns", "exempt"];
-const RULE: &[&str] = &[
-    "when", "while", "if", "does", "says", "because", "decides", "case", "otherwise", "example", "judged",
-    "evidence", "across", "criteria", "watches", "rests",
-];
-const DECISION: &[&str] = &["status", "says", "because", "considered", "superseded"];
-const CASE: &[&str] = &["when", "while", "if"];
-const EXAMPLE: &[&str] = &["given", "on", "expect"];
-const MACHINE: &[&str] = &["states"];
+const TOP: &[&str] = &["component", "depends", "term", "rule", "machine", "adr", "method", "runner", "owns", "exempt", "scope"];
+const MACHINE: &[&str] = &["verify", "states"];
 
 struct Server {
     /// Independent workspaces: every spec under one root is analysed together.
@@ -185,29 +177,9 @@ fn component_of(text: &str) -> Option<String> {
 
 // ---------- model lookups ----------
 
-fn find_kind<'a>(model: &'a Model, comp: &str, name: &str) -> Option<(&'a Component, &'a crate::model::Kind)> {
-    let (c, local) = match name.split_once('/') {
-        Some((c, n)) => (c, n),
-        None => (comp, name),
-    };
-    let c = model.components.get(c)?;
-    c.kinds.iter().find(|k| k.id == local).map(|k| (c, k))
-}
-
-fn kind_names(model: &Model, comp: &str) -> Vec<(String, String)> {
-    let mut out = vec![];
-    for c in model.components.values() {
-        for k in &c.kinds {
-            let name = if c.id == comp { k.id.clone() } else { format!("{}/{}", c.id, k.id) };
-            out.push((name, k.values.join(", ")));
-        }
-    }
-    out
-}
-
 /// What a name refers to: (markdown, location).
 fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
-    // A local `rule/case` or `Machine/event` reads as this component's.
+    // A local `Machine/event` reads as this component's.
     let full;
     let name = match name.split_once('/') {
         Some((first, _)) if !model.components.contains_key(first) => {
@@ -230,27 +202,12 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
         }
     }
     let (cid, local) = match name.split_once('/') {
-        Some((c, n)) if !n.contains('/') => (c, n),
-        Some((c, rest)) => {
-            // comp/rule/part
-            let (r, part) = rest.split_once('/')?;
-            let rule = model.components.get(c)?.rules.iter().find(|x| x.id == r)?;
-            if let Some(case) = rule.cases.iter().find(|x| x.id == part) {
-                let t = case.trigger.as_ref().map(|t| format!("{} {}", t.kind, t.text)).unwrap_or_default();
-                let o = case.outcome.as_ref().map(|o| format!("**{}** {}", o.verb, o.exact.clone().map(|e| format!("`{e}`")).unwrap_or_default())).unwrap_or_default();
-                return Some((format!("**case** `{name}`\n\n{t} → {o}"), case.loc.clone()));
-            }
-            let ex = rule.examples.iter().find(|x| x.id == part)?;
-            return Some((format!("**example** `{name}`"), ex.loc.clone()));
-        }
+        Some((c, n)) => (c, n),
         None => (comp, name),
     };
     let c = model.components.get(cid)?;
     if let Some(t) = c.terms.iter().find(|x| x.id == local) {
         return Some((format!("**term** `{}/{}`\n\n{}", c.id, t.id, t.says), t.loc.clone()));
-    }
-    if let Some(k) = c.kinds.iter().find(|x| x.id == local) {
-        return Some((format!("**kind** `{}/{}`\n\n{}", c.id, k.id, k.values.join(" · ")), k.loc.clone()));
     }
     if let Some(m) = c.machines.iter().find(|x| x.id == local) {
         let st: Vec<String> = m.states.iter().map(|s| format!("{}{}{}", s.id, if s.initial { "*" } else { "" }, if s.is_final { "!" } else { "" })).collect();
@@ -258,34 +215,20 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
     }
     if let Some(r) = c.rules.iter().find(|x| x.id == local) {
         let mut md = format!("**rule** `{}/{}`\n\n", c.id, r.id);
-        if let Some(title) = &r.title {
-            md.push_str(title);
-            if let Some(methods) = r.methods() {
-                let props = crate::typed::props_json(&r.props);
-                for key in ["when", "then"] {
-                    if let Some(value) = props[key].as_str() {
-                        md.push_str(&format!("\n\n**{key}** {value}"));
-                    }
-                }
-                md.push_str(&format!("\n\n**verify** {}", methods.collect::<Vec<_>>().join(", ")));
+        md.push_str(&r.title);
+        let props = crate::rules::props_json(&r.props);
+        for key in ["when", "then"] {
+            if let Some(value) = props[key].as_str() {
+                md.push_str(&format!("\n\n**{key}** {value}"));
             }
         }
-        if let Some(t) = &r.trigger {
-            md.push_str(&format!("*{} {}*, ", t.kind, t.text));
-        }
-        for d in &r.does {
-            md.push_str(&format!("{d}. "));
-        }
-        if let Some(s) = &r.says {
-            md.push_str(s);
-        }
-        if let Some(b) = &r.because {
-            md.push_str(&format!("\n\n_Because {b}._"));
+        if let Some(methods) = r.methods() {
+            md.push_str(&format!("\n\n**verify** {}", methods.collect::<Vec<_>>().join(", ")));
         }
         return Some((md, r.loc.clone()));
     }
     if let Some(d) = c.decisions.iter().find(|x| x.id == local) {
-        return Some((format!("**decision** `{}/{}` ({})\n\n{}", c.id, d.id, d.status, d.says), d.loc.clone()));
+        return Some((format!("**ADR** `{}/{}` ({})\n\n{}", c.id, d.id, d.status, d.title), d.loc.clone()));
     }
     // A machine state.
     for m in &c.machines {
@@ -307,7 +250,7 @@ fn symbol_at(model: &Model, comp: &str, path: &Path, text: &str, line: u32, col:
     let prefix = code_before(text, line, col);
     let current = prefix.rsplit([';', '{', '}']).next()?.trim_start();
     if current.starts_with("rule \"") && current.matches('"').count() == 1 {
-        let rule = model.components.get(comp)?.rules.iter().find(|r| r.loc.line == line + 1 && r.title.is_some()
+        let rule = model.components.get(comp)?.rules.iter().find(|r| r.loc.line == line + 1
             && Path::new(&r.loc.file) == path)?;
         return describe(model, comp, &rule.id);
     }
@@ -316,6 +259,10 @@ fn symbol_at(model: &Model, comp: &str, path: &Path, text: &str, line: u32, col:
         let loc = model.methods.get(&word)?;
         let detail = match (word.as_str(), model.runners.get(&word)) {
             ("manual", _) => "Manual reminder. No recorded verdict.".to_string(),
+            _ if model.judged.contains_key(&word) => {
+                let j = &model.judged[&word];
+                format!("Judgment: {} judged by {}. Record it with `probata judge --method {word} --by {}`.", j.kind, j.by, j.by)
+            }
             (_, Some(runner)) => format!("Runner: `{}`", runner.path),
             _ => "No runner configured.".to_string(),
         };
@@ -331,12 +278,6 @@ fn reference_targets(model: &Model, comp: &str) -> Vec<(String, String)> {
         let q = |id: &str| if c.id == comp { id.to_string() } else { format!("{}/{id}", c.id) };
         for r in &c.rules {
             out.push((q(&r.id), "rule".to_string()));
-            for x in &r.cases {
-                out.push((q(&format!("{}/{}", r.id, x.id)), "case".to_string()));
-            }
-            for x in &r.examples {
-                out.push((q(&format!("{}/{}", r.id, x.id)), "example".to_string()));
-            }
         }
         for t in &c.terms {
             out.push((q(&t.id), "term".to_string()));
@@ -467,7 +408,7 @@ impl Server {
                     .map(|n| (n.clone(), "verification method".into())).collect());
             }
             if body.matches('"').count() % 2 != 0 { return vec![]; }
-            let mut keys = if method_rule { vec!["when", "then", "verify"] } else { vec!["title", "body", "supersedes"] };
+            let mut keys = if method_rule { vec!["given", "when", "then", "examples", "verify", "criteria", "evidence", "assets"] } else { vec!["title", "body", "supersedes"] };
             if method_rule {
                 let mut decisions = vec![];
                 for c in model.components.values() {
@@ -475,9 +416,9 @@ impl Server {
                     if !local && !model.components.get(&comp).is_some_and(|here| here.depends.iter().any(|d| d.component == c.id)) {
                         continue;
                     }
-                    for d in c.decisions.iter().filter(|d| matches!(d.status.as_str(), "accepted" | "proposed")) {
+                    for d in c.decisions.iter().filter(|d| d.status == "accepted") {
                         let id = if local { d.id.clone() } else { format!("{}/{}", c.id, d.id) };
-                        decisions.push((format!("\"{id}\""), d.says.clone()));
+                        decisions.push((format!("\"{id}\""), d.title.clone()));
                     }
                 }
                 if let Some((before, after)) = body.rsplit_once('[')
@@ -492,46 +433,15 @@ impl Server {
                 !body.match_indices(':').any(|(i, _)| body[..i].trim_end().ends_with(*key))
             }).map(|key| (format!("{key}:"), "keyword".into())).collect());
         }
-        // The extensions this component uses (from the model, or the `uses` lines typed so far).
-        let used: Vec<&crate::model::Extension> = {
-            let mut names: Vec<String> = model.components.get(&comp).map(|c| c.uses.iter().map(|u| u.component.clone()).collect()).unwrap_or_default();
-            for l in code_before(text, line, col).lines() {
-                if let Some(rest) = l.trim().strip_prefix("uses ") {
-                    names.push(rest.trim_end_matches(';').trim().to_string());
-                }
-            }
-            let c = model.components.get(&comp);
-            names
-                .iter()
-                .filter_map(|n| {
-                    let (cc, local) = match n.split_once('/') {
-                        Some((cc, l)) => (model.components.get(cc)?, l),
-                        None => (c?, n.as_str()),
-                    };
-                    cc.extensions.iter().find(|e| e.id == local)
-                })
-                .collect()
-        };
-        let ext_fact = |name: &str| used.iter().flat_map(|e| e.facts.iter().map(move |f| (*e, f))).find(|(_, f)| f.name == name);
+        if head.starts_with("machine ") && let Some(items) = in_verify_list(&code_before(text, line, col)) {
+            let used: BTreeSet<_> = items.split(',').map(str::trim).collect();
+            return to_items(model.methods.keys().filter(|n| !used.contains(n.as_str())).map(|n| (n.clone(), "verification method".into())).collect());
+        }
         let words: Vec<&str> = fact.split_whitespace().collect();
         let typing_new_word = fact.is_empty() || !fact.ends_with(char::is_whitespace);
         let head = |i: usize| stack.get(i).and_then(|h| h.first()).map(String::as_str);
         let block = stack.last().and_then(|h| h.first()).map(String::as_str);
-        let rule_id = stack.iter().find(|h| h.first().map(String::as_str) == Some("rule")).and_then(|h| h.get(1)).cloned();
-        let rule = rule_id.and_then(|id| model.components.get(&comp)?.rules.iter().find(|r| r.id == id));
-        let verbs = || -> Vec<(String, String)> {
-            rule.and_then(|r| r.decides.as_deref())
-                .and_then(|k| find_kind(&model, &comp, k))
-                .map(|(_, k)| k.values.iter().map(|v| (v.clone(), format!("{} value", k.id))).collect())
-                .unwrap_or_default()
-        };
         let kw = |list: &[&str]| -> Vec<(String, String)> { list.iter().map(|k| (k.to_string(), "keyword".to_string())).collect() };
-        let kinds = || kind_names(&model, &comp);
-        let types = || {
-            let mut t: Vec<(String, String)> = BUILTINS.iter().map(|b| (b.to_string(), "built-in type".to_string())).collect();
-            t.extend(kinds().into_iter().map(|(n, v)| (n, format!("kind: {v}"))));
-            t
-        };
 
         let first = words.first().copied().unwrap_or("");
         let nwords = words.len() - usize::from(typing_new_word && !fact.is_empty());
@@ -539,65 +449,12 @@ impl Server {
             // Starting a fact: keywords of the block.
             (_, _, 0) => match block {
                 None => kw(TOP),
-                Some("rule") => {
-                    let mut v = kw(RULE);
-                    v.extend(used.iter().flat_map(|e| e.facts.iter().map(move |f| (f.name.clone(), format!("fact of extension {}", e.id)))));
-                    v
-                }
-                Some("case") => {
-                    let mut v = kw(CASE);
-                    v.extend(verbs());
-                    v
-                }
-                Some("example") => kw(EXAMPLE),
                 Some("machine") => kw(MACHINE),
-                Some("decision") => kw(DECISION),
-                Some("kind") | Some("criteria") | Some("term") => {
-                    if block == Some("term") { kw(&["says"]) } else { vec![] }
-                }
+                Some("term") => kw(&["says"]),
                 _ => vec![],
             },
-            (None, "uses", 1) => model
-                .components
-                .values()
-                .flat_map(|c| {
-                    let comp = comp.as_str();
-                    c.extensions.iter().map(move |e| (if c.id == comp { e.id.clone() } else { format!("{}/{}", c.id, e.id) }, e.says.clone().unwrap_or_else(|| "extension".into())))
-                })
-                .collect(),
             (None, "depends", 1) => kw(&["on"]),
             (None, "depends", 2) => model.components.keys().filter(|c| **c != comp).map(|c| (c.clone(), "component".to_string())).collect(),
-            // An extension fact: its fields, then the values of the field being written.
-            (Some("rule"), f, _) if ext_fact(f).is_some() => {
-                let (_, def) = ext_fact(f).unwrap();
-                let current = fact.rsplit(',').next().unwrap_or("").trim();
-                let current = current.strip_prefix(f).unwrap_or(current).trim();
-                match current.split_once(':') {
-                    Some((field, v)) if v.trim().is_empty() || typing_new_word && !v.trim().is_empty() && !v.contains(' ') => {
-                        let ty = def.fields.iter().find(|x| x.name == field.trim()).map(|x| x.ty.trim_end_matches('?').to_string()).unwrap_or_default();
-                        if ty == "Bool" {
-                            vec![("true".into(), "Bool value".into()), ("false".into(), "Bool value".into())]
-                        } else {
-                            let ext_comp = model.components.values().find(|c| c.extensions.iter().any(|e| e.facts.iter().any(|d| std::ptr::eq(d, def)))).map(|c| c.id.clone()).unwrap_or_default();
-                            find_kind(model, &ext_comp, &ty).map(|(_, k)| k.values.iter().map(|v| (v.clone(), format!("{} value", k.id))).collect()).unwrap_or_default()
-                        }
-                    }
-                    _ => {
-                        let given: Vec<&str> = fact.split(',').filter_map(|p| p.split_once(':')).map(|(n, _)| n.split_whitespace().last().unwrap_or("")).collect();
-                        def.fields.iter().filter(|x| !given.contains(&x.name.as_str())).map(|x| (format!("{}:", x.name), x.ty.clone())).collect()
-                    }
-                }
-            }
-            (Some("rule"), "decides", 1) => kinds().into_iter().map(|(n, v)| (n, format!("kind: {v}"))).collect(),
-            (Some("rule"), "otherwise", 1) => verbs(),
-            (Some("rule"), "judged", 1) => kw(&["by"]),
-            (Some("rule"), "judged", 2) => JUDGES.iter().map(|j| (j.to_string(), "judgement".to_string())).collect(),
-            (Some("rule"), "across", 1) => kinds().into_iter().map(|(n, v)| (n, format!("kind: {v}"))).collect(),
-            (Some("rule"), "across", _) if fact.contains(':') => {
-                let k = words.get(1).map(|w| w.trim_end_matches(':')).unwrap_or("");
-                find_kind(&model, &comp, k).map(|(_, k)| k.values.iter().map(|v| (v.clone(), format!("{} value", k.id))).collect()).unwrap_or_default()
-            }
-            (Some("example"), "given" | "expect", _) if fact.contains(':') && !fact.contains('=') => types(),
             (Some("machine"), _, _) if fact.contains(':') => {
                 let m = head(stack.len() - 1).and(stack.last().and_then(|h| h.get(1))).and_then(|id| {
                     model.components.get(&comp)?.machines.iter().find(|m| &m.id == id)
@@ -716,22 +573,11 @@ mod tests {
 
     #[test]
     fn context_tracks_blocks_and_ignores_braces_in_strings() {
-        let text = "component x;\nrule r {\n  does \"a { b\";\n  case c {\n    ";
+        let text = "component x;\nrule \"R\" {\n  then: \"a { b\"\n  rule \"C\" {\n    ";
         let (stack, fact) = context(text, 4, 4);
-        let heads: Vec<&str> = stack.iter().map(|h| h[0].as_str()).collect();
-        assert_eq!(heads, ["rule", "case"]);
+        assert_eq!(stack.len(), 2, "{stack:?}");
+        assert_eq!(stack[0][0], "rule");
         assert_eq!(fact, "");
-    }
-
-    #[test]
-    fn completes_verbs_from_decides() {
-        let src = "component shop;\nkind Shipping {\n  charge;\n  free;\n}\nrule price {\n  does \"x\";\n  decides Shipping;\n  case heavy {\n    when \"y\";\n    \n  }\n  otherwise charge;\n}\n";
-        let (model, _) = crate::analyze(&[("a.probata".into(), src.into())]);
-        let s = Server { roots: vec![], open: BTreeMap::new(), models: BTreeMap::new(), published: BTreeSet::new() };
-        let labels: Vec<String> = s.completion(&model, src, 10, 4).iter().map(|i| i["label"].as_str().unwrap().to_string()).collect();
-        assert!(labels.contains(&"charge".to_string()) && labels.contains(&"free".to_string()), "{labels:?}");
-        let after_otherwise: Vec<String> = s.completion(&model, "component shop;\nrule price {\n  otherwise ", 2, 12).iter().map(|i| i["label"].as_str().unwrap().to_string()).collect();
-        assert!(after_otherwise.is_empty() || after_otherwise.contains(&"charge".to_string()));
     }
 
     fn labels(s: &Server, model: &Model, text: &str) -> Vec<String> {
@@ -741,19 +587,17 @@ mod tests {
     }
 
     #[test]
-    fn completes_extension_facts_arguments_and_references() {
-        let ext = "component testing;\n\nkind Device {\n  iphone-se;\n  iphone-16;\n}\n\nextension shots {\n  fact snapshot {\n    test: Text;\n    device: Device?;\n  }\n  evidence \"**/{test}.png\";\n}\n";
-        let spec = "component item;\n\ndepends on testing;\nuses testing/shots;\n\nrule card {\n  says \"x\";\n}\n";
-        let (model, diags) = crate::analyze(&[("t.probata".into(), ext.into()), ("i.probata".into(), spec.into())]);
+    fn completes_methods_decisions_and_references() {
+        let spec = "component item;\n\nmethod unit;\nmethod cli;\n\nadr keep {\n  title: \"Keep it\"\n  body: \"Because.\"\n}\n\nrule \"Card\" {\n  when: \"w\"\n  then: \"x\"\n  verify: [unit]\n}\n";
+        let (model, diags) = crate::analyze(&[("i.probata".into(), spec.into())]);
         assert!(diags.iter().all(|d| d.severity != Severity::Error), "{diags:?}");
         let s = Server { roots: vec![], open: BTreeMap::new(), models: BTreeMap::new(), published: BTreeSet::new() };
-        let base = "component item;\nuses testing/shots;\nrule card {\n  ";
-        assert!(labels(&s, &model, base).contains(&"snapshot".to_string()));
-        assert_eq!(labels(&s, &model, &format!("{base}snapshot ")), ["test:", "device:"]);
-        assert_eq!(labels(&s, &model, &format!("{base}snapshot test: \"A\", ")), ["device:"]);
-        assert_eq!(labels(&s, &model, &format!("{base}snapshot test: \"A\", device: ")), ["iphone-se", "iphone-16"]);
-        assert!(labels(&s, &model, "component item;\nuses ").contains(&"testing/shots".to_string()));
-        assert!(labels(&s, &model, &format!("{base}does \"like [[")).contains(&"card".to_string()));
+        let base = "component item;\nrule \"Other\" {\n  ";
+        assert_eq!(labels(&s, &model, base), ["given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "rests on:"]);
+        assert_eq!(labels(&s, &model, &format!("{base}verify: [unit, ")), ["cli"]);
+        assert_eq!(labels(&s, &model, &format!("{base}rests on: [")), ["\"keep\""]);
+        assert!(labels(&s, &model, &format!("{base}then: \"like [[")).contains(&"card".to_string()));
+        assert!(labels(&s, &model, "component item;\n").contains(&"rule".to_string()));
     }
 
     #[test]

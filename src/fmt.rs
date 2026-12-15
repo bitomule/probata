@@ -1,7 +1,7 @@
 //! `probata fmt`: one canonical layout, no options.
 //!
 //! - 2-space indent, one fact per line, `;` always, except in the forms written without it: a
-//!   typed rule (`rule "Title": type { name: value … }`, one property per line), an extension
+//!   rule or an ADR (`rule "Title" { name: value … }`, one property per line), a runner
 //!   declaration and a component block.
 //! - Every block opens with `{` at the end of its line and closes with `}` on its own line,
 //!   however short: lengthening a text never changes the shape of its block.
@@ -59,7 +59,7 @@ fn stmt(file: &File, s: &Stmt, depth: usize, out: &mut String) {
     }
     let head = render::join(&s.head);
     let inner_dangling = file.dangling.iter().find(|(l, _)| *l == s.end_line && *l != 0).map(|(_, c)| c);
-    // A typed rule, or an extension with settings: `head {`, one `name: value` per line, `}`.
+    // A rule, an ADR, or a runner with settings: `head {`, one `name: value` per line, `}`.
     if let Some(items) = s.props.as_ref().filter(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr"))) {
         out.push_str(&format!("{ind}{head} {{\n"));
         let mut scopes = false;
@@ -139,6 +139,8 @@ mod tests {
                 serde_json::Value::Object(m) => {
                     m.remove("loc");
                     m.remove("files");
+                    m.remove("file");
+                    m.remove("line");
                     m.values_mut().for_each(strip);
                 }
                 serde_json::Value::Array(a) => a.iter_mut().for_each(strip),
@@ -155,8 +157,8 @@ mod tests {
 
     #[test]
     fn messy_input_becomes_canonical() {
-        let src = "component  disk-gate ;\nrule reserve-the-average { when \"a task waits to start\"; does \"reserve\" ;\n      because \"most take little\"; }\nterm peak {\n\n says \"The most disk.\";\n}\n";
-        let want = "component disk-gate;\n\nrule reserve-the-average {\n  when \"a task waits to start\";\n  does \"reserve\";\n  because \"most take little\";\n}\n\nterm peak {\n  says \"The most disk.\";\n}\n";
+        let src = "component  disk-gate ;\nmachine Gate { states open*, shut! ;\n      close: open -> shut; }\nterm peak {\n\n says \"The most disk.\";\n}\n";
+        let want = "component disk-gate;\n\nmachine Gate {\n  states open*, shut!;\n  close: open -> shut;\n}\n\nterm peak {\n  says \"The most disk.\";\n}\n";
         assert_eq!(fmt(src), want);
     }
 
@@ -168,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    // spec: formatting/formatting-is-stable [unit]
+    // spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]
     fn idempotent_and_meaning_preserving_on_examples() {
         // Relative to the working directory: the package root under Bazel's runfiles.
         let dir = std::path::PathBuf::from("examples");
@@ -184,9 +186,9 @@ mod tests {
     }
 
     #[test]
-    fn typed_forms_become_canonical() {
-        let src = "component  x {owns \"App/\"   owns not \"App/Gen/\"}\nextension e2e \"tools/e2e\"\nextension unit \"tools/unit\" { test: [\"--config=testing\"] }\nrule \"Opens\":e2e{session:loggedIn open:\"app://x\";\n\n\n back  to: \"Account\"  # after closing\n cases: [\"a\",\"b\"]}\n";
-        let want = "component x {\n  owns \"App/\"\n  owns not \"App/Gen/\"\n}\n\nextension e2e \"tools/e2e\"\n\nextension unit \"tools/unit\" {\n  test: [\"--config=testing\"]\n}\n\nrule \"Opens\": e2e {\n  session: loggedIn\n  open: \"app://x\"\n\n  back to: \"Account\"  # after closing\n  cases: [\"a\", \"b\"]\n}\n";
+    fn forms_without_semicolons_become_canonical() {
+        let src = "component  x {owns \"App/\"   owns not \"App/Gen/\"}\nmethod e2e;\nmethod unit;\nrunner e2e \"tools/e2e\"\nrunner unit \"tools/unit\" { test: [\"--config=testing\"] }\nrule \"Opens\"{when:\"app://x\" then:\"it opens\";\n\n\n verify:  [e2e,unit]  # both\n}\n";
+        let want = "component x {\n  owns \"App/\"\n  owns not \"App/Gen/\"\n}\n\nmethod e2e;\nmethod unit;\nrunner e2e \"tools/e2e\"\n\nrunner unit \"tools/unit\" {\n  test: [\"--config=testing\"]\n}\n\nrule \"Opens\" {\n  when: \"app://x\"\n  then: \"it opens\"\n\n  verify: [e2e, unit]  # both\n}\n";
         assert_eq!(fmt(src), want);
         assert_eq!(fmt(want), want);
         assert_eq!(meaning(src), meaning(want));
@@ -194,13 +196,13 @@ mod tests {
 
     #[test]
     fn a_comment_apart_stays_apart() {
-        let src = "component x;\n\n# about the file\n\n# about Plan\nkind Plan {\n  free;\n}\n";
+        let src = "component x;\n\n# about the file\n\n# about plan\nterm plan {\n  says \"A plan.\";\n}\n";
         assert_eq!(fmt(src), src);
     }
 
     #[test]
     fn escapes_round_trip() {
-        let src = "component x;\n\nrule r {\n  does \"say \\\"hi\\\" and \\\\ back\";\n}\n";
+        let src = "component x;\n\nterm r {\n  says \"say \\\"hi\\\" and \\\\ back\";\n}\n";
         assert_eq!(fmt(src), src);
     }
 }

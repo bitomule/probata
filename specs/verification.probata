@@ -22,9 +22,53 @@ rule "Reviewers can distinguish current results from work still to do" {
     verify: [cli]
   }
 
+  rule "Machine events are checks" {
+    when: "A machine names the methods that verify it"
+    then: "Each of its events is a check of each method, marked as component/Machine/event with the method, run and judged adequate like a rule. A machine without methods is an error."
+    verify: [unit]
+  }
+
   rule "Manual checks are reminders" {
     when: "A rule requires only manual verification"
     then: "Show the reminder without blocking automated validation or strict status. Never record a pass in the ledger."
     verify: [cli]
+  }
+}
+
+rule "Projects name their own methods" {
+  when: "A project declares methods with names of its own, plain or judged, and a rule lists several of them in `verify`"
+  then: "Accept any kebab-case name without a built-in meaning or order, require every method the rule lists, and list each one in validate before any runner or extension is installed. No method ranks above another: the reviewer judges whether the combined evidence of the required methods demonstrates the rule."
+  verify: [cli]
+}
+
+rule "People and agents judge what tests cannot" {
+  rule "Declare judgment methods" {
+    when: "A project declares `method <name> judged capture|video|agent|person [by agent|person]`"
+    then: "A capture or a video method looks at evidence files and is judged by an agent unless it says `by person`; an agent or a person method is judged by that judge. A judgment method takes no `uses` or runner, and a machine does not list one (P119)."
+    verify: [unit, cli]
+  }
+
+  rule "Rules say what is judged and on what" {
+    when: "A rule's verify lists a judgment method"
+    then: "The rule gives `criteria`, a nonempty list of texts that say what the judge checks (P123), and for a capture or a video method `evidence`, the files to look at (P124). Criteria without a judgment method is P123 and evidence without a capture or video method is P124."
+    verify: [unit, cli]
+  }
+
+  rule "Record a judgment" {
+    when: "A judge runs `probata judge <ref> met|unmet --method <name> --by agent|person --reasoning <text>`"
+    then: "Refuse a judge other than the method's. Record the verdict at a fingerprint of the rule's meaning and criteria, the method, its judge and the evidence files it names. An evidence file git tracks but that cannot be read from disk is named by validate, which lists the judgment as missing, and recording it is refused, even when the other evidence files are readable. Validate lists the judgment until it is recorded, again when any of those changes, and as failed while it is unmet. Pending judgments do not hold back the adequate review of the rule's tests."
+    verify: [unit, cli]
+  }
+
+  rule "A code judgment rests on the code it reads" {
+    when: "An agent or a person method judges a rule, and a file changes"
+    then: "Its fingerprint also rests on the content of the files marked `implements:` the rule, its component or a parent rule, and of the files the rule's scopes match; when nothing is marked as implementing the rule, on every file its component owns instead. A change to one of those files reopens the judgment, and a change to any other file leaves it valid. Validate lists those files for the judge to read."
+    verify: [unit, cli]
+  }
+
+  rule "A code judgment needs code to read" {
+    when: "An agent or a person method judges a rule whose scope matches no tracked file, or that has no code to read: no file is marked as implementing it, matches its scopes or belongs to its component"
+    then: "The specs stay valid before the code exists. Validate lists the judgment as missing, naming the scope that matches no file or saying there is no code to read, and recording it is refused until there is. A scope whose files are removed after a judgment reopens it the same way, and so does a file it reads that git still tracks but that cannot be read from disk, even when the other files it reads are readable."
+    verify: [unit]
   }
 }

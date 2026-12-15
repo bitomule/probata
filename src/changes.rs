@@ -1,6 +1,6 @@
 //! Change marks: the specs read over a baseline. With `--against <git-rev>`, `view` and `graph`
 //! read the specs at that revision (with `git ls-tree` and `git show`, never checking anything
-//! out) and mark every component, rule, part, event and decision as `new`, `changed`, `removed`
+//! out) and mark every component, rule, event and decision as `new`, `changed`, `removed`
 //! or `unchanged` against it. A `changed` item carries `was`: the previous value of exactly the
 //! fields that changed. Items are compared by meaning, never by layout: moving a rule, reformatting
 //! it or editing a comment changes nothing. Removed items are kept, with their old content, so a
@@ -132,26 +132,23 @@ pub fn meaning<T: Serialize>(x: &T) -> Fields {
     m
 }
 
-/// A rule's meaning. `watches` and `rests_on` are left out of the hash when empty; here they are
-/// `[]`, so they compare like any list.
+/// A rule's meaning: its title, properties, scopes, parent and the decisions it rests on.
 pub fn rule_meaning(r: &Rule) -> Fields {
-    let mut m = meaning(r);
-    for k in ["watches", "rests_on"] {
-        m.entry(k).or_insert(json!([]));
-    }
+    let mut m = Fields::new();
+    m.insert("title".into(), json!(r.title));
+    m.insert("properties".into(), crate::rules::props_json(&r.props));
+    m.insert("scopes".into(), json!(r.scopes));
+    m.insert("parent".into(), json!(r.parent));
+    m.insert("rests_on".into(), json!(r.rests_on.iter().map(|l| &l.path).collect::<Vec<_>>()));
     m
 }
 
 pub fn decision_meaning(d: &Decision) -> Fields {
     let mut m = Fields::new();
-    if d.adr {
-        m.insert("adr".into(), json!(true));
-        m.insert("supersedes".into(), json!(d.supersedes.as_ref().map(|l| &l.path)));
-    }
     m.insert("status".into(), json!(d.status));
-    m.insert("says".into(), json!(d.says));
-    m.insert("because".into(), json!(d.because));
-    m.insert("considered".into(), json!(d.considered));
+    m.insert("title".into(), json!(d.title));
+    m.insert("body".into(), json!(d.body));
+    m.insert("supersedes".into(), json!(d.supersedes.as_ref().map(|l| &l.path)));
     m.insert("superseded_by".into(), json!(d.superseded_by.as_ref().map(|l| &l.path)));
     m
 }
@@ -159,24 +156,19 @@ pub fn decision_meaning(d: &Decision) -> Fields {
 pub fn component_meaning(c: &Component) -> Fields {
     let mut m = Fields::new();
     m.insert("depends".into(), json!(c.depends.iter().map(|d| &d.component).collect::<Vec<_>>()));
-    m.insert("uses".into(), json!(c.uses.iter().map(|d| &d.component).collect::<Vec<_>>()));
     m.insert("owns".into(), json!(c.owns.iter().map(|o| &o.path).collect::<Vec<_>>()));
     m.insert("owns_not".into(), json!(c.owns_not.iter().map(|o| &o.path).collect::<Vec<_>>()));
-    m.insert("exempt".into(), json!(c.exempt.iter().map(|e| json!({ "path": e.path, "because": e.because })).collect::<Vec<_>>()));
+    m.insert("exempt".into(), json!(c.exempt.iter().map(|e| &e.path).collect::<Vec<_>>()));
     m
 }
 
-/// An event's meaning: its transitions (sources, target, guard).
+/// An event's meaning: its transitions (sources, target, guard) and the methods that verify it.
 pub fn event_meaning(m: &Machine, event: &str) -> Fields {
     let ts: Vec<Value> = m.transitions.iter().filter(|t| t.event == event).map(|t| json!({ "from": t.from, "to": t.to, "guard": t.guard })).collect();
     let mut f = Fields::new();
     f.insert("transitions".into(), json!(ts));
+    f.insert("verify".into(), json!(m.verify));
     f
-}
-
-/// The parts of a rule a reader sees: its cases, then its examples, by ID with their meaning.
-pub fn part_meanings(r: &Rule) -> Vec<(String, &'static str, Fields)> {
-    r.cases.iter().map(|c| (c.id.clone(), "case", meaning(c))).chain(r.examples.iter().map(|e| (e.id.clone(), "example", meaning(e)))).collect()
 }
 
 // ---------- marks ----------
@@ -272,23 +264,6 @@ pub fn event_mark(before: &Model, after: &Model, c: &str, m: &str, e: &str) -> (
     mark(get(before).as_ref(), get(after).as_ref())
 }
 
-/// Marks of the parts of one rule, the current ones in order, then the removed ones.
-pub fn part_marks(before: Option<&Rule>, after: Option<&Rule>) -> Vec<(String, &'static str, Fields, (&'static str, Option<Value>))> {
-    let old = before.map(part_meanings).unwrap_or_default();
-    let new = after.map(part_meanings).unwrap_or_default();
-    let mut out = vec![];
-    for (id, kind, m) in &new {
-        let b = old.iter().find(|(i, k, _)| i == id && k == kind).map(|x| &x.2);
-        out.push((id.clone(), *kind, m.clone(), mark(b, Some(m))));
-    }
-    for (id, kind, m) in old {
-        if !new.iter().any(|(i, k, _)| *i == id && *k == kind) {
-            out.push((id, kind, m, ("removed", None)));
-        }
-    }
-    out
-}
-
 // ---------- the summary ----------
 
 /// The top-level `against` object: the revision, how many items of each kind are new, changed,
@@ -296,7 +271,7 @@ pub fn part_marks(before: Option<&Rule>, after: Option<&Rule>) -> Vec<(String, &
 pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
     let before = &base.model;
     let mut counts = Fields::new();
-    for k in ["components", "rules", "parts", "events", "decisions"] {
+    for k in ["components", "rules", "events", "decisions"] {
         counts.insert(k.into(), json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 0 }));
     }
     let mut count = |kind: &str, change: &str| {
@@ -315,60 +290,46 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
     }
     let mut tests: BTreeSet<String> = BTreeSet::new();
     let mut judgements: BTreeSet<(String, &'static str)> = BTreeSet::new();
-    let has_adequate = |cx: &Context, r: &str| !cx.tests_citing(r).is_empty();
+    let linked = |cx: &Context, r: &str| cx.method_links.get(r).is_some_and(|m| m.keys().any(|k| cx.model.runners.contains_key(k)));
+    let reopen = |cx: &Context, r: &str, tests: &mut BTreeSet<String>, judgements: &mut BTreeSet<(String, &'static str)>, only: Option<&dyn Fn(&str) -> bool>| {
+        for (method, locations) in cx.method_links.get(r).into_iter().flatten() {
+            if !cx.model.runners.contains_key(method) || only.is_some_and(|f| !f(method)) {
+                continue;
+            }
+            tests.extend(locations.iter().map(|l| l.rsplit_once(':').expect("file:line").0.to_owned()));
+            judgements.insert((r.to_string(), "adequate"));
+        }
+    };
+    let decisions_changed: BTreeSet<String> =
+        union(decision_refs(after), decision_refs(before)).into_iter().filter(|d| decision_mark(before, after, d).0 != "unchanged").collect();
+    let settings = |model: &Model, method: &str| model.runners.get(method).map(|d| (d.path.clone(), crate::rules::props_json(&d.settings)));
+    // What a runner selects: its settings without the ones that only say how long or on what it runs.
+    let selection = |runner: Option<(String, Value)>| {
+        runner.map(|(p, mut v)| {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("inputs");
+                o.remove("timeout");
+            }
+            (p, v)
+        })
+    };
     for r in union(rule_refs(after), rule_refs(before)) {
         let (change, _) = rule_mark(before, after, &r);
         count("rules", change);
-        let (b, a) = (find_rule(before, &r).map(|x| x.1), find_rule(after, &r).map(|x| x.1));
-        for (_, _, _, (pc, _)) in part_marks(b, a) {
-            count("parts", pc);
-        }
-        if change == "unchanged" {
-            if let (Some(cx),Some(ar)) = (cx,a) {
-                if ar.methods().is_some() {
-                    let decision_changed = ar.rests_on.iter().any(|l|decision_mark(before,after,&l.path).0 != "unchanged");
-                    for (method,locations) in cx.method_links.get(&r).into_iter().flatten() {
-                        let settings = |model: &Model| model.runners.get(method).map(|d| {
-                            (d.path.clone(),crate::typed::props_json(&d.settings))
-                        });
-                        let old = settings(before);
-                        let new = settings(after);
-                        if old == new && !decision_changed { continue; }
-                        if new.is_some() {
-                            tests.extend(locations.iter().map(|l|l.rsplit_once(':').unwrap().0.to_owned()));
-                        }
-                        let selection = |runner: Option<(String,Value)>| runner.map(|(p,mut v)| {
-                            v.as_object_mut().unwrap().remove("inputs");
-                            v.as_object_mut().unwrap().remove("timeout");
-                            (p,v)
-                        });
-                        if decision_changed || selection(old)!=selection(new) {
-                            judgements.insert((r.clone(),"adequate"));
-                        }
-                    }
-                }
-            }
+        let (Some(cx), Some(ar)) = (cx, find_rule(after, &r).map(|x| x.1)) else { continue };
+        if change != "unchanged" {
+            reopen(cx, &r, &mut tests, &mut judgements, None);
             continue;
         }
-        // Its tests (their fingerprint holds its meaning) and its own judgements.
-        if let (Some(cx), Some(ar)) = (cx, a) {
-            if ar.methods().is_some() {
-                // Method links can share a file across runners. Report each affected file
-                // once, and one joint review for the whole rule.
-                for (method, locations) in cx.method_links.get(&r).into_iter().flatten() {
-                    if cx.model.runners.contains_key(method) {
-                        tests.extend(locations.iter().map(|l| l.rsplit_once(':').expect("file:line").0.to_owned()));
-                        judgements.insert((r.clone(), "adequate"));
-                    }
-                }
-            } else {
-                tests.extend(cx.tests_citing(&r).into_iter().cloned());
-                if has_adequate(cx, &r) {
-                    judgements.insert((r.clone(), "adequate"));
-                }
-            }
-            if ar.judged.is_some() {
-                judgements.insert((r.clone(), "judged"));
+        let rests_changed = ar.rests_on.iter().any(|l| decisions_changed.contains(&l.path));
+        if rests_changed && linked(cx, &r) {
+            judgements.insert((r.clone(), "adequate"));
+        }
+        let runner_changed = |method: &str| settings(before, method) != settings(after, method);
+        reopen(cx, &r, &mut tests, &mut BTreeSet::new(), Some(&runner_changed));
+        for (method, _) in cx.method_links.get(&r).into_iter().flatten() {
+            if cx.model.runners.contains_key(method) && selection(settings(before, method)) != selection(settings(after, method)) {
+                judgements.insert((r.clone(), "adequate"));
             }
         }
     }
@@ -382,35 +343,11 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
         count("events", change);
         let r = format!("{c}/{m}/{e}");
         if let (Some(cx), "new" | "changed") = (cx, change) {
-            let ts = cx.tests_citing(&r);
-            if !ts.is_empty() {
-                judgements.insert((r.clone(), "adequate"));
-            }
-            tests.extend(ts.into_iter().cloned());
-        }
-    }
-    let mut resting: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
-    for c in after.components.values() {
-        for r in &c.rules {
-            for l in &r.rests_on {
-                resting.entry(l.path.clone()).or_default().push(format!("{}/{}", c.id, r.id));
-            }
+            reopen(cx, &r, &mut tests, &mut judgements, None);
         }
     }
     for d in union(decision_refs(after), decision_refs(before)) {
-        let (change, _) = decision_mark(before, after, &d);
-        count("decisions", change);
-        if change == "unchanged" {
-            continue;
-        }
-        // The adequate judgement of a rule reads the decisions it rests on.
-        if let Some(cx) = cx {
-            for r in resting.get(&d).into_iter().flatten() {
-                if has_adequate(cx, r) {
-                    judgements.insert((r.clone(), "adequate"));
-                }
-            }
-        }
+        count("decisions", decision_mark(before, after, &d).0);
     }
     json!({
         "rev": base.rev,
@@ -438,52 +375,41 @@ mod tests {
         m
     }
 
-    const BASE: &str = "component x;\n\nrule top {\n  says \"Buyers are protected.\";\n}\n\nrule pay {\n  does \"hold the payment\";\n  because \"trust\";\n  case late {\n    when \"the item is late\";\n  }\n}\n\nrule gone {\n  does \"old\";\n}\n";
+    const BASE: &str = "component x;\n\nmethod unit;\n\nrule \"Top\" {\n  when: \"a buyer pays\"\n  then: \"Buyers are protected.\"\n  verify: [unit]\n}\n\nrule \"Pay\" {\n  when: \"the buyer pays\"\n  then: \"hold the payment\"\n  verify: [unit]\n}\n\nrule \"Gone\" {\n  when: \"w\"\n  then: \"old\"\n  verify: [unit]\n}\n";
 
     #[test]
     fn marks_compare_by_meaning_and_keep_what_was() {
         let base = model(BASE);
-        // Moved, reformatted and commented: nothing changed.
-        let moved = model("component x;\n\n# a comment\nrule gone {\n  does \"old\";\n}\n\nrule pay { does \"hold the payment\"; because \"trust\"; case late { when \"the item is late\"; } }\n\nrule top {\n  says \"Buyers are protected.\";\n}\n");
+        let moved = model("component x;\n\nmethod unit;\n\n# a comment\nrule \"Gone\" { when: \"w\" then: \"old\" verify: [unit] }\n\nrule \"Pay\" {\n  when: \"the buyer pays\"\n  then: \"hold the payment\"\n  verify: [unit]\n}\n\nrule \"Top\" {\n  when: \"a buyer pays\"\n  then: \"Buyers are protected.\"\n  verify: [unit]\n}\n");
         for r in ["x/top", "x/pay", "x/gone"] {
             assert_eq!(rule_mark(&base, &moved, r), ("unchanged", None), "{r}");
         }
-        let head = model("component x;\n\nrule top {\n  says \"Buyers are protected.\";\n}\n\nrule pay {\n  watches \"app/x.rs\";\n  does \"hold the payment until the buyer confirms\";\n  because \"trust\";\n  case late {\n    when \"the item is a week late\";\n  }\n  case lost {\n    when \"the item is lost\";\n  }\n}\n\nrule new-one {\n  does \"new\";\n}\n");
+        let head = model(&BASE.replace("then: \"hold the payment\"", "then: \"hold the payment until the buyer confirms\"").replace("rule \"Gone\" {\n  when: \"w\"\n  then: \"old\"", "rule \"New one\" {\n  when: \"w\"\n  then: \"new\""));
         assert_eq!(rule_mark(&base, &head, "x/top").0, "unchanged");
         assert_eq!(rule_mark(&base, &head, "x/gone").0, "removed");
         assert_eq!(rule_mark(&base, &head, "x/new-one").0, "new");
         let (change, was) = rule_mark(&base, &head, "x/pay");
         assert_eq!(change, "changed");
-        // Exactly the fields that changed, with their previous values.
-        assert_eq!(
-            was.unwrap(),
-            json!({ "does": ["hold the payment"], "cases": [{ "id": "late", "trigger": { "kind": "when", "text": "the item is late" }, "outcome": null }], "watches": [] })
-        );
-        let parts = part_marks(find_rule(&base, "x/pay").map(|x| x.1), find_rule(&head, "x/pay").map(|x| x.1));
-        let got: Vec<(String, &str)> = parts.iter().map(|(id, _, _, (c, _))| (id.clone(), *c)).collect();
-        assert_eq!(got, [("late".to_string(), "changed"), ("lost".to_string(), "new")]);
-        assert_eq!(parts[0].3.1, Some(json!({ "trigger": { "kind": "when", "text": "the item is late" } })));
+        assert_eq!(was.unwrap(), json!({ "properties": { "when": "the buyer pays", "then": "hold the payment", "verify": ["unit"] } }));
     }
 
     #[test]
     fn the_summary_counts_and_says_what_reopens() {
         let base = Baseline { rev: "HEAD".into(), model: model(BASE), errors: 0 };
-        let head = model("component x;\n\nrule top {\n  says \"Buyers are protected.\";\n}\n\nrule pay {\n  watches \"app/y.rs\";\n  does \"hold the payment\";\n  because \"trust\";\n  case late {\n    when \"the item is late\";\n  }\n}\n");
+        let head = model(&BASE.replace("then: \"hold the payment\"", "then: \"hold it\"").replace("rule \"Gone\" {\n  when: \"w\"\n  then: \"old\"\n  verify: [unit]\n}\n", ""));
         let s = summary(&base, &head, None);
         assert_eq!(s["rev"], json!("HEAD"));
         assert_eq!(s["counts"]["rules"], json!({ "new": 0, "changed": 1, "removed": 1, "unchanged": 1 }));
-        assert_eq!(s["counts"]["parts"], json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 1 }));
         assert_eq!(s["counts"]["components"], json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 1 }));
-        // Without a repository, nothing says which tests cite it.
         assert_eq!(s["reopens"], json!({ "tests": [], "judgements": [] }));
     }
 
     #[test]
     fn decisions_and_components_are_marked() {
-        let a = "component x;\n\ndecision keep {\n  status accepted;\n  says \"Keep it.\";\n  because \"b\";\n}\n\nrule r {\n  does \"r\";\n  rests on keep;\n}\n";
-        let b = a.replace("status accepted;", "status proposed;");
+        let a = "component x;\n\nmethod unit;\n\nadr keep {\n  title: \"Keep it\"\n  body: \"Because b.\"\n}\n\nrule \"R\" {\n  when: \"w\"\n  then: \"r\"\n  verify: [unit]\n  rests on: [\"keep\"]\n}\n";
+        let b = a.replace("Because b.", "Because a.");
         let (before, after) = (model(&b), model(a));
-        assert_eq!(decision_mark(&before, &after, "x/keep"), ("changed", Some(json!({ "status": "proposed" }))));
+        assert_eq!(decision_mark(&before, &after, "x/keep"), ("changed", Some(json!({ "body": "Because a." }))));
         let (two, _) = crate::analyze(&[("x.probata".into(), a.into()), ("y.probata".into(), "component y;\n\nowns src/;\n".into())]);
         assert_eq!(component_mark(&after, &two, "y").0, "new");
         assert_eq!(component_mark(&two, &after, "y").0, "removed");

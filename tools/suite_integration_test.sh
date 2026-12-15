@@ -85,8 +85,8 @@ sys.exit(int(failed))
 '''.replace("MARK", "spec:"))
 subprocess.run(["git", "add", "."], check=True)
 
-# spec: suites/run-the-suite-once [cli]
-# spec: suites/review-each-rule-separately [cli]
+# spec: suites/one-suite-run-provides-separate-evidence-for-each-rule/run-the-suite-once [cli]
+# spec: suites/one-suite-run-provides-separate-evidence-for-each-rule/review-each-rule-separately [cli]
 pending((paid, "test", "missing"), (refund, "test", "missing"))
 judge(paid, expected=1)
 assert not log.exists()
@@ -103,7 +103,7 @@ run(0, "verify")
 assert log.read_text() == "x"
 run(0, "status", "--strict")
 
-# spec: suites/keep-individual-junit-results [cli]
+# spec: suites/one-suite-run-provides-separate-evidence-for-each-rule/keep-individual-junit-results [cli]
 failure.touch()
 run(1, "verify", "--all")
 pending((refund, "test", "unmet"))
@@ -114,7 +114,7 @@ run(0, "verify")
 pending()
 assert log.read_text() == "xxx"
 
-# spec: suites/distinguish-test-changes-from-suite-settings [cli]
+# spec: suites/one-suite-run-provides-separate-evidence-for-each-rule/distinguish-test-changes-from-suite-settings [cli]
 settings.write_text("second")
 pending((paid, "test", "stale"), (refund, "test", "stale"))
 run(0, "verify")

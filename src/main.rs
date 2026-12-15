@@ -2,7 +2,7 @@ mod changes;
 mod context;
 mod coverage;
 mod diag;
-mod extension;
+mod process;
 mod fmt;
 mod graph;
 mod lexer;
@@ -10,11 +10,12 @@ mod lsp;
 mod model;
 mod methods;
 mod render;
+mod rename;
 mod ledger;
 mod syntax;
 mod timing;
-mod typed;
-mod types;
+mod rules;
+mod links;
 mod verify;
 mod reviews;
 mod impact;
@@ -31,9 +32,8 @@ probata — an open spec language
 
 usage:
   probata check [paths…] [--root dir] [--against git-rev]
-                                parse and lint every .probata file (default: specs/ or .), and type-check typed rules
-                                against the types their extensions describe (paths start at --root: the one
-                                folder given, or .)
+                                parse and lint every .probata file (default: specs/ or .); paths start at
+                                --root: the one folder given, or .
   probata fmt [--check] [paths…] rewrite files in the canonical layout; --check only lists them
   probata view [paths…] [--ref component[/id]] [--against git-rev] [--root dir]
                                 print the views of the model as JSON (probata.views/0); clients draw them.
@@ -46,21 +46,24 @@ usage:
                                 which artifacts cite which rules, and the deletion test over the files
                                 git tracks under --root (default: .)
   probata validate [specs…] [--root dir] [--json]
-                                list every item not valid: tests to run, evidence gaps the extensions' `check`
-                                finds, adequate and judged rules to judge (0 clean, 1 pending, 2 unreadable);
-                                runs no test (it asks extensions to `check`, which reads files)
+                                list every item not valid: checks to run and rules to judge
+                                (0 clean, 1 pending, 2 unreadable); runs nothing
   probata verify [specs…] [--root dir] [--all] [--report new.json | --import trusted.json]
-                                exchange method results with CI, never judgements or media
-                                run the pending tests through the runner of their extension (bazel, mav), and
-                                each typed rule's evidence through its extension (`run`); write a pass to the
-                                ledger for each that passes
-  probata judge <c/rule> <met|unmet> --kind adequate|judged|composition --reasoning TEXT [--nearest-wrong TEXT]
+                                run the pending checks of each method through its runner and write a pass to
+                                the ledger for each that passes; --report and --import exchange method results
+                                with CI, never judgements or media
+  probata rename <c/rule> (--title TEXT | --to <c/rule>) [specs…] [--root dir]
+                                give a rule a new title, or, after moving it in its spec, its new reference;
+                                rewrites the marks and [[references]] to it and its children and moves their
+                                ledger files, so what passed stays passed
+  probata judge <c/rule> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT
+  probata judge <c/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata status [specs…] [--root dir] [--json] [--strict]
                                 every rule as passed, failed, stale or not verified, from the ledger
   probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
                                 what applies to some code before working on it: the components that own the
-                                paths (and rules of others that watch or cite them), their rules with how each
+                                paths (and rules of others that cite them), their rules with how each
                                 is proven and its state, the decisions they rest on, the contracts they depend
                                 on, and what a change to those files reopens. --changed: the files changed in
                                 the working tree and since the merge-base with <base-rev> (default: upstream,
@@ -124,7 +127,7 @@ pub struct Workspace {
     source_hashes: Vec<blake3::Hash>,
 }
 
-/// Reads the specs under `paths`; extension paths start at `root`.
+/// Reads the specs under `paths`; runner paths start at `root`.
 pub fn load(paths: &[PathBuf], root: &Path) -> Workspace {
     let files = spec_files(paths);
     let mut sources = vec![];
@@ -158,14 +161,13 @@ impl Workspace {
     }
 }
 
-/// Parses and checks a set of (name, source) pairs as one workspace, with extension paths
-/// starting at the working directory.
+/// Parses and checks a set of (name, source) pairs as one workspace.
 pub fn analyze(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
     analyze_at(sources, Path::new("."))
 }
 
-/// Parses and checks a set of (name, source) pairs as one workspace; the extensions it declares
-/// are asked for their types from `root`.
+/// Parses and checks a set of (name, source) pairs as one workspace; the runner packages it
+/// names are read from `root`.
 pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diagnostic>) {
     let mut model = Model::default();
     let mut diags = vec![];
@@ -179,12 +181,12 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
         b.file(&parsed);
         diags.extend(b.diags);
     }
-    diags.extend(types::resolve_adrs(&mut model));
+    diags.extend(links::resolve_adrs(&mut model));
     diags.extend(model::check_components(&model));
-    diags.extend(types::check(&model));
+    diags.extend(links::check(&model));
+    diags.extend(methods::package::load(&mut model, root));
+    diags.extend(rules::check(&model));
     timing::mark("parse and check specs");
-    diags.extend(extension::resolve(&mut model, root));
-    timing::mark("extensions: types");
     (model, diags)
 }
 
@@ -202,7 +204,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
     }
     let (opts, _, pos) = options(args, &["--root", "--against"], &[]);
     let mut paths: Vec<PathBuf> = pos.iter().map(PathBuf::from).collect();
-    // Extension paths start at the root: --root, else the one folder given, else here.
+    // Paths start at the root: --root, else the one folder given, else here.
     let root = match (opts.iter().find(|(f, _)| f == "--root"), paths.as_slice()) {
         (Some((_, r)), _) => PathBuf::from(r),
         (None, [p]) if p.is_dir() => p.clone(),
@@ -228,12 +230,12 @@ fn cmd_check(args: &[String]) -> ExitCode {
                 return ExitCode::from(2);
             }
         }
-        types::resolve_adrs(&mut old);
+        links::resolve_adrs(&mut old);
         for c in old.components.values() {
-            for d in c.decisions.iter().filter(|d| d.adr) {
+            for d in &c.decisions {
                 let id = format!("{}/{}",c.id,d.id);
-                let current = types::find_decision(&ws.model,&id);
-                if current.is_some_and(|n| n.adr && n.says == d.says && n.because == d.because
+                let current = links::find_decision(&ws.model,&id);
+                if current.is_some_and(|n| n.title == d.title && n.body == d.body
                     && n.supersedes.as_ref().map(|l|&l.path) == d.supersedes.as_ref().map(|l|&l.path)) { continue; }
                 let loc = current.map_or(&d.loc,|n| &n.loc);
                 let mut diag = Diagnostic::error(diag::Pos{line:loc.line,col:1}, "P125",
@@ -255,15 +257,12 @@ fn cmd_check(args: &[String]) -> ExitCode {
     let m = &ws.model;
     let count = |f: fn(&model::Component) -> usize| m.components.values().map(f).sum::<usize>();
     println!(
-        "{} files, {} components: {} rules ({} cases, {} examples), {} machines, {} terms, {} types — {} errors, {} warnings",
+        "{} files, {} components: {} rules, {} machines, {} terms — {} errors, {} warnings",
         ws.files.len(),
         m.components.len(),
         count(|c| c.rules.len()),
-        count(|c| c.rules.iter().map(|r| r.cases.len()).sum()),
-        count(|c| c.rules.iter().map(|r| r.examples.len()).sum()),
         count(|c| c.machines.len()),
         count(|c| c.terms.len()),
-        count(|c| c.kinds.len()),
         errors,
         warnings
     );
@@ -464,7 +463,8 @@ fn cmd_verify(args: &[String]) -> ExitCode {
         eprintln!("verify writes .probata/runs/results.json automatically");
         return ExitCode::from(2);
     }
-    let execute = || verify::verify(&cx, &verify::VerifyOptions { all }).and_then(|mut runs| {
+    let execute = || -> Result<Vec<verify::FileRun>, String> {
+        let mut runs = vec![];
         if !ws.model.runners.is_empty() {
             ws.ensure_current()?;
             runs.extend(methods::execute(&cx, all, &ws)?);
@@ -474,7 +474,7 @@ fn cmd_verify(args: &[String]) -> ExitCode {
             methods::report::publish(&verify::context(&ws.model, &root)?, export)?;
         }
         Ok(runs)
-    });
+    };
     let runs = match import.map_or_else(execute, |path| methods::report::import(&cx,path,&ws)) {
         Ok(r) => r,
         Err(e) => {
@@ -482,9 +482,9 @@ fn cmd_verify(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let has_methods = ws.model.components.values().any(|c| c.rules.iter().any(|r| r.methods().is_some() || r.has_children));
+    let has_methods = ws.model.components.values().any(|c| c.rules.iter().any(|r| r.methods().is_some() || r.has_children) || c.machines.iter().any(|m| !m.verify.is_empty()));
     if runs.is_empty() && !has_methods {
-        println!("nothing to run: every test that cites a rule passed at its current fingerprint (or no extension runs them)");
+        println!("nothing to run: no rule or machine names a method");
         return ExitCode::SUCCESS;
     }
     for r in &runs {
@@ -510,10 +510,10 @@ fn cmd_verify(args: &[String]) -> ExitCode {
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
-    let (opts, _, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong"], &[]);
+    let (opts, _, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &[]);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
-        eprintln!("usage: probata judge <component/rule> <met|unmet> --kind adequate|judged|composition --reasoning \"…\" [--nearest-wrong \"…\"] [--root dir] [specs…]");
+        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method <name> --by agent|person) --reasoning \"…\" [--root dir] [specs…]");
         return ExitCode::from(2);
     };
     let (root, specs) = root_and_specs(&opts, specs);
@@ -524,10 +524,12 @@ fn cmd_judge(args: &[String]) -> ExitCode {
     };
     let a = verify::JudgeArgs {
         reference: reference.clone(),
-        kind: get("--kind").unwrap_or_default(),
+        kind: get("--kind").unwrap_or_else(|| if get("--method").is_some() { "judgment".into() } else { String::new() }),
         verdict: verdict.clone(),
         reasoning: get("--reasoning").unwrap_or_default(),
         nearest_wrong: get("--nearest-wrong"),
+        method: get("--method"),
+        by: get("--by"),
     };
     match verify::judge(&cx, &a) {
         Ok(p) => {
@@ -567,16 +569,12 @@ fn cmd_validate(args: &[String]) -> ExitCode {
         } else {
             let n = |k: &str| items.iter().filter(|i| i.kind == k).count();
             if n("composition") > 0 { println!("{} parent rules to review against their children", n("composition")); }
-            let gaps = match n("check") {
-                0 => String::new(),
-                k => format!("{k} evidence gaps (its author completes the evidence), "),
-            };
             let linked = match n("unrun") {
                 0 => String::new(),
                 k => format!("{k} linked without a runner, "),
             };
-            println!("\npending: {} untested (its author writes the test), {linked}{gaps}{} tests to run (probata verify), {} adequate and {} judged to judge (probata judge)",
-                n("untested"), n("test"), n("adequate"), n("judged"));
+            println!("\npending: {} untested (its author writes the test), {linked}{} checks to run (probata verify), {} judgments to make (probata judge --method), {} adequate to judge (probata judge)",
+                n("untested"), n("test"), n("judgment"), n("adequate"));
         }
     }
     if pending { ExitCode::FAILURE } else { ExitCode::SUCCESS }
@@ -712,6 +710,42 @@ fn cmd_merge_ledger(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_rename(args: &[String]) -> ExitCode {
+    let (opts, _, pos) = options(args, &["--root", "--title", "--to"], &[]);
+    let value = |flag: &str| opts.iter().find(|(f, _)| f == flag).map(|(_, v)| v.clone());
+    let target = match (value("--title"), value("--to")) {
+        (Some(title), None) => rename::Target::Title(title),
+        (None, Some(to)) => rename::Target::Reference(to),
+        _ => {
+            eprintln!("probata rename <c/rule> needs --title TEXT or --to <c/rule>");
+            return ExitCode::from(2);
+        }
+    };
+    let Some((from, specs)) = pos.split_first() else {
+        eprintln!("probata rename needs the reference of the rule to rename");
+        return ExitCode::from(2);
+    };
+    let (root, specs) = root_and_specs(&opts, specs);
+    let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
+    let result = coverage::git_files(&root).and_then(|files| rename::rename(&ws.model, &ws.files, &root, &files, from, target));
+    match result {
+        Ok(report) => {
+            println!("{} -> {}", report.from, report.to);
+            for f in &report.rewritten {
+                println!("  rewrote {f}");
+            }
+            for m in &report.moved {
+                println!("  moved {m}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("probata rename: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn cmd_register(args: &[String]) -> ExitCode {
     let (opts, _, pos) = options(args, &["--root"], &[]);
     let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
@@ -747,6 +781,7 @@ fn main() -> ExitCode {
         Some("context") => cmd_context(&args[1..]),
         Some("verify") => cmd_verify(&args[1..]),
         Some("judge") => cmd_judge(&args[1..]),
+        Some("rename") => cmd_rename(&args[1..]),
         Some("validate") => cmd_validate(&args[1..]),
         Some("status") => cmd_status(&args[1..]),
         Some("merge-ledger") => cmd_merge_ledger(&args[1..]),

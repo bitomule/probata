@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# spec: distribution/package-the-editor [cli]
-# spec: distribution/test-before-installing [cli]
+# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/package-the-editor [cli]
+# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/test-before-installing [cli]
 python3 -I - <<'PY'
 import os, subprocess, tempfile, shutil, zipfile, json, xml.etree.ElementTree as ET
 from pathlib import Path

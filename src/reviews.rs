@@ -20,10 +20,10 @@ pub struct Composition {
 
 fn contract(cx: &Context, c: &Component, r: &Rule) -> Value {
     let decisions:Vec<_>=r.rests_on.iter().map(|l|json!({
-        "ref":l.path,"digest":crate::types::find_decision(cx.model,&l.path).map(verify::decision_hash)
+        "ref":l.path,"digest":crate::links::find_decision(cx.model,&l.path).map(verify::decision_hash)
     })).collect();
     let mut meaning = crate::changes::meaning(r);
-    meaning.insert("props".into(), crate::typed::props_json(&r.props));
+    meaning.insert("props".into(), crate::rules::props_json(&r.props));
     for field in ["parent", "has_children", "rests_on"] {
         meaning.shift_remove(field);
     }
@@ -50,7 +50,9 @@ pub fn composition(cx: &Context, c: &Component, r: &Rule) -> Result<Composition,
         read.push(format!("{}/{} {}:{}", c.id, x.id, x.loc.file, x.loc.line));
         sources.push(contract(cx, c, x));
     }
-    let fingerprint = blake3::hash(json!(["composition/1", sources]).to_string().as_bytes())
+    let mut meanings: Vec<_> = sources.iter().map(|s| s["digest"].as_str().unwrap_or_default()).collect();
+    meanings[1..].sort_unstable();
+    let fingerprint = blake3::hash(json!(["composition/1", meanings]).to_string().as_bytes())
         .to_hex()
         .to_string();
     let entry: ledger::JudgedEntry = ledger::read(&path)?;

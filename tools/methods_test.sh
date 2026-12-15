@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spec: protocol/link-tests-before-installing-tools [cli]
+# spec: protocol/projects-can-connect-independent-tools-and-check-their-results/link-tests-before-installing-tools [cli]
 # Exercise the public CLI with the project's own rules, in a disposable Git index.
 set -euo pipefail
 probata="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
@@ -36,8 +36,8 @@ run(2, "validate", "demo.probata")
 run(1, "verify")
 run(0, "fmt", "--check")
 run(1, "status", "--strict")
-stable = "formatting/formatting-is-stable"
-check = "formatting/check-is-read-only"
+stable = "formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable"
+check = "formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/check-is-read-only"
 links = items()
 assert set(links) == {(stable, "unit"), (stable, "cli"), (check, "cli")}, links
 assert all(i["kind"] == "unrun" for i in links.values())
@@ -55,7 +55,7 @@ for suffix in ["", " [cli]", " [typo]", " [unit"]:
 Path("guide.md").write_text("// " + "spec: " + stable + " [unit]\n")
 run(0, "check")
 subprocess.run(["git", "add", "guide.md"], check=True)
-Path("specs/docs.probata").write_text('component docs;\nexempt guide.md because "Sample marks";\n')
+Path("specs/docs.probata").write_text('component docs;\nexempt "guide.md";\n')
 assert items()[stable, "unit"]["kind"] == "untested"
 test.write_text(original)
 assert items() == links
@@ -72,4 +72,15 @@ spec.write_text(source.replace("method unit;", ""))
 Path("specs/testing.probata").write_text("component testing;\nmethod unit;\n")
 run(0, "check")
 assert items() == links
+
+# spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/renaming-keeps-marks-and-results [cli]
+parent = stable.rsplit("/", 1)[0]
+renamed = "formatting/canonical-layout"
+assert "needs --title" in run(2, "rename", parent, "--title", "A", "--to", "x")
+out = run(0, "rename", parent, "--title", "Canonical layout")
+assert out.startswith(parent + " -> " + renamed), out
+assert "rewrote src/fmt.rs" in out, out
+assert renamed + "/formatting-is-stable [unit]" in test.read_text()
+assert 'rule "Canonical layout"' in spec.read_text()
+assert items() == {(s.replace(parent, renamed), m): {**i, "subject": i["subject"].replace(parent, renamed)} for (s, m), i in links.items()}
 PY

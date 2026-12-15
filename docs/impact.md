@@ -80,7 +80,7 @@ review of its direct children. Reviewers should read the validation skill.
 
 `coverage --json` exposes direct `implements` links separately from citations.
 `graph` exposes effective `implementation_files`, optional `scope`,
-`scope_local`, `scope_files` and `parent` on rules. The file's `watched_by`
+`scope_local`, `scope_files` and `parent` on rules. The file's `scoped_by`
 in `context --json` includes implementation and scope matches. Local review
 notes in graph output can contain private text. Inspect an export before sharing.
 

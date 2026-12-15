@@ -8,25 +8,27 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const IMPLEMENTATION: &str = "@implements";
 pub type Index = BTreeMap<String, BTreeSet<String>>;
 
+/// The references of a line's `implements:` mark, and where they start in the line.
+fn implements_refs(line: &str) -> Option<(usize, &str)> {
+    let trimmed = line.trim_start();
+    let rest = ["//!", "//", "#", "--", "/*!", "/*", "*", "<!--", ";"]
+        .iter()
+        .find_map(|prefix| trimmed.strip_prefix(prefix)?.trim_start().strip_prefix("implements:"))?;
+    let rest = rest.trim_end().trim_end_matches("*/").trim_end_matches("-->").trim();
+    Some((rest.as_ptr() as usize - line.as_ptr() as usize, rest))
+}
+
+/// The byte range of the references a line's `implements:` mark names.
+pub fn mark_spans(line: &str) -> Vec<(usize, usize)> {
+    implements_refs(line).filter(|(_, r)| !r.is_empty()).map(|(s, r)| (s, s + r.len())).into_iter().collect()
+}
+
 pub fn scan(file: &str, text: &str) -> Vec<Mark> {
     let mut links = vec![];
     for (n, line) in text.lines().enumerate() {
-        let line = line.trim_start();
-        let Some(rest) = ["//!", "//", "#", "--", "/*!", "/*", "*", "<!--", ";"]
-            .iter()
-            .find_map(|prefix| {
-                line.strip_prefix(prefix)?
-                    .trim_start()
-                    .strip_prefix("implements:")
-            })
-        else {
+        let Some((_, rest)) = implements_refs(line) else {
             continue;
         };
-        let rest = rest
-            .trim_end()
-            .trim_end_matches("*/")
-            .trim_end_matches("-->")
-            .trim();
         let mut refs = rest.split_whitespace().peekable();
         if refs.peek().is_none() {
             refs = "!empty".split_whitespace().peekable();

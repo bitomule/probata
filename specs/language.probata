@@ -1,14 +1,21 @@
 component language {
   owns "src/syntax.rs"
-  owns "src/typed.rs"
+  owns "src/rules.rs"
   owns "src/model.rs"
-  owns "src/types.rs"
+  owns "src/links.rs"
+  owns "src/rename.rs"
 }
 
 rule "Authors can reuse methods across files and find naming mistakes" {
   rule "Titles yield readable references" {
-    when: "A developer writes a rule title containing ASCII letters or digits"
-    then: "Use the component and the title as its reference. Lowercase ASCII letters, preserve digits and separate runs of alphanumeric characters with one hyphen."
+    when: "A developer writes a rule title"
+    then: "Use the component and the title as its reference. Lowercase ASCII letters, write accented Latin letters without their accent, preserve digits and separate runs of letters and digits with one hyphen. A title with no letter or digit is P110."
+    verify: [unit, cli]
+  }
+
+  rule "Child rules extend their parent's reference" {
+    when: "A rule is declared inside another rule"
+    then: "Its reference is its parent's followed by the slug of its own title, `component/parent/child`, so two children with the same title under different parents are different rules. Moving a rule to another parent changes its reference."
     verify: [unit, cli]
   }
 
@@ -16,6 +23,18 @@ rule "Authors can reuse methods across files and find naming mistakes" {
     when: "Two declarations in one component share the same rule identifier"
     then: "Reject the later declaration with P070 and point to the earlier one, even across files."
     verify: [unit, cli]
+  }
+
+  rule "Renaming keeps marks and results" {
+    when: "A developer renames a rule with `probata rename <ref> --title <title>`, or moves it and runs `probata rename <old ref> --to <new ref>`"
+    then: "Write the new title in the spec, rewrite every `spec:` and `implements:` mark and every double-bracket reference to the rule and its children, and move their ledger files, from the ledger of the old reference's component to the ledger of the new one's, so a rule can move to another component. What had passed or been judged stays valid: references and titles are not part of a fingerprint, and the reference inside a mark is not part of the file it marks."
+    verify: [unit, cli]
+  }
+
+  rule "A refused rename writes nothing" {
+    when: "A rename would move a ledger file onto one that already exists"
+    then: "Refuse it, naming the existing file, before writing anything: the spec, every mark and the ledger stay byte for byte as they were."
+    verify: [unit]
   }
 
   rule "Report errors after a missing colon" {

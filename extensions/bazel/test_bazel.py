@@ -1,6 +1,6 @@
-# spec: adapters/require-a-complete-mapping [cli]
-# spec: adapters/reject-uncertain-builds [cli]
-# spec: adapters/batch-overlapping-targets [cli]
+# spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/require-a-complete-mapping [cli]
+# spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reject-uncertain-builds [cli]
+# spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/batch-overlapping-targets [cli]
 """Public protocol and Bazel Build Event Protocol fixtures. No Bazel needed."""
 
 import json
@@ -157,7 +157,7 @@ class BazelTests(unittest.TestCase):
 
     def test_wrong_protocol_and_stale_task_are_refused(self):
         task = self.plan()
-        self.req["protocol"] = "probata.extension/1"
+        self.req["protocol"] = "probata.other/1"
         self.invoke("expected probata.methods/1")
         self.req["protocol"] = PROTOCOL
         task["payload"]["command"] = ["wrong"]
@@ -175,7 +175,7 @@ class BazelTests(unittest.TestCase):
         self.xml.write_text(QUERY)
         self.queries = self.root / "queries"
 
-    # spec: adapters/discover-test-sources [cli]
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/discover-test-sources [cli]
     def test_auto_routes_sources_and_explicit_data_across_packages(self):
         self.discover()
         task = self.plan()
@@ -191,7 +191,7 @@ class BazelTests(unittest.TestCase):
         self.assertEqual(json.loads(self.calls.read_text())[3:],
                          ["//:ui", "//:wrapper", "//tests:one", "//tests:two"])
 
-    # spec: adapters/reject-incomplete-discovery [cli]
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reject-incomplete-discovery [cli]
     def test_data_is_never_an_implicit_test_and_query_errors_do_not_build(self):
         self.discover()
         del self.cfg["data"]
@@ -205,7 +205,7 @@ class BazelTests(unittest.TestCase):
         self.invoke("Bazel query exited 1")
         self.assertFalse(self.calls.exists())
 
-    # spec: adapters/reject-incomplete-discovery [cli]
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reject-incomplete-discovery [cli]
     def test_changed_discovery_is_refused_before_test_execution(self):
         self.discover()
         self.plan()
@@ -213,7 +213,7 @@ class BazelTests(unittest.TestCase):
         self.invoke("task differs")
         self.assertFalse(self.calls.exists())
 
-    # spec: adapters/reject-incomplete-discovery [cli]
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reject-incomplete-discovery [cli]
     def test_explicit_mappings_do_not_query(self):
         self.plan()
         self.report([("//:unit", "PASSED"), ("//app:ui", "PASSED")])

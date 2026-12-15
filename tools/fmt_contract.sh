@@ -8,7 +8,7 @@ file="$work/chat.probata"
 printf 'component  chat ;\nrule login { does "Open login"; }\n' > "$file"
 cp "$file" "$work/before"
 
-# spec: formatting/check-is-read-only [cli]
+# spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/check-is-read-only [cli]
 rc=0
 "$p" fmt --check "$file" > "$work/report" || rc=$?
 test "$rc" -eq 1
@@ -16,14 +16,14 @@ grep -Fxq "$file" "$work/report"
 cmp "$work/before" "$file"
 echo "PASS check-is-read-only"
 
-# spec: formatting/formatting-is-stable [cli]
+# spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [cli]
 "$p" fmt "$file" > "$work/report"
 cp "$file" "$work/once"
 "$p" fmt "$file" > "$work/report"
 cmp "$work/once" "$file"
 echo "PASS formatting-is-stable"
 
-# spec: formatting/check-is-read-only [cli]
+# spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/check-is-read-only [cli]
 "$p" fmt --check "$file" > "$work/report"
 test ! -s "$work/report"
 cmp "$work/once" "$file"

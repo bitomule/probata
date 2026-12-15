@@ -17,7 +17,7 @@ Load specs from explicit arguments, otherwise from `specs/` if present or
 the root itself. Keep root-relative paths for Git files. Preserve declaration
 paths as loaded for `source.file`, which may start with `./`. A source location
 has a **one-based line** for the declaration header. Consumers needing full
-column ranges must consult the source. A view row points to its case, a
+column ranges must consult the source. A child rule points to its own header, a
 machine edge to its transition, and a test citation to its own comment line.
 
 Resolve components and links before projecting. Reject invalid specs with
@@ -58,11 +58,10 @@ the working tree. Include current-branch commits, staged and unstaged
 changes. Ignore untracked files. Use the upstream or fall back to main
 when no revision is supplied. Unknown revisions give exit 2.
 
-For each selected file collect ownership, watchers, citations, declared
-components and judged evidence. A file with none of these links is
+For each selected file collect ownership, rule scopes, citations,
+implementations and declared components. A file with none of these links is
 uncovered. Include every rule of an owner or a component declared in a
-selected spec. For other components include only touched rules, promoting
-a case reference to its parent. Attach the decisions those rules rely on
+selected spec. For other components include only touched rules. Attach the decisions those rules rely on
 and the public rule names and titles of each dependency. Compute status
 from the same evidence as `status --json`. A method rule exposes its
 requirements under `properties.verify`, including methods with missing tests.

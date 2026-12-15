@@ -1,11 +1,9 @@
 # Probata for VS Code
 
 Highlighting plus everything `probata lsp` offers: diagnostics as you type, format on save,
-completion (keywords per block, the verbs of a rule's `decides` kind, kinds and their values for
-`across` and types, machine states, judges, components after `depends on`, extensions after
-`uses`, the facts and fields of the extensions a component uses, and anything a `[[` can name),
-hover and go to definition (terms, kinds, rules, cases, examples, machines, states and
-transitions).
+completion (keywords per block, machine states, methods in `verify:`, components after
+`depends on`, ADRs after `rests on:`, and anything a `[[` can name), hover and go to definition
+(terms, rules, ADRs, methods, machines, states and transitions).
 
 Titled rules complete their `when:`, `then:` and `verify:` fields. Inside the list, completion
 offers remaining project methods. Hover a title for the complete rule or jump from a method
