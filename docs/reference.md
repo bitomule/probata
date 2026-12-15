@@ -66,6 +66,8 @@ rule's id, its slug (§5).
 A test comment such as `// spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]` supplies
 one link. The bracketed method must match exactly. A bare reference supplies no method.
 Only Git-tracked files count. Use `git add -N` to include a new test without staging its contents.
+Specs and runner packages too: `validate`, `status` and `judge` refuse a spec git does not track
+until it is added, `check` still reads it, and a spec git ignores is not read at all.
 
 `probata validate` reports each rule and method pair once, with each matching location.
 In JSON, `method` names the method, `kind: untested` means the link is missing and
