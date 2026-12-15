@@ -169,6 +169,8 @@ pub struct Context<'a> {
     /// Component → the versioned files it owns, found once.
     owned: RefCell<HashMap<String, Rc<Vec<String>>>>,
     foreign: RefCell<HashMap<String, Rc<std::collections::HashSet<String>>>>,
+    /// The folder where the extensions of this verification pass share their results.
+    pub pass: RefCell<Option<PathBuf>>,
     /// Whether `files` is sorted, as git lists it: then a pattern is looked up by bisection.
     sorted: bool,
 }
@@ -214,6 +216,7 @@ impl<'a> Context<'a> {
             hashes: RefCell::new(None),
             owned: RefCell::new(HashMap::new()),
             foreign: RefCell::new(HashMap::new()),
+            pass: RefCell::new(None),
             sorted: files.is_sorted(),
             files,
         }

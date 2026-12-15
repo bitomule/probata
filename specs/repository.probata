@@ -17,6 +17,7 @@ component repository {
   owns "extensions/README.md"
   owns "extensions/bazel/README.md"
   owns "extensions/suite/README.md"
+  owns "extensions/contract/README.md"
   exempt "examples/"
   exempt "README.md"
   exempt "docs/guide.md"

@@ -110,7 +110,7 @@ class Fingerprints(unittest.TestCase):
         for unit in [TOTAL, SHIPPING]:
             self.cli(0, "judge", unit, "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
         self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
 
     def cli(self, expected, *args):
         p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
@@ -124,7 +124,7 @@ class Fingerprints(unittest.TestCase):
         p.write_text(text.replace(old, new))
 
     def pending(self):
-        p = subprocess.run([PROBATA, "validate", "--json"], cwd=self.root, capture_output=True, text=True)
+        p = subprocess.run([PROBATA, "validate", "--list", "--json"], cwd=self.root, capture_output=True, text=True)
         self.assertIn(p.returncode, (0, 1), p.stderr)
         return sorted((i["kind"], i["subject"]) for i in json.loads(p.stdout)["items"])
 
@@ -150,17 +150,17 @@ class Fingerprints(unittest.TestCase):
     # spec: verification/results-say-what-they-rest-on/validate-says-why [cli]
     def test_validate_says_what_changed(self):
         self.write("src/shop/total.rs", "3", "4")
-        out = self.cli(1, "validate", "--why")
+        out = self.cli(1, "validate", "--list", "--why")
         self.assertIn("why: changed owned src/shop/total.rs", out)
-        items = json.loads(self.cli(1, "validate", "--json"))["items"]
+        items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
         self.assertEqual({tuple(i["changed"]) for i in items}, {("changed owned src/shop/total.rs",)})
 
     # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
     def test_another_component_counts_through_its_contract(self):
         self.write("src/pay/charge.rs", "{}", "{ }")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         self.write("docs/pay.json", "{}", '{"amount": 1}')
-        self.assertIn("why: changed contract docs/pay.json", self.cli(1, "validate", "--why"))
+        self.assertIn("why: changed contract docs/pay.json", self.cli(1, "validate", "--list", "--why"))
         self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
 
     # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
@@ -180,7 +180,7 @@ class Fingerprints(unittest.TestCase):
     def test_an_assertion_helper_reopens_only_its_callers(self):
         self.write("tests/shop_test.rs", "assert_eq!(t, 3);", "assert!(t > 0);")
         self.assertEqual(self.reverified(), [("adequate", TOTAL)])
-        out = self.cli(1, "validate", "--why")
+        out = self.cli(1, "validate", "--list", "--why")
         self.assertIn("why: changed test-function tests/shop_test.rs#total", out)
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
@@ -196,8 +196,8 @@ class Fingerprints(unittest.TestCase):
         # A local explanation: nothing.
         self.write("specs/shop.probata", 'rule "Checkout" {', '# Totals come first.\nrule "Checkout" {')
         self.write("README.md", "Shop", "Shop and totals")
-        self.cli(0, "validate")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
+        self.cli(0, "validate", "--list")
         # A normative image: the rule that names it.
         (self.root / "design/total.png").write_text("v2")
         self.assertEqual(self.pending(), [("test", TOTAL)])

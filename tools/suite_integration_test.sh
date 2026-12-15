@@ -26,7 +26,7 @@ def run(expected, *args):
 
 
 def pending(*items):
-    report = json.loads(run(1 if items else 0, "validate", "--json"))
+    report = json.loads(run(1 if items else 0, "validate", "--list", "--json"))
     assert report["status"] == ("pending" if items else "clean"), report
     actual = sorted((i["subject"], i["kind"], i["state"]) for i in report["items"])
     assert actual == sorted(items), report

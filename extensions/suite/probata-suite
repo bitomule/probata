@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the project's existing test command once for a batch of method checks."""
+"""Run any command once for a batch of method checks: the extension that needs no Bazel."""
 
 import json
 from pathlib import Path
@@ -134,15 +134,11 @@ def outcome(cases, expected, sources):
     return True, "JUnit passed: " + ", ".join(name for _, name in expected)
 
 
-def run(req, task):
+def observe(req, task):
+    """Run the command once: its exit status and, with {junit}, the cases of its report."""
     require(req["task"] == task, "task differs from the resolved suite")
     command = req["config"]["command"]
     junit = any("{junit}" in arg for arg in command)
-    expected = expected_cases(req["checks"]) if junit else {}
-    sources = {}
-    for links in expected.values():
-        for path, name in links:
-            sources.setdefault(name, set()).add(path)
     with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as log:
         report = Path(work) / "results.xml"
         argv = [arg.replace("{junit}", str(report)) for arg in command]
@@ -152,9 +148,29 @@ def run(req, task):
             log.seek(max(0, log.tell() - 1536))
             print(log.read().decode("utf-8", "replace"), file=sys.stderr)
         cases = parse_report(report) if junit else []
+    return {"exit": code, "junit": junit,
+            "cases": [[name, cls, file, sorted(problems)] for name, cls, file, problems in cases]}
+
+
+def assess(req, task, observed):
+    require(isinstance(observed, dict) and type(observed.get("exit")) is int
+            and isinstance(observed.get("junit"), bool) and isinstance(observed.get("cases"), list),
+            "invalid suite evidence")
+    code, junit = observed["exit"], observed["junit"]
+    cases = []
+    for case in observed["cases"]:
+        require(isinstance(case, list) and len(case) == 4 and isinstance(case[0], str) and isinstance(case[3], list),
+                "invalid suite evidence")
+        cases.append((case[0], case[1] or "", case[2], set(case[3])))
+    expected = expected_cases(req["checks"]) if junit else {}
+    sources = {}
+    for links in expected.values():
+        for path, name in links:
+            sources.setdefault(name, set()).add(path)
     # A failed runner is not an authoritative source of passes. Exit 1 accompanied
     # by actual failing cases is the supported partial-results convention.
     partial = code == 1 and any(p & {"failure", "error"} for _, _, _, p in cases)
+    results = []
     for cid in task["satisfies"]:
         if code and not partial:
             passed, detail = False, f"suite exited {code}, individual passes not established"
@@ -162,16 +178,26 @@ def run(req, task):
             passed, detail = outcome(cases, expected[cid], sources)
         else:
             passed, detail = True, "suite passed (exit 0, no per-test report)"
-        yield {"id": cid, "passed": passed, "detail": detail, "artifacts": []}
+        results.append({"id": cid, "passed": passed, "detail": detail, "artifacts": []})
+    return results
 
 
 def main():
     try:
         req = json.load(sys.stdin)
         require(req["protocol"] == PROTOCOL, f"expected {PROTOCOL}")
-        require(req["request"] in ("resolve", "run"), "expected resolve or run")
+        require(req["request"] in ("resolve", "run", "evidence"), "expected resolve, run or evidence")
         task = resolve(req)
-        reply = {"tasks": [task]} if req["request"] == "resolve" else {"results": list(run(req, task))}
+        if req["request"] == "resolve":
+            reply = {"tasks": [task]}
+        elif req["request"] == "evidence":
+            require(req["task"] == task, "evidence does not belong to this task")
+            reply = {"results": assess(req, task, req["evidence"])}
+        elif req.get("uses"):
+            # Installed as a package: the host asks the evidence operation to assess what ran.
+            reply = {"evidence": observe(req, task)}
+        else:
+            reply = {"results": assess(req, task, observe(req, task))}
     except (ValueError, KeyError, TypeError, OSError, ET.ParseError) as error:
         print(json.dumps({"protocol": PROTOCOL, "error": str(error)}))
         return 1

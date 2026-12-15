@@ -101,6 +101,20 @@ validate that the task still follows from its inputs before starting tools.
   "detail":"auth suite passed","artifacts":["reports/auth.xml"]}]}
 ```
 
+A run request also carries `limits.execution`, the method's `timeout` in
+seconds, and, during `probata verify`, `pass`: a folder that lasts the whole
+verification, where an extension can keep what it already ran so a target that
+two tasks share runs once. The host empties it before the pass and removes it
+after.
+
+By default the host stops a run that takes longer than `timeout`. A capability
+that declares `"limits": ["execution"]` in its descriptor applies the timeout
+itself, to the execution alone: a tool waiting in a queue does not use it up.
+The host then bounds the whole call, queue included, by the runner's `hang`
+setting, four hours by default. When the host stops a run it sends `SIGTERM`
+to the executable's process group and `SIGKILL` 15 seconds later: an extension
+that starts tools in their own sessions stops them on `SIGTERM`.
+
 `passed` is a boolean and `detail` a required string. Failure of an assertion
 is a normal result with `passed: false`. Infrastructure failure is an error.
 An omitted result leaves its check pending. A duplicate or foreign id invalidates
@@ -138,6 +152,12 @@ file such as BUILD.bazel can change which tests run. Ordinary shared inputs
 only affect execution. The host checks both lists against tracked files.
 The runner receives neither list. Executable name, bytes, remaining settings,
 linked files and any linked decisions also participate in the review.
+
+A runner that sets `suite` (a non-empty value the runner receives as is, such
+as Bazel's `["//..."]`) runs tests no mark names, and the host cannot tell
+which files they read. Each of its checks then rests on every tracked file
+outside .probata/ but the specs, whoever owns it: a change only a suite test
+reads reopens the checks, so a plain `probata verify` runs the suite again.
 
 ## Trusted CI exchange · probata.results/1
 
@@ -211,6 +231,28 @@ files and current fingerprints remains with the host. A package's version,
 descriptor and commands are part of the fingerprint. Discovery uses a conservative
 scope of tracked project files outside .probata/ and excludes .probata specs,
 whose rule meanings are tracked separately. The optional selectors in the
-descriptor name build inputs that also affect adequacy review. Explicit runner
-declarations remain available for the earlier two-operation protocol. A method
-cannot declare both forms.
+descriptor name build inputs that also affect adequacy review. A descriptor and
+each capability may carry a `description`, which `probata extensions` shows.
+
+A `runner` for a method that uses a capability gives that capability its
+settings; it must name the capability's run command (`P119` otherwise):
+
+```probata
+method unit uses bazel/test;
+runner unit "extensions/bazel/probata-bazel" {
+  suite: ["//..."]
+  timeout: "20min"
+}
+```
+
+A `runner` for a method without `uses` names any executable that speaks the
+same protocol and answers `run` with its results directly, with no evidence
+operation.
+
+`probata install <folder>` checks a descriptor (name, version, protocol, every
+capability's commands and limits) and copies the folder to `extensions/<name>`;
+it refuses to replace an installed one without `--replace` and runs none of its
+commands. It checks the copy, staged beside its place, before swapping it in, so
+a link it refuses or a hidden command it leaves out installs nothing. `probata extensions` lists what is installed, each capability's
+`uses` name, what it says it does and the methods that use it.
+
