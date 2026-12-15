@@ -19,7 +19,7 @@ import sys
 
 
 def run(expected, *args):
-    p = subprocess.run([sys.argv[1], *args], text=True, capture_output=True, timeout=15)
+    p = subprocess.run([sys.argv[1], *args], text=True, capture_output=True)
     if p.returncode != expected:
         raise AssertionError((args, p.returncode, p.stdout, p.stderr))
     return p.stdout

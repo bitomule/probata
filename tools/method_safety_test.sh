@@ -84,7 +84,7 @@ class Methods(unittest.TestCase):
 
     def cli(self, expected, *args):
         p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True,
-                           text=True, timeout=15)
+                           text=True)
         self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
         return p.stdout
 

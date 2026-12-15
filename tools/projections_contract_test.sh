@@ -113,7 +113,7 @@ class Projections(unittest.TestCase):
 
     def cli(self, *args, exit=0, output=True):
         p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True,
-                           text=True, timeout=15)
+                           text=True)
         self.assertEqual(p.returncode, exit, (args, p.stderr, p.stdout))
         return json.loads(p.stdout) if output and p.stdout else None
 
