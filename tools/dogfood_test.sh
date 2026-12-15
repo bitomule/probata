@@ -103,7 +103,7 @@ assert missing() == {"unit"}
 test.write_text(f"{marker} [unit]\n")
 assert missing() == {"cli"}
 
-# spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/follow-edits-to-tracked-tests [cli]
+# spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/follow-edits-to-tests [cli]
 test.write_text(f"\n\n{marker} [unit]\n{marker} [cli]\n")
 assert missing() == set()
 items = json.loads(run(1, "validate", "--list", "--json"))["items"]
@@ -112,9 +112,13 @@ for name, line in [("unit", 3), ("cli", 4)]:
     assert locations == [[f"{test}:{line}"]], items
 test.unlink()
 assert missing() == {"unit", "cli"}
-Path("untracked.py").write_text(f"{marker} [unit]\n")
+Path("ignored.py").write_text(f"{marker} [unit]\n")
+Path(".gitignore").write_text("ignored.py\n")
 assert missing() == {"unit", "cli"}
-subprocess.run(["git", "add", "untracked.py"], check=True)
+Path(".gitignore").unlink()
+Path(".probataignore").write_text("ignored.py\n")
+assert missing() == {"unit", "cli"}
+Path(".probataignore").unlink()
 assert missing() == {"cli"}
 
 

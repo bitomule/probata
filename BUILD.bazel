@@ -1,3 +1,4 @@
+# implements: distribution
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
@@ -20,6 +21,7 @@ rust_library(
     version = "0.3.2",
     deps = [
         "@crates//:blake3",
+        "@crates//:ignore",
         "@crates//:serde",
         "@crates//:serde_json",
     ],
@@ -49,43 +51,14 @@ rust_binary(
 rust_test(
     name = "probata_test",
     size = "small",
+    compile_data = ["docs/reference.md"] + glob(["docs/contracts/conformance/*.json"]),
     crate = ":lib",
-    data = glob(["examples/**/*.probata", "src/**/*.rs"], allow_empty = True) + [
+    data = glob(["examples/**/*.probata", "src/**/*.rs", "docs/contracts/conformance/*.json"], allow_empty = True) + [
         "docs/contracts/runtime.md",
         "docs/reference.md",
         "//examples/shop:specs",
         ":extensions",
     ],
-    edition = "2024",
-)
-
-# The library as a program that turns on serde_json's `preserve_order` links it. Its golden tests
-# must see the same fingerprints and ledger bytes as the default build.
-rust_library(
-    name = "lib_preserve_order",
-    srcs = glob(
-        ["src/**/*.rs"],
-        exclude = [
-            "src/main.rs",
-            "src/lsp.rs",
-        ],
-    ),
-    crate_name = "probata",
-    crate_root = "src/lib.rs",
-    edition = "2024",
-    version = "0.3.2",
-    deps = [
-        "@crates_preserve_order//:blake3",
-        "@crates_preserve_order//:serde",
-        "@crates_preserve_order//:serde_json",
-    ],
-)
-
-rust_test(
-    name = "preserve_order_test",
-    size = "small",
-    args = ["canonical::"],
-    crate = ":lib_preserve_order",
     edition = "2024",
 )
 
@@ -172,6 +145,14 @@ sh_test(
 )
 
 sh_test(
+    name = "rename_cli_test",
+    size = "small",
+    srcs = ["tools/rename_cli_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
     name = "methods_test",
     size = "small",
     srcs = ["tools/methods_test.sh"],
@@ -198,14 +179,6 @@ sh_test(
     srcs = ["tools/suite_integration_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata", "extensions/suite/probata-suite"],
-)
-
-sh_test(
-    name = "suite_reverify_test",
-    size = "small",
-    srcs = ["tools/suite_reverify_test.sh"],
-    args = ["$(rootpath :probata)"],
-    data = [":probata", ":extensions"],
 )
 
 sh_test(

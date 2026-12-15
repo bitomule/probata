@@ -401,54 +401,52 @@ An implementation link names a component (all its rules) or a rule (it and its c
 supplies no result: it tells `context` and `graph` which code a rule rests on. See
 [implementation links](impact.md).
 
-## What a rule depends on: `scope`
+## Which code a rule rests on: `implements:`
 
-A rule's checks rest on the code its component owns and on the tests that cite it. A file that
-is neither, such as a pricing table, can be named with `scope`, written first in the rule:
+Code is tied to a spec by a comment in the file itself, on its own line:
 
-```probata
-rule "Shipping price" {
-  scope "config/shipping.toml"
-
-  when: "a basket is checked out"
-  then: "shipping is charged by the parcel's weight and the basket's total"
-  verify: [unit]
-}
+```rust
+// implements: checkout
 ```
 
-A change to a file in scope re-opens the checks of the rule and of its child rules. A scope is not
-ownership: the deletion test is unchanged. A component can declare `scope` too, for every rule.
+```rust
+// implements: checkout/shipping-price
+```
 
-## Ownership and the deletion test
+- `implements: <component>` covers all the rules of the component.
+- `implements: <component>/<rule>` covers that rule and its child rules.
+- A file belongs to the component named by its marks. Two components in one file is error `C002`.
 
-A component says which code it answers for with `owns`:
+A check rests on the tests that cite the rule, the files that `implements:` the rule, its parent or
+its component, the runner's `inputs` and `selectors`, and the boundary and contract of the
+components it `depends on`. A change to one of those files re-opens the check. A judgment of the
+code with no implementing file is refused: "no code to read".
+
+A file that cannot carry a comment (JSON, a lock file, a licence) cannot be tied to a rule. List it
+with `exempt` in its component:
 
 ```probata
 component checkout {
-  owns "src/checkout/"
-  owns not "src/checkout/generated/"
   exempt "BUILD.bazel"
 }
 ```
 
-- `owns` takes an exact file, a folder ending in `/` (everything under it), or a glob where `*`
-  stays inside one folder and `**` crosses folders.
-- `owns not` carves an exception out of the component's own `owns`.
-- `exempt "path"` takes files out of the deletion test entirely (generated or vendored code, docs,
-  configuration). The report lists exempt files, so nothing is hidden silently.
-- Paths are relative to the root that `coverage` measures, with `/`, and without `.` or `..`.
+`exempt "path"` takes a file, a folder ending in `/`, or a glob (`*` stays inside one folder, `**`
+crosses folders) out of the deletion test. The report lists exempt files, so nothing is hidden
+silently. Paths are relative to the root that `coverage` measures, with `/`, and without `.` or `..`.
+
+## The deletion test
 
 The **deletion test** asks: if this code were deleted, which spec would say something is missing?
-`probata coverage` sorts every file git tracks under the root into three groups: files that cite a
-rule (with a mark or an implementation link), files a component owns but that cite no rule, and
-files no spec answers for at all.
+`probata coverage` sorts every file that counts under the root into three groups: files that cite a
+rule, files that only `implements:` a component, and files no spec answers for at all.
 
 ```sh
 probata coverage --root examples/shop
 ```
 
 ```text
-Coverage of examples/shop (8 versioned files)
+Coverage of examples/shop (8 counted files)
 
 Rules
   checkout/shipping-price            — no artifact cites it
@@ -460,9 +458,9 @@ Rules
 Machines (transitions cited by event)
   checkout/Order   [pay ✓, ship ·, deliver ·, cancel ·]
 
-Deletion test (versioned files, without specs)
+Deletion test (counted files, without specs)
   cites a rule             3 files     41 lines
-  owned, no rule cited      1 file     27 lines   src/checkout/order.rs
+  implements only           1 file     27 lines   src/checkout/order.rs
   no spec at all           2 files     15 lines   src/checkout/generated/api.rs, src/legacy/coupons.rs
   → 18% of the lines have no spec (15 of 83)
 
@@ -479,9 +477,8 @@ a test. `order.rs` belongs to `checkout` but cites no rule. `coupons.rs` is code
 for: either it needs a spec or it can go. The errors make the command fail; a `C008` warning alone
 would not.
 
-Only files git tracks count, so the result is the same on every machine. A file can belong to one
-component only; an `owns` that matches nothing, a file owned by two components, or a file both
-owned and exempt are errors.
+Only the files that count are read (see [Files and bytes](reference.md#files-and-bytes)), so the result is the same on every machine. A file can belong to one
+component only: two components in one file (`C002`), or a file both marked and exempt, are errors.
 
 ## Verifying rules
 
@@ -578,7 +575,7 @@ probata validate --root examples/shop
 
 `validate` asks the runner to group the pending checks into tasks, runs each task, and writes a pass
 to the ledger for each check that passes. The fingerprint of a check covers the test files that
-cite it, the code its component owns, the rule's scope, the runner and the meaning of the rule.
+cite it, the files that `implements:` the rule, its parent or its component, the runner and the meaning of the rule.
 Run it again with nothing changed and nothing runs. `--all` runs every check, even those that
 already passed. The complete results of each run go to `.probata/runs/results.json`, which `validate`
 keeps out of git. A check that fails or runs out of time is recorded `unmet` at its fingerprint, so `validate` lists
@@ -650,9 +647,8 @@ probata judge checkout/the-receipt-reads-well met --method look --by agent \
 The judgment rests on the rule, its criteria, the method and its judge, and the content of each
 evidence file: a new capture asks for it again. An `agent` or a `person` judgment also rests on the
 code it reads: the files marked `implements:` the rule (or its component or a parent rule) and the
-files its scopes match, or every file the component owns when nothing is marked as implementing
-the rule. A change to that code asks for it again; a change elsewhere does not. The rule can be
-written before its code: until a scope matches a file and there is code to read, validate lists the
+the files its runner selects. A change to that code asks for it again; a change elsewhere does not. The rule can be
+written before its code: until a file `implements:` the rule and there is code to read, validate lists the
 judgment as missing and `probata judge` refuses it. When the rule must match an approved design, name
 it with `assets: ["design/receipt.png"]`: its content becomes part of what the rule means, so a
 new version of the design reopens the rule's tests and judgments, and the judge reads it beside
@@ -705,7 +701,7 @@ A unit takes the worst state of its parts. `status` exits `1` when a unit failed
 
 ### Staleness
 
-Change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs`, the code `checkout` owns:
+Change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs`, which `implements: checkout`:
 
 ```sh
 probata validate --list --root examples/shop
@@ -729,7 +725,7 @@ holds the pass of that fingerprint.
 Validation is **incremental**. Fingerprints are per check and per unit, and each covers only what
 that item rests on:
 
-- a check's pass: the tests that cite it, the code its component owns, the rule's scope, the
+- a check's pass: the tests that cite it, the files that `implements:` the rule, its parent or its component, the
   runner and the meaning of the rule or event;
 - an adequate judgement: the meaning of the rule or event, the decisions it rests on, the runners
   and every test file that cites it;

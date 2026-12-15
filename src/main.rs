@@ -1,3 +1,4 @@
+// implements: runtime
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -6,17 +7,16 @@ mod lsp;
 
 use probata::diag::{self, Diagnostic, Severity};
 use probata::model::{self, Builder, Model};
-use probata::{changes, context, coverage, ledger, links, lint, rename, syntax, timing, verify};
+use probata::{changes, context, coverage, ledger, links, rename, syntax, timing, verify};
 use probata::{Validation, Workspace, default_specs, load, spec_files};
 
 const USAGE: &str = "\
 probata — an open spec language
 
 usage:
-  probata check [paths…] [--root dir] [--against git-rev] [--max-owned N]
+  probata check [paths…] [--root dir] [--against git-rev]
                                 parse and lint every .probata file (default: specs/ or .); paths start at
-                                --root: the one folder given, or .; warns when a component with checks
-                                owns more than N versioned files (default 200)
+                                --root: the one folder given, or .
   probata fmt [--check] [paths…] rewrite files in the canonical layout; --check only lists them
   probata view [paths…] [--ref component[/id]] [--against git-rev] [--root dir]
                                 print the views of the model as JSON (probata.views/0); clients draw them.
@@ -27,7 +27,7 @@ usage:
                                 against git-rev, by meaning, and says what the change re-opens
   probata coverage [specs…] [--root dir] [--json]
                                 which artifacts cite which rules, and the deletion test over the files
-                                git tracks under --root (default: .)
+                                that count under --root (default: .)
   probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
                                 run the pending checks a runner can do and write a pass to the ledger for each
                                 that passes, then list every item still not valid: checks that failed or have
@@ -44,8 +44,8 @@ usage:
   probata status [specs…] [--root dir] [--json] [--strict]
                                 every rule as passed, failed, stale or not verified, from the ledger
   probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
-                                what applies to some code before working on it: the components that own the
-                                paths (and rules of others that cite them), their rules with how each
+                                what applies to some code before working on it: the components the
+                                paths implement (and rules of others that cite them), their rules with how each
                                 is proven and its state, the decisions they rest on, the contracts they depend
                                 on, and what a change to those files reopens. --changed: the files changed in
                                 the working tree and since the merge-base with <base-rev> (default: upstream,
@@ -94,17 +94,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         eprintln!("--against requires a revision");
         return ExitCode::from(2);
     }
-    let (opts, _, pos) = options(args, &["--root", "--against", "--max-owned"], &[]);
-    let mut limits = lint::Limits::default();
-    if let Some((_, n)) = opts.iter().find(|(k, _)| k == "--max-owned") {
-        match n.parse() {
-            Ok(n) => limits.owned_files = n,
-            Err(_) => {
-                eprintln!("--max-owned takes a number of files");
-                return ExitCode::from(2);
-            }
-        }
-    }
+    let (opts, _, pos) = options(args, &["--root", "--against"], &[]);
     let mut paths: Vec<PathBuf> = pos.iter().map(PathBuf::from).collect();
     // Paths start at the root: --root, else the one folder given, else here.
     let root = match (opts.iter().find(|(f, _)| f == "--root"), paths.as_slice()) {
@@ -118,7 +108,8 @@ fn cmd_check(args: &[String]) -> ExitCode {
     let mut ws = load(&paths, &root);
     if let Some((_,rev)) = opts.iter().find(|(k,_)| k=="--against") {
         let sources = match changes::sources_at(rev,&paths) {
-            Ok(s) => s,
+            Ok((s, unread)) if unread.is_empty() => s,
+            Ok((_, unread)) => { eprintln!("cannot compare ADRs with malformed baseline {}", unread[0].file); return ExitCode::from(2); }
             Err(e) => { eprintln!("{e}"); return ExitCode::from(2); }
         };
         // A historical declaration must never start a historical executable.
@@ -151,9 +142,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         eprintln!("no .probata files found");
         return ExitCode::from(2);
     }
-    // Outside a git repository there are no versioned files to count: W112 needs them.
-    let versioned = coverage::git_files(&root).ok();
-    let diags = ws.check(versioned.as_deref(), &limits);
+    let diags = ws.check();
     for d in &diags {
         println!("{d}");
     }
@@ -315,6 +304,11 @@ fn options(args: &[String], flags: &[&str], switches: &[&str]) -> (Vec<(String, 
 }
 
 fn load_checked(specs: &[PathBuf], root: &Path) -> Option<Workspace> {
+    load_tolerating(specs, root, &[])
+}
+
+/// `load_checked`, but the errors of the codes in `tolerated` do not stop it.
+fn load_tolerating(specs: &[PathBuf], root: &Path, tolerated: &[&str]) -> Option<Workspace> {
     let ws = load(specs, root);
     if ws.files.is_empty() {
         // Nothing to verify is not "everything verified": give each spec folder as its own argument.
@@ -322,7 +316,7 @@ fn load_checked(specs: &[PathBuf], root: &Path) -> Option<Workspace> {
         eprintln!("no .probata files found in {}", given.join(", "));
         return None;
     }
-    let errors: Vec<_> = ws.diags.iter().filter(|d| d.severity == Severity::Error).collect();
+    let errors: Vec<_> = ws.diags.iter().filter(|d| d.severity == Severity::Error && !tolerated.contains(&d.code)).collect();
     if errors.is_empty() {
         return Some(ws);
     }
@@ -333,7 +327,7 @@ fn load_checked(specs: &[PathBuf], root: &Path) -> Option<Workspace> {
     None
 }
 
-/// Validate, judge and status need the files git tracks under the root: exit 2 without.
+/// Validate, judge and status read the files of the root: exit 2 when they cannot.
 fn verification(ws: &Workspace, root: &Path) -> Result<(), ExitCode> {
     verify::context(&ws.model, root).map(|_| ()).map_err(|e| {
         eprintln!("{e}");
@@ -504,7 +498,6 @@ fn cmd_graph(args: &[String]) -> ExitCode {
         Ok(b) => b,
         Err(code) => return code,
     };
-    // States need the files git tracks; outside a repository the graph has none.
     match ws.graph(&root, base.as_ref()) {
         Ok(g) => {
             println!("{}", serde_json::to_string_pretty(&g).unwrap());
@@ -543,18 +536,17 @@ fn cmd_context(args: &[String]) -> ExitCode {
     }
     timing::mark("start");
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
-    // States and what reopens need the files git tracks; outside a repository they are null.
-    let cx = verify::context(&ws.model, &root).ok();
-    if let Some(cx) = &cx {
-        cx.memoize_hashes();
-    }
+    let cx = match verify::context(&ws.model, &root) {
+        Ok(cx) => cx,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    cx.memoize_hashes();
     let scope = if let Some(id) = component {
         context::Scope::Component(id)
     } else if let Some(base) = changed {
-        if cx.is_none() {
-            eprintln!("--changed needs a git repository: {} is not in one", root.display());
-            return ExitCode::from(2);
-        }
         match context::changed_files(&root, base.as_deref()) {
             Ok((base, files)) => context::Scope::Changed { base, files },
             Err(e) => {
@@ -565,7 +557,7 @@ fn cmd_context(args: &[String]) -> ExitCode {
     } else {
         context::Scope::Paths(paths.iter().map(|p| context::relative_to_root(&root, p)).collect())
     };
-    match context::context(&ws.model, &root, &ws.files, cx.as_ref(), &scope) {
+    match context::context(&ws.model, &root, &ws.files, &cx, &scope) {
         Ok(v) => {
             timing::mark("context");
             if json {
@@ -608,7 +600,8 @@ fn cmd_rename(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let (root, specs) = root_and_specs(&opts, specs);
-    let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
+    let moved = matches!(target, rename::Target::Reference(_));
+    let Some(ws) = load_tolerating(&specs, &root, if moved { &["P093"] } else { &[] }) else { return ExitCode::FAILURE };
     let result = ws.rename(&root, from, target);
     match result {
         Ok(report) => {

@@ -1,0 +1,265 @@
+[
+  {
+    "name": "gitignore-counts-without-a-repository",
+    "files": {
+      ".gitignore": "*.log\nbuild/\n",
+      "a.log": "",
+      "build/out.txt": "",
+      "src/a.rs": ""
+    },
+    "counted": [
+      ".gitignore",
+      "src/a.rs"
+    ]
+  },
+  {
+    "name": "probataignore-outranks-gitignore-in-one-folder",
+    "files": {
+      ".gitignore": "x.txt\ny.txt\n",
+      ".probataignore": "!x.txt\ny.txt\nz.txt\n",
+      "x.txt": "",
+      "y.txt": "",
+      "z.txt": ""
+    },
+    "counted": [
+      ".gitignore",
+      ".probataignore",
+      "x.txt"
+    ]
+  },
+  {
+    "name": "the-deeper-folder-decides",
+    "files": {
+      ".gitignore": "*.log\n",
+      "sub/.gitignore": "!keep.log\n",
+      "sub/keep.log": "",
+      "sub/other.log": "",
+      "top.log": ""
+    },
+    "counted": [
+      ".gitignore",
+      "sub/.gitignore",
+      "sub/keep.log"
+    ]
+  },
+  {
+    "name": "nothing-comes-back-from-an-ignored-folder",
+    "files": {
+      ".gitignore": "build/\n!build/keep.txt\n",
+      "build/keep.txt": "",
+      "build/drop.txt": "",
+      "a.txt": ""
+    },
+    "counted": [
+      ".gitignore",
+      "a.txt"
+    ]
+  },
+  {
+    "name": "a-slash-at-the-start-anchors-a-pattern",
+    "files": {
+      ".gitignore": "/top.txt\nnote.txt\n",
+      "top.txt": "",
+      "sub/top.txt": "",
+      "note.txt": "",
+      "sub/note.txt": ""
+    },
+    "counted": [
+      ".gitignore",
+      "sub/top.txt"
+    ]
+  },
+  {
+    "name": "probata-state-and-git-are-not-project-files-at-any-depth",
+    "files": {
+      ".probata/ledger/a/adequate/r.json": "{}",
+      ".probata/runs/results.json": "{}",
+      "examples/shop/.probata/ledger/shop/methods/r/unit.json": "{}",
+      ".git/config": "",
+      "sub/.git": "gitdir: ../.git/modules/sub",
+      "specs/a.probata": "component a;\n",
+      "examples/shop/src/b.rs": ""
+    },
+    "counted": [
+      "examples/shop/src/b.rs",
+      "specs/a.probata"
+    ]
+  },
+  {
+    "name": "what-a-machine-leaves-behind-does-not-count",
+    "files": {
+      ".DS_Store": "",
+      "Thumbs.db": "",
+      "desktop.ini": "",
+      ".idea/x.xml": "",
+      ".vscode/s.json": "",
+      "a.swp": "",
+      "a.swo": "",
+      "b~": "",
+      ".#c": "",
+      "sub/.DS_Store": "",
+      "src/a.rs": ""
+    },
+    "counted": [
+      "src/a.rs"
+    ]
+  },
+  {
+    "name": "a-probataignore-brings-them-back",
+    "files": {
+      ".probataignore": "!.DS_Store\n!.idea/\n",
+      ".DS_Store": "",
+      ".idea/x.xml": "",
+      "sub/.DS_Store": "",
+      "Thumbs.db": ""
+    },
+    "counted": [
+      ".DS_Store",
+      ".idea/x.xml",
+      ".probataignore",
+      "sub/.DS_Store"
+    ]
+  },
+  {
+    "name": "paths-sort-by-their-bytes",
+    "files": {
+      "b.txt": "",
+      "C.txt": "",
+      "a/b.txt": "",
+      "a.txt": "",
+      "é.txt": "",
+      "z.txt": "",
+      "_.txt": ""
+    },
+    "counted": [
+      "C.txt",
+      "_.txt",
+      "a.txt",
+      "a/b.txt",
+      "b.txt",
+      "z.txt",
+      "é.txt"
+    ]
+  },
+  {
+    "name": "a-probataignore-above-outranks-a-gitignore-below",
+    "files": {
+      "up/.probataignore": "!x.log\n",
+      "up/low/.gitignore": "*.log\n",
+      "up/low/x.log": "",
+      "up/low/z.log": ""
+    },
+    "counted": [
+      "up/.probataignore",
+      "up/low/.gitignore",
+      "up/low/x.log"
+    ]
+  },
+  {
+    "name": "a-probataignore-below-outranks-a-gitignore-above",
+    "files": {
+      "down/.gitignore": "!y.log\n",
+      "down/low/.probataignore": "y.log\n",
+      "down/low/y.log": "",
+      "down/low/z.log": ""
+    },
+    "counted": [
+      "down/.gitignore",
+      "down/low/.probataignore",
+      "down/low/z.log"
+    ]
+  },
+  {
+    "name": "a-probataignore-in-a-folder-brings-back-a-default-exclusion-below-it",
+    "files": {
+      ".DS_Store": "",
+      "sub/.probataignore": "!.DS_Store\n",
+      "sub/.DS_Store": "",
+      "sub/deeper/.DS_Store": "",
+      "other/.DS_Store": ""
+    },
+    "counted": [
+      "sub/.DS_Store",
+      "sub/.probataignore",
+      "sub/deeper/.DS_Store"
+    ]
+  },
+  {
+    "name": "a-probataignore-brings-back-a-default-folder",
+    "files": {
+      ".probataignore": "!.idea/\n",
+      ".idea/a.xml": "",
+      ".vscode/b.json": ""
+    },
+    "counted": [
+      ".idea/a.xml",
+      ".probataignore"
+    ]
+  },
+  {
+    "name": "a-deeper-probataignore-leaves-out-again-what-one-above-brought-back",
+    "files": {
+      ".probataignore": "!.DS_Store\n",
+      ".DS_Store": "",
+      "sub/.probataignore": ".DS_Store\n",
+      "sub/.DS_Store": "",
+      "sub/f.txt": ""
+    },
+    "counted": [
+      ".DS_Store",
+      ".probataignore",
+      "sub/.probataignore",
+      "sub/f.txt"
+    ]
+  },
+  {
+    "name": "every-default-exclusion",
+    "files": {
+      ".DS_Store": "",
+      "Thumbs.db": "",
+      "desktop.ini": "",
+      ".idea/a.xml": "",
+      ".vscode/b.json": "",
+      "x.swp": "",
+      "x.swo": "",
+      "x.txt~": "",
+      ".#x.txt": "",
+      "x.txt": ""
+    },
+    "counted": [
+      "x.txt"
+    ]
+  },
+  {
+    "name": "a-gitignore-can-ignore-a-folder-of-a-nested-project",
+    "files": {
+      "examples/shop/.gitignore": "build/\n",
+      "examples/shop/build/out.txt": "",
+      "examples/shop/src/a.rs": ""
+    },
+    "counted": [
+      "examples/shop/.gitignore",
+      "examples/shop/src/a.rs"
+    ]
+  },
+  {
+    "name": "a-git-folder-below-the-root-is-not-entered",
+    "files": {
+      "sub/.git/config": "",
+      "sub/a.txt": ""
+    },
+    "counted": [
+      "sub/a.txt"
+    ]
+  },
+  {
+    "name": "a-git-file-of-a-worktree-or-a-submodule-does-not-count",
+    "files": {
+      "mod/.git": "gitdir: ../.git/modules/mod\n",
+      "mod/a.txt": ""
+    },
+    "counted": [
+      "mod/a.txt"
+    ]
+  }
+]

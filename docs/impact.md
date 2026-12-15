@@ -1,10 +1,10 @@
 # Incremental verification in 0.2
 
-In a Git repository, write the following in `specs/orders.probata`.
+In your project, write the following in `specs/orders.probata`.
 
 ```probata
 component orders {
-  scope "config/orders/"
+  exempt "config/orders.json"
 }
 
 method unit;
@@ -18,10 +18,8 @@ rule "Buyers can change an order" {
 }
 ```
 
-A path is relative to the project root. Remove the example scope if your
-project has no such directory. A rule can declare additional `scope "path"`
-entries before its properties. Descendants inherit all ancestor and component
-scopes. Use scopes for resources or common inputs. Keep runner setup in another
+A path is relative to the project root. Remove the example `exempt` if your
+project has no such file. Keep runner setup in another
 file in the same specs directory if needed. A project can start with bare
 methods and add a runner or installed capability later.
 
@@ -37,13 +35,12 @@ A component name applies to all of its rules. A parent applies to itself and
 its descendants. Repeated links are combined. This is a whole-file association,
 even if the comment is near a function. Use the same comment style as test
 marks. The scanner recognises comment prefixes, without parsing the host
-language. Exempt files are ignored. Binary files, specs, files over 4 MiB and
-untracked files do not supply comment links. Declare a scope for those tracked
-inputs that cannot carry a comment. A bare production link supplies no evidence.
+language. A file belongs to the component its marks name; two components in one file is error `C002`. Exempt files are ignored. Binary files, specs, files over 4 MiB and
+ignored files do not supply comment links. List files that cannot carry a comment
+(JSON, lock files, licences) with `exempt`. A bare production link supplies no evidence.
 
-Put a test mark by the test and add the files to Git. In Python the mark is
-`# spec: orders/cancel-before-dispatch [unit]`. Use `git add -N` for new files
-when you want to keep edits unstaged. Run the following from the project root.
+Put a test mark by the test. In Python the mark is
+`# spec: orders/cancel-before-dispatch [unit]`. Run the following from the project root.
 
 ```sh
 probata check
@@ -64,11 +61,10 @@ review of its direct children. Reviewers should read the validation skill.
   A changed test can also invalidate its adequacy review. The parent design
   review depends on the children's contracts. Descendant failures still affect
   the overall parent status.
-- A direct runner includes test sources, mapped files, inherited scopes,
-  component ownership, runner and configured inputs. A package also keeps
+- A direct runner includes test sources, files that `implements:` the rule, its parent or its component, the runner and its configured inputs, and the boundary and contract of the components it `depends on`. A package also keeps
   unclassified files and build selectors as shared inputs. Checks without
   explicit implementation links retain the package's broad fallback.
-- `owns` and explicit runner inputs remain additive. An annotation cannot
+- Marks and explicit runner inputs remain additive. An annotation cannot
   narrow a directory already declared as a common input.
 - The author must include indirect or runtime dependencies. A file with an
   incorrect but valid association may give incomplete selection. Inspect
@@ -79,12 +75,6 @@ review of its direct children. Reviewers should read the validation skill.
 ## Client data
 
 `coverage --json` exposes direct `implements` links separately from citations.
-`graph` exposes effective `implementation_files`, optional `scope`,
-`scope_local`, `scope_files` and `parent` on rules. The file's `scoped_by`
-in `context --json` includes implementation and scope matches. Local review
+`graph` exposes effective `implementation_files` and `parent` on rules. The file's `implemented_by`
+in `context --json` lists its `implements:` marks. Local review
 notes in graph output can contain private text. Inspect an export before sharing.
-
-The index under the Git common directory, `probata/marks-3`, uses blob IDs,
-a checksum and atomic replacement. Changed files are scanned from disk.
-A missing or corrupt index is rebuilt. Unresolved merge entries block
-verification. Keep run output local. A fresh checkout builds its own index.

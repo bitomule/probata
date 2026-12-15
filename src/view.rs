@@ -1,3 +1,4 @@
+// implements: projections
 //! `probata view`: the views of the model as data. Probata never draws; clients do.
 //!
 //! Every item carries its full reference (`component/rule`) and its `source`
@@ -175,12 +176,8 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
 
 fn component_view(model: &Model, c: &Component) -> Value {
     json!({
-            "owns_rest": c.owns_rest.is_some(),
-            "regenerates": c.regenerates.iter().map(|o| &o.path).collect::<Vec<_>>(),
             "boundaries": c.boundaries.iter().map(|b| crate::boundaries::json(model, c, b)).collect::<Vec<_>>(),
             "id": c.id, "files": c.files,
-            "owns": c.owns.iter().map(|o| &o.path).collect::<Vec<_>>(),
-            "owns_not": c.owns_not.iter().map(|o| &o.path).collect::<Vec<_>>(),
             "exempt": c.exempt.iter().map(|e| json!({ "path": e.path, "source": source(&e.loc) })).collect::<Vec<_>>(),
             "depends": c.depends.iter().map(|d| &d.component).collect::<Vec<_>>(),
             "rules": c.rules.len(), "machines": c.machines.len(), "decisions": c.decisions.len(),
@@ -191,7 +188,7 @@ fn component_view(model: &Model, c: &Component) -> Value {
 mod tests {
     use super::*;
 
-    const SRC: &str = "component x;\n\nowns src/;\nowns not src/gen/;\nexempt \"docs/\";\n\nmethod unit;\n\nrule \"Decide\" {\n  when: \"bad\"\n  then: \"refuse\"\n  verify: [unit]\n}\n\nmachine M {\n  verify: [unit];\n  states a*, b!;\n  go: a -> b;\n}\n";
+    const SRC: &str = "component x;\n\nexempt \"docs/\";\n\nmethod unit;\n\nrule \"Decide\" {\n  when: \"bad\"\n  then: \"refuse\"\n  verify: [unit]\n}\n\nmachine M {\n  verify: [unit];\n  states a*, b!;\n  go: a -> b;\n}\n";
 
     fn names(only: &str) -> Vec<String> {
         let (model, diags) = crate::analyze(&[("x.probata".into(), SRC.into())]);
@@ -209,11 +206,9 @@ mod tests {
     }
 
     #[test]
-    fn components_list_ownership_and_dependencies() {
+    fn components_list_exemptions_and_dependencies() {
         let (model, _) = crate::analyze(&[("x.probata".into(), SRC.into())]);
         let c = &views(&model, None)["components"][0];
-        assert_eq!(c["owns"], json!(["src/"]));
-        assert_eq!(c["owns_not"], json!(["src/gen/"]));
         assert_eq!(c["exempt"][0]["path"], json!("docs/"));
         assert_eq!(c["depends"], json!([]));
     }

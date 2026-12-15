@@ -1,3 +1,4 @@
+// implements: clients
 //! `probata lsp`: a language server over stdio.
 //!
 //! Every change re-analyses the whole workspace (the `.probata` files on disk, with the open
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 use probata::diag::Severity;
 use probata::model::{Loc, Model};
 
-const TOP: &[&str] = &["component", "depends", "term", "rule", "machine", "adr", "boundary", "method", "runner", "owns", "exempt", "scope", "regenerates"];
+const TOP: &[&str] = &["component", "depends", "term", "rule", "machine", "adr", "boundary", "method", "runner", "exempt"];
 const MACHINE: &[&str] = &["verify", "states"];
 
 struct Server {

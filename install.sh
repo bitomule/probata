@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# implements: distribution
 # Builds probata with Bazel, puts it in ~/.local/bin, and installs the VS Code extension.
 # Safe to run again: it rebuilds and reinstalls.
 set -euo pipefail

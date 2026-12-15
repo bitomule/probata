@@ -1,4 +1,5 @@
-//! Probata as a library: read specs from a folder, a git commit or proposed files, check them,
+// implements: library
+//! Probata as a library: read specs from a folder, a git revision or proposed files, check them,
 //! say what is left to validate, run and record it, and write them back canonically.
 //! Reading never runs a method nor writes a file. The command line and the language server are
 //! the `cli` feature's binary.
@@ -7,6 +8,7 @@ pub mod canonical;
 pub mod changes;
 pub mod context;
 pub mod coverage;
+pub mod folder;
 pub mod diag;
 pub mod process;
 pub mod fmt;
@@ -16,7 +18,6 @@ pub mod model;
 pub mod methods;
 pub mod render;
 pub mod boundaries;
-pub mod functions;
 pub mod rename;
 pub mod ledger;
 pub mod syntax;
@@ -32,6 +33,9 @@ pub mod api;
 
 #[cfg(test)]
 mod library_tests;
+
+#[cfg(test)]
+mod conformance;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -51,52 +55,33 @@ fn lexical(path: &Path) -> PathBuf {
     path.components().filter(|c| *c != std::path::Component::CurDir).collect()
 }
 
-/// Whether reading the folder under `paths` reads the file named `name`, were it on disk.
+/// Whether reading the folder under `paths` reads the file named `name`, were it on disk: a spec
+/// outside the folders `skipped_dir` names. Ignore files decide only what the walk of a folder on
+/// disk counts.
 pub fn selects(paths: &[PathBuf], name: &Path) -> bool {
     let name = lexical(name);
     name.extension().is_some_and(|e| e == "probata")
         && paths.iter().any(|p| {
-            name.strip_prefix(lexical(p))
-                .is_ok_and(|below| below.parent().into_iter().flat_map(Path::components).all(|c| !skipped_dir(c.as_os_str())))
+            let p = lexical(p);
+            name.strip_prefix(&p).is_ok_and(|below| {
+                below.parent().into_iter().flat_map(Path::components).all(|c| !skipped_dir(c.as_os_str()))
+            })
         })
 }
 
-/// Every `.probata` file under the given paths, sorted, skipping the folders `skipped_dir` names.
+/// Every `.probata` file under the given paths, sorted: the files the walk of a root counts
+/// (`folder::files`), less the folders `skipped_dir` names. A path that is a file is itself.
 pub fn spec_files(paths: &[PathBuf]) -> Vec<PathBuf> {
-    fn walk(root: &PathBuf, p: &Path, out: &mut Vec<PathBuf>) {
-        if p.is_file() {
-            if selects(std::slice::from_ref(root), p) {
-                out.push(p.to_path_buf());
-            }
-            return;
-        }
-        let Ok(rd) = std::fs::read_dir(p) else { return };
-        for e in rd.flatten() {
-            let path = e.path();
-            // The entry's type comes with the folder listing: a plain file costs no `stat`.
-            match e.file_type() {
-                // A linked folder inside a project is another view of files found elsewhere (Bazel's
-                // `bazel-*` links into its output tree): following it would read each spec twice.
-                Ok(t) if t.is_symlink() && path.is_dir() => continue,
-                Ok(t) if t.is_dir() => {
-                    if skipped_dir(&e.file_name()) {
-                        continue;
-                    }
-                }
-                Ok(t) if t.is_file() => {
-                    if selects(std::slice::from_ref(root), &path) {
-                        out.push(path);
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-            walk(root, &path, out);
-        }
-    }
     let mut out = vec![];
     for p in paths {
-        walk(p, p, &mut out);
+        if p.is_file() {
+            if lexical(p).extension().is_some_and(|e| e == "probata") {
+                out.push(p.clone());
+            }
+            continue;
+        }
+        let walked = folder::walk(p, |name| !skipped_dir(name));
+        out.extend(walked.into_iter().flatten().filter(|rel| rel.extension().is_some_and(|e| e == "probata")).map(|rel| p.join(rel)));
     }
     out.sort();
     out.dedup();
@@ -132,7 +117,7 @@ pub fn sources(source: &Source, paths: &[PathBuf]) -> Result<(Vec<(String, Strin
             let (mut texts, mut diags) = (vec![], vec![]);
             for f in spec_files(paths) {
                 let name = f.display().to_string();
-                match std::fs::read_to_string(&f) {
+                match std::fs::read(&f).map_err(|e| e.to_string()).and_then(folder::spec_text) {
                     Ok(s) => texts.push((name, s)),
                     Err(e) => {
                         let mut d = Diagnostic::error(Default::default(), "P000", format!("cannot read: {e}"));
@@ -143,13 +128,13 @@ pub fn sources(source: &Source, paths: &[PathBuf]) -> Result<(Vec<(String, Strin
             }
             (texts, diags)
         }
-        Source::Commit(rev) => (changes::sources_at(rev, paths)?, vec![]),
+        Source::Commit(rev) => changes::sources_at(rev, paths)?,
         Source::Proposed { base, files } => {
             let (mut texts, mut diags) = sources(base, paths)?;
             for (name, text) in files.iter() {
                 texts.retain(|(n, _)| lexical(Path::new(n)) != lexical(Path::new(name)));
                 match text {
-                    Some(t) if selects(paths, Path::new(name)) => texts.push((name.clone(), t.clone())),
+                    Some(t) if selects(paths, Path::new(name)) => texts.push((name.clone(), folder::proposed_text(t))),
                     Some(_) => {
                         let message = format!("proposed file `{name}` is not a spec under the paths read: it is not read");
                         let mut d = Diagnostic::warning(Default::default(), "W114", message);
@@ -187,7 +172,7 @@ pub fn load(paths: &[PathBuf], root: &Path) -> Workspace {
 impl Workspace {
     pub fn ensure_current(&self) -> Result<(), String> {
         if spec_files(&self.spec_roots) != self.files || self.files.iter().zip(&self.source_hashes).any(|(file, expected)| {
-            std::fs::read(file).map_or(true, |s| blake3::hash(&s) != *expected)
+            std::fs::read(file).map_or(true, |s| blake3::hash(&folder::normalized(s)) != *expected)
         }) {
             return Err("specs changed during verification, run probata validate again".into());
         }

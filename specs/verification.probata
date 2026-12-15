@@ -1,8 +1,4 @@
-component verification {
-  owns "src/methods.rs"
-  owns "src/reviews.rs"
-  owns "src/functions.rs"
-}
+component verification;
 
 rule "Reviewers can distinguish current results from work still to do" {
   rule "Only requested results count" {
@@ -12,7 +8,7 @@ rule "Reviewers can distinguish current results from work still to do" {
   }
 
   rule "Verify current inputs" {
-    when: "A runner needs a tracked input and a rule to produce a result"
+    when: "A runner needs an input that counts and a rule to produce a result"
     then: "Report an unreadable project if the required input is missing on disk. Refuse to credit a run if the rule changes during execution."
     verify: [cli]
   }
@@ -57,19 +53,19 @@ rule "People and agents judge what tests cannot" {
 
   rule "Record a judgment" {
     when: "A judge runs `probata judge <ref> met|unmet --method <name> --by agent|person --reasoning <text>`"
-    then: "Refuse a judge other than the method's. Record the verdict at a fingerprint of the rule's meaning and criteria, the method, its judge and the evidence files it names. An evidence file git tracks but that cannot be read from disk is named by validate, which lists the judgment as missing, and recording it is refused, even when the other evidence files are readable. Validate lists the judgment until it is recorded, again when any of those changes, and as failed while it is unmet. Pending judgments do not hold back the adequate review of the rule's tests."
+    then: "Refuse a judge other than the method's. Record the verdict at a fingerprint of the rule's meaning and criteria, the method, its judge and the evidence files it names. An evidence file that counts but cannot be read is named by validate, which lists the judgment as missing, and recording it is refused, even when the other evidence files are readable. Validate lists the judgment until it is recorded, again when any of those changes, and as failed while it is unmet. Pending judgments do not hold back the adequate review of the rule's tests."
     verify: [unit, cli]
   }
 
   rule "A code judgment rests on the code it reads" {
     when: "An agent or a person method judges a rule, and a file changes"
-    then: "Its fingerprint also rests on the content of the files marked `implements:` the rule, its component or a parent rule, and of the files the rule's scopes match; when nothing is marked as implementing the rule, on every file its component owns instead. A change to one of those files reopens the judgment, and a change to any other file leaves it valid. Validate lists those files for the judge to read."
+    then: "Its fingerprint also rests on the content of the files marked `implements:` the rule, its component or a parent rule. A change to one of those files reopens the judgment, and a change to any other file leaves it valid. Validate lists those files for the judge to read."
     verify: [unit, cli]
   }
 
   rule "A code judgment needs code to read" {
-    when: "An agent or a person method judges a rule whose scope matches no tracked file, or that has no code to read: no file is marked as implementing it, matches its scopes or belongs to its component"
-    then: "The specs stay valid before the code exists. Validate lists the judgment as missing, naming the scope that matches no file or saying there is no code to read, and recording it is refused until there is. A scope whose files are removed after a judgment reopens it the same way, and so does a file it reads that git still tracks but that cannot be read from disk, even when the other files it reads are readable."
+    when: "An agent or a person method judges a rule that has no code to read: no file is marked as implementing it, its parent or its component"
+    then: "The specs stay valid before the code exists. Validate lists the judgment as missing, saying there is no code to read, and recording it is refused until there is. A file it reads that git still tracks but that cannot be read from disk, even when the other files it reads are readable."
     verify: [unit]
   }
 }
@@ -77,7 +73,7 @@ rule "People and agents judge what tests cannot" {
 rule "Results say what they rest on" {
   rule "Entries keep their inputs" {
     when: "Probata records a pass, a judgment or a review"
-    then: "Its fingerprint is the digest of a list of inputs, each a role (meaning, method, test, test-function, owned, contract, evidence…), an id (a path, a name or `rule`) and a digest, never content. The newest entry of each ledger file keeps that list; older entries keep only their fingerprints. A child counts in its parent's review by its meaning, so renaming it keeps the review."
+    then: "Its fingerprint is the digest of a list of inputs, each a role (meaning, method, test, implementation, contract, evidence…), an id (a path, a name or `rule`) and a digest, never content. The newest entry of each ledger file keeps that list; older entries keep only their fingerprints. A child counts in its parent's review by its meaning, so renaming it keeps the review."
     verify: [unit, cli]
   }
 
@@ -89,25 +85,13 @@ rule "Results say what they rest on" {
 
   rule "Other components count through their contracts" {
     when: "A rule's component depends on another component"
-    then: "A change to the other component's boundaries or the contract files they name reopens the rule's checks; a change to its code does not, unless the runner runs a suite, whose tests can read any file. A contract that is not a versioned file, or that git tracks but that cannot be read from disk, stops validate and names it, so no result rests on it. For an extension method, files no component owns and the files that select its tests still count."
+    then: "A change to the other component's boundaries or the contract files they name reopens the rule's checks; a change to its code does not. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For an extension method, files no other component marks `implements:` and the files that select its tests still count."
     verify: [cli]
-  }
-
-  rule "Adequacy follows the marked test function" {
-    when: "A test file marks the rule and Probata can delimit its functions"
-    then: "The adequacy review rests on the marked function, the helpers of the same file it calls (and theirs) and the lines outside every function, not on the rest of the file. A file whose functions cannot all be delimited, a function no function follows within eight lines of its mark, or a Python test that takes fixtures by name counts whole."
-    verify: [unit, cli]
-  }
-
-  rule "The slice keeps every helper a test names" {
-    when: "The marked test or a helper it keeps names a function of the same file, called or passed as a value"
-    then: "The slice keeps every definition of that name, so removing an assertion from any of them changes it. When a kept function uses a macro the file defines, whose expansion can name helpers the source never spells out, the test counts whole."
-    verify: [unit]
   }
 
   rule "A controlled change reopens only what it touches" {
     when: "One thing changes after every check, review and judgment was recorded"
-    then: "Changed production code reopens its rules' checks and keeps their adequacy; a changed assertion helper reopens the checks and the adequacy of the tests that call it; a changed child reopens its own check and its parent's review, not its siblings; a comment in a spec or a file nothing rests on reopens nothing; a changed asset reopens the rules that name it; a lost mark leaves its check untested; and validating again right after recording reopens nothing."
+    then: "Changed production code reopens its rules' checks and keeps their adequacy; a changed test file reopens the checks and the adequacy of every rule whose tests it holds; a changed child reopens its own check and its parent's review, not its siblings; a comment in a spec or a file nothing rests on reopens nothing; a changed asset reopens the rules that name it; a lost mark leaves its check untested; and validating again right after recording reopens nothing."
     verify: [cli]
   }
 }

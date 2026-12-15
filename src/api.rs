@@ -1,3 +1,4 @@
+// implements: library
 //! The operations a program runs over a read workspace. The command line calls these and only
 //! parses arguments and prints.
 
@@ -7,7 +8,7 @@ use serde_json::Value;
 
 use crate::changes::Baseline;
 use crate::diag::{Diagnostic, Severity};
-use crate::{Source, Workspace, changes, context, coverage, graph, ledger, lint, methods, rename, syntax, verify, view};
+use crate::{Source, Workspace, changes, context, graph, ledger, lint, methods, rename, syntax, verify, view};
 
 /// What `validate` does before it lists what is left.
 #[derive(Clone, Copy, Default)]
@@ -33,11 +34,10 @@ impl Workspace {
         self.diags.iter().filter(|d| d.severity == Severity::Error)
     }
 
-    /// What `check` reports: the diagnostics of the specs, and, given the versioned files, the
-    /// warnings about validations that rest on far more than they verify.
-    pub fn check(&self, files: Option<&[String]>, limits: &lint::Limits) -> Vec<Diagnostic> {
+    /// What `check` reports: the diagnostics of the specs and the warnings about methods that run the same.
+    pub fn check(&self) -> Vec<Diagnostic> {
         let mut out = self.diags.clone();
-        out.extend(lint::check(&self.model, files, limits));
+        out.extend(lint::check(&self.model));
         out.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
         out
     }
@@ -74,6 +74,7 @@ impl Workspace {
 
     /// Records a validator's judgement; returns the ledger file written.
     pub fn judge(&self, root: &Path, args: &verify::JudgeArgs) -> Result<PathBuf, String> {
+        self.ensure_current()?;
         verify::judge(&verify::context(&self.model, root)?, args)
     }
 
@@ -84,10 +85,10 @@ impl Workspace {
         verify::status(&cx)
     }
 
-    /// The graph (`probata.graph/0`); states need a git repository at `root`, else they are null.
+    /// The graph (`probata.graph/0`); states come from the ledger under `root`: an error when its files cannot be read.
     pub fn graph(&self, root: &Path, base: Option<&Baseline>) -> Result<Value, String> {
-        let cx = verify::context(&self.model, root).ok();
-        graph::graph(&self.model, cx.as_ref(), base)
+        let cx = verify::context(&self.model, root)?;
+        graph::graph(&self.model, Some(&cx), base)
     }
 
     /// The views (`probata.views/0`), of one reference or all.
@@ -97,7 +98,7 @@ impl Workspace {
     }
 
     /// What changed since `base`, by meaning: counts of new, changed, moved, renamed, removed
-    /// and unchanged items, and what that reopens when `root` is a git repository.
+    /// and unchanged items, and what that reopens, when the files under `root` can be read.
     pub fn diff(&self, root: &Path, base: &Baseline) -> Value {
         let cx = verify::context(&self.model, root).ok();
         changes::summary(base, &self.model, cx.as_ref())
@@ -105,23 +106,22 @@ impl Workspace {
 
     /// What applies to some code before working on it (`probata.context/0`).
     pub fn context(&self, root: &Path, scope: &context::Scope) -> Result<Value, String> {
-        let cx = verify::context(&self.model, root).ok();
-        if let Some(cx) = &cx {
-            cx.memoize_hashes();
-        }
-        context::context(&self.model, root, &self.files, cx.as_ref(), scope)
+        let cx = verify::context(&self.model, root)?;
+        cx.memoize_hashes();
+        context::context(&self.model, root, &self.files, &cx, scope)
     }
 
     /// Renames a rule, rewriting its marks and references and moving its ledger files.
     pub fn rename(&self, root: &Path, from: &str, target: rename::Target) -> Result<rename::Report, String> {
-        let files = coverage::git_files(root)?;
+        let files = crate::folder::files(root)?;
         rename::rename(&self.model, &self.files, root, &files, from, target)
     }
 }
 
 /// The specs from `source` as the baseline of a comparison, labelled `rev`.
 pub fn baseline(source: &Source, paths: &[PathBuf], rev: &str) -> Result<Baseline, String> {
-    Ok(Baseline::from_sources(rev, &crate::sources(source, paths)?.0))
+    let (sources, unread) = crate::sources(source, paths)?;
+    Ok(Baseline::from_read(rev, &sources, &unread))
 }
 
 /// A spec's text in the canonical layout: comments, Unicode and the meaning are kept.

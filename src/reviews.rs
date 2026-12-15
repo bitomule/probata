@@ -1,4 +1,4 @@
-// implements: discovery/inherit-implementation-inputs verification
+// implements: discovery/inherit-implementation-inputs
 //! A composition judgement covers the parent and its direct children's contracts.
 //! Execution and adequacy still belong to each rule separately.
 use crate::{
@@ -26,7 +26,9 @@ fn contract(cx: &Context, c: &Component, r: &Rule) -> Value {
         "ref":l.path,"digest":crate::links::find_decision(cx.model,&l.path).map(verify::decision_hash)
     })).collect();
     let mut meaning = crate::changes::meaning(r);
-    meaning.insert("props".into(), crate::rules::props_json(&r.props));
+    let mut props = crate::rules::props_json(&r.props);
+    crate::links::blank_references_in(&mut props);
+    meaning.insert("props".into(), props);
     for field in ["title", "parent", "has_children", "rests_on"] {
         meaning.remove(field);
     }

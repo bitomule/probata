@@ -15,7 +15,7 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 
 | Kind | Action |
 | --- | --- |
-| `untested` | Return the missing citation to the author with its spec location and method if present. For method rules each automated method needs its own mark in a Git-tracked file. |
+| `untested` | Return the missing citation to the author with its spec location and method if present. For method rules each automated method needs its own mark in a file that counts. |
 | `unrun` | A test cites the method but the project has no runner for it. Report the method and test location to the author. |
 | `test` | Run pending work as described below. |
 | `judgment` | A check that a person or an agent makes instead of a test. Judge it as described below once its `read` list names no missing file. |
@@ -64,3 +64,5 @@ probata judge <component/rule|component/Machine/event> <met|unmet> --kind adequa
 ## Close the round
 
 Run `probata validate` again. Report unresolved items by reference with findings and next steps for the author. List manual reminders separately. A clean result says nothing about whether someone has performed them. Keep the generated `.probata/ledger/` with the reviewed change according to the project's workflow. Keep local reasoning in `.probata/runs/judgements.jsonl` out of version control.
+
+<!-- implements: clients -->

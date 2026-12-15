@@ -33,3 +33,5 @@ hands views out as JSON; it never draws.
 
 The example in `examples/shop/` passes `probata check` and is used throughout both documents;
 `extensions/` holds generic extensions to copy into a project.
+
+<!-- implements: repository -->

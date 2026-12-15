@@ -79,17 +79,12 @@ class Corpus(unittest.TestCase):
         self.assertNotIn("error[", out)
         self.assertEqual(out.count("warning["), 1, out)
 
-    def test_the_global_suite_runs_with_the_marks_and_shared_targets_run_once(self):
+    def test_shared_targets_run_once(self):
         # Every check passes; the adequate reviews are left, so validate still exits 1.
         self.cli(1, "validate")
         self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test",
-                                       "//tests:shipping_test", "//tests:smoke_test"])
+                                       "//tests:shipping_test"])
         self.assertEqual([i for i in self.items() if i[0] == "test"], [])
-
-    def test_a_failing_test_of_the_suite_alone_credits_no_check_of_its_method(self):
-        self.cli(1, "validate", env={"FAIL": "//tests:smoke_test"})
-        open_tests = sorted((s, m) for k, s, m, _ in self.items() if k == "test")
-        self.assertEqual(open_tests, [("billing/refund-what-is-left", "unit"), ("billing/refunds-are-recorded", "unit")])
 
     def test_a_judgment_stays_valid_until_what_it_read_changes(self):
         self.cli(1, "validate")
@@ -198,35 +193,12 @@ class Corpus(unittest.TestCase):
         self.assertEqual(self.runs(), [])
         self.cli(0, "validate", "--all")
         self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test",
-                                       "//tests:shipping_test", "//tests:smoke_test"])
+                                       "//tests:shipping_test"])
         # Delivery is allowed: validate finds nothing left and the ledger is committed with the work.
         self.cli(0, "validate", "--list")
         self.git("add", ".")
         self.commit("deliver")
         self.cli(0, "validate", "--list")
-
-    # spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/a-change-only-the-suite-reads-is-found-incrementally [cli]
-    def test_a_change_only_the_suite_reads_fails_its_checks_incrementally(self):
-        self.cli(1, "validate")
-        for rule, wrong in WRONG.items():
-            self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
-        self.cli(0, "validate", "--list")
-        self.runs()
-        parcels = self.root / "src" / "shipping" / "parcels.py"
-        parcels.write_text(parcels.read_text().replace("return 4 if", "return 5 if"))
-        shipping = self.root / "tests" / "shipping_test.py"
-        shipping.write_text(shipping.read_text().replace("price(1) == 4", "price(1) == 5"))
-        both = ["billing/refund-what-is-left", "billing/refunds-are-recorded"]
-        self.assertEqual(self.unit_checks(), [(rule, "stale") for rule in both])
-        self.assertIn("changed suite src/shipping/parcels.py", self.cli(1, "validate", "--list", "--why"))
-        out = self.cli(1, "validate", stdout=True)
-        self.assertIn("//tests:smoke_test", self.runs(), "a plain validate runs the suite again")
-        self.assertEqual(self.unit_checks(), [(rule, "unmet") for rule in both])
-        for rule in both:
-            line = next(l for l in out.splitlines() if l.startswith(f"\u2717 {rule}[unit]"))
-            self.assertIn("//tests:smoke_test", line)
-        self.cli(1, "validate", "--all")
-        self.assertEqual(self.unit_checks(), [(rule, "unmet") for rule in both], "--all agrees")
 
     def commit(self, message):
         self.git("-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-qm", message)

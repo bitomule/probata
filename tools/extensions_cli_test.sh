@@ -19,9 +19,7 @@ import unittest
 PROBATA = sys.argv.pop()
 EXTENSIONS = Path(sys.argv.pop())
 
-SPEC = '''component billing {
-  owns "src/"
-}
+SPEC = '''component billing;
 
 method surface uses contract/snapshot;
 method cli uses suite/command;
@@ -64,6 +62,7 @@ class Extensions(unittest.TestCase):
         (self.root / "specs").mkdir()
         (self.root / "contracts").mkdir()
         (self.root / "specs" / "billing.probata").write_text(SPEC)
+        (self.root / "specs" / "extensions.probata").write_text("component extensions;\n")
         (self.root / "src" / "surface.py").write_text(f"print({SURFACE!r}, end='')\n")
         (self.root / "contracts" / "surface.txt").write_text(CONTRACT)
         (self.root / "run_tests.py").write_text("# " + "spec: billing/refunds-are-paid [cli]\nraise SystemExit(0)\n")
@@ -196,6 +195,27 @@ class Extensions(unittest.TestCase):
         (self.root / "src" / "surface.py").write_text("raise SystemExit(4)\n")
         ran = {r["check"]: r for r in json.loads(self.cli(1, "validate", "--json"))["ran"]}
         self.assertIn("the command exited 4", ran["billing/the-surface-is-the-contract[surface]"]["detail"])
+
+    # spec: extensions/validation-runs-what-a-runner-can-and-lists-the-rest [cli]
+    def test_a_report_of_another_command_is_not_imported(self):
+        self.install_all()
+        spec = self.root / "specs" / "billing.probata"
+        spec.write_text(SPEC.replace('["python3", "run_tests.py"]', '["python3", "run_tests.py", "pass"]'))
+        (self.root / "run_tests.py").write_text("# " + "spec: billing/refunds-are-paid [cli]\nimport sys\nsys.exit(0 if sys.argv[1] == 'pass' else 1)\n")
+        shutil.copytree(self.root, self.tmp / "other", symlinks=True)
+        report = self.tmp / "result.json"
+        self.cli(1, "validate", "--report", str(report))
+        other = self.tmp / "other"
+        (other / "specs" / "billing.probata").write_text(spec.read_text().replace('"pass"]', '"fail"]'))
+        before = subprocess.run([PROBATA, "validate", "--list", "--json"], cwd=other, capture_output=True, text=True).stdout
+        refused = subprocess.run([PROBATA, "validate", "--import", str(report)], cwd=other, capture_output=True, text=True)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        after = subprocess.run([PROBATA, "validate", "--list", "--json"], cwd=other, capture_output=True, text=True).stdout
+        self.assertEqual(before, after, "nothing was written")
+        self.cli(1, "validate")
+        spec.write_text(spec.read_text().replace('"pass"]', '"fail"]'))
+        pending = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
+        self.assertIn(("test", "stale"), [(i["kind"], i["state"]) for i in pending if i["subject"] == "billing/refunds-are-paid"])
 
 
 unittest.main(argv=["extensions_cli_test"])

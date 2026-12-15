@@ -1,3 +1,4 @@
+// implements: runtime
 //! `PROBATA_TIMING=1`: each phase a command marks, with the milliseconds since the previous mark,
 //! on stderr. Off by default; a mark costs one environment lookup, made once.
 

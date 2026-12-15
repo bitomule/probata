@@ -1,6 +1,4 @@
-component boundaries {
-  owns "src/boundaries.rs"
-}
+component boundaries;
 
 rule "Components say what crosses their boundaries" {
   rule "Declare a boundary" {
@@ -34,22 +32,8 @@ rule "Components say what crosses their boundaries" {
   }
 }
 
-rule "Components own what is left and say what they regenerate" {
-  rule "Own the rest" {
-    when: "A component says `owns rest`"
-    then: "It owns every versioned file that no other component owns, that is not exempt and that is not a spec or under `.probata/`, less its own `owns not`; a file leaves it as soon as another component owns it. A project has at most one such component, and it names no `owns` path of its own (P143). Its rules' checks rest on all of those files."
-    verify: [unit, cli]
-  }
-
-  rule "Declare regenerated files" {
-    when: "A component says `regenerates \"<path>\"`"
-    then: "The path is relative to the root, without `.` or `..` (P010), and names files the component's specs regenerate. Coverage reports C013 when it matches no versioned file or a file the component does not own. Views and the graph list them."
-    verify: [unit, cli]
-  }
-
-  rule "Paths are checked against real files" {
-    when: "Coverage reads the versioned files"
-    then: "A `scope` that matches no versioned file is C012, and a boundary `contract` that is not a versioned file is C014, each reported where it is declared."
-    verify: [cli]
-  }
+rule "A contract is a real file" {
+  when: "Coverage reads the files that count"
+  then: "A boundary `contract` that is not a file that counts is C014, reported where it is declared."
+  verify: [cli]
 }

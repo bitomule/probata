@@ -1,9 +1,4 @@
-component runtime {
-  owns "src/main.rs"
-  owns "src/timing.rs"
-  owns "src/verify.rs"
-  owns "src/process.rs"
-}
+component runtime;
 
 rule "Automation can distinguish command results from diagnostics" {
   rule "Diagnostics stay out of JSON" {

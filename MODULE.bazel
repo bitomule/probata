@@ -1,3 +1,4 @@
+# implements: distribution
 module(name = "probata", version = "0.3.2")
 
 bazel_dep(name = "rules_rust", version = "0.74.0")
@@ -21,25 +22,4 @@ crate.from_cargo(
     manifests = ["//:Cargo.toml"],
 )
 
-# The same crates with serde_json's `preserve_order`, which another dependency of a program can turn
-# on: :preserve_order_test checks that fingerprints and ledger bytes do not change.
-crate.spec(
-    package = "blake3",
-    features = ["pure"],
-    repositories = ["crates_preserve_order"],
-    version = "=1.8.9",
-)
-crate.spec(
-    package = "serde",
-    features = ["derive"],
-    repositories = ["crates_preserve_order"],
-    version = "=1.0.230",
-)
-crate.spec(
-    package = "serde_json",
-    features = ["preserve_order"],
-    repositories = ["crates_preserve_order"],
-    version = "=1.0.157",
-)
-crate.from_specs(name = "crates_preserve_order")
-use_repo(crate, "crates", "crates_preserve_order")
+use_repo(crate, "crates")

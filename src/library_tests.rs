@@ -1,3 +1,4 @@
+// implements: library
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -6,7 +7,7 @@ use serde_json::{Value, json};
 use crate::verify::tests::{repo, stage};
 use crate::{Source, Workspace, baseline, format, lint, merge_ledger, read};
 
-const BILLING: &str = "# Refunds, in plain words: «reembolso» is a refund.\ncomponent billing {\n  owns \"src/\"\n}\n\nmethod unit;\nmethod manual;\n\nrunner unit \"tools/marker.sh\";\n\nrule \"Reembolso rápido\" {\n  when: \"un comprador pide el reembolso\"\n  then: \"se paga en 48 horas — sin excepciones\"\n  verify: [unit]\n}\n";
+const BILLING: &str = "# Refunds, in plain words: «reembolso» is a refund.\ncomponent billing;\n\nmethod unit;\nmethod manual;\n\nrunner unit \"tools/marker.sh\";\n\nrule \"Reembolso rápido\" {\n  when: \"un comprador pide el reembolso\"\n  then: \"se paga en 48 horas — sin excepciones\"\n  verify: [unit]\n}\n";
 
 const ORDERS: &str = "component orders;\n\n# A lost order cannot be reached: W104 on purpose.\nmachine Order {\n  verify: [unit];\n  states placed*, paid, lost;\n  pay: placed -> paid;\n}\n";
 
@@ -158,9 +159,8 @@ fn every_operation_runs_from_the_library() {
     let root = project("operations");
     let specs = [root.join("specs")];
     let ws = read(&Source::Folder, &specs, &root).unwrap();
-    let files = crate::coverage::git_files(&root).unwrap();
-    let checked = ws.check(Some(&files), &lint::Limits { owned_files: 0 });
-    assert!(checked.iter().any(|d| d.code == "W112") && checked.iter().any(|d| d.code == "W104"), "{checked:?}");
+    let checked = ws.check();
+    assert!(checked.iter().any(|d| d.code == "W104"), "{checked:?}");
 
     let items = ws.validate(&root, crate::Validation::List).unwrap().items;
     assert!(items.iter().any(|i| i.subject.starts_with("billing/reembolso-rapido")), "{:?}", items.iter().map(|i| &i.subject).collect::<Vec<_>>());
@@ -183,10 +183,123 @@ fn every_operation_runs_from_the_library() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// spec: library/programs-can-use-probata-as-a-library/every-operation-without-the-command-line [unit]
+#[test]
+fn a_verdict_is_not_recorded_over_specs_that_are_not_the_ones_on_disk() {
+    let root = project("judge-old-specs");
+    let specs = [root.join("specs")];
+    let billing = root.join("specs/billing.probata").display().to_string();
+    let retitled = BILLING.replace("Reembolso rápido", "Reembolso en dos días");
+    let proposal = [(billing, Some(retitled))];
+    let args = crate::verify::JudgeArgs {
+        reference: "billing/reembolso-rapido".into(),
+        kind: "adequate".into(),
+        verdict: "met".into(),
+        reasoning: "the tests check it".into(),
+        nearest_wrong: Some("a test that checks nothing".into()),
+        method: None,
+        by: None,
+    };
+    let proposed = read(&Source::Proposed { base: &Source::Folder, files: &proposal }, &specs, &root).unwrap();
+    std::fs::write(root.join("specs/billing.probata"), BILLING.replace("sin excepciones", "con excepciones")).unwrap();
+    let committed = read(&Source::Commit("HEAD"), &specs, &root).unwrap();
+    for ws in [proposed, committed] {
+        let before = tree(&root);
+        let error = ws.judge(&root, &args).unwrap_err();
+        assert_eq!(error, "specs changed during verification, run probata validate again");
+        assert_eq!(before, tree(&root), "nothing was written");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // spec: library/programs-can-use-probata-as-a-library/leaves-the-json-of-the-program-alone [unit]
 #[test]
 fn objects_of_a_program_keep_their_key_order() {
     let mut object = json!({"b": 1, "a": 2, "c": 3});
     object.as_object_mut().unwrap().remove("b");
     assert_eq!(object.to_string(), r#"{"a":2,"c":3}"#);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
+#[test]
+fn a_spec_that_is_not_utf8_is_p000() {
+    let root = project("encoding");
+    let specs = [root.join("specs")];
+    std::fs::write(root.join("specs/billing.probata"), b"component \xff;\n").unwrap();
+    let ws = read(&Source::Folder, &specs, &root).unwrap();
+    assert!(ws.diags.iter().any(|d| d.code == "P000"), "{:?}", ws.diags);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Three folders' worth of the same specs, one per source, each holding the spec `billing` written with CRLF.
+fn crlf_project(name: &str, extra: &[(&str, &str)]) -> PathBuf {
+    let crlf = BILLING.replace('\n', "\r\n");
+    let mut files = vec![("specs/billing.probata", crlf.as_str())];
+    files.extend_from_slice(extra);
+    let root = repo(name, &files);
+    stage(&root, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "specs"]);
+    root
+}
+
+// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
+#[test]
+fn the_three_sources_read_crlf_as_lf() {
+    let root = crlf_project("crlf-sources", &[]);
+    let specs = [root.join("specs")];
+    let name = root.join("specs/billing.probata").display().to_string();
+    let proposal = [(name.clone(), Some(BILLING.replace('\n', "\r\n")))];
+    for source in [Source::Folder, Source::Commit("HEAD"), Source::Proposed { base: &Source::Folder, files: &proposal }] {
+        let (texts, diags) = crate::sources(&source, &specs).unwrap();
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(texts, [(name.clone(), BILLING.to_string())]);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
+#[test]
+fn a_spec_of_a_commit_that_is_not_utf8_is_p000_as_in_a_folder() {
+    let root = repo("encoding-commit", &[("specs/ok.probata", "component ok;\n")]);
+    std::fs::write(root.join("specs/bad.probata"), b"component \xff;\n").unwrap();
+    stage(&root, &["add", "-A"]);
+    stage(&root, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "specs"]);
+    let specs = [root.join("specs")];
+    let from_folder = crate::sources(&Source::Folder, &specs).unwrap();
+    let from_commit = crate::sources(&Source::Commit("HEAD"), &specs).unwrap();
+    assert_eq!(from_commit.0, from_folder.0);
+    let codes = |(_, diags): &(Vec<(String, String)>, Vec<crate::diag::Diagnostic>)| diags.iter().map(|d| (d.code.to_string(), d.file.clone())).collect::<Vec<_>>();
+    assert_eq!(codes(&from_commit), codes(&from_folder));
+    assert_eq!(codes(&from_folder).len(), 1, "{:?}", codes(&from_folder));
+    let base = baseline(&Source::Commit("HEAD"), &specs, "HEAD").unwrap();
+    assert_eq!(base.errors, 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
+#[test]
+fn only_the_walk_of_a_folder_applies_ignore_files() {
+    let root = repo("ignored-specs", &[
+        ("specs/keep.probata", "component keep;\n"),
+        ("specs/draft/skip.probata", "component skip;\n"),
+        ("specs/draft/back.probata", "component back;\n"),
+        ("specs/.probataignore", "draft/\n!draft/back.probata\n"),
+        ("specs/plain.probata", "component plain;\n"),
+        ("specs/.gitignore", "plain.probata\n"),
+    ]);
+    stage(&root, &["add", "-f", "-A"]);
+    stage(&root, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "specs"]);
+    let specs = [root.join("specs")];
+    let names = |source: &Source| crate::sources(source, &specs).unwrap().0.into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+    let proposal = [
+        (root.join("specs/draft/new.probata").display().to_string(), Some("component new;\n".to_string())),
+        (root.join("specs/plain.probata").display().to_string(), Some("component plain;\n".to_string())),
+    ];
+    let path = |name: &str| root.join(name).display().to_string();
+    assert_eq!(names(&Source::Folder), [path("specs/keep.probata")]);
+    assert_eq!(crate::spec_files(&specs), [root.join("specs/keep.probata")]);
+    let tracked = ["specs/draft/back.probata", "specs/draft/skip.probata", "specs/keep.probata", "specs/plain.probata"].map(path);
+    assert_eq!(names(&Source::Commit("HEAD")), tracked);
+    let proposed = Source::Proposed { base: &Source::Folder, files: &proposal };
+    assert_eq!(names(&proposed), ["specs/draft/new.probata", "specs/keep.probata", "specs/plain.probata"].map(path));
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -1,8 +1,4 @@
-component extensions {
-  owns "extensions/suite/extension.json"
-  owns "extensions/contract/probata-contract"
-  owns "extensions/contract/extension.json"
-}
+component extensions;
 
 rule "Projects install extensions and see what each offers" {
   rule "Install an extension" {

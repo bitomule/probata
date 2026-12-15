@@ -1,3 +1,4 @@
+// implements: language
 //! Tokens of a `.probata` file. Whitespace and newlines carry no meaning.
 
 use crate::diag::{Diagnostic, Pos};

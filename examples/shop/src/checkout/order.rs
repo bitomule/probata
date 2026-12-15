@@ -1,3 +1,4 @@
+// implements: checkout
 pub struct Order {
     state: &'static str,
 }

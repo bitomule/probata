@@ -14,9 +14,7 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-SPEC = '''component cart {
-  owns "src/"
-}
+SPEC = '''component cart;
 
 method shots;
 method look judged capture;
@@ -63,7 +61,7 @@ class Judgments(unittest.TestCase):
         runner.chmod(0o755)
         (self.root / "project.cfg").write_text("fixture")
         (self.root / "src").mkdir()
-        (self.root / "src" / "cart.py").write_text("total = 1\n")
+        (self.root / "src" / "cart.py").write_text("# " + "implements: cart\ntotal = 1\n")
         (self.root / "cart_snapshot.py").write_text("# " + f"spec: {RULE} [shots]\n")
         (self.root / "captures").mkdir()
         self.capture = self.root / "captures" / "cart-light.png"
@@ -167,14 +165,12 @@ class Judgments(unittest.TestCase):
         kinds = sorted((i["kind"], i["state"]) for i in json.loads(self.cli(1, "validate", "--list", "--json"))["items"])
         self.assertEqual(kinds, [("judgment", "stale"), ("test", "stale")])
         self.edit('"design/*.png"', '"design/*.svg"')
-        self.assertIn("asset `design/*.svg` of cart/total-includes-shipping matches no tracked file", self.cli(2, "validate", "--list"))
+        self.assertIn("asset `design/*.svg` of cart/total-includes-shipping matches no file", self.cli(2, "validate", "--list"))
         self.edit('["design/*.svg"]', '["../design.png"]')
         self.assertIn("error[P126]", self.cli(1, "check"))
 
 
-GUARD = '''component old {
-  owns "src/"
-}
+GUARD = '''component old;
 
 method review judged agent;
 
@@ -222,9 +218,7 @@ class CodeJudgments(unittest.TestCase):
         self.assertEqual(self.judgments(), [("review", "stale")])
 
 
-ORCHARD = '''component orchard {
-  owns "src/"
-}
+ORCHARD = '''component orchard;
 
 method banana;
 method kiwi judged person;
@@ -246,7 +240,7 @@ class ProjectMethods(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "orchard.probata").write_text(ORCHARD)
         (self.root / "src").mkdir()
-        (self.root / "src" / "orchard.py").write_text("ripe = True\n")
+        (self.root / "src" / "orchard.py").write_text("# " + "implements: orchard\nripe = True\n")
         (self.root / "orchard_test.py").write_text("# " + "spe" + "c: orchard/ripe-fruit-is-sold-first [unit]\n")
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)

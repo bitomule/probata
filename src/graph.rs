@@ -1,3 +1,4 @@
+// implements: projections
 //! `probata graph`: the specs as one graph of data (components, rules, decisions, machine events,
 //! tests and their methods, with their states) so a client can draw them at several
 //! zoom levels instead of as a wall of text. Probata never draws; renderers do. With a baseline
@@ -8,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 
 use crate::changes::{self, Baseline};
-use crate::coverage::path_matches;
 use crate::model::{Component, Decision, Loc, Model, Rule};
 use crate::verify::{self, Context};
 
@@ -73,15 +73,13 @@ pub fn rested_on_by(model: &Model) -> BTreeMap<String, Vec<String>> {
     out
 }
 
-/// A file that tests: one linked to a method, or one no component owns. Production code that
+/// A file that tests: one linked to a method, or one that implements nothing. Production code that
 /// marks a rule is not a test.
 fn is_test(cx: &Context, file: &str) -> bool {
-    !cx.model.components.values().any(|c| {
-        c.owns.iter().any(|o| path_matches(&o.path, file)) && !c.owns_not.iter().any(|o| path_matches(&o.path, file))
-    })
+    !cx.direct.values().any(|files| files.contains(file))
 }
 
-/// The whole graph. With a verification context (the specs live in a git repository), every rule,
+/// The whole graph. With a verification context (the files under the root were read), every rule,
 /// event and test carries its state, computed by the same code as `probata status`; without one,
 /// states are `null` and no test is known. With a baseline, every item carries its change mark.
 pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Result<Value, String> {
@@ -147,15 +145,6 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
             let mut v = rule_json(c, r);
             if let Some(files)=cx.and_then(|cx|cx.implementations.get(&reference)){
                 v["implementation_files"]=json!(files);
-            }
-            let patterns=crate::methods::scope(c,r);
-            if !patterns.is_empty(){
-                v["scope"]=json!(patterns);
-                v["scope_local"]=json!(r.scopes);
-                if let Some(cx)=cx {
-                    let files:Vec<_>=cx.files.iter().filter(|f|patterns.iter().any(|p|path_matches(p,f))).collect();
-                    v["scope_files"]=json!(files);
-                }
             }
             let (s, why) = state(&reference);
             v["tests"] = json!(tests_of(&reference));

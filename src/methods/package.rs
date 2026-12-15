@@ -1,4 +1,5 @@
-//! Repo-local, versioned capabilities. Loading descriptors never starts a tool.
+// implements: adapters
+//! Repo-local capabilities. Loading descriptors never starts a tool.
 use super::*;
 use crate::diag::{Diagnostic, Pos};
 

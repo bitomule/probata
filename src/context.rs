@@ -1,3 +1,4 @@
+// implements: projections
 //! `probata context`: what an agent, an editor or any integrator needs before working on some code.
 //! For the components in scope (the ones that own the given files, the rules of others whose scope
 //! holds them or whose tests cite them, a named component, or what a branch changed): their rules with how each is proven
@@ -12,7 +13,6 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::coverage::path_matches;
 use crate::graph;
 use crate::model::{Component, Model, Rule};
 use crate::verify::{self, Context, State};
@@ -29,10 +29,6 @@ pub enum Scope {
     Changed { base: String, files: Vec<String> },
 }
 
-fn owns(c: &Component, f: &str) -> bool {
-    c.owns.iter().any(|p| path_matches(&p.path, f)) && !c.owns_not.iter().any(|p| path_matches(&p.path, f))
-}
-
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
     if !out.status.success() {
@@ -44,6 +40,9 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 /// The files changed in the working tree and since the merge-base of HEAD with `base` (default:
 /// the upstream, else `main`), relative to `root`: one `git diff`, two when there is no upstream.
 pub fn changed_files(root: &Path, base: Option<&str>) -> Result<(String, Vec<String>), String> {
+    if git(root, &["rev-parse", "--git-dir"]).is_err() {
+        return Err(format!("--changed needs a git repository: {} is not in one", root.display()));
+    }
     let diff = |rev: &str| git(root, &["diff", "--name-only", "-z", "--relative", "--merge-base", rev, "--"]);
     let (rev, out) = match base {
         Some(b) => (b.to_string(), diff(b)?),
@@ -56,31 +55,6 @@ pub fn changed_files(root: &Path, base: Option<&str>) -> Result<(String, Vec<Str
     files.sort();
     files.dedup();
     Ok((rev, files))
-}
-
-/// Every file under `root`, for a root outside git: skips hidden folders, `target` and links.
-fn walk_files(root: &Path) -> Vec<String> {
-    fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            let path = e.path();
-            if e.file_type().is_ok_and(|t| t.is_symlink()) {
-                continue;
-            }
-            if path.is_dir() {
-                if !(name.starts_with('.') || name == "target" || name == "node_modules") {
-                    walk(base, &path, out);
-                }
-            } else if let Ok(rel) = path.strip_prefix(base) {
-                out.push(rel.to_string_lossy().to_string());
-            }
-        }
-    }
-    let mut out = vec![];
-    walk(root, root, &mut out);
-    out.sort();
-    out
 }
 
 /// A path as typed → relative to the root: as is when it exists under the root, else from the
@@ -116,14 +90,14 @@ fn expand(path: &str, known: &[String]) -> Vec<String> {
 #[derive(Default)]
 struct FileLinks {
     owner: Option<String>,
-    scoped_by: Vec<String>,
+    implemented_by: Vec<String>,
     cites: Vec<String>,
     spec_of: Vec<String>,
 }
 
 impl FileLinks {
     fn covered(&self) -> bool {
-        self.owner.is_some() || !self.scoped_by.is_empty() || !self.cites.is_empty() || !self.spec_of.is_empty()
+        self.owner.is_some() || !self.implemented_by.is_empty() || !self.cites.is_empty() || !self.spec_of.is_empty()
     }
 }
 
@@ -221,24 +195,20 @@ fn proof_type(r: &Rule) -> String {
     }
 }
 
-/// The context of `scope`, as `probata.context/0` JSON. `cx` is `None` outside a git repository:
-/// then states, evidence and what reopens are `null`. Only the fingerprints of the
+/// The context of `scope`, as `probata.context/0` JSON. Only the fingerprints of the
 /// components in scope are computed, so only the files they hash are read.
-pub fn context(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context>, scope: &Scope) -> Result<Value, String> {
+pub fn context(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope: &Scope) -> Result<Value, String> {
     build(model, root, spec_files, cx, scope, true)
 }
 
 /// `scoped`: what reopens is asked only of the components in scope; otherwise of every one.
-fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context>, scope: &Scope, scoped: bool) -> Result<Value, String> {
-    let known: Vec<String> = match cx {
-        Some(cx) => cx.files.clone(),
-        None => walk_files(root),
-    };
+fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope: &Scope, scoped: bool) -> Result<Value, String> {
+    let known: &[String] = &cx.files;
     // The files asked about, and how each relates to the specs.
     let given: Vec<String> = match scope {
         Scope::Changed { files, .. } => files.clone(),
         Scope::Paths(ps) => {
-            let mut v: Vec<String> = ps.iter().flat_map(|p| expand(p, &known)).collect();
+            let mut v: Vec<String> = ps.iter().flat_map(|p| expand(p, known)).collect();
             v.sort();
             v.dedup();
             v
@@ -254,16 +224,13 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
     let spec_canon: Vec<(Option<PathBuf>, &PathBuf)> = spec_files.iter().map(|p| (canon(p), p)).collect();
     let mut links: BTreeMap<String, FileLinks> = BTreeMap::new();
     for f in &given {
-        let mut l = FileLinks { owner: model.components.values().find(|c| owns(c, f)).map(|c| c.id.clone()), ..Default::default() };
+        let mut l = FileLinks { owner: model.components.values().find(|c| cx.direct.iter().any(|(reference, set)| set.contains(f) && reference.split('/').next() == Some(c.id.as_str()))).map(|c| c.id.clone()), ..Default::default() };
         for c in model.components.values() {
-            for r in c.rules.iter().filter(|r| crate::methods::scope(c,r).iter().any(|p|path_matches(p,f))
-                    || cx.is_some_and(|cx|cx.implementations.get(&format!("{}/{}",c.id,r.id)).is_some_and(|set|set.contains(f)))) {
-                l.scoped_by.push(format!("{}/{}", c.id, r.id));
+            for r in c.rules.iter().filter(|r| cx.implementations.get(&format!("{}/{}", c.id, r.id)).is_some_and(|set| set.contains(f))) {
+                l.implemented_by.push(format!("{}/{}", c.id, r.id));
             }
         }
-        if let Some(cx) = cx {
-            l.cites = cx.marks.get(f).map(|m| m.iter().cloned().collect()).unwrap_or_default();
-        }
+        l.cites = cx.marks.get(f).map(|m| m.iter().cloned().collect()).unwrap_or_default();
         if let Some(fc) = canon(&root.join(f)) {
             let spec = spec_canon.iter().find(|(c, _)| c.as_ref() == Some(&fc)).map(|(_, p)| p.display().to_string());
             if let Some(spec) = spec {
@@ -281,14 +248,14 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
     if let Scope::Component(id) = scope {
         why.entry(id.clone()).or_default().insert("component");
     }
-    for l in links.values() {
-        if let Some(o) = &l.owner {
-            why.entry(o.clone()).or_default().insert("owns");
+    for (file, l) in &links {
+        if let Some(o) = l.owner.as_ref().filter(|o| cx.direct.get(*o).is_some_and(|set| set.contains(file))) {
+            why.entry(o.clone()).or_default().insert("implements");
         }
         for c in &l.spec_of {
             why.entry(c.clone()).or_default().insert("spec");
         }
-        for (list, tag) in [(&l.scoped_by, "scope"), (&l.cites, "cites")] {
+        for (list, tag) in [(&l.implemented_by, "implements-rule"), (&l.cites, "cites")] {
             for r in list {
                 why.entry(comp_of(r)).or_default().insert(tag);
                 // A mark may name an event (`Machine/event`): only rules are listed.
@@ -302,9 +269,9 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
     let given_set: BTreeSet<String> = given.iter().cloned().collect();
     // Every answer below is about these components.
     let in_scope: BTreeSet<String> = why.keys().cloned().collect();
-    let reopened = match (cx, scope) {
-        (Some(cx), Scope::Paths(_) | Scope::Changed { .. }) => Some(reopens(cx, &given_set, scoped.then_some(&in_scope))?),
-        _ => None,
+    let reopened = match scope {
+        Scope::Paths(_) | Scope::Changed { .. } => Some(reopens(cx, &given_set, scoped.then_some(&in_scope))?),
+        Scope::Component(_) => None,
     };
     crate::timing::mark("reopens");
     if let Some(rs) = &reopened {
@@ -315,22 +282,19 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
             }
         }
     }
-    let whole = |c: &str| why.get(c).is_some_and(|w| w.iter().any(|t| matches!(*t, "owns" | "spec" | "component")));
+    let whole = |c: &str| why.get(c).is_some_and(|w| w.iter().any(|t| matches!(*t, "implements" | "spec" | "component")));
     let listed = |c: &Component, r: &Rule| whole(&c.id) || touched.get(&c.id).is_some_and(|t| t.contains(&format!("{}/{}", c.id, r.id)));
     // States only for the rules listed.
-    let states: BTreeMap<String, verify::RuleStatus> = match cx {
-        Some(cx) => verify::status_where(cx, |reference| {
-            let c = comp_of(reference);
-            match (model.components.get(&c), verify::find_rule(model, reference)) {
-                (Some(comp), Some(r)) => why.contains_key(&c) && listed(comp, r),
-                _ => false,
-            }
-        })?
-        .into_iter()
-        .map(|s| (s.reference.clone(), s))
-        .collect(),
-        None => BTreeMap::new(),
-    };
+    let states: BTreeMap<String, verify::RuleStatus> = verify::status_where(cx, |reference| {
+        let c = comp_of(reference);
+        match (model.components.get(&c), verify::find_rule(model, reference)) {
+            (Some(comp), Some(r)) => why.contains_key(&c) && listed(comp, r),
+            _ => false,
+        }
+    })?
+    .into_iter()
+    .map(|s| (s.reference.clone(), s))
+    .collect();
     crate::timing::mark("states");
     let mut components = vec![];
     for (id, tags) in &why {
@@ -339,9 +303,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
         let mut rests: Vec<String> = vec![];
         for r in c.rules.iter().filter(|r| listed(c, r)) {
             let reference = format!("{}/{}", c.id, r.id);
-            let evidence: Option<Vec<String>> = cx.map(|cx| {
-                cx.cites.iter().filter(|(_, us)| us.contains(&reference)).map(|(f, _)| f.clone()).collect()
-            });
+            let evidence: Vec<String> = cx.cites.iter().filter(|(_, us)| us.contains(&reference)).map(|(f, _)| f.clone()).collect();
             let st = states.get(&reference);
             for l in &r.rests_on {
                 if !rests.contains(&l.path) {
@@ -387,15 +349,13 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
                 .map(|r| json!({ "kind": r.kind, "subject": r.subject, "rules": r.rules, "state": r.state, "because": r.because }))
                 .collect::<Vec<_>>()
         });
-        let order = ["component", "owns", "spec", "scope", "cites", "reopens"];
+        let order = ["component", "implements", "spec", "implements-rule", "cites", "reopens"];
         let mut in_scope_by: Vec<&str> = tags.iter().copied().collect();
         in_scope_by.sort_by_key(|t| order.iter().position(|o| o == t));
         components.push(json!({
             "id": c.id,
             "in_scope_by": in_scope_by,
             "complete": whole(id),
-            "owns": c.owns.iter().map(|o| &o.path).collect::<Vec<_>>(),
-            "owns_not": c.owns_not.iter().map(|o| &o.path).collect::<Vec<_>>(),
             "source": c.loc.as_ref().map(graph::source),
             "rules": rules,
             "decisions": decisions,
@@ -407,7 +367,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
         .iter()
         .map(|(f, l)| {
             json!({
-                "file": f, "owner": l.owner, "scoped_by": l.scoped_by, "cites": l.cites,
+                "file": f, "owner": l.owner, "implemented_by": l.implemented_by, "cites": l.cites,
                 "spec_of": l.spec_of, "covered": l.covered(),
             })
         })
@@ -421,7 +381,6 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
     Ok(json!({
         "schema": SCHEMA,
         "root": root.display().to_string(),
-        "git": cx.is_some(),
         "scope": { "by": by, "component": component, "base": base, "files": given },
         "files": files,
         "uncovered": uncovered,
@@ -460,15 +419,7 @@ pub fn text(v: &Value) -> String {
     for c in v["components"].as_array().into_iter().flatten() {
         let titles: BTreeMap<String, String> = c["rules"].as_array().into_iter().flatten().map(|r| (s(&r["ref"]), s(&r["title"]))).collect();
         let name = |r: &str| titles.get(r).map(|t| format!("\"{t}\"")).unwrap_or_else(|| r.to_string());
-        let owns = list(&c["owns"]);
-        let not = list(&c["owns_not"]);
         let mut head = s(&c["id"]);
-        if !owns.is_empty() {
-            head.push_str(&format!(" — owns {}", owns.join(", ")));
-        }
-        if !not.is_empty() {
-            head.push_str(&format!(" (not {})", not.join(", ")));
-        }
         if c["complete"] == json!(false) {
             head.push_str(&format!("  [only the rules the files touch: {}]", list(&c["in_scope_by"]).join(", ")));
         }
@@ -476,9 +427,8 @@ pub fn text(v: &Value) -> String {
         out.push('\n');
         for r in c["rules"].as_array().into_iter().flatten() {
             let ev = match r["proof"]["evidence"].as_array() {
-                None => "evidence unknown (no git)".to_string(),
-                Some(a) if a.is_empty() => "no evidence".to_string(),
-                Some(a) => a.iter().map(|f| short(&s(f))).collect::<Vec<_>>().join(", "),
+                Some(a) if !a.is_empty() => a.iter().map(|f| short(&s(f))).collect::<Vec<_>>().join(", "),
+                _ => "no evidence".to_string(),
             };
             let st = match (&r["state"], &r["why"]) {
                 (Value::Null, _) => "state unknown".to_string(),
@@ -546,9 +496,9 @@ mod tests {
 
     const TESTING: &str = "component testing;\n\nmethod unit;\nrunner unit \"tools/unit\";\n";
 
-    const PAY: &str = "component pay {\n  owns \"pay/\"\n}\n\nrule \"Charge the card once\" {\n  when: \"an order is paid\"\n  then: \"the card is charged once\"\n  verify: [unit]\n}\n";
+    const PAY: &str = "component pay;\n\nrule \"Charge the card once\" {\n  when: \"an order is paid\"\n  then: \"the card is charged once\"\n  verify: [unit]\n}\n";
 
-    const SHOP: &str = "component shop {\n  owns \"src/\"\n  owns not \"src/gen/\"\n  depends on pay\n}\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  scope \"app/routes.rs\"\n\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit]\n}\n";
+    const SHOP: &str = "component shop {\n  depends on pay\n}\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit]\n}\n";
 
     fn vcs(root: &Path, args: &[&str]) {
         let ok = Command::new("git").arg("-C").arg(root).args(["-c", "user.email=t@t", "-c", "user.name=t"]).args(args).output().unwrap().status.success();
@@ -564,10 +514,10 @@ mod tests {
             ("pay.probata", PAY),
             ("shop.probata", SHOP),
             ("tools/unit", "#!/bin/sh\n"),
-            ("pay/card.rs", "fn charge() {}\n"),
-            ("src/hold.rs", "fn hold() {}\n"),
+            ("pay/card.rs", concat!("// ", "implements: pay\nfn charge() {}\n")),
+            ("src/hold.rs", concat!("// ", "implements: shop\nfn hold() {}\n")),
             ("src/gen/api.rs", "// generated\n"),
-            ("app/routes.rs", "routes\n"),
+            ("app/routes.rs", concat!("// ", "implements: shop/refund\nroutes\n")),
             ("docs/notes.txt", "notes\n"),
             ("tests/hold_test.rs", concat!("// ", "spec: shop/hold [unit]\n")),
         ];
@@ -593,7 +543,7 @@ mod tests {
     fn run(root: &Path, scope: Scope) -> Value {
         let (model, names) = specs(root);
         let cx = verify::context(&model, root).unwrap();
-        context(&model, root, &names, Some(&cx), &scope).unwrap()
+        context(&model, root, &names, &cx, &scope).unwrap()
     }
 
     fn paths(ps: &[&str]) -> Scope {
@@ -627,12 +577,12 @@ mod tests {
     }
 
     #[test]
-    fn an_owned_file_brings_its_whole_component_and_what_it_reopens() {
-        let root = repo("owns");
+    fn a_file_implementing_a_component_brings_it_whole_with_what_it_reopens() {
+        let root = repo("implements");
         let v = run(&root, paths(&["src/hold.rs"]));
         assert_eq!(ids(&v), ["shop"]);
         let shop = comp(&v, "shop");
-        assert_eq!(shop["in_scope_by"], json!(["owns", "reopens"]));
+        assert_eq!(shop["in_scope_by"], json!(["implements", "implements-rule", "reopens"]));
         assert_eq!(shop["complete"], json!(true));
         assert_eq!(rule_refs(shop), ["shop/hold", "shop/refund"]);
         let hold = &shop["rules"][0];
@@ -654,24 +604,24 @@ mod tests {
     }
 
     #[test]
-    fn owns_not_scopes_cites_and_unowned_files() {
-        let root = repo("scoping");
+    fn a_file_implementing_a_rule_cites_and_unassociated_files() {
+        let root = repo("rules");
         let v = run(&root, paths(&["src/gen/api.rs", "app/routes.rs", "docs/notes.txt", "tests/hold_test.rs"]));
-        // `owns not` takes generated code out of `shop`; nothing else covers it or the notes.
+        // The generated code and the notes implement nothing and cite nothing.
         assert_eq!(v["uncovered"], json!(["docs/notes.txt", "src/gen/api.rs"]));
         let files = v["files"].as_array().unwrap();
         let routes = files.iter().find(|f| f["file"] == json!("app/routes.rs")).unwrap();
-        assert_eq!((routes["owner"].clone(), routes["scoped_by"].clone()), (Value::Null, json!(["shop/refund"])));
+        assert_eq!((routes["owner"].clone(), routes["implemented_by"].clone()), (json!("shop"), json!(["shop/refund"])));
         let test = files.iter().find(|f| f["file"] == json!("tests/hold_test.rs")).unwrap();
         assert_eq!(test["cites"], json!(["shop/hold"]));
-        // Only the rules the files touch: `refund` holds routes in its scope, the test cites `hold`.
+        // Only the rules the files touch: `refund` is implemented by routes, the test cites `hold`.
         let shop = comp(&v, "shop");
-        assert_eq!(shop["in_scope_by"], json!(["scope", "cites", "reopens"]));
+        assert_eq!(shop["in_scope_by"], json!(["implements-rule", "cites", "reopens"]));
         assert_eq!(shop["complete"], json!(false));
         assert_eq!(rule_refs(shop), ["shop/hold", "shop/refund"]);
         let kinds: Vec<(String, Value)> = shop["reopens"].as_array().unwrap().iter().map(|r| (r["kind"].as_str().unwrap().to_string(), r["because"].clone())).collect();
         assert_eq!(kinds, [("run".to_string(), json!(["tests/hold_test.rs"]))]);
-        // A file in a rule's scope alone: just that rule; no test cites `refund`.
+        // A file implementing a rule alone: just that rule; no test cites `refund`.
         let v = run(&root, paths(&["app/routes.rs"]));
         assert_eq!(rule_refs(comp(&v, "shop")), ["shop/refund"]);
         assert_eq!(comp(&v, "shop")["reopens"], json!([]));
@@ -704,18 +654,15 @@ mod tests {
         assert_eq!(comp(&v, "pay")["reopens"], Value::Null);
         assert_eq!(comp(&v, "pay")["rules"][0]["proof"]["evidence"], json!([]));
         let (model, names) = specs(&root);
-        assert!(context(&model, &root, &names, None, &Scope::Component("nope".into())).is_err());
-        // Outside a repository: no states, no evidence.
-        let v = context(&model, &root, &names, None, &Scope::Component("pay".into())).unwrap();
-        assert_eq!((v["git"].clone(), comp(&v, "pay")["rules"][0]["state"].clone()), (json!(false), Value::Null));
-        assert_eq!(comp(&v, "pay")["rules"][0]["proof"]["evidence"], Value::Null);
+        let cx = verify::context(&model, &root).unwrap();
+        assert!(context(&model, &root, &names, &cx, &Scope::Component("nope".into())).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn changed_files_since_the_merge_base() {
         let root = repo("changed");
-        std::fs::write(root.join("pay/card.rs"), "fn charge() { once() }\n").unwrap();
+        std::fs::write(root.join("pay/card.rs"), concat!("// ", "implements: pay\nfn charge() { once() }\n")).unwrap();
         vcs(&root, &["checkout", "-q", "-b", "work"]);
         std::fs::write(root.join("docs/notes.txt"), "more notes\n").unwrap();
         vcs(&root, &["commit", "-q", "-m", "notes", "docs/notes.txt"]);
@@ -742,18 +689,18 @@ mod tests {
             k
         };
         assert_eq!(v["schema"], json!("probata.context/0"));
-        assert_eq!(keys(&v), ["components", "files", "git", "root", "schema", "scope", "uncovered"]);
+        assert_eq!(keys(&v), ["components", "files", "root", "schema", "scope", "uncovered"]);
         assert_eq!(keys(&v["scope"]), ["base", "by", "component", "files"]);
-        assert_eq!(keys(&v["files"][0]), ["cites", "covered", "file", "owner", "scoped_by", "spec_of"]);
+        assert_eq!(keys(&v["files"][0]), ["cites", "covered", "file", "implemented_by", "owner", "spec_of"]);
         let shop = comp(&v, "shop");
-        assert_eq!(keys(shop), ["complete", "decisions", "depends_on", "id", "in_scope_by", "owns", "owns_not", "reopens", "rules", "source"]);
+        assert_eq!(keys(shop), ["complete", "decisions", "depends_on", "id", "in_scope_by", "reopens", "rules", "source"]);
         assert_eq!(keys(&shop["rules"][0]), ["examples", "id", "proof", "properties", "ref", "rests_on", "source", "state", "title", "type", "why"]);
         assert_eq!(keys(&shop["rules"][0]["proof"]), ["by", "evidence"]);
         assert_eq!(keys(&shop["reopens"][0]), ["because", "kind", "rules", "state", "subject"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The context reads through the marks cache and asks only the components in scope what
+    /// The context asks only the components in scope what
     /// reopens; the reference reads every file and asks every component. Same JSON, for every file,
     /// folder, component and a branch's changes, with runs passed, stale and never run.
     #[test]
@@ -775,12 +722,12 @@ mod tests {
         let changed = ["src/shop/a000.rs", "tests/hold_test.rs", "tests/order_test.rs", "tools/unit", "gone.rs"];
         scopes.push(Scope::Changed { base: "main".into(), files: changed.map(String::from).to_vec() });
         for s in &scopes {
-            let a = context(&ws.model, &root, &ws.files, Some(&scoped), s).unwrap();
-            let b = build(&ws.model, &root, &ws.files, Some(&full), s, false).unwrap();
+            let a = context(&ws.model, &root, &ws.files, &scoped, s).unwrap();
+            let b = build(&ws.model, &root, &ws.files, &full, s, false).unwrap();
             assert_eq!(a, b, "{s:?}");
         }
         // The comparison covers something: runs of rules and events, passed and stale.
-        let v = context(&ws.model, &root, &ws.files, Some(&scoped), &Scope::Changed { base: "main".into(), files: changed.map(String::from).to_vec() }).unwrap();
+        let v = context(&ws.model, &root, &ws.files, &scoped, &Scope::Changed { base: "main".into(), files: changed.map(String::from).to_vec() }).unwrap();
         let runs: BTreeSet<(String, String)> = v["components"].as_array().unwrap().iter()
             .flat_map(|c| c["reopens"].as_array().unwrap().iter().map(|r| (r["subject"].as_str().unwrap().to_string(), r["state"].as_str().unwrap().to_string())))
             .collect();
@@ -795,7 +742,7 @@ mod tests {
         let root = repo("text");
         let t = text(&run(&root, paths(&["src/hold.rs", "docs/notes.txt"])));
         let expected = "\
-shop — owns src/ (not src/gen/)
+shop
   Hold
     unit · hold_test.rs · not verified — unit test missing
     when: a buyer pays

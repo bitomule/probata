@@ -1,15 +1,4 @@
-component distribution {
-  owns "install.sh"
-  owns "tools/make_vsix.py"
-  owns "BUILD.bazel"
-  owns "MODULE.bazel"
-  owns "MODULE.bazel.lock"
-  owns "Cargo.toml"
-  owns "Cargo.lock"
-  owns ".bazelrc"
-  owns ".bazelignore"
-  owns ".bazelversion"
-}
+component distribution;
 
 rule "Developers can install a tested CLI with examples and editor support" {
   rule "Test before installing" {

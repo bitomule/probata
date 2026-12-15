@@ -1,10 +1,4 @@
-component clients {
-  owns "src/lsp.rs"
-  owns "editors/"
-  owns "renderers/"
-  owns "skills/"
-  owns "docs/contracts/clients.md"
-}
+component clients;
 
 rule "Authors can edit specs and follow references in their editor" {
   rule "Editor registration" {

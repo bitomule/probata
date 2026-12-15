@@ -8,13 +8,18 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const IMPLEMENTATION: &str = "@implements";
 pub type Index = BTreeMap<String, BTreeSet<String>>;
 
+/// What an `implements:` mark may follow, with more of the same characters allowed after it
+/// (`///`, `/**`, `##`).
+pub const OPENERS: &[&str] = &["//!", "//", "#", "--", "/*!", "/*", "*", "<!--", ";"];
+
 /// The references of a line's `implements:` mark, and where they start in the line.
 fn implements_refs(line: &str) -> Option<(usize, &str)> {
     let trimmed = line.trim_start();
-    let rest = ["//!", "//", "#", "--", "/*!", "/*", "*", "<!--", ";"]
+    let rest = OPENERS
         .iter()
-        .find_map(|prefix| trimmed.strip_prefix(prefix)?.trim_start().strip_prefix("implements:"))?;
-    let rest = rest.trim_end().trim_end_matches("*/").trim_end_matches("-->").trim();
+        .find_map(|prefix| trimmed.strip_prefix(prefix)?.trim_start_matches(['/', '*', '!', '#', '-', ';']).trim_start().strip_prefix("implements:"))?;
+    let rest = rest.trim_end();
+    let rest = crate::coverage::MARK_CLOSERS.iter().fold(rest, |rest, closer| rest.trim_end_matches(closer)).trim();
     Some((rest.as_ptr() as usize - line.as_ptr() as usize, rest))
 }
 
@@ -88,4 +93,20 @@ pub fn expand(model: &Model, direct: &Index) -> Index {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_implements_mark_opens_like_a_spec_mark() {
+        for opener in ["//", "///", "//!", "/*", "/**", "/*!", "#", "##", "--", ";;", " *", "<!--"] {
+            let line = format!("{opener} implements: shop/price");
+            assert_eq!(scan("f", &line).len(), 1, "{opener}");
+        }
+        for not in ["let x = 1; // implements: shop/price", "implements: shop/price", "\"// implements: a/b\""] {
+            assert!(scan("f", not).is_empty(), "{not}");
+        }
+    }
 }
