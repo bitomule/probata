@@ -1,9 +1,4 @@
-component library {
-  owns "src/lib.rs"
-  owns "src/api.rs"
-  owns "src/lint.rs"
-  owns "src/library_tests.rs"
-}
+component library;
 
 rule "Programs can use Probata as a library" {
   rule "Read from a folder, a commit or proposed files" {
@@ -35,15 +30,15 @@ rule "Programs can use Probata as a library" {
     then: "It checks, lists what is left to validate, runs and records checks, judges, reads states, the graph, the views, the difference against a baseline and the context of some code, renames and joins two ledger versions, with no language server built in. The command line and the language server are the `cli` feature."
     verify: [unit]
   }
+
+  rule "Leaves the JSON of the program alone" {
+    when: "A program that writes JSON objects with serde_json depends on the library"
+    then: "Its objects keep the key order they had without Probata: the library turns on no serde_json feature, such as `preserve_order`, that would change how every object of the program is ordered and hashed"
+    verify: [unit]
+  }
 }
 
 rule "Check warns about validations that rest on too much" {
-  rule "A component too large to check by parts" {
-    when: "A component whose rules or events a runner checks owns more versioned files than the limit, 200 by default or `check --max-owned N`"
-    then: "Check warns W112 at its first `owns`, with the number of files and of checked rules and events: any change to one of them reopens every check. Outside a git repository there is nothing to count and no warning."
-    verify: [unit]
-  }
-
   rule "Two methods that run the same" {
     when: "Two methods run the same runner with the same settings, and those settings say what the runner runs"
     then: "Check warns W113 at the second one: each pass would run the same tests twice. Methods whose runner has no settings but `inputs` and `selectors` run only the tests marked with each, and are not reported."
@@ -53,14 +48,14 @@ rule "Check warns about validations that rest on too much" {
 
 rule "A synthetic corpus holds the hard cases of a migration" {
   rule "Each hard case gives what the README says" {
-    when: "A project moves its specs to Probata and its hard cases are read, run and judged: titles that collide across files, a whole suite run next to marked tests, a superseded ADR still cited, a valid and a stale judgment, an open proposal, and a test target that two components share"
-    then: "Each gives what the corpus's README says: two rules for two equal titles, no check credited while a test of the whole suite fails, a warning naming the successor ADR, only the judgment whose inputs changed reopened, the proposal's changes marked against the approved specs with the tests they reopen, and the shared target run once per pass"
+    when: "A project moves its specs to Probata and its hard cases are read, run and judged: titles that collide across files, a superseded ADR still cited, a valid and a stale judgment, an open proposal, and a test target that two components share"
+    then: "Each gives what the corpus's README says: two rules for two equal titles, a warning naming the successor ADR, only the judgment whose inputs changed reopened, the proposal's changes marked against the approved specs with the tests they reopen, and the shared target run once per pass"
     verify: [cli]
   }
 
-  rule "A change only the suite reads is found incrementally" {
-    when: "In the validated corpus the price of a light parcel changes with its own marked test, while the smoke test, which no mark names and only the `unit` suite runs, still expects the old price"
-    then: "Before any run both `unit` checks are stale and their reason names the changed file; a plain `probata verify` runs the smoke test and fails both, each with a detail naming it; `probata verify --all` leaves the same states"
+  rule "Walk a change end to end" {
+    when: "A proposal changes a validated corpus: it is read against the approved specs, approved, implemented, run and reviewed, and the changed rule now says where a refund goes"
+    then: "Its difference names each changed and new rule; once approved, validation lists the new rule's missing test and the changed rule's stale one and refuses delivery; a review that finds the changed rule's test blind to where the refund goes is recorded unmet and delivery stays refused; a test that expects the shop balance fails an implementation that pays the card and passes one that pays the balance; once the review is met naming the card case, validation finds nothing left and allows delivery, and a plain `probata validate` and `probata validate --all` agree"
     verify: [cli]
   }
 }

@@ -1,3 +1,4 @@
+// implements: checkout
 // implements: checkout/shipping-price
 mod order;
 pub use order::Order;

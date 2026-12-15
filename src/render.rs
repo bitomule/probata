@@ -1,3 +1,4 @@
+// implements: language
 //! Canonical spelling of tokens, shared by the model and the formatter.
 
 use crate::lexer::{Tok, Token};

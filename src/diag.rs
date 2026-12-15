@@ -1,3 +1,4 @@
+// implements: language
 //! Diagnostics with a position, a stable code and a severity.
 
 use std::fmt;

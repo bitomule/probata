@@ -34,18 +34,17 @@ Contents:
 - Several files may declare the same component. They are merged into one component, in the order
   the files are read (paths sorted). All of them share one namespace (§8).
 - When the tool is given a folder, it reads every `.probata` file under it, recursively, skipping
-  folders whose name starts with `.`, and folders named `target` or `node_modules`.
+  folders whose name starts with `.`, folders named `target` or `node_modules`, and what the
+  `.gitignore` and `.probataignore` files of the project ignore (see [Files and bytes](#files-and-bytes)).
 
 When no spec paths are given, CLI commands use the project's `specs/` directory
 if it exists. Otherwise they search the project root. Explicit paths take precedence.
-The test index still covers the full Git project under the chosen root.
+The test index covers every file that counts under the chosen root.
 
 ### Project verification methods
 
 ```probata
-component formatting {
-  owns "src/fmt.rs"
-}
+component formatting;
 
 method unit uses bazel/test;
 method cli;
@@ -65,7 +64,7 @@ rule's id, its slug (§5).
 
 A test comment such as `// spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]` supplies
 one link. The bracketed method must match exactly. A bare reference supplies no method.
-Only Git-tracked files count. Use `git add -N` to include a new test without staging its contents.
+Only files that count (see [Files and bytes](#files-and-bytes)) supply links.
 
 `probata validate` reports each rule and method pair once, with each matching location.
 In JSON, `method` names the method, `kind: untested` means the link is missing and
@@ -82,8 +81,8 @@ for execution, staleness and review.
 See [architecture decision records](contracts/language.md#append-only-architecture-decision-records).
 The optional `probata check --against REV` reports P125 when an existing ADR
 is removed or edited. Use a new record with `supersedes` to revise a decision.
-See [CI exchange](method-protocol.md) for `verify --report NEW_FILE` and
-`verify --import TRUSTED_FILE`. The latter imports method results without test
+See [CI exchange](method-protocol.md) for `validate --report NEW_FILE` and
+`validate --import TRUSTED_FILE`. The latter imports method results without test
 execution. For runner discovery see [Bazel](../extensions/bazel/README.md).
 
 ## 2. Lexical rules
@@ -175,7 +174,7 @@ Inside its own component, a reference may leave out the component: `shipping-pri
 ## 4. Top-level declarations
 
 After `component`, a file holds any number of the declarations below, in any order: `depends on`,
-`owns`, `exempt`, `scope`, `method`, `runner`, `term`, `rule`, `machine` and `adr`. Any other
+`exempt`, `method`, `runner`, `term`, `rule`, `machine` and `adr`. Any other
 keyword is `P016`.
 
 ### `component`
@@ -185,20 +184,19 @@ component checkout;
 ```
 
 Exactly two tokens: the keyword and a kebab-case ID. Or the block form, written without `;`,
-which holds what the component owns, leaves out and depends on:
+which holds what the component leaves out and depends on:
 
 ```probata
 component checkout {
-  owns "src/checkout/"
-  owns not "src/checkout/generated/"
   exempt "BUILD.bazel"
-  scope "config/shipping.toml"
   depends on app
 }
 ```
 
-Each entry starts with `owns`, `exempt`, `depends`, `scope` or `regenerates` and means what the
-statement of the same name means (below); anything else in the block is `P110`.
+Each entry starts with `exempt` or `depends` and means what the statement of the same name
+means (below); anything else in the block is `P110`. `owns`, `owns not`, `owns rest`, `scope` and
+`regenerates` no longer exist and are `P016`: a file says which component or rule it implements
+with an `implements:` mark (§11).
 
 ### `depends on`
 
@@ -264,43 +262,7 @@ relative paths or globs whose changes re-open the check), `selectors` (more such
 `timeout` (`"90s"`, `"10min"` or `"2h"`, more than zero, one hour by default) and `hang` (the
 same form, four hours by default: the bound of the whole call when the extension applies
 `timeout` to execution alone, [method protocol](method-protocol.md)); every other setting is
-sent to the runner as JSON. A non-empty `suite` is also sent, and makes each check rest on every
-versioned file but the specs ([fingerprints](#fingerprints)).
-
-### `owns` and `owns not`
-
-```probata
-owns "src/checkout/";
-owns not "src/checkout/generated/";
-```
-
-`owns <path>;` declares code the component answers for; `owns not <path>;` excludes paths from the
-component's own `owns`. The path is a word or a quoted string, and is one of:
-
-- an exact file: `src/checkout/shipping.rs`
-- a folder, ending in `/`: everything under it, at any depth
-- a glob: `*` matches within one path segment, `?` matches one character, and a segment `**`
-  matches any number of segments (including none): `crates/*/src/disk_*.rs`, `src/**/*.rs`
-
-Paths use `/`, are relative to the coverage root (§12), and may not start with `/` or contain a `.`
-or `..` segment (`P010`). Any other form is `P010`.
-
-`owns rest;` makes the component own what is left: every versioned file that no other component
-owns, that is not exempt, and that is neither a `.probata` file nor under `.probata/`, less its own
-`owns not`. A file leaves it as soon as another component owns it. A project has at most one such
-component, it names no `owns` path of its own, and `owns rest` is given once (`P143`). Its rules'
-checks rest on all of those files (§14), so a change anywhere outside other components reopens them.
-
-### `regenerates`
-
-```probata
-regenerates "src/checkout/api/";
-```
-
-Exactly `regenerates "<path>";`: one quoted path, folder or glob, relative to the root, without `.`
-or `..` (`P010`). It names files the component's specs regenerate, so a client can set them aside
-and rebuild them from the specs. Coverage (§12) reports `C013` when the path matches no versioned
-file or a file the component does not own. Views and the graph list them.
+sent to the runner as JSON. 
 
 ### `boundary`
 
@@ -326,7 +288,7 @@ A contract the component provides: what a consumer can rely on when the provider
 | `consumers` | a non-empty list: a component by name, or an outside consumer as quoted text | Required. A name that is no component is `P141`. |
 | `operations`, `events`, `data` | non-empty lists of kebab-case names | What crosses it; at least one of the three. A name appears once across them. |
 | `writers` | a non-empty list of components | Who may write its `data`; only with `data`. Without it, the provider alone. A name that is no component is `P141`. |
-| `contract` | a quoted path relative to the root | Optional. The authoritative representation (a schema, a protocol document); coverage reports `C014` when it is not a versioned file. |
+| `contract` | a quoted path relative to the root | Optional. The authoritative representation (a schema, a protocol document); coverage reports `C014` when it is not a file that counts. |
 | `compatibility` | non-blank text | Required. What stays compatible and how a consumer detects a break. |
 
 Anything else, a missing required property or a malformed value is `P140`. A boundary's id shares
@@ -339,21 +301,11 @@ crossing with `crosses` (§5); a crossing that no rule crosses is warning `W111`
 exempt "BUILD.bazel";
 ```
 
-Exactly `exempt <path>;`. The path follows the rules of `owns`. Any other form is `P017`. Exempt
-files are left out of the deletion test (§12). `exempt` is declared in a component, but it applies
-to files regardless of who owns them.
-
-### `scope`
-
-```probata
-scope "config/shipping.toml";
-```
-
-Exactly `scope "<path>";`: one quoted, distinct, non-empty path, folder or glob, relative to the
-root (`P010` otherwise). It names tracked files the component's rules depend on without owning
-them. In a component, it applies to every rule; in a rule (§5), to that rule and its child rules.
-A change to a file in scope re-opens the rule's checks (§14). A scope is not ownership, so the
-deletion test (§12) is unchanged.
+Exactly `exempt <path>;`. The path is a word or a quoted string: an exact file, a folder ending in
+`/` (everything under it), or a glob (`*` within one segment, `?` one character, `**` any number of
+segments). It is relative to the coverage root (§12), without a leading `/`, `.` or `..` (`P010`).
+Any other form is `P017`. Exempt files are left out of the deletion test (§12). `exempt` is
+declared in a component, but it applies to files whatever component they implement.
 
 ### `term`
 
@@ -414,7 +366,6 @@ block. Missing the name, adding extra words, or ending with `;` instead of a blo
 
 ```probata
 rule "Shipping price" {
-  scope "src/checkout/shipping.rs"
   when: "a basket is checked out"
   then: "shipping is charged by the parcel's weight and the basket's total"
   verify: [unit]
@@ -449,7 +400,7 @@ meaning.
 | `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
 | `criteria` | a non-empty list of non-blank texts | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
 | `crosses` | a non-empty list of quoted `boundary/name` or `component/boundary/name` | Optional. The operations, events or data of a boundary (§4) the rule promises. One that names nothing is `P142`; another component's needs `depends on` (`P091`). |
-| `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every tracked file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no tracked file stops `validate` (exit 2). A file it matches that git tracks but that cannot be read from disk leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
+| `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no file stops `validate` (exit 2). A file it matches that cannot be read leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
 | `evidence` | a non-empty list of quoted paths or globs relative to the root, without `..` | The files a capture or a video judge looks at. Required when `verify` lists one, and only then (`P124`). |
 
 - **Tables** are triple-quoted text with one `| a | b |` row per line; every row has the same
@@ -472,11 +423,9 @@ rule "Heavy parcels" {
 }
 ```
 
-- **`scope`** entries come before the properties and the child rules (§4, `scope`).
 - **Child rules.** A rule may hold nested `rule "Title" { … }` blocks after its properties. A child's
   id is its parent's id, `/`, and the slug of its own title, and its parent is recorded:
-  `shipping-price/heavy-parcels` has `parent` `checkout/shipping-price`. A child inherits the scopes of its
-  parents and of its component. Any other block in a rule is `P110`.
+  `shipping-price/heavy-parcels` has `parent` `checkout/shipping-price`. Any other block in a rule is `P110`.
 - **Background.** A parent's `given` steps come first in each of its children, the farthest
   ancestor's first (`background` in views and the graph), and are part of what each child means:
   changing them reopens the children.
@@ -573,8 +522,7 @@ model, and formatting twice gives the same result.
 
 - Two-space indentation; one statement per line; every fact ends with `;`, except the properties
   of a rule, an ADR or a runner and the entries of a component block, which have none.
-- A `scope` stays before the properties of its rule, followed by a blank line; child rules follow
-  the properties after a blank line. The body of an ADR written between `"""` is kept as written.
+- Child rules follow the properties after a blank line. The body of an ADR written between `"""` is kept as written.
 - Every block opens with `{` at the end of its head line and closes with `}` on its own line, even
   when it holds one fact, so lengthening a text never changes the block's layout.
 - A stray `;` after a `}` is removed.
@@ -602,14 +550,23 @@ probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
 probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
-probata validate [specs…] [--root dir] [--json] [--why]
-probata verify [specs…] [--root dir] [--all] [--report new.json | --import trusted.json]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--root dir] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--root dir] [specs…]
+probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [specs…]
+probata extensions [--root dir] [--json]
+probata install <folder> [--root dir] [--replace]
 probata status [specs…] [--root dir] [--json] [--strict]
 probata merge-ledger <base> <ours> <theirs> [path]
 probata register-merge-driver [program] [--root dir]
 probata lsp
+probata version
 ```
+
+Every command takes `--help` or `-h`: it prints that command's usage and exits 0 without doing
+anything else. `probata --help` and `probata help` list every command; `probata help <command>`
+prints that command's usage, and exits 2 when there is no such command. `probata verify` is gone: it exits 2 and names `validate`, which runs
+the pending checks and lists what is left.
 
 Spec paths default to `specs/` if present, otherwise the project root. Folders are searched for `.probata` files as described in §1. Under
 `bazel run`, the tool changes to the directory where the command was typed
@@ -624,18 +581,14 @@ Any other first argument, or none, prints the usage to stderr and exits `2`.
 ### `check`
 
 ```text
-probata check [paths…] [--root dir] [--against git-rev] [--max-owned N]
+probata check [paths…] [--root dir] [--against git-rev]
 ```
 
 Reads every file, builds the model, and runs all checks: syntax, structure, names, methods,
 machines, namespaces and references. With `--against <git-rev>` it also compares the ADRs with
 the specs at that revision and reports `P125` for one that was removed or edited (§4, `adr`).
-It also warns about validations that rest on far more than they verify: a component whose rules
-or events a runner checks and that owns more than `N` versioned files (200 by default) is `W112`,
-since a change to any of them reopens every one of those checks; two methods that run the same
-runner with the same settings, other than `inputs` and `selectors`, are `W113` (without such
-settings each method runs only the tests marked with it). `W112` counts the files git tracks under the root, so
-outside a git repository it is not reported.
+It also warns when two methods run the same runner with the same settings, other than `inputs`
+and `selectors` (`W113`; without such settings each method runs only the tests marked with it).
 Prints every diagnostic as
 
 ```text
@@ -678,7 +631,7 @@ the reference names, that sit under it, or that contain it:
 
 With `--against <git-rev>`, every component, rule, event edge and ADR is marked
 against the specs at that revision (§17), removed items come back with their old content, and the
-object carries an `against` summary. `--root` (default `.`) is where git tracks the files, to say
+object carries an `against` summary. `--root` (default `.`) is where the files are read, to say
 which tests the change re-opens.
 
 | Exit | When |
@@ -694,10 +647,9 @@ probata graph [specs…] [--root dir] [--against git-rev]
 ```
 
 Prints the spec graph as JSON (§16): every component, every rule with its parent, the ADRs it
-rests on, its scope, the tests that cite it and its state; every ADR with its status; every
+rests on, the files that implement it, the tests that cite it and its state; every ADR with its status; every
 machine event; and every test with the methods it serves, their runners and state. Reads the specs (default `specs/` if present, otherwise the root). States and
-tests come from the same code as `status`, over the files git tracks under `--root` (default `.`);
-when the root is not inside a git repository they are `null` and no test is listed. With
+tests come from the same code as `status`, over the files that count under `--root` (default `.`). With
 `--against <git-rev>`, every item is marked against the specs at that revision (§17).
 `renderers/web/review.html` draws it: the map of levels, and the change review.
 
@@ -714,10 +666,10 @@ probata context [specs…] [--root dir] (<path>… | --component <id> | --change
 ```
 
 What applies to some code before working on it, for an agent, an editor or a CI job: the
-components that own the given paths (and the rules whose `scope` matches them or that they cite),
+components whose `implements:` marks name the given paths (and the rules they implement or that cite them),
 a named component, or what changed since the merge-base with `<base-rev>` (default: the upstream,
 else `main`). For each: its rules with their key properties, how each is proven (its methods and the
-tests that cite it) and its state (from the same code as `status`; `null` outside git), the
+tests that cite it) and its state (from the same code as `status`; `null` is never given: files that cannot be read are an error), the
 ADRs they rest on, the rule titles of the components it depends on, and, for paths, what a
 change to those files reopens (method passes and adequate judgements whose fingerprints
 hash them, computed without changing anything). Files no spec covers are listed. Specs are the
@@ -733,30 +685,31 @@ integrator's.
 
 ### `coverage`
 
-Reads the specs (default `specs/` if present, otherwise the root), then measures the files git tracks under `--root` (default
+Reads the specs (default `specs/` if present, otherwise the root), then measures the files that count under `--root` (default
 `.`). Prints the report described in §12, or, with `--json`, the report as JSON.
 
 | Exit | When |
 |---|---|
 | 0 | No coverage error (warnings such as `C008` allowed). |
 | 1 | A spec has an error (nothing is measured), or the report has at least one error (`C…`). |
-| 2 | `git` cannot be run, or the root is not inside a git repository. |
+| 2 | The root cannot be read. |
 
-Spec paths are relative to the current directory; `owns`, `owns not` and `exempt` paths are
+Spec paths are relative to the current directory; `exempt` paths are
 relative to `--root`.
 
 ### `validate`
 
 ```text
-probata validate [specs…] [--root dir] [--json] [--why] [--list]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
 ```
 
-Runs the pending `test` checks through their runners, as `verify` does, then lists every item
-that is still not valid at the current fingerprints (§14), as one round of work: what is left
-needs a test that does not exist yet, a judge or a person. With `--list` it runs nothing and only
-lists, which is what a gate that may not start tests uses (the library's `validate` is this list).
+Runs the pending `test` checks through their runners (see [Running checks](#running-checks)), then
+lists every item that is still not valid at the current fingerprints (§14), as one round of work:
+what is left needs a test that does not exist yet, a judge or a person. With `--list` it runs
+nothing and only lists, which is what a gate that may not start tests uses (the library's
+`validate` with `Validation::List`).
 With `--json` it prints `{ "status", "ran", "items" }`: `ran` holds each check run, with
-`check`, `passed` and `detail` (empty with `--list`). Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
+`check`, `passed` and `detail` (empty with `--list`). Reads the specs (default `specs/` if present, otherwise the root) and measures the files that count under
 `--root` (default `.`), like `coverage`.
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
@@ -765,11 +718,11 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 
 | Kind | Subject | Valid when | What to read |
 |---|---|---|---|
-| `untested` | A check no test cites: no tracked file has a `spec:` mark with that method. | A test cites it. Its author writes that test: no validator can. | The rule or machine event (`file:line`). |
+| `untested` | A check no test cites: no file has a `spec:` mark with that method. | A test cites it. Its author writes that test: no validator can. | The rule or machine event (`file:line`). |
 | `unrun` | A check that a test cites but whose method has no runner. | The project declares a runner for the method (§4). | The test locations. |
 | `test` | A check that a test cites and a runner runs. | The ledger holds a pass at its current fingerprint. | The test locations. |
 | `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
-| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or the scope that matches no file, or that there is no code to read; or a file it reads that git tracks but that cannot be read from disk. |
+| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or that there is no code to read; or a file it reads that cannot be read. |
 | `adequate` | A unit all of whose automated checks passed. | Its latest judgement at the current fingerprint is `met`. | The rule or event (`file:line`), each runner and every test location. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
@@ -805,7 +758,7 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 A unit is offered as `adequate` only once every automated check of it passed, and a parent as
@@ -820,37 +773,28 @@ With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "sub
 `composition`. Only `manual` items never make the status `pending`.
 
 A `stale` item carries `changed`: what was added, removed or changed since its newest entry
-(§14), each `added|removed|changed <role> <id>`, such as `changed owned src/shop/total.rs` or
-`changed test-function tests/shop_test.rs#total`. `--why` prints the same lines under each item as
+(§14), each `added|removed|changed <role> <id>`, such as `changed implementation src/shop/total.rs` or
+`changed test tests/shop_test.rs`. `--why` prints the same lines under each item as
 `why: …`. An entry recorded before Probata kept its inputs says `recorded before Probata kept its
 inputs`.
 
-| Exit | When |
-|---|---|
-| 0 | Clean: nothing but `manual` reminders. |
-| 1 | At least one item is pending. |
-| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, `git` cannot be run, or the root is not inside a git repository. |
+#### Running checks
 
-### `verify`
-
-```text
-probata verify [specs…] [--root dir] [--all] [--report new.json | --import trusted.json]
-```
-
-Runs every `test` check through the runner of its method, and writes a pass to the ledger (§14)
-for each that passes. For each method it asks the runner to resolve the pending checks into tasks,
-then runs each task ([method protocol](method-protocol.md)). Reads the specs (default `specs/` if
-present, otherwise the root) and measures the files git tracks under `--root` (default `.`), like
-`coverage`. A runner is trusted code and runs with the caller's permissions.
+For each method with pending `test` checks, `validate` asks the runner to resolve them into tasks,
+runs each task ([method protocol](method-protocol.md)) and writes a pass to the ledger (§14) for
+each check that passes. Nothing runs when no `test` item is pending. A runner is trusted code and
+runs with the caller's permissions.
 
 | Option | Meaning |
 |---|---|
+| `--list` | Run nothing, only list. Takes neither `--all`, `--report` nor `--import`. |
 | `--all` | Run every check, even one that already passed at its current fingerprint. |
 | `--root <dir>` | The repository root to measure, run from and write under (default `.`). |
-| `--report <file>` | Write the complete method results to a new file for a CI job to exchange; never overwrites one. |
-| `--import <file>` | Restore the passes and failures a trusted CI job reported for identical inputs, without running anything or importing a judgement. |
+| `--report <file>` | Also write the complete method results to a new file for a CI job to exchange; never overwrites one. |
+| `--import <file>` | Restore the passes and failures a trusted CI job reported for identical inputs, without running anything or importing a judgement. Takes neither `--all` nor `--report`. |
 
-Before each task it prints `▶ <method> / <task> (<n> checks)` on stderr; then one line per check:
+Before each task it prints `▶ <method> / <task> (<n> checks)` on stderr; then one line per check,
+before the items still not valid:
 
 ```text
 ▶ unit / bazel-unit (2 checks)
@@ -862,18 +806,16 @@ The line ends with what the runner reported, `✗` instead of `✓` for a check 
 fails, and no pass is written, when its runner omits it, when a command cannot start, exits with
 a status other than 0 or runs out of time, or when its fingerprint changed while it ran. A
 response that repeats a check, names one that was not requested or breaks the protocol is
-rejected whole and the checks stay pending. Each run writes the complete results to
-`<root>/.probata/runs/results.json`, which is never committed; `verify` creates
-`<root>/.probata/.gitignore` with `runs/` when it does not exist.
-
-When every check passed and nothing else is pending it prints `all automated method checks and
-reviews passed`; `nothing to run: no rule or machine names a method` when nothing names a method.
+rejected whole and the checks stay pending; `validate` says why on stderr (`not run: …`) and still
+lists what is left. Each run writes the complete results to `<root>/.probata/runs/results.json`,
+which is never committed, and creates `<root>/.probata/.gitignore` with `runs/` when it does not
+exist.
 
 | Exit | When |
 |---|---|
-| 0 | Every check that ran passed, and no review is pending (also when nothing ran). |
-| 1 | A spec has an error (nothing runs), a check did not pass, a review is still pending, or a ledger file cannot be read or written. |
-| 2 | `git` cannot be run, or the root is not inside a git repository. |
+| 0 | Clean: nothing but `manual` reminders, and every check that ran passed. |
+| 1 | At least one item is pending, a check that ran failed, or the checks or the import could not be run or recorded. |
+| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, a file of the root or an input of a check cannot be read (`missing or unreadable input`) or an asset or a runner input matches no file, or the options do not go together. |
 
 ### `judge`
 
@@ -899,8 +841,8 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
   the content of every file its `evidence` matches; each of those files and its hash go to the
   ledger entry as evidence. An `agent` or a `person` judgment also rests on the content of the code
   it reads, each file whole (`code`), which `validate` lists as `[<method>] code <file>`: the files marked `implements:` the
-  rule, its component or a parent rule, and the files the rule's scopes match; when nothing is
-  marked as implementing the rule, every file its component owns instead. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
+  rule, its component or a parent rule; when nothing is marked as implementing the rule, there is
+  no code to read and the judgment is refused. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
   like a test's pass. `validate` lists it as a `judgment` until it is recorded, again when any of
   those inputs changes, and as failed while it is `unmet`. A pending judgment does not hold back
   the `adequate` review of the rule's tests.
@@ -921,9 +863,7 @@ A judgement is refused when:
   joint review`);
 - `composition`: the rule has no child rules;
 - a judgment: the rule lists no judgment method of that name, `--by` is not the method's judge,
-  an `evidence` pattern matches no file, or, for an agent or a person method, a scope matches no
-  file or there is no code to read, or an evidence or code file git tracks cannot be read from
-  disk (moved or deleted without staging it).
+  an `evidence` pattern matches no file, or, for an agent or a person method, there is no code to read, or an evidence or code file cannot be read.
 
 A new judgement at the same fingerprint replaces the previous one.
 
@@ -935,7 +875,7 @@ judged checkout/Order/pay adequate met: examples/shop/.probata/ledger/checkout/a
 |---|---|
 | 0 | The judgement was written; the ledger path is printed. |
 | 1 | A spec has an error, the judgement was refused (`not judged: <reason>` on stderr), or a file cannot be read or written. |
-| 2 | Missing arguments (usage on stderr), or `git` cannot be run. |
+| 2 | Missing arguments (usage on stderr), or a file of the root cannot be read. |
 
 ### `status`
 
@@ -967,8 +907,8 @@ in model order, where `state` is `failed`, `stale`, `not-verified`, `manual` or 
 | Exit | When |
 |---|---|
 | 0 | No unit failed (with `--strict`: every unit passed or is a `manual` reminder). |
-| 1 | A spec has an error, a unit failed, a ledger file cannot be read, or, with `--strict`, a unit did not pass. |
-| 2 | `git` cannot be run, or the root is not inside a git repository. |
+| 1 | A unit failed, or, with `--strict`, a unit did not pass. |
+| 2 | A spec has an error, a ledger file cannot be read, a file of the root or an input of a check cannot be read or matches no file, as for `validate`. |
 
 ### `merge-ledger`
 
@@ -984,6 +924,27 @@ two ledger files does not depend on it.
 |---|---|
 | 0 | The join was written. |
 | 1 | Fewer than three arguments, a file cannot be read or written, or one side is not a ledger file Probata can read (`invalid_ledger`): not JSON, a field Probata does not know, a `format` other than `1` or a verdict other than `met`, `unmet` or `incomplete`. `<ours>` is left untouched, and git reports a conflict. |
+
+### `rename`
+
+```text
+probata rename <component/rule> --title TEXT
+probata rename <component/rule> --to <component/rule>
+```
+
+`--title` changes the title of a rule, which changes its reference. `--to` gives the rule a new
+reference, in the same component or in another one. Either way `rename` rewrites the spec file,
+every `spec:` and `implements:` mark that names the rule (except in `exempt` files), every
+`[[reference]]` to it in other rules' texts, and moves its ledger files. A destination that already
+holds results is refused and nothing is written; so is a non-UTF-8 file that names the rule.
+
+`--to` is meant for specs that are inconsistent until the rename is done, so `check` errors `P093`
+(a reference to a rule that does not exist) do not stop it; any other error does.
+
+A `[[reference]]` is not part of a rule's meaning, so rewriting one never reopens the rule that
+holds it. The rule's own meaning does not change either, but its fingerprints cover the files that
+say they implement it: after a move to another component, results stay valid only if those files
+name the new component or rule.
 
 ### `extensions` and `install`
 
@@ -1019,7 +980,7 @@ merge.probata-ledger.driver  <program> merge-ledger %O %A %B %P
 ```
 
 and adds the line `.probata/ledger/** merge=probata-ledger` to `<root>/.gitattributes` when it is
-not there; commit that file. The git configuration is not versioned: run the command once in every
+not there; commit that file. The git configuration is not part of the repository: run the command once in every
 clone. A merge done on GitHub does not run git merge drivers; update a pull request branch locally
 so the ledger is joined.
 
@@ -1088,27 +1049,25 @@ component's rules) or rules (`component/rule`, the rule and its descendants), se
 An unknown reference is `C011`. An implementation link is not a test: it supplies no result, and
 only tells `context` and `graph` which code a rule rests on.
 
-Marks are read from every file git tracks under the coverage root, except `.probata` files, files
-larger than 4 MiB, and files containing a NUL byte.
+Marks are read from every file that counts under the coverage root, except `.probata` files, files
+larger than 4 MiB, and files containing a NUL byte. The fingerprint of a file is another matter:
+it leaves the references of marks out of every file that is valid UTF-8, those too ([ledger](#14-ledger),
+the digest of a file).
 
 ## 12. Coverage
 
 `probata coverage` answers two questions: which artifacts cite which rules, and how much code no
 spec answers for (the **deletion test**: if this code were deleted, which spec would notice?).
 
-It is deterministic: only files that `git ls-files` lists under the root count, and their paths are
+It is deterministic: only the files that count (see [Files and bytes](#files-and-bytes)) are read, and their paths are
 taken relative to the root.
 
-### Ownership
+### Membership
 
-- A file is owned by a component when one of the component's `owns` matches it and none of its
-  `owns not` does.
-- A file can have one owner. A file owned by two components is `C002`.
-- Every `owns` and `owns not` path must match at least one versioned file (`C001`, reported at the
-  line that declares it).
-- Every `exempt` path must match at least one versioned file (`C004`).
-- A file both owned and exempt is `C005`: use `owns not` or drop the exemption.
-- A `scope` (§4) is not ownership: a file in scope keeps its owner, or none.
+- A file belongs to the component its `implements:` marks name (a component or one of its rules).
+  A file that implements two components is `C002`.
+- Every `exempt` path must match at least one file that counts (`C004`).
+- An exempt file holds no marks: its `spec:` and `implements:` lines are quoted text.
 
 ### The report
 
@@ -1126,9 +1085,9 @@ groups:
 
 | Group | Meaning |
 |---|---|
-| cites a rule | The file holds at least one valid mark or implementation link, owned or not. |
-| owned, no rule cited | A component owns it, but it cites no rule. |
-| no spec at all | No owner and no mark. |
+| cites a rule | The file holds at least one valid `spec:` mark or an `implements:` mark that names a rule. |
+| implements a component, no rule | The file says `implements:` a component, but cites and implements no rule. |
+| no spec at all | No mark. |
 
 The text report prints, per group, the number of files and lines (and the file names for the last
 two groups), and the share of lines in the last group, rounded to the nearest percent. Exempt files
@@ -1140,7 +1099,7 @@ are listed apart with their reason. Problems are printed last as
 ```text
 {
   "root": "examples/shop",
-  "versioned_files": 8,                  // every file git tracks under the root
+  "counted_files": 8,                    // every file that counts under the root
   "rules": [
     {
       "ref": "checkout/shipping-price/heavy-parcels",
@@ -1176,7 +1135,6 @@ declaration, with the spec path as given on the command line.
   "components": [
     {
       "id": "checkout", "files": ["…/checkout.probata"],
-      "owns": ["src/checkout/"], "owns_not": ["src/checkout/generated/"],
       "exempt": [ { "path": "BUILD.bazel", "source": { … } } ],
       "depends": ["app"],
       "rules": 4, "machines": 1, "decisions": 1
@@ -1186,8 +1144,8 @@ declaration, with the spec path as given on the command line.
 }
 ```
 
-`components` lists every component (sorted by ID), with its files, its `owns` and `owns not` paths,
-its exemptions, the components it depends on, and the number of rules, machines and ADRs. It is not
+`components` lists every component (sorted by ID), with its files, its exemptions,
+ the components it depends on, and the number of rules, machines and ADRs. It is not
 filtered by `--ref`.
 
 `views` holds, for each component in ID order: its glossary (if it has terms), one state-machine
@@ -1245,9 +1203,9 @@ spec are `null` (single values) or `[]` (lists).
 
 ## 14. Ledger
 
-`probata verify` and `probata judge` (§10) write what verified each check and each judgement in
+`probata validate` and `probata judge` (§10) write what verified each check and each judgement in
 the repository, one small JSON file each, under `<root>/.probata/ledger/`. Commit the folder;
-there is no database. `<root>/.probata/runs/` holds the results of the last `verify`
+there is no database. `<root>/.probata/runs/` holds the results of the last `validate` that ran checks
 (`results.json`), run logs and the reasoning of judgements (`judgements.jsonl`), and is ignored by
 git.
 
@@ -1290,6 +1248,38 @@ git.
   entries keep only their fingerprints, so the file stays small. `validate --why` (§10) compares
   the stored list with the current one.
 
+### Files and bytes
+
+Which files count and how their bytes are read are the same with or without a git repository:
+
+1. Walk the root. Skip `.git`. Do not follow symbolic links; a link to a regular file counts, any other
+   entry does not. A file matched by a `.gitignore` or a `.probataignore` (gitignore syntax) at or
+   below the root does not count. Every `.probataignore` outranks every `.gitignore`, in whatever
+   folder each is: ask the `.probataignore` files first and the `.gitignore` files after, the deepest
+   folder first in each, and the first matching line decides (a later line of one file outranks an
+   earlier one). `!x` in a `.probataignore` counts a file a `.gitignore` ignores. A folder that is ignored is
+   never entered, so nothing under it can be brought back. The user's global git ignore, `.git/info/exclude` and ignore files
+   above the root are not read, because they differ between machines. A file that is not on disk
+   does not count, whatever git holds. Folders named `.probata` (the state of Probata: ledger,
+   caches), at any depth, never count. Operating-system and editor leftovers do not count either:
+   `.DS_Store`, `Thumbs.db`, `desktop.ini`, `.idea/`, `.vscode/`, `*.swp`, `*.swo`, `*~` and `.#*`;
+   a `!` line in a `.probataignore` brings one back. A file whose name is not valid UTF-8 is an
+   error (exit 2), because paths are text in the ledger and in every report.
+2. Name each file by its path from the root with `/` as separator, whatever the system, and sort the
+   paths by their UTF-8 bytes.
+3. Read each file as bytes. A file is text unless its first 8000 bytes hold a NUL byte, as git decides.
+   In text, every `\r\n` is read as `\n`; a lone `\r` stays. A binary file is read as it is. Spec files
+   are read the same way, and one that is not UTF-8 is `P000`.
+
+```normalization
+"a\r\nb\r\n"  ->  "a\nb\n"
+"a\rb\r\r\n"  ->  "a\rb\r\n"
+"\0a\r\n"      ->  "\0a\r\n"
+```
+
+`git ls-files` is never asked. To validate an old commit, deploy it (`git worktree add <folder> <rev>`)
+and validate that folder.
+
 ### Fingerprints
 
 Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs the entry stores,
@@ -1300,40 +1290,37 @@ keeps it, and so does changing its id, its title or its parent; changing any pro
 it rests on changes it, and so does gaining its first child or losing its last one. The `given`
 steps of its parents and the content of its ADRs and `assets` count beside it. An
 event's meaning is hashed over its transitions (sources, target and guard) and the methods its
-machine lists. A file is hashed over its bytes. Only files git tracks count.
+machine lists. A file is hashed over its bytes as [Files and bytes](#files-and-bytes) reads them.
+
+Every JSON value a fingerprint hashes is written with the keys of each object sorted at every
+depth and arrays in their order, whatever serde_json features the program that links Probata turns
+on, so the command line and any program that links the library compute the same fingerprints and
+read the same ledger.
 
 - A **method check's fingerprint**, for one rule or event and one method, covers the check's
-  identity, the meaning of the rule or event, the runner and its settings, and every versioned
+  identity, the meaning of the rule or event, the runner and its settings, and every file that counts and
   file the check can depend on: the test files that cite it for that method (`test`), the files
-  the component owns (`owned`, `owns` minus `owns not`, or the rest for `owns rest`), the files in
-  the rule's scope, its own, its parents' and its component's (`scope`), the implementation files
-  linked to it (`implementation`), the runner's `inputs` and `selectors` (`runner-input`), and the
-  runner executable (`runner`). For an extension method, also the files no component owns
-  (`shared`) and the files that select its tests, whoever owns them. When the runner sets `suite`,
-  every other versioned file but the specs and `.probata/` (`suite`). Otherwise another component
+  the files that say they implement the rule, one of its parents or its component (`implementation`),
+  the runner's `inputs` and `selectors` (`runner-input`) and the runner executable (`runner`).
+  For an extension method, also the files no other component's `implements:` marks name
+  (`shared`) and the files that select its tests. Another component
   counts only through its contract: for each component this one `depends on`, each of its
   boundaries (`boundary`) and the contract file each names (`contract`), never its code. A
-  contract that is not a versioned file, or that git tracks but that cannot be read from disk,
+  contract that is not a file that counts
   stops `validate` (exit 2) and names it.
 - An **adequate judgement's fingerprint** covers the unit's meaning, the meaning of every ADR it
   rests on (its status, texts and replacement), the selection of runners and every test that cites
-  it. Where Probata can delimit the test file's functions (Rust, Swift, Go, JavaScript,
-  TypeScript, Kotlin, Java, C, Objective-C and Python), a test counts as its marked function, the
-  helpers of the same file it names, called or passed as a value (every definition of each name,
-  and the helpers they name) and the file's lines outside every function (`test-function`,
-  `file#function`): editing another test of the file keeps the judgement, and editing a helper it
-  names reopens it. A file whose functions cannot all be delimited, a mark with no function in the
-  eight lines after it, a Python test that takes fixtures by name, or a test that uses a macro the
-  file defines counts whole (`test`).
+  it. A test counts as the whole file that marks it (`test`): editing any line of that file reopens
+  the judgement.
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
   its direct children: their properties and the ADRs they rest on, never their titles.
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
 A change to one component's code, tests or rules re-opens that component's checks; every other
 check stays valid. A change to the code re-opens the checks, not the adequate judgement; a change to
-a test re-opens both for the units it cites; a change to a file in scope re-opens the checks of
-the rules whose scope includes it; a change to an ADR re-opens the adequate judgements of the
-rules that rest on it, not their checks; a change to a child rule re-opens the composition
+a test re-opens both for the units it cites; a change to a file that says `implements:` a rule re-opens the checks of
+that rule; a change to an ADR, part of the meaning of the rules that
+rest on it, re-opens their checks and judgements; a change to a child rule re-opens the composition
 judgement of its parent.
 
 ### States
@@ -1385,7 +1372,7 @@ re-run the join, so the ledger is joined rather than conflicted.
 ## 15. Diagnostics
 
 Codes are stable, and each appears once below. `P` codes are errors from `check` (and block `view`,
-`coverage`, `validate`, `verify`, `judge` and `status`), `W` codes are warnings, and `C` codes are problems found by
+`coverage`, `validate`, `judge` and `status`), `W` codes are warnings, and `C` codes are problems found by
 `coverage`.
 
 ### Errors (`P`)
@@ -1397,12 +1384,12 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P002` | `}` without a matching `{` | A stray closing brace. |
 | `P003` | fact without its closing `;` | A fact is not ended by `;` before the end of the file or before `}`. |
 | `P004` | block `{` is never closed with `}` | A block runs to the end of the file. |
-| `P010` | `kw` takes one quoted text / scope needs a distinct nonempty quoted relative path / paths are relative… | A text fact without exactly one quoted string; an `owns`, `owns not`, `exempt` or `scope` path that is empty, absolute or has a `.` or `..` segment. |
+| `P010` | `kw` takes one quoted text / scope needs a distinct nonempty quoted relative path / paths are relative… | A text fact without exactly one quoted string; an `exempt` path that is empty, absolute or has a `.` or `..` segment. |
 | `P011` | `x` is not a valid … name / an ADR identifier must be kebab-case | A component, term, ADR, state or event name that is not kebab-case, or a machine name that is not a type name. |
 | `P012` | expected `kw <id> { … }` | A `term` or `machine` without exactly one name and a block. |
 | `P013` | a `term` only holds `says "…";` | Anything but `says` inside a term. |
 | `P014` | term `x` needs `says "…";` | A term without `says`. |
-| `P016` | unknown declaration `x` / a declaration starts with a keyword | A top-level statement that is not `term`, `rule`, `machine`, `adr`, `method`, `runner`, `owns`, `exempt`, `scope` or `depends on`. |
+| `P016` | unknown declaration `x` / a declaration starts with a keyword | A top-level statement that is not `term`, `rule`, `machine`, `adr`, `method`, `runner`, `exempt` or `depends on`; the removed `owns`, `owns not`, `owns rest`, `scope` and `regenerates` are `P016` too, and the message names `implements:`. |
 | `P017` | expected `exempt "<path>";` | An exemption in another form. |
 | `P020` | a file starts with `component <id>;` / empty file | The first statement is not `component <id>;`, or the file has no statements. |
 | `P021` | one `component` per file, on its first line | A second `component` statement. |
@@ -1423,7 +1410,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P094` | expected an ADR with an identifier and a property block / an ADR holds title, body and optional supersedes as text / ADR `d` requires a nonblank title and body | A malformed ADR (§4). |
 | `P095` | decision `d` is superseded: name the decision that replaces it / decision `d` is accepted, not superseded / `superseded by x` names no decision / cannot be superseded by itself / `x` replaces `d` but is rejected itself / expected one `superseded by <decision>;` | A supersession that does not hold: a superseded decision must name a replacement that stands, and only a superseded one names one. |
 | `P096` | expected `rests on <decision>;` / `rests on c/d` names no decision / `rests on d` is already declared | A malformed, unknown or repeated `rests on`. |
-| `P110` | a rule is `rule "Title" { … }` / a property is `name: value` / `p` has a value that is not "text", a number, true or false, a name, or a list / put scope before properties and child rules / write properties before child rules / a component block holds `owns`, `owns not`, `exempt`, `scope` and `depends on` / needs a title with letters or digits | A malformed rule, property, value or component block (§5). |
+| `P110` | a rule is `rule "Title" { … }` / a property is `name: value` / `p` has a value that is not "text", a number, true or false, a name, or a list / write properties before child rules / a component block holds `exempt` and `depends on` / needs a title with letters or digits | A malformed rule, property, value or component block (§5). |
 | `P112` | a `t` rule has no property `p` (it has …) | A property its type does not have. |
 | `P113` | a `t` rule needs `p: T`: … | A required property is missing. |
 | `P114` | `p` is T, and a text was written | A value of the wrong type. |
@@ -1437,10 +1424,10 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P124` | rule `r` is judged on a capture or a video: give `evidence` | `evidence` missing on a rule a capture or video method verifies, present on one none does, or not a list of relative paths (§5). |
 | `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with supersedes. |
 | `P126` | assets needs a non-empty list of paths or globs | `assets` that is not a non-empty list of relative paths inside the root (§5). |
+| `P127` | units whose ledger files differ only by case: `a` and `b` | Two units whose ledger paths differ only by upper or lower case collide on case-insensitive disks. Rename one of them. |
 | `P140` | boundary `b` needs `p` / `p` of boundary `b` is empty or malformed | A boundary without its title, consumers, compatibility or crossings, with an unknown property, a malformed value, a repeated crossing, or writers without data (§4). |
 | `P141` | consumer or writer `x` of boundary `b` names no component | A consumer or writer given by name that is not a component; quote an outside consumer (§4). |
 | `P142` | `x` names no operation, event or data of a boundary | A `crosses` entry that names no crossing, or that is not a list of quoted references (§5). |
-| `P143` | `c` owns the rest, and so does `d` | More than one component with `owns rest`, one that also names `owns` paths, or `owns rest` twice (§4). |
 
 ### Warnings (`W`)
 
@@ -1452,24 +1439,19 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
 | `W110` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead | A rule resting on an ADR that a later one superseded: the rule still checks, but what it was judged against no longer stands. |
 | `W111` | boundary `b` declares kind `x`, but no rule crosses it | A crossing of a boundary without a rule that says what it does (§4). |
-| `W112` | component `c` owns n files, more than N | Every check of its rules and events rests on all of them: split it or map each rule's implementation (§10, `check`). |
 | `W113` | methods `a` and `b` run `p` with the same settings | Each pass runs the same tests twice: verify the rules with one of them (§10, `check`). |
-| `W114` | proposed file `f` is not a spec under the paths read: it is not read | A library caller's proposal adds or replaces a file that reading the folder would not read once written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, or not a `.probata` file ([library](library.md)). |
+| `W114` | proposed file `f` is not a spec under the paths read: it is not read | A library caller's proposal adds or replaces a file that reading the folder would not read once written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, ignored by `.gitignore` or `.probataignore`, or not a `.probata` file ([library](library.md)). |
 
 ### Coverage problems (`C`)
 
 | Code | Message (abridged) | Meaning |
 |---|---|---|
-| `C001` | `owns p` / `owns not p` of `comp` matches no versioned file | An `owns` or `owns not` path matches nothing git tracks under the root. Error. |
-| `C002` | owned by both `a` and `b` | A file matched by two components. Error. |
+| `C002` | implements `a` and `b` | A file whose `implements:` marks name two components. Error. |
 | `C003` | `ref` is not a reference / there is no component / has no rule / has no machine / has no event / event `e` has n transitions with different guards | A broken `spec:` mark. Error. |
-| `C004` | `exempt p` matches no versioned file | An exemption that matches nothing. Error. |
-| `C005` | owned by `comp` and exempt at once | A file both owned and exempt. Error. |
+| `C004` | `exempt p` matches no file that counts | An exemption that matches nothing. Error. |
 | `C008` | `spec: x` has `c`, which no reference has | A mark with characters no reference has; it is not read. Warning. |
 | `C011` | Invalid implementation link | A production annotation must name a declared component or rule. |
-| `C012` | `scope p` of `comp` matches no versioned file | A component's or rule's scope that matches nothing. Error. |
-| `C013` | `regenerates p` of `comp` matches no versioned file / matches a file `comp` does not own | Error. |
-| `C014` | contract `p` of boundary `b` is not a versioned file | Error. |
+| `C014` | contract `p` of boundary `b` is not a file that counts | Error. |
 
 Positions: syntax and structure errors carry the exact line and column. `P070`, the dependency and
 reference checks (`P090`–`P093`), the decision checks of `P095` that need the whole model,
@@ -1489,7 +1471,6 @@ events, the tests that cite them and the runners that run those tests, with ever
   "schema": "probata.graph/0",
   "components": [
     { "id": "checkout", "depends": [],
-      "owns": ["src/checkout/"], "owns_not": ["src/checkout/generated/"],
       "exempt": ["BUILD.bazel"],
       "source": { "file": "examples/shop/specs/checkout.probata", "line": 1 } }
   ],
@@ -1501,7 +1482,6 @@ events, the tests that cite them and the runners that run those tests, with ever
       "parent": "checkout/shipping-price",
       "rests_on": [],
       "properties": { "when": "the parcel weighs more than 30 kg", "then": "shipping costs 12 €", "verify": ["unit"] },
-      "scope": ["config/shipping.toml"], "scope_local": [], "scope_files": ["config/shipping.toml"],
       "implementation_files": ["src/checkout/shipping.rs"],
       "source": { "file": "examples/shop/specs/checkout.probata", "line": 24 },
       "tests": ["tests/shipping_test.rs"],
@@ -1533,21 +1513,20 @@ events, the tests that cite them and the runners that run those tests, with ever
 
 | Field | Value |
 |---|---|
-| `components` | Every component, sorted by ID: the components it depends on, its `owns`, `owns not` and `exempt` paths, and where it is first declared (`source`, or `null`). |
+| `components` | Every component, sorted by ID: the components it depends on, its `exempt` paths, and where it is first declared (`source`, or `null`). |
 | `rules[].title` | The rule's title as written. |
 | `rules[].parent` | The parent rule, `component/rule`, when the rule is a child; absent otherwise. |
 | `rules[].properties` | The rule's properties, name → value as written. |
 | `rules[].rests_on` | The ADRs the rule rests on, `component/adr`; their status is in `decisions`. |
-| `rules[].scope`, `scope_local`, `scope_files` | Present when the rule has a scope: the effective patterns (its own, its parents' and its component's), the ones written on the rule itself, and the tracked files they match. |
 | `rules[].implementation_files` | The files whose `implements:` link names the rule, its parents or its component. |
-| `rules[].composition` | For a rule with child rules: `unreviewed` without a repository, else `missing`, `stale`, `met` or `unmet`. |
-| `rules[].tests`, `events[].tests` | The test files that cite the unit. A test is a file linked to a method, or a file with a mark that no component owns; production code that carries a mark is not listed. |
+| `rules[].composition` | For a rule with child rules: `missing`, `stale`, `met` or `unmet`. |
+| `rules[].tests`, `events[].tests` | The test files that cite the unit. A test is a file linked to a method, or a file with a mark that implements nothing; production code that carries a mark is not listed. |
 | `machines`, `events` | Every machine with its states (`initial`, `final`) and the methods that verify it, for drawing it; each event once, with its transitions. |
 | `decisions` | Every ADR: its status, title, body, the ADR it replaces and its successor, and the rules that rest on it. |
 | `state`, `why` | As `probata status --json` gives them (§10, §14). |
 | `tests[]` | Every test file and the units it cites; `methods` lists, for each rule or event and method it serves, the lines of its marks, the method's `runner` (or `null`), its `state` as `validate` sees it (`valid`, `missing`, `stale`, `unmet`, `incomplete`) and, when the runner reported them, its `artifacts`. |
 
-When the root is not inside a git repository, every `state` and `why` is `null` and `tests` lists
+When the files of the root cannot be read, every `state` and `why` is `null` and `tests` lists
 nothing. Every rule and event appears once, in model order; absent lists are `[]`.
 
 ## 17. Change marks (`--against`)
@@ -1572,8 +1551,8 @@ comment leaves it `unchanged`.
 
 | Item | Compared over | Marked in |
 |---|---|---|
-| component | `depends`, `owns`, `owns_not`, `exempt` | `components[]` of both outputs |
-| rule | its meaning: `title`, `properties`, `scopes`, `parent`, `rests_on` | `rules[]` (graph); the `rule` view (views) |
+| component | `depends`, `exempt` | `components[]` of both outputs |
+| rule | its meaning: `title`, `properties`, `parent`, `rests_on` | `rules[]` (graph); the `rule` view (views) |
 | event | its `transitions` and the methods that verify it | `events[]` (graph); each edge of the `state-machine` view |
 | ADR | `status`, `title`, `body`, `supersedes`, `superseded_by` | `decisions[]` (graph); the `decision` view (views) |
 
@@ -1601,7 +1580,7 @@ that is new, changed, renamed or moved, the test files a runner runs that cite i
 each event new or changed, its tests and adequate judgement; for each ADR new, changed or removed,
 the adequate judgement of every rule that rests on it; for each rule whose runner settings
 changed, its tests (and its adequate judgement when the change alters which tests the runner
-selects). Without a git repository at the root, it is empty.
+selects). When the files under the root cannot be read, it is empty.
 
 The specs at the revision may have errors: they are compared as far as they can be read, with a
 note on stderr. A revision git does not know exits `2`.

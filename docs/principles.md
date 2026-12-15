@@ -90,3 +90,5 @@ The goal is one intentional technology change. The existing project still
 mixes portable requirements with Rust paths and build choices. The
 [reconstruction procedure](contracts/rebuild.md) distinguishes a strict test
 from a reconstruction aided by the old build and tests.
+
+<!-- implements: repository -->

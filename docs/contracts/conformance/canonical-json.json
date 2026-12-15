@@ -1,0 +1,100 @@
+[
+  {
+    "h": "3968619b662cb81de758b8463c56a8b8",
+    "j": "{\"a\":\"z\",\"b\":{\"c\":[{\"x\":2,\"y\":1},\"v\"],\"d\":1}}",
+    "name": "keys-sort-at-every-depth",
+    "value": {
+      "a": "z",
+      "b": {
+        "c": [
+          {
+            "x": 2,
+            "y": 1
+          },
+          "v"
+        ],
+        "d": 1
+      }
+    }
+  },
+  {
+    "h": "7a37d254b609ceea408c7d29da182c84",
+    "j": "[3,1,2,{\"a\":[],\"b\":[]}]",
+    "name": "arrays-keep-their-order",
+    "value": [
+      3,
+      1,
+      2,
+      {
+        "a": [],
+        "b": []
+      }
+    ]
+  },
+  {
+    "h": "7afc8b44e4c1f04c21ed7643b3ec249a",
+    "j": "{\"Z\":4,\"z\":0,\"é\":3,\"￿\":1,\"𐀀\":2}",
+    "name": "keys-sort-by-their-utf8-bytes-not-by-utf16-units",
+    "value": {
+      "Z": 4,
+      "z": 0,
+      "é": 3,
+      "￿": 1,
+      "𐀀": 2
+    }
+  },
+  {
+    "h": "a0835f34fa6854be190cc1032d9cc40f",
+    "j": "\"\\u0001\\u001f\"",
+    "name": "control-characters-are-escaped-in-lowercase-hex",
+    "value": "\u0001\u001f"
+  },
+  {
+    "h": "76c4df44b9387743785b25f262aa3084",
+    "j": "\"\\b\\f\\n\\r\\t\\\"\\\\\"",
+    "name": "the-short-escapes",
+    "value": "\b\f\n\r\t\"\\"
+  },
+  {
+    "h": "16a4d2f00024abfdd58c393a221c40fa",
+    "j": "\"<>&  /' \"",
+    "name": "nothing-else-is-escaped",
+    "value": "<>&  /' "
+  },
+  {
+    "h": "ddb3f0ca0d0e2372ad75aaba19d53f9b",
+    "j": "\"añ€𐀀\"",
+    "name": "characters-outside-ascii-are-written-as-they-are",
+    "value": "añ€𐀀"
+  },
+  {
+    "h": "157bb9296bae29c160282ffc6c0834ef",
+    "j": "{\"f\":false,\"i\":0,\"n\":-12,\"t\":true,\"z\":null}",
+    "name": "integers-booleans-and-null",
+    "value": {
+      "f": false,
+      "i": 0,
+      "n": -12,
+      "t": true,
+      "z": null
+    }
+  },
+  {
+    "h": "758066d27d28d399091f26669efd6869",
+    "j": "{\"a\":[],\"b\":{}}",
+    "name": "empty-containers",
+    "value": {
+      "a": [],
+      "b": {}
+    }
+  },
+  {
+    "h": "f9177f91eb9f0b470fad85390c21fc42",
+    "j": "{\"a\":2,\"a\\\"b\":1}",
+    "name": "a-quote-in-a-key",
+    "value": {
+      "a": 2,
+      "a\"b": 1
+    }
+  }
+]

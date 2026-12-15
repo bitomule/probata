@@ -1,6 +1,4 @@
-component billing {
-  owns "src/billing/"
-}
+component billing;
 
 method unit uses bazel/test;
 method integration uses bazel/test;
@@ -8,7 +6,6 @@ method integration uses bazel/test;
 runner unit "extensions/bazel/probata-bazel" {
   command: ["python3", "tools/bazel"]
   targets: [["tests/billing_test.py", "//tests:billing_test"], ["tests/refunds_test.py", "//tests:refunds_test"]]
-  suite: ["//..."]
 }
 
 runner integration "extensions/bazel/probata-bazel" {
