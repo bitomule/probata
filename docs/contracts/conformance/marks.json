@@ -379,5 +379,54 @@
     "name": "implements-several-references",
     "stripped": "// implement\u0073: \n/*   implement\u0073:      */\n<!-- implement\u0073:  -->\n// implement\u0073:\n// implement\u0073: \n",
     "text": "// implement\u0073: a b/c   d\n/*   implement\u0073:   a    b   */\n<!-- implement\u0073: a b -->\n// implement\u0073:\n// implement\u0073: a\n"
+  },
+  {
+    "about": "An `implement\u0073:` mark is read on one line only: its references are the words after it up to the end of that line, separated by any white space (a tab, U+00A0), and a second `implement\u0073:` on the line is only a word. A comment line below it is not part of it, and code before the comment makes it no mark. A word with a character other than a letter, a digit, `-` or `/` is no reference and is left out.",
+    "implements": [
+      {
+        "line": 1,
+        "reference": "a"
+      },
+      {
+        "line": 1,
+        "reference": "b"
+      },
+      {
+        "line": 2,
+        "reference": "a"
+      },
+      {
+        "line": 2,
+        "reference": "b"
+      },
+      {
+        "line": 3,
+        "reference": "a"
+      },
+      {
+        "line": 5,
+        "reference": "c"
+      },
+      {
+        "line": 7,
+        "reference": "a"
+      },
+      {
+        "line": 7,
+        "reference": "//"
+      },
+      {
+        "line": 7,
+        "reference": "b"
+      },
+      {
+        "line": 8,
+        "reference": "a/b"
+      }
+    ],
+    "marks": [],
+    "name": "implements-separator-and-line",
+    "stripped": "// implement\u0073: \n// implement\u0073: \n// implement\u0073: \n//   b\n    // implement\u0073: \nlet x = 1; // implement\u0073: d\n// implement\u0073: \n// implement\u0073: \n",
+    "text": "// implement\u0073: a\tb\n// implement\u0073: a b\n// implement\u0073: a\n//   b\n    // implement\u0073: c\nlet x = 1; // implement\u0073: d\n// implement\u0073: a // implement\u0073: b\n// implement\u0073: a_b a/b\n"
   }
 ]

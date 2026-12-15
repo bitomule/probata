@@ -185,6 +185,9 @@ pub fn join_judged(ours: &JudgedEntry, theirs: &JudgedEntry) -> JudgedEntry {
         }
     }
     entries.iter_mut().skip(1).for_each(|e| e.inputs.clear());
+    if let Some(first) = entries.first_mut().filter(|e| e.inputs.is_empty()) {
+        first.inputs = ours.entries.iter().chain(&theirs.entries).find(|o| o.fingerprint == first.fingerprint && !o.inputs.is_empty()).map(|o| o.inputs.clone()).unwrap_or_default();
+    }
     JudgedEntry { format: FORMAT, entries }
 }
 
@@ -399,6 +402,19 @@ mod tests {
         assert_eq!(read_judged(&path).unwrap().entries.len(), 1);
         assert_eq!(read_judged(&dir.join("none.json")).unwrap(), JudgedEntry { format: FORMAT, entries: vec![] });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    #[test]
+    fn a_merge_reads_the_inputs_of_the_first_entry_from_ours_and_else_from_theirs() {
+        let input = |id: &str| Input { role: "implementation".into(), id: id.into(), digest: "d".into() };
+        let entry = |fingerprint: &str, inputs: Vec<Input>| JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs }] };
+        let both = join_judged(&entry("f", vec![input("ours.rs")]), &entry("f", vec![input("theirs.rs")]));
+        assert_eq!(both.entries[0].inputs, vec![input("ours.rs")]);
+        let only_theirs = join_judged(&entry("f", vec![]), &entry("f", vec![input("theirs.rs")]));
+        assert_eq!(only_theirs.entries[0].inputs, vec![input("theirs.rs")]);
+        let other = join_judged(&entry("g", vec![]), &entry("f", vec![input("theirs.rs")]));
+        assert!(other.entries.iter().all(|e| e.inputs.is_empty()));
     }
 
     // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]

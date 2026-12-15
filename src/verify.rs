@@ -654,6 +654,46 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
+    #[test]
+    fn a_judgment_is_recorded_at_the_fingerprint_of_the_files_as_they_are_when_it_is_recorded() {
+        let root = repo("judge-now", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
+        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()) };
+        let judged = |root: &Path| {
+            let ws = crate::load(&[root.join("specs")], root);
+            judge(&context(&ws.model, root).unwrap(), &args).unwrap()
+        };
+        let path = judged(&root);
+        let first = judgment_fingerprints(&root)[0].clone();
+        std::fs::write(root.join("shots/a.png"), "second").unwrap();
+        let second = judgment_fingerprints(&root)[0].clone();
+        assert_ne!(first, second);
+        assert_eq!(judged(&root), path);
+        let entry: ledger::JudgedEntry = ledger::read(&path).unwrap();
+        let fingerprints: Vec<_> = entry.entries.iter().map(|e| e.fingerprint.as_str()).collect();
+        assert_eq!(fingerprints, [second.as_str(), first.as_str()]);
+        assert!(!entry.entries[0].inputs.is_empty() && entry.entries[1].inputs.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+    #[test]
+    fn an_incomplete_verdict_in_a_judged_file_stops_the_command_that_reads_it() {
+        let spec = "component x;\n\nmethod unit;\n\nrule \"Parent\" {\n  rule \"Child\" {\n    when: \"a\"\n    then: \"b\"\n    verify: [unit]\n  }\n}\n";
+        let root = repo("incomplete-judged", &[("specs/x.probata", spec)]);
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = context(&ws.model, &root).unwrap();
+        let parent = find_rule(&ws.model, "x/parent").unwrap();
+        let path = crate::reviews::composition(&cx, &ws.model.components["x"], parent).unwrap().path;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"format":1,"entries":[{"fingerprint":"f","verdict":"incomplete","evidence":[]}]}"#).unwrap();
+        let refused = "`incomplete` is a verdict of a method check only";
+        assert!(crate::reviews::composition(&cx, &ws.model.components["x"], parent).err().unwrap().ends_with(refused));
+        let args = JudgeArgs { reference: "x/parent".into(), kind: "composition".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None };
+        assert!(judge(&cx, &args).unwrap_err().ends_with(refused));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     const CODE_JUDGED: &str = "component x;\n\nmethod read judged agent;\n\nrule \"Safe\" {\n  when: \"a request arrives\"\n  then: \"it is refused\"\n  verify: [read]\n  criteria: [\"Nothing is allowed\"]\n}\n";
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-rests-on-the-code-it-reads [unit]

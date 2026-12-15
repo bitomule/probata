@@ -1,5 +1,7 @@
 # Runtime and storage contract
 
+If this prose and the [conformance corpus](conformance/README.md) differ, the corpus rules; the prose only explains it.
+
 Use the [CLI reference](../reference.md) for flags, rendering and diagnostic
 codes. This chapter defines how [project methods](../method-protocol.md) run,
 are recorded and are merged.
@@ -43,6 +45,13 @@ for graph, context and revision comparisons.
    even when the caller supplied a reason. Require reasoning and a plausible
    nearest wrong implementation for adequacy. Persist the discussion separately
    under .probata/runs. A client decides who acts on this request.
+   A judgment is recorded at the fingerprint computed when it is recorded, from the files on disk
+   at that moment, not from what the judge read: if a code, test or evidence file changed in between, the
+   judgment still counts for the new content. A recording whose specs changed since they were read is
+   refused (`specs changed during verification`). A unit that is stale or has no entry is judged like any
+   other: the entry is added at the front and the older ones stay (up to eight), and only the new
+   fingerprint is met. An `adequate` judgment is refused unless every automated method of the unit is
+   valid; a `composition` judgment does not ask for the state of the children.
 4. `validate --json` returns an object with status clean or pending, the checks
    it ran and items, each carrying kind, subject, state, read and method when
    applicable. Return 0 for no blocking items, 1 for pending or a failed check
@@ -142,7 +151,10 @@ case of the corpus holds.
   triple quotes exactly as written, newlines and indentation included. Before hashing, each `[[…]]` in a
   text is written `[[]]`: a reference is read by what it points to, so renaming the rule it names does
   not reopen the rule that cites it. This holds for the steps of the parents that a rule takes in its
-  meaning as for its own properties.
+  meaning as for its own properties, and for the properties of a parent and of its children in a
+  composition review. The text of `[[…]]` is whatever lies between a `[[` and the next `]]`; a `[[` with
+  no `]]` after it stays. The rewriting is made on each string of the value that is hashed: a property
+  text as written, and, in the steps of a parent, each step text and each table cell on its own.
 * The **steps** of a rule are its `given` list read in order. A text that is not a table makes a step
   `{"text": <the text>}`. A text that is a table is written after the step before it, as the `table` of that
   step: its rows of cells, each a list of strings. A text is a table when, after dropping blank lines and
@@ -174,6 +186,14 @@ names: which rule a file marks is a link, not its content. Remove, line by line:
   of the line without trailing white space, a trailing `*/` or `-->` and the white space before them:
   all its references and the white space between them go together, so `implements: a b` and
   `implements: a` leave the same bytes.
+
+An `implements:` mark is read on one line, never across lines. The line, after its leading white space,
+starts with a comment opener (`//!`, `//`, `#`, `--`, `/*!`, `/*`, `*`, `<!--` or `;`, and more of
+`/ * ! # - ;` after it) and then `implements:`; code before the comment makes it no mark, and only the first
+`implements:` of a line counts. Its references are the words after it, up to the end of the line without
+trailing white space and a trailing `*/` or `-->`, separated by any run of Unicode white space. A word with
+a character other than an ASCII letter, a digit, `-` or `/` names nothing and is left out. The mark names
+nothing when no word is left. The corpus case `implements-separator-and-line` holds these edges.
 
 The removal is made in every file that is valid UTF-8, also one that coverage does not read marks in
 because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed as it is.
@@ -263,9 +283,14 @@ composition shop/buy = 6a6f507f561a81a49adca74f42e304bf [["child","","5b21d604d5
 
   Entries are newest first. Replace a same-fingerprint verdict locally. Write via a sibling temporary
   file and rename. Retain up to eight distinct fingerprints. Merge alternating
-  newest first from ours then theirs. Keep `inputs` on the newest entry of the result only. For equal
+  newest first from ours then theirs. Keep `inputs` on the first entry of the result only, and give it the `inputs` of the first entry of
+  that fingerprint from ours, then from theirs, that has some; a reader reads the `inputs` of the first entry of a file
+  only, whatever the other entries hold. For equal
   keys union evidence and prefer unmet over incomplete over met. A reader of an adequate, composition or
-  judgment file refuses `incomplete` as it refuses any other verdict that is not allowed there; a merge,
+  judgment file refuses `incomplete` as it refuses any other verdict that is not allowed there: `validate`,
+  `status` and `judge` stop with an error that names the file (exit 2 for the commands that read, exit 1
+  for `judge`), and the entry is never read as `unmet`, `stale` or `missing`; it is fixed by hand, by removing
+  the entry; a merge,
   which does not know what kind of file it joins, accepts all three verdicts. Never resolve an unreadable side by erasing it.
   Two units whose ledger paths differ only by letter case would share a file on some systems:
   `check` refuses them (`P127`).
