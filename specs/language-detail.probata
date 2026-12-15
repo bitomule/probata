@@ -1,8 +1,4 @@
-component language {
-  owns "src/lexer.rs"
-  owns "src/diag.rs"
-  owns "src/render.rs"
-}
+component language;
 
 rule "Authors can combine declarations and locate invalid inputs" {
   rule "Read tokens and locate errors" {

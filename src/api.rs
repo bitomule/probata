@@ -1,3 +1,4 @@
+// implements: library
 //! The operations a program runs over a read workspace. The command line calls these and only
 //! parses arguments and prints.
 
@@ -33,11 +34,10 @@ impl Workspace {
         self.diags.iter().filter(|d| d.severity == Severity::Error)
     }
 
-    /// What `check` reports: the diagnostics of the specs, and, given the counted files, the
-    /// warnings about validations that rest on far more than they verify.
-    pub fn check(&self, files: Option<&[String]>, limits: &lint::Limits) -> Vec<Diagnostic> {
+    /// What `check` reports: the diagnostics of the specs and the warnings about methods that run the same.
+    pub fn check(&self) -> Vec<Diagnostic> {
         let mut out = self.diags.clone();
-        out.extend(lint::check(&self.model, files, limits));
+        out.extend(lint::check(&self.model));
         out.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
         out
     }

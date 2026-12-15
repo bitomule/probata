@@ -1,3 +1,4 @@
+// implements: ledger
 //! The ledger: what verified each check and judged each unit, as fingerprints only (no dates, no
 //! names, no free text), in small files committed with the code:
 //!
@@ -36,7 +37,7 @@ pub struct Judgement {
     pub inputs: Vec<Input>,
 }
 
-/// One thing a fingerprint rests on: its role (`meaning`, `test`, `owned`, `contract`…), what it
+/// One thing a fingerprint rests on: its role (`meaning`, `test`, `implementation`, `contract`…), what it
 /// is (a path, a reference or a name) and its digest. No content.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
@@ -53,7 +54,7 @@ pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 
 /// Every role an input of a fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
-    "meaning", "method", "test", "owned", "implementation", "scope", "runner-input", "runner", "package", "shared", "suite", "boundary", "contract",
+    "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "shared", "boundary", "contract",
     "selection", "selection-file", "criteria", "evidence", "code", "parent", "child",
 ];
 
@@ -316,11 +317,11 @@ mod tests {
         assert_eq!(a.fingerprint(), renamed.fingerprint());
         let mut b = a.clone();
         b.add("test", "tests/a.rs", "t2");
-        b.add("owned", "src/a.rs", "o1");
+        b.add("implementation", "src/a.rs", "o1");
         assert_ne!(a.fingerprint(), b.fingerprint());
         let mut gone = a.list();
         gone.retain(|i| i.role != "child");
-        assert_eq!(changes(&a.list(), &b.list()), ["added owned src/a.rs", "changed test tests/a.rs"]);
+        assert_eq!(changes(&a.list(), &b.list()), ["added implementation src/a.rs", "changed test tests/a.rs"]);
         assert_eq!(changes(&a.list(), &gone), ["removed child shop/a"]);
         let mut entry = JudgedEntry::default();
         for (fp, inputs) in [("f1", a.list()), ("f2", b.list())] {
@@ -403,7 +404,7 @@ mod tests {
     // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
     #[test]
     fn a_merge_keeps_the_inputs_of_the_newest_entry_only() {
-        let input = |id: &str| Input { role: "owned".into(), id: id.into(), digest: "d".into() };
+        let input = |id: &str| Input { role: "implementation".into(), id: id.into(), digest: "d".into() };
         let entry = |fingerprint: &str, id: &str| Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![input(id)] };
         let ours = JudgedEntry { format: FORMAT, entries: vec![entry("a", "a.rs")] };
         let theirs = JudgedEntry { format: FORMAT, entries: vec![entry("b", "b.rs")] };

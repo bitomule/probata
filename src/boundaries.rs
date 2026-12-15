@@ -1,5 +1,6 @@
+// implements: boundaries
 //! Boundaries: what crosses between a component and its consumers, the rules that promise each
-//! crossing, and the component that owns what is left.
+//! crossing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -173,20 +174,9 @@ fn check_crosses(model: &Model, c: &Component, r: &Rule, out: &mut Vec<Diagnosti
     }
 }
 
-/// P140–P143 and W111.
+/// P140–P142 and W111.
 pub fn check(model: &Model) -> Vec<Diagnostic> {
     let mut out = vec![];
-    let rest: Vec<&Component> = model.components.values().filter(|c| c.owns_rest.is_some()).collect();
-    for c in &rest {
-        let loc = c.owns_rest.as_ref().unwrap();
-        if rest.len() > 1 {
-            let others: Vec<&str> = rest.iter().filter(|x| x.id != c.id).map(|x| x.id.as_str()).collect();
-            err(&mut out, loc, loc.line, "P143", format!("`{}` owns the rest, and so does `{}`: one component owns what is left", c.id, others.join("`, `")));
-        }
-        if !c.owns.is_empty() {
-            err(&mut out, loc, loc.line, "P143", format!("`{}` owns the rest: it names no `owns` path of its own", c.id));
-        }
-    }
     for c in model.components.values() {
         for b in &c.boundaries {
             check_boundary(model, c, b, &mut out);
@@ -234,29 +224,11 @@ pub fn json(model: &Model, c: &Component, b: &Boundary) -> Value {
     })
 }
 
-/// Whether a component owns a file: by its `owns` paths less its `owns not`, or, for the
-/// component that owns the rest, every file no other component owns that is not exempt, a spec
-/// or Probata's own state.
-pub fn owns(model: &Model, c: &Component, path: &str) -> bool {
-    use crate::coverage::path_matches;
-    let own = |x: &Component| x.owns.iter().any(|o| path_matches(&o.path, path)) && !x.owns_not.iter().any(|o| path_matches(&o.path, path));
-    if c.owns_rest.is_none() {
-        return own(c);
-    }
-    !path.ends_with(".probata")
-        && !path.starts_with(".probata/")
-        && !c.owns_not.iter().any(|o| path_matches(&o.path, path))
-        && !model.components.values().any(|x| x.id != c.id && x.owns_rest.is_none() && own(x))
-        && !model.components.values().any(|x| x.exempt.iter().any(|e| path_matches(&e.path, path)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    pub const SPEC: &str = r#"component host {
-  owns "src/host/"
-}
+    pub const SPEC: &str = r#"component host;
 
 method unit;
 
@@ -279,7 +251,7 @@ rule "Resolve" {
 }
 "#;
 
-    pub const RUNNERS: &str = "component runners {\n  owns rest\n}\n";
+    pub const RUNNERS: &str = "component runners;\n";
 
     fn codes(files: &[(&str, &str)]) -> Vec<String> {
         let inputs: Vec<(String, String)> = files.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
@@ -301,38 +273,38 @@ rule "Resolve" {
         assert_eq!((b["contract"].as_str(), b["provider"].as_str()), (Some("docs/protocol.md"), Some("host")));
         let runners = ("runners.probata", RUNNERS);
         for (from, to, code) in [
-            ("  title: \"Method execution\"\n", "", "P140@host.probata:7"),
-            ("  compatibility: \"Fields are only added; a runner of version 1 keeps working\"\n", "", "P140@host.probata:7"),
-            ("[runners, \"any compatible runner\"]", "[]", "P140@host.probata:9"),
-            ("[runners, \"any compatible runner\"]", "[nobody]", "P141@host.probata:9"),
-            ("[host]", "[nobody]", "P141@host.probata:13"),
-            ("[ledger]", "[ledger, ledger]", "P140@host.probata:12"),
-            ("[ledger]", "[\"Ledger\"]", "P140@host.probata:12"),
-            ("\"docs/protocol.md\"", "\"../protocol.md\"", "P140@host.probata:14"),
-            ("  contract: \"docs/protocol.md\"\n", "  colour: \"red\"\n", "P140@host.probata:14"),
+            ("  title: \"Method execution\"\n", "", "P140@host.probata:5"),
+            ("  compatibility: \"Fields are only added; a runner of version 1 keeps working\"\n", "", "P140@host.probata:5"),
+            ("[runners, \"any compatible runner\"]", "[]", "P140@host.probata:7"),
+            ("[runners, \"any compatible runner\"]", "[nobody]", "P141@host.probata:7"),
+            ("[host]", "[nobody]", "P141@host.probata:11"),
+            ("[ledger]", "[ledger, ledger]", "P140@host.probata:10"),
+            ("[ledger]", "[\"Ledger\"]", "P140@host.probata:10"),
+            ("\"docs/protocol.md\"", "\"../protocol.md\"", "P140@host.probata:12"),
+            ("  contract: \"docs/protocol.md\"\n", "  colour: \"red\"\n", "P140@host.probata:12"),
         ] {
             let spec = SPEC.replace(from, to);
             let got: Vec<String> = codes(&[("host.probata", &spec), runners]).into_iter().filter(|c| !c.starts_with("W111")).collect();
             assert_eq!(got, [code], "{to}");
         }
         let none = SPEC.replace("  operations: [resolve, run]\n  events: [result-reported]\n  data: [ledger]\n", "").replace("  writers: [host]\n", "").replace("  crosses: [\"method-execution/resolve\", \"method-execution/run\", \"method-execution/result-reported\"]\n", "");
-        assert_eq!(codes(&[("host.probata", &none), runners]), ["P140@host.probata:7"]);
+        assert_eq!(codes(&[("host.probata", &none), runners]), ["P140@host.probata:5"]);
         let writers = SPEC.replace("  data: [ledger]\n", "");
-        assert_eq!(codes(&[("host.probata", &writers), runners]), ["P140@host.probata:12"]);
+        assert_eq!(codes(&[("host.probata", &writers), runners]), ["P140@host.probata:10"]);
     }
 
     // spec: boundaries/components-say-what-crosses-their-boundaries/rules-say-which-crossings-they-promise [unit]
     #[test]
     fn rules_cross_named_crossings_and_depend_on_other_providers() {
-        let runners = |crosses: &str, depends: &str| format!("component runners {{\n  owns rest\n{depends}}}\n\nmethod cli;\n\nrule \"Answer\" {{\n  when: \"asked\"\n  then: \"answers\"\n  verify: [cli]\n  crosses: [{crosses}]\n}}\n");
+        let runners = |crosses: &str, depends: &str| format!("component runners {{\n{depends}}}\n\nmethod cli;\n\nrule \"Answer\" {{\n  when: \"asked\"\n  then: \"answers\"\n  verify: [cli]\n  crosses: [{crosses}]\n}}\n");
         let ok = runners("\"host/method-execution/run\"", "  depends on host\n");
         let base: Vec<String> = codes(&[("host.probata", SPEC), ("runners.probata", &ok)]);
-        assert_eq!(base, ["W111@host.probata:7"]);
+        assert_eq!(base, ["W111@host.probata:5"]);
         for (crosses, depends, code) in [
-            ("\"host/method-execution/run\"", "", "P091@runners.probata:11"),
-            ("\"host/method-execution/fly\"", "  depends on host\n", "P142@runners.probata:12"),
-            ("\"method-execution/run\"", "  depends on host\n", "P142@runners.probata:12"),
-            ("run", "  depends on host\n", "P142@runners.probata:12"),
+            ("\"host/method-execution/run\"", "", "P091@runners.probata:10"),
+            ("\"host/method-execution/fly\"", "  depends on host\n", "P142@runners.probata:11"),
+            ("\"method-execution/run\"", "  depends on host\n", "P142@runners.probata:11"),
+            ("run", "  depends on host\n", "P142@runners.probata:11"),
         ] {
             let got: Vec<String> = codes(&[("host.probata", SPEC), ("runners.probata", &runners(crosses, depends))]).into_iter().filter(|c| !c.starts_with('W')).collect();
             assert_eq!(got, [code], "{crosses}");
@@ -360,34 +332,5 @@ rule "Resolve" {
         assert_eq!(was["boundaries"][0]["id"], json!("method-execution"));
         assert_eq!(now["boundaries"][0]["id"], json!("new-boundary"));
         assert_eq!(was["boundaries"][0]["properties"], now["boundaries"][0]["properties"]);
-    }
-
-    // spec: boundaries/components-own-what-is-left-and-say-what-they-regenerate/declare-regenerated-files [unit]
-    #[test]
-    fn regenerated_paths_are_relative() {
-        let (model, diags) = crate::analyze(&[("x.probata".into(), "component x {\n  owns \"src/\"\n  regenerates \"src/gen/\"\n}\n".into())]);
-        assert!(diags.is_empty(), "{diags:?}");
-        assert_eq!(model.components["x"].regenerates.iter().map(|o| o.path.as_str()).collect::<Vec<_>>(), ["src/gen/"]);
-        for wrong in ["\"../gen/\"", "\"/gen/\"", "src/gen/", "\"\""] {
-            let spec = format!("component x {{\n  owns \"src/\"\n  regenerates {wrong}\n}}\n");
-            assert_eq!(codes(&[("x.probata", &spec)]), ["P010@x.probata:3"], "{wrong}");
-        }
-    }
-
-    // spec: boundaries/components-own-what-is-left-and-say-what-they-regenerate/own-the-rest [unit]
-    #[test]
-    fn the_rest_is_what_no_one_else_owns() {
-        let other = "component other {\n  owns rest\n}\n";
-        let (model, diags) = crate::analyze(&[
-            ("host.probata".into(), "component host {\n  owns \"src/host/\"\n  exempt \"docs/\"\n}\n".into()),
-            ("runners.probata".into(), "component runners {\n  owns rest\n  owns not \"tools/scratch/\"\n}\n".into()),
-        ]);
-        assert!(diags.is_empty(), "{diags:?}");
-        let rest = &model.components["runners"];
-        let got: Vec<bool> = ["src/host/a.rs", "src/runner/b.rs", "docs/x.md", "specs/a.probata", ".probata/ledger/x.json", "tools/scratch/y", "BUILD"]
-            .iter().map(|f| owns(&model, rest, f)).collect();
-        assert_eq!(got, [false, true, false, false, false, false, true]);
-        assert_eq!(codes(&[("runners.probata", RUNNERS), ("other.probata", other)]), ["P143@other.probata:2", "P143@runners.probata:2"]);
-        assert_eq!(codes(&[("runners.probata", "component runners {\n  owns rest\n  owns \"src/\"\n}\n")]), ["P143@runners.probata:2"]);
     }
 }

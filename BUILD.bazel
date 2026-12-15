@@ -1,3 +1,4 @@
+# implements: distribution
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
@@ -178,14 +179,6 @@ sh_test(
     srcs = ["tools/suite_integration_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata", "extensions/suite/probata-suite"],
-)
-
-sh_test(
-    name = "suite_reverify_test",
-    size = "small",
-    srcs = ["tools/suite_reverify_test.sh"],
-    args = ["$(rootpath :probata)"],
-    data = [":probata", ":extensions"],
 )
 
 sh_test(

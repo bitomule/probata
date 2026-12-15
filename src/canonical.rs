@@ -1,3 +1,4 @@
+// implements: ledger
 //! The text every fingerprint digests: JSON with the keys of each object sorted by their bytes at
 //! every depth and arrays in their order. It is written here, not by `serde_json`'s object, so it
 //! does not depend on the features of `serde_json` a program that links Probata turns on.
@@ -61,7 +62,7 @@ mod tests {
     use crate::verify::tests::repo;
     use crate::verify::{self, JudgeArgs};
 
-    const SPEC: &str = "component billing {\n  owns \"src/\"\n}\n\nadr refunds {\n  title: \"Give the money back\"\n  body: \"Buyers trust a shop that refunds.\"\n}\n\nmethod unit;\nmethod review judged agent;\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [review]\n  criteria: [\"The refund is paid once\"]\n  rests on: [\"refunds\"]\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid;\n  pay: placed -> paid;\n}\n";
+    const SPEC: &str = "component billing;\n\nadr refunds {\n  title: \"Give the money back\"\n  body: \"Buyers trust a shop that refunds.\"\n}\n\nmethod unit;\nmethod review judged agent;\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [review]\n  criteria: [\"The refund is paid once\"]\n  rests on: [\"refunds\"]\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid;\n  pay: placed -> paid;\n}\n";
 
     /// The rule, decision, event and nested-object digests and the judgment fingerprint, as the
     /// build without `preserve_order` computes them.

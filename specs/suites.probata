@@ -1,6 +1,4 @@
-component suites {
-  owns "extensions/suite/probata-suite"
-}
+component suites;
 
 rule "One suite run provides separate evidence for each rule" {
   rule "Run the suite once" {

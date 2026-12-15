@@ -61,8 +61,13 @@
         "ledger": "shop/composition/buy.json"
       },
       {
-        "fingerprint": "6c38e359a4ca91534f07109d08163cc0",
+        "fingerprint": "cdafe28c3168bdf4671e46cfd6f43677",
         "inputs": [
+          {
+            "digest": "67fb4415ae0f187e3b522162a8d12f5c",
+            "id": "src/buy.rs",
+            "role": "implementation"
+          },
           {
             "digest": "b8379e9765332550866973da51b3b951",
             "id": "rule",
@@ -72,11 +77,6 @@
             "digest": "f6aa521a7ee0910acf5eef1f06f6f187",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "0b46f316e1f1bbc10c543447f845ffd1",
-            "id": "src/buy.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -92,10 +92,10 @@
         "ledger": "shop/methods/Order/pay/unit.json"
       },
       {
-        "fingerprint": "7258727723e09629819b3c4948d87199",
+        "fingerprint": "e0a00206d855909d3882b52ede19be86",
         "inputs": [
           {
-            "digest": "0b46f316e1f1bbc10c543447f845ffd1",
+            "digest": "67fb4415ae0f187e3b522162a8d12f5c",
             "id": "src/buy.rs",
             "role": "code"
           },
@@ -118,8 +118,13 @@
         "ledger": "shop/methods/buy/refund/review.json"
       },
       {
-        "fingerprint": "398541882ce1bb070a1e336778524c78",
+        "fingerprint": "cfa7d6d5cdd4a08ed5b02a2161136b50",
         "inputs": [
+          {
+            "digest": "67fb4415ae0f187e3b522162a8d12f5c",
+            "id": "src/buy.rs",
+            "role": "implementation"
+          },
           {
             "digest": "f1086840f65344517df5d9bdf899719d",
             "id": "rule",
@@ -129,11 +134,6 @@
             "digest": "f6aa521a7ee0910acf5eef1f06f6f187",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "0b46f316e1f1bbc10c543447f845ffd1",
-            "id": "src/buy.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -152,8 +152,8 @@
     "name": "shop",
     "project": {
       "run.sh": "#!/bin/sh\n",
-      "specs/shop.probata": "component shop {\n  owns \"src/\"\n}\n\nadr trust {\n  title: \"Deliver fast\"\n  body: \"Buyers come back.\"\n}\n\nmethod unit;\nmethod review judged agent;\nrunner unit \"run.sh\" { timeout: \"10min\" filter: \"fast\" }\n\nrule \"Buy\" {\n  given: [\"A basket\", \"\"\"\n    | sku | quantity |\n    | pen | 2        |\n  \"\"\"]\n  when: \"Pay\"\n  then: \"Deliver\"\n  verify: [unit]\n  rests on: [\"trust\"]\n\n  rule \"Refund\" {\n    given: [\"A paid order\"]\n    when: \"Return\"\n    then: \"Pay back\"\n    verify: [review]\n    criteria: [\"Once\"]\n  }\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid!;\n  pay: placed -> paid;\n}\n",
-      "src/buy.rs": "pub fn buy() -> u32 { 1 }\n",
+      "specs/shop.probata": "component shop;\n\nadr trust {\n  title: \"Deliver fast\"\n  body: \"Buyers come back.\"\n}\n\nmethod unit;\nmethod review judged agent;\nrunner unit \"run.sh\" { timeout: \"10min\" filter: \"fast\" }\n\nrule \"Buy\" {\n  given: [\"A basket\", \"\"\"\n    | sku | quantity |\n    | pen | 2        |\n  \"\"\"]\n  when: \"Pay\"\n  then: \"Deliver\"\n  verify: [unit]\n  rests on: [\"trust\"]\n\n  rule \"Refund\" {\n    given: [\"A paid order\"]\n    when: \"Return\"\n    then: \"Pay back\"\n    verify: [review]\n    criteria: [\"Once\"]\n  }\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid!;\n  pay: placed -> paid;\n}\n",
+      "src/buy.rs": "// implement\u0073: shop\npub fn buy() -> u32 { 1 }\n",
       "tests/buy.rs": "use shop::buy;\n\nfn assert_bought(n: u32) {\n    assert_eq!(n, 1);\n}\n\n// spe\u0063: shop/buy [unit]\n#[test]\nfn buys() {\n    assert_bought(buy());\n}\n\n#[test]\nfn buys_nothing_twice() {\n    assert_eq!(buy() + buy(), 2);\n}\n\n// spe\u0063: shop/Order/pay [unit]\n#[test]\nfn pays() {\n    assert!(true);\n}\n"
     }
   },
@@ -214,8 +214,13 @@
         "ledger": "steps/composition/grand/parent.json"
       },
       {
-        "fingerprint": "a72ca60836d5d7519fe003f13ccfbb36",
+        "fingerprint": "b0606d8fb7599935e339eab936d7b7e3",
         "inputs": [
+          {
+            "digest": "38ccd4312683fd1907bb75dbcdea823f",
+            "id": "src/a.rs",
+            "role": "implementation"
+          },
           {
             "digest": "637d2c48d6a01ac7bd446d084621121d",
             "id": "rule",
@@ -225,11 +230,6 @@
             "digest": "c28eaad68ab2decf1ddda8213b73a011",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "6239461cf824a8e5422b5e3028b3b08b",
-            "id": "src/a.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -248,13 +248,13 @@
     "name": "steps",
     "project": {
       "run.sh": "#!/bin/sh\n",
-      "specs/steps.probata": "component steps {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Grand\" {\n  given: [\"First\", \"\"\"\n    | a | b |\n    | 1 | 2 |\n  \"\"\", \"Second\"]\n\n  rule \"Parent\" {\n    given: [\"Third\"]\n\n    rule \"Child\" {\n      given: [\"Fourth\", \"\"\"\n        | x |\n        | y |\n      \"\"\"]\n      when: \"w\"\n      then: \"t\"\n      verify: [unit]\n    }\n  }\n}\n",
-      "src/a.rs": "fn a() {}\n",
+      "specs/steps.probata": "component steps;\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Grand\" {\n  given: [\"First\", \"\"\"\n    | a | b |\n    | 1 | 2 |\n  \"\"\", \"Second\"]\n\n  rule \"Parent\" {\n    given: [\"Third\"]\n\n    rule \"Child\" {\n      given: [\"Fourth\", \"\"\"\n        | x |\n        | y |\n      \"\"\"]\n      when: \"w\"\n      then: \"t\"\n      verify: [unit]\n    }\n  }\n}\n",
+      "src/a.rs": "// implement\u0073: steps\nfn a() {}\n",
       "tests/child.rs": "// spe\u0063: steps/grand/parent/child [unit]\n#[test]\nfn child() {}\n"
     }
   },
   {
-    "about": "Decisions a rule rests on, assets it must match, scopes, implementation marks, owned files less the ones not owned, exempt samples, and a runner that names inputs and selectors.",
+    "about": "Decisions a rule rests on, assets it must match, implementation marks, exempt samples, and a runner that names inputs and selectors.",
     "entries": [
       {
         "fingerprint": "c4f1eacfa765ee012dbb0a12b8a30432",
@@ -283,7 +283,7 @@
         "ledger": "design/adequate/logo.json"
       },
       {
-        "fingerprint": "a127b441341b548c6ae1348331cf5742",
+        "fingerprint": "707dde92e262859bc79711d2b9d07365",
         "inputs": [
           {
             "digest": "20248d76e2f07f0750a14179e486dd88",
@@ -299,11 +299,6 @@
             "digest": "e21c1ab4832f7a25e367f6f7cfcd9b80",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "20248d76e2f07f0750a14179e486dd88",
-            "id": "src/logo.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -326,16 +321,6 @@
             "role": "runner-input"
           },
           {
-            "digest": "84f384ebb055dc245bfff1d2e18b5478",
-            "id": "assets/extra.txt",
-            "role": "scope"
-          },
-          {
-            "digest": "70582928bdd2a4142ce8dfe947374663",
-            "id": "config/design.toml",
-            "role": "scope"
-          },
-          {
             "digest": "e4388426801964acd59e8b3c8a1589fe",
             "id": "tests/logo.rs",
             "role": "test"
@@ -355,7 +340,7 @@
       "design/b.svg": "<svg>b</svg>\n",
       "docs/guide.md": "// spe\u0063: design/logo [unit]\n",
       "run.sh": "#!/bin/sh\n",
-      "specs/design.probata": "component design {\n  owns \"src/\"\n  owns not \"src/gen/\"\n  exempt \"docs/\"\n  scope \"config/design.toml\";\n}\n\nadr one {\n  title: \"One\"\n  body: \"First\"\n}\n\nadr two {\n  title: \"Two\"\n  body: \"Second\"\n  supersedes: \"one\"\n}\n\nmethod unit;\nrunner unit \"run.sh\" { inputs: [\"data/*.txt\"] selectors: [\"checks/\"] }\n\nrule \"Logo\" {\n  scope \"assets/extra.txt\";\n  when: \"A logo is shown\"\n  then: \"It is the approved one\"\n  verify: [unit]\n  rests on: [\"two\"]\n  assets: [\"design/*.svg\"]\n}\n",
+      "specs/design.probata": "component design {\n  exempt \"docs/\"\n}\n\nadr one {\n  title: \"One\"\n  body: \"First\"\n}\n\nadr two {\n  title: \"Two\"\n  body: \"Second\"\n  supersedes: \"one\"\n}\n\nmethod unit;\nrunner unit \"run.sh\" { inputs: [\"data/*.txt\"] selectors: [\"checks/\"] }\n\nrule \"Logo\" {\n  when: \"A logo is shown\"\n  then: \"It is the approved one\"\n  verify: [unit]\n  rests on: [\"two\"]\n  assets: [\"design/*.svg\"]\n}\n",
       "src/gen/api.rs": "fn generated() {}\n",
       "src/logo.rs": "// implement\u0073: design/logo\nfn logo() {}\n",
       "tests/logo.rs": "// spe\u0063: design/logo [unit]\n#[test]\nfn logo() {}\n"
@@ -386,7 +371,7 @@
         "ledger": "app/adequate/use.json"
       },
       {
-        "fingerprint": "0fcee958b74cbe82299962c7c963d04a",
+        "fingerprint": "416e8b8cef3bcf10d4ca1219c452b8a5",
         "inputs": [
           {
             "digest": "8603b71a692a12eac61e8f048ee06d87",
@@ -399,6 +384,11 @@
             "role": "contract"
           },
           {
+            "digest": "0b517476093e66b1a71988e06cb5a556",
+            "id": "src/app/main.rs",
+            "role": "implementation"
+          },
+          {
             "digest": "b78acb7c6daf1f4b2b94de4d856bdb18",
             "id": "rule",
             "role": "meaning"
@@ -407,11 +397,6 @@
             "digest": "c28eaad68ab2decf1ddda8213b73a011",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "2d1ebfa706ba230165250f744796a92a",
-            "id": "src/app/main.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -431,82 +416,11 @@
     "project": {
       "docs/answer.md": "# The answer\n",
       "run.sh": "#!/bin/sh\n",
-      "specs/app.probata": "component app {\n  owns \"src/app/\"\n  depends on lib\n}\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Use\" {\n  when: \"The app calls the library\"\n  then: \"It gets an answer\"\n  verify: [unit]\n}\n",
-      "specs/lib.probata": "component lib {\n  owns \"src/lib/\"\n}\n\nboundary answer {\n  title: \"The answer\"\n  consumers: [app]\n  operations: [ask]\n  contract: \"docs/answer.md\"\n  compatibility: \"Fields are only added\"\n}\n",
-      "src/app/main.rs": "fn main() {}\n",
-      "src/lib/answer.rs": "fn answer() -> u32 { 42 }\n",
+      "specs/app.probata": "component app {\n  depends on lib\n}\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Use\" {\n  when: \"The app calls the library\"\n  then: \"It gets an answer\"\n  verify: [unit]\n}\n",
+      "specs/lib.probata": "component lib;\n\nboundary answer {\n  title: \"The answer\"\n  consumers: [app]\n  operations: [ask]\n  contract: \"docs/answer.md\"\n  compatibility: \"Fields are only added\"\n}\n",
+      "src/app/main.rs": "// implement\u0073: app\nfn main() {}\n",
+      "src/lib/answer.rs": "// implement\u0073: lib\nfn answer() -> u32 { 42 }\n",
       "tests/use.rs": "// spe\u0063: app/use [unit]\n#[test]\nfn uses() {}\n"
-    }
-  },
-  {
-    "about": "A runner that sets suite rests on every file counted under no other role, but the specs and Probata's own state.",
-    "entries": [
-      {
-        "fingerprint": "554e427c39e57bf56c033a3c19525f63",
-        "inputs": [
-          {
-            "digest": "52ec9416043cfb72edbd98e3c18f15b3",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f8bbe5668a1c5368c1f90f9937ad0b88",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "98948d6503435e70b67cbd7afbeea0d0",
-            "id": "tests/all.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "all/adequate/everything.json"
-      },
-      {
-        "fingerprint": "9f3185b8c0d7301dbc1ca7ebc218a2db",
-        "inputs": [
-          {
-            "digest": "52ec9416043cfb72edbd98e3c18f15b3",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "a85573c830abb40fdaa57c9d503b83e1",
-            "id": "unit",
-            "role": "method"
-          },
-          {
-            "digest": "6239461cf824a8e5422b5e3028b3b08b",
-            "id": "src/a.rs",
-            "role": "owned"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "run.sh",
-            "role": "runner"
-          },
-          {
-            "digest": "cefe475939d15788b8bb79685fee49f6",
-            "id": "other/notes.txt",
-            "role": "suite"
-          },
-          {
-            "digest": "98948d6503435e70b67cbd7afbeea0d0",
-            "id": "tests/all.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "all/methods/everything/unit.json"
-      }
-    ],
-    "name": "suite",
-    "project": {
-      "examples/shop/.probata/ledger/shop/methods/x/unit.json": "{}",
-      "other/notes.txt": "notes\n",
-      "run.sh": "#!/bin/sh\n",
-      "specs/all.probata": "component all {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\" { suite: [\"tests/\"] }\n\nrule \"Everything\" {\n  when: \"The suite runs\"\n  then: \"It passes\"\n  verify: [unit]\n}\n",
-      "src/a.rs": "fn a() {}\n",
-      "tests/all.rs": "// spe\u0063: all/everything [unit]\n#[test]\nfn all() {}\n"
     }
   },
   {
@@ -568,7 +482,7 @@
     "name": "judgments",
     "project": {
       "captures/page.png": "png\n",
-      "specs/judged.probata": "component judged {\n  owns \"src/\"\n}\n\nmethod review judged agent;\nmethod look judged capture;\n\nrule \"Safe\" {\n  when: \"A caller asks\"\n  then: \"Nothing is allowed\"\n  verify: [review]\n  criteria: [\"Reads the guard\", \"Never allows\"]\n}\n\nrule \"Pretty\" {\n  when: \"A page is shown\"\n  then: \"It looks right\"\n  verify: [look]\n  criteria: [\"Aligned\"]\n  evidence: [\"captures/*.png\"]\n}\n",
+      "specs/judged.probata": "component judged;\n\nmethod review judged agent;\nmethod look judged capture;\n\nrule \"Safe\" {\n  when: \"A caller asks\"\n  then: \"Nothing is allowed\"\n  verify: [review]\n  criteria: [\"Reads the guard\", \"Never allows\"]\n}\n\nrule \"Pretty\" {\n  when: \"A page is shown\"\n  then: \"It looks right\"\n  verify: [look]\n  criteria: [\"Aligned\"]\n  evidence: [\"captures/*.png\"]\n}\n",
       "src/safe.rs": "// implement\u0073: judged/safe\nfn allowed() -> bool { false }\n"
     }
   },
@@ -639,8 +553,13 @@
         "ledger": "door/adequate/Door/open.json"
       },
       {
-        "fingerprint": "3fc9010edf93c91dedf181894f17122f",
+        "fingerprint": "d85d253537bdf4f1ad164c6380907dbd",
         "inputs": [
+          {
+            "digest": "73525313253239d19dc8246c33ba5a28",
+            "id": "src/door.rs",
+            "role": "implementation"
+          },
           {
             "digest": "b78fdf370439c459eb877c48b7c01127",
             "id": "rule",
@@ -650,11 +569,6 @@
             "digest": "c28eaad68ab2decf1ddda8213b73a011",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "38faaa6040db2259ffe6a53cc612f4da",
-            "id": "src/door.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -670,8 +584,13 @@
         "ledger": "door/methods/Door/close/unit.json"
       },
       {
-        "fingerprint": "d18a9892db1c253c054bb1c6c556bcef",
+        "fingerprint": "5eac7af4aa85e74a3f766661fa282bf0",
         "inputs": [
+          {
+            "digest": "73525313253239d19dc8246c33ba5a28",
+            "id": "src/door.rs",
+            "role": "implementation"
+          },
           {
             "digest": "3c61b4760ecc2903b0afb087af5a4830",
             "id": "rule",
@@ -681,11 +600,6 @@
             "digest": "c28eaad68ab2decf1ddda8213b73a011",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "38faaa6040db2259ffe6a53cc612f4da",
-            "id": "src/door.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -701,8 +615,13 @@
         "ledger": "door/methods/Door/lock/unit.json"
       },
       {
-        "fingerprint": "c45662afd64877db1a117656defaa5fc",
+        "fingerprint": "8297ad6c96068c51d68c17bd20a24ee6",
         "inputs": [
+          {
+            "digest": "73525313253239d19dc8246c33ba5a28",
+            "id": "src/door.rs",
+            "role": "implementation"
+          },
           {
             "digest": "7bbc3023d13a8d9b5460e12a2324df71",
             "id": "rule",
@@ -712,11 +631,6 @@
             "digest": "c28eaad68ab2decf1ddda8213b73a011",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "38faaa6040db2259ffe6a53cc612f4da",
-            "id": "src/door.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -735,13 +649,13 @@
     "name": "machine",
     "project": {
       "run.sh": "#!/bin/sh\n",
-      "specs/door.probata": "component door {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\";\n\nmachine Door {\n  verify: [unit];\n  states shut*, open, locked!;\n  open: shut -> open;\n  close: open -> shut;\n  lock: shut -> locked [has key];\n}\n",
-      "src/door.rs": "fn door() {}\n",
+      "specs/door.probata": "component door;\n\nmethod unit;\nrunner unit \"run.sh\";\n\nmachine Door {\n  verify: [unit];\n  states shut*, open, locked!;\n  open: shut -> open;\n  close: open -> shut;\n  lock: shut -> locked [has key];\n}\n",
+      "src/door.rs": "// implement\u0073: door\nfn door() {}\n",
       "tests/door.rs": "// spe\u0063: door/Door/open [unit]\n// spe\u0063: door/Door/close [unit]\n// spe\u0063: door/Door/lock [unit]\n#[test]\nfn doors() {}\n"
     }
   },
   {
-    "about": "A method of an installed package: its files are the roles `package`, those no other component owns and the files its selectors match are `shared` (but not what an `implement\u0073:` mark assigns to a unit); the selection of the adequate review is H(J([uses, run])) and the config of the method is {\"uses\": ...}.",
+    "about": "A method of an installed package: its files are the roles `package`, the files its selectors match are `shared` (but not what an `implement\u0073:` mark assigns to a unit); the selection of the adequate review is H(J([uses, run])) and the config of the method is {\"uses\": ...}.",
     "entries": [
       {
         "fingerprint": "349b5fb62a78ee6d874e8c154f5b564b",
@@ -836,11 +750,16 @@
         "ledger": "app/adequate/works.json"
       },
       {
-        "fingerprint": "0510c0996696b033bc23a3e977dde612",
+        "fingerprint": "1130a282e2517b72cd2d8293ea853e6b",
         "inputs": [
           {
             "digest": "e9aa2dfa20d2a7622354ec89715f85db",
             "id": "lib/second.rs",
+            "role": "implementation"
+          },
+          {
+            "digest": "38ccd4312683fd1907bb75dbcdea823f",
+            "id": "src/app/a.rs",
             "role": "implementation"
           },
           {
@@ -852,11 +771,6 @@
             "digest": "8030a54b3664fb57ac112a528ba71691",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "6239461cf824a8e5422b5e3028b3b08b",
-            "id": "src/app/a.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -916,11 +830,6 @@
           {
             "digest": "8c829e93a07ce9a52891d2cd979f4957",
             "id": "lib/free.rs",
-            "role": "shared"
-          },
-          {
-            "digest": "6239461cf824a8e5422b5e3028b3b08b",
-            "id": "src/app/a.rs",
             "role": "shared"
           },
           {
@@ -937,11 +846,16 @@
         "ledger": "app/methods/second/unit.json"
       },
       {
-        "fingerprint": "812788b9dcd2c68575279cc495406957",
+        "fingerprint": "f946babe0fadff4e5e32721074b7eccf",
         "inputs": [
           {
             "digest": "9d236d2b892ababae57721e485deb79f",
             "id": "lib/works.rs",
+            "role": "implementation"
+          },
+          {
+            "digest": "38ccd4312683fd1907bb75dbcdea823f",
+            "id": "src/app/a.rs",
             "role": "implementation"
           },
           {
@@ -953,11 +867,6 @@
             "digest": "8030a54b3664fb57ac112a528ba71691",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "6239461cf824a8e5422b5e3028b3b08b",
-            "id": "src/app/a.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -1017,11 +926,6 @@
           {
             "digest": "8c829e93a07ce9a52891d2cd979f4957",
             "id": "lib/free.rs",
-            "role": "shared"
-          },
-          {
-            "digest": "6239461cf824a8e5422b5e3028b3b08b",
-            "id": "src/app/a.rs",
             "role": "shared"
           },
           {
@@ -1049,96 +953,18 @@
       "lib/free.rs": "fn free() {}\n",
       "lib/second.rs": "// implement\u0073: app/second\nfn second() {}\n",
       "lib/works.rs": "// implement\u0073: app/works\nfn works() {}\n",
-      "specs/app.probata": "component app {\n  owns \"src/app/\"\n}\n\nmethod unit uses pk/test;\n\nrule \"Works\" {\n  when: \"The app runs\"\n  then: \"It works\"\n  verify: [unit]\n}\n\nrule \"Second\" {\n  when: \"The app runs again\"\n  then: \"It still works\"\n  verify: [unit]\n}\n",
-      "specs/other.probata": "component other {\n  owns \"src/other/\"\n}\n",
-      "src/app/a.rs": "fn a() {}\n",
-      "src/other/b.rs": "fn b() {}\n",
+      "specs/app.probata": "component app;\n\nmethod unit uses pk/test;\n\nrule \"Works\" {\n  when: \"The app runs\"\n  then: \"It works\"\n  verify: [unit]\n}\n\nrule \"Second\" {\n  when: \"The app runs again\"\n  then: \"It still works\"\n  verify: [unit]\n}\n",
+      "specs/other.probata": "component other;\n",
+      "src/app/a.rs": "// implement\u0073: app\nfn a() {}\n",
+      "src/other/b.rs": "// implement\u0073: other\nfn b() {}\n",
       "tests/app.rs": "// spe\u0063: app/works [unit]\n#[test]\nfn works() {}\n\n// spe\u0063: app/second [unit]\n#[test]\nfn second() {}\n"
     }
   },
   {
-    "about": "`owns rest` owns every file no other component owns, that is not exempt and not a spec, less the component's own `owns not`.",
+    "about": "A component rests on another only through its boundaries and their contract files: the contract is a `contract` input and the other component's code never counts.",
     "entries": [
       {
-        "fingerprint": "0eee93cb0f7f8562d004b2cb8918a616",
-        "inputs": [
-          {
-            "digest": "a89009e0e435a0407163a98b6f64240b",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "9f7b861db5aba213910f41cbfae69044",
-            "id": "tests/rest.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "main/adequate/rest.json"
-      },
-      {
-        "fingerprint": "e1935fecae20686657d96bed5037e135",
-        "inputs": [
-          {
-            "digest": "a89009e0e435a0407163a98b6f64240b",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "c28eaad68ab2decf1ddda8213b73a011",
-            "id": "unit",
-            "role": "method"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "run.sh",
-            "role": "owned"
-          },
-          {
-            "digest": "2d1ebfa706ba230165250f744796a92a",
-            "id": "src/main.rs",
-            "role": "owned"
-          },
-          {
-            "digest": "9f7b861db5aba213910f41cbfae69044",
-            "id": "tests/rest.rs",
-            "role": "owned"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "run.sh",
-            "role": "runner"
-          },
-          {
-            "digest": "9f7b861db5aba213910f41cbfae69044",
-            "id": "tests/rest.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "main/methods/rest/unit.json"
-      }
-    ],
-    "name": "owns-rest",
-    "project": {
-      "docs/guide.md": "guide\n",
-      "run.sh": "#!/bin/sh\n",
-      "specs/main.probata": "component main {\n  owns rest;\n  owns not \"vendor/\"\n  exempt \"docs/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Rest\" {\n  when: \"Anything runs\"\n  then: \"It passes\"\n  verify: [unit]\n}\n",
-      "specs/part.probata": "component part {\n  owns \"src/part/\"\n}\n",
-      "src/main.rs": "fn main() {}\n",
-      "src/part/p.rs": "fn p() {}\n",
-      "tests/rest.rs": "// spe\u0063: main/rest [unit]\n#[test]\nfn rest() {}\n",
-      "vendor/v.rs": "fn v() {}\n"
-    }
-  },
-  {
-    "about": "A runner with `suite` takes every file that counts under no other role of the entry, the contract file of a dependency's boundary included, so a contract is a `contract` and never also a `suite`.",
-    "entries": [
-      {
-        "fingerprint": "45277e046b40e2b27255cf411cda7aec",
+        "fingerprint": "959cb24305f6485564335a665708f9b5",
         "inputs": [
           {
             "digest": "b78acb7c6daf1f4b2b94de4d856bdb18",
@@ -1146,7 +972,7 @@
             "role": "meaning"
           },
           {
-            "digest": "f8bbe5668a1c5368c1f90f9937ad0b88",
+            "digest": "f41c4694888909d2c63f41e60c4769e9",
             "id": "unit",
             "role": "selection"
           },
@@ -1159,7 +985,7 @@
         "ledger": "app/adequate/use.json"
       },
       {
-        "fingerprint": "a2bb2cc78b8f163e8b51d274ce90c894",
+        "fingerprint": "416e8b8cef3bcf10d4ca1219c452b8a5",
         "inputs": [
           {
             "digest": "8603b71a692a12eac61e8f048ee06d87",
@@ -1172,34 +998,24 @@
             "role": "contract"
           },
           {
+            "digest": "0b517476093e66b1a71988e06cb5a556",
+            "id": "src/app/main.rs",
+            "role": "implementation"
+          },
+          {
             "digest": "b78acb7c6daf1f4b2b94de4d856bdb18",
             "id": "rule",
             "role": "meaning"
           },
           {
-            "digest": "a85573c830abb40fdaa57c9d503b83e1",
+            "digest": "c28eaad68ab2decf1ddda8213b73a011",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "2d1ebfa706ba230165250f744796a92a",
-            "id": "src/app/main.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
             "id": "run.sh",
             "role": "runner"
-          },
-          {
-            "digest": "cefe475939d15788b8bb79685fee49f6",
-            "id": "other/notes.txt",
-            "role": "suite"
-          },
-          {
-            "digest": "2b45a6e970cd3115ac89e689b09a1908",
-            "id": "src/lib/answer.rs",
-            "role": "suite"
           },
           {
             "digest": "b678b037c6fa312ae4bfd65ce428986c",
@@ -1210,15 +1026,15 @@
         "ledger": "app/methods/use/unit.json"
       }
     ],
-    "name": "contract-and-suite",
+    "name": "contract",
     "project": {
       "docs/answer.md": "# The answer\n",
       "other/notes.txt": "notes\n",
       "run.sh": "#!/bin/sh\n",
-      "specs/app.probata": "component app {\n  owns \"src/app/\"\n  depends on lib\n}\n\nmethod unit;\nrunner unit \"run.sh\" { suite: [\"tests/\"] }\n\nrule \"Use\" {\n  when: \"The app calls the library\"\n  then: \"It gets an answer\"\n  verify: [unit]\n}\n",
-      "specs/lib.probata": "component lib {\n  owns \"src/lib/\"\n}\n\nboundary answer {\n  title: \"The answer\"\n  consumers: [app]\n  operations: [ask]\n  contract: \"docs/answer.md\"\n  compatibility: \"Fields are only added\"\n}\n",
-      "src/app/main.rs": "fn main() {}\n",
-      "src/lib/answer.rs": "fn answer() -> u32 { 42 }\n",
+      "specs/app.probata": "component app {\n  depends on lib\n}\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Use\" {\n  when: \"The app calls the library\"\n  then: \"It gets an answer\"\n  verify: [unit]\n}\n",
+      "specs/lib.probata": "component lib;\n\nboundary answer {\n  title: \"The answer\"\n  consumers: [app]\n  operations: [ask]\n  contract: \"docs/answer.md\"\n  compatibility: \"Fields are only added\"\n}\n",
+      "src/app/main.rs": "// implement\u0073: app\nfn main() {}\n",
+      "src/lib/answer.rs": "// implement\u0073: lib\nfn answer() -> u32 { 42 }\n",
       "tests/use.rs": "// spe\u0063: app/use [unit]\n#[test]\nfn uses() {}\n"
     }
   },
@@ -1263,8 +1079,13 @@
         "ledger": "refs/composition/parent.json"
       },
       {
-        "fingerprint": "200898a3a022583076128abdf72127b5",
+        "fingerprint": "399962a39318d6ff905dfa228ec8999d",
         "inputs": [
+          {
+            "digest": "38ccd4312683fd1907bb75dbcdea823f",
+            "id": "src/a.rs",
+            "role": "implementation"
+          },
           {
             "digest": "0c577b7987db7aa0930a02d06e1c8ac5",
             "id": "rule",
@@ -1274,11 +1095,6 @@
             "digest": "c28eaad68ab2decf1ddda8213b73a011",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "6239461cf824a8e5422b5e3028b3b08b",
-            "id": "src/a.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -1297,13 +1113,13 @@
     "name": "given-references",
     "project": {
       "run.sh": "#!/bin/sh\n",
-      "specs/refs.probata": "component refs {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Parent\" {\n  given: [\"The basket of [[refs/parent/child]] is empty\"]\n\n  rule \"Child\" {\n    when: \"See [[refs/parent]]\"\n    then: \"It is shown\"\n    verify: [unit]\n  }\n}\n",
-      "src/a.rs": "fn a() {}\n",
+      "specs/refs.probata": "component refs;\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Parent\" {\n  given: [\"The basket of [[refs/parent/child]] is empty\"]\n\n  rule \"Child\" {\n    when: \"See [[refs/parent]]\"\n    then: \"It is shown\"\n    verify: [unit]\n  }\n}\n",
+      "src/a.rs": "// implement\u0073: refs\nfn a() {}\n",
       "tests/child.rs": "// spe\u0063: refs/parent/child [unit]\n#[test]\nfn child() {}\n"
     }
   },
   {
-    "about": "A marked file whose function cannot be sliced rests on the whole file, `test` in the adequate review; a file the selectors match that marks nothing is `selection-file`, hashed as it is even with a NUL byte.",
+    "about": "A test file rests as a whole, `test` in the adequate review; a file the selectors match that marks nothing is `selection-file`, hashed as it is even with a NUL byte.",
     "entries": [
       {
         "fingerprint": "314a432c208114ab562e6c74ae156c0a",
@@ -1332,8 +1148,13 @@
         "ledger": "whole/adequate/whole.json"
       },
       {
-        "fingerprint": "28d326a86daa746a10944a9ffd721cc4",
+        "fingerprint": "5ea6d41232a65fbb1a7790ac7b41dd6d",
         "inputs": [
+          {
+            "digest": "38ccd4312683fd1907bb75dbcdea823f",
+            "id": "src/a.rs",
+            "role": "implementation"
+          },
           {
             "digest": "bcc84daa8b8418bf8c5740b6ab62fe29",
             "id": "rule",
@@ -1343,11 +1164,6 @@
             "digest": "9e47ffd4e1d85e7ab844957a7abf62b9",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "6239461cf824a8e5422b5e3028b3b08b",
-            "id": "src/a.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -1372,8 +1188,8 @@
     "project": {
       "checks/data.bin": "a\u0000b\n",
       "run.sh": "#!/bin/sh\n",
-      "specs/whole.probata": "component whole {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\" { selectors: [\"checks/\"] }\n\nrule \"Whole\" {\n  when: \"Braces never balance\"\n  then: \"The file counts whole\"\n  verify: [unit]\n}\n",
-      "src/a.rs": "fn a() {}\n",
+      "specs/whole.probata": "component whole;\n\nmethod unit;\nrunner unit \"run.sh\" { selectors: [\"checks/\"] }\n\nrule \"Whole\" {\n  when: \"Braces never balance\"\n  then: \"The file counts whole\"\n  verify: [unit]\n}\n",
+      "src/a.rs": "// implement\u0073: whole\nfn a() {}\n",
       "tests/whole.rs": "// spe\u0063: whole/whole [unit]\n#[test]\nfn whole() {\n    let open = \"{\";\n    let more = '{';\n"
     }
   },
@@ -1423,7 +1239,7 @@
         "ledger": "impl/adequate/two.json"
       },
       {
-        "fingerprint": "d03fbf4311b713e3a048ed4d610aa92a",
+        "fingerprint": "c0da4ccc2329b98308575f9d4bf5ff9e",
         "inputs": [
           {
             "digest": "1918c96aa55772b22222433e0eb7c84b",
@@ -1446,16 +1262,6 @@
             "role": "method"
           },
           {
-            "digest": "1918c96aa55772b22222433e0eb7c84b",
-            "id": "src/x.rs",
-            "role": "owned"
-          },
-          {
-            "digest": "71040b72c1cd7062bec8cfb93c40ab9c",
-            "id": "src/y.rs",
-            "role": "owned"
-          },
-          {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
             "id": "run.sh",
             "role": "runner"
@@ -1469,7 +1275,7 @@
         "ledger": "impl/methods/one/unit.json"
       },
       {
-        "fingerprint": "3bee979467732ab50d1ff6e2445290ab",
+        "fingerprint": "8d6adec4c1f8ef1b767ec4121d685c26",
         "inputs": [
           {
             "digest": "1918c96aa55772b22222433e0eb7c84b",
@@ -1485,16 +1291,6 @@
             "digest": "c28eaad68ab2decf1ddda8213b73a011",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "1918c96aa55772b22222433e0eb7c84b",
-            "id": "src/x.rs",
-            "role": "owned"
-          },
-          {
-            "digest": "71040b72c1cd7062bec8cfb93c40ab9c",
-            "id": "src/y.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -1513,7 +1309,7 @@
     "name": "implementations",
     "project": {
       "run.sh": "#!/bin/sh\n",
-      "specs/impl.probata": "component impl {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"One\" {\n  when: \"One runs\"\n  then: \"It passes\"\n  verify: [unit]\n}\n\nrule \"Two\" {\n  when: \"Two runs\"\n  then: \"It passes\"\n  verify: [unit]\n}\n",
+      "specs/impl.probata": "component impl;\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"One\" {\n  when: \"One runs\"\n  then: \"It passes\"\n  verify: [unit]\n}\n\nrule \"Two\" {\n  when: \"Two runs\"\n  then: \"It passes\"\n  verify: [unit]\n}\n",
       "src/x.rs": "/* implement\u0073:  impl/one   impl/two */\nfn x() {}\n",
       "src/y.rs": "// implement\u0073: impl/one\n// spe\u0063: impl/two [unit]\nfn y() {}\n",
       "tests/t.rs": "// spe\u0063: impl/one [unit]\n#[test]\nfn one() {}\n"
@@ -1549,8 +1345,13 @@
         "ledger": "settings/adequate/settings.json"
       },
       {
-        "fingerprint": "0a871917f3309d0f00b2568db5e66f9c",
+        "fingerprint": "31738c6f4eb6ccbd9612d871b9b7bfd8",
         "inputs": [
+          {
+            "digest": "38ccd4312683fd1907bb75dbcdea823f",
+            "id": "src/a.rs",
+            "role": "implementation"
+          },
           {
             "digest": "d9d9e3ba14bb2df08aff3760c8cde7ba",
             "id": "rule",
@@ -1560,11 +1361,6 @@
             "digest": "56976c4700a8868b5195293a35b527b4",
             "id": "unit",
             "role": "method"
-          },
-          {
-            "digest": "6239461cf824a8e5422b5e3028b3b08b",
-            "id": "src/a.rs",
-            "role": "owned"
           },
           {
             "digest": "bc1f407a11c9377c8b9b13f956b279c8",
@@ -1595,8 +1391,8 @@
       "in/data.txt": "data\n",
       "run.sh": "#!/bin/sh\n",
       "sel/check.rs": "fn check() {}\n",
-      "specs/settings.probata": "component settings {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\" {\n  inputs: [\"in/\"]\n  selectors: [\"sel/\"]\n  timeout: \"30s\"\n  hang: \"10s\"\n  args: [\"--fast\"]\n}\n\nrule \"Settings\" {\n  when: \"A runner has settings\"\n  then: \"The method rests on them as written, and the review on what its selection does not hold back\"\n  verify: [unit]\n}\n",
-      "src/a.rs": "fn a() {}\n",
+      "specs/settings.probata": "component settings;\n\nmethod unit;\nrunner unit \"run.sh\" {\n  inputs: [\"in/\"]\n  selectors: [\"sel/\"]\n  timeout: \"30s\"\n  hang: \"10s\"\n  args: [\"--fast\"]\n}\n\nrule \"Settings\" {\n  when: \"A runner has settings\"\n  then: \"The method rests on them as written, and the review on what its selection does not hold back\"\n  verify: [unit]\n}\n",
+      "src/a.rs": "// implement\u0073: settings\nfn a() {}\n",
       "tests/s.rs": "// spe\u0063: settings/settings [unit]\n#[test]\nfn settings() {}\n"
     }
   }

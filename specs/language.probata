@@ -1,10 +1,4 @@
-component language {
-  owns "src/syntax.rs"
-  owns "src/rules.rs"
-  owns "src/model.rs"
-  owns "src/links.rs"
-  owns "src/rename.rs"
-}
+component language;
 
 rule "Authors can reuse methods across files and find naming mistakes" {
   rule "Titles yield readable references" {

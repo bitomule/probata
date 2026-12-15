@@ -1,7 +1,4 @@
-component ledger {
-  owns "src/ledger.rs"
-  owns "src/canonical.rs"
-}
+component ledger;
 
 rule "Merging branches keeps recent passes and preserves objections" {
   rule "Keep recent passes from both branches" {

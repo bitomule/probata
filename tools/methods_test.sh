@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{src,specs,tools}
 cp specs/formatting.probata "$work/specs/"
 printf "\nmethod unit;\nmethod cli;\n" >> "$work/specs/formatting.probata"
+printf "component protocol;\n" > "$work/specs/protocol.probata"
 cp src/fmt.rs "$work/src/"
 cp tools/fmt_contract.sh "$work/tools/"
 cd "$work"

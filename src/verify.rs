@@ -1,3 +1,4 @@
+// implements: runtime
 //! Verification, without declaring what to run:
 //!
 //! - What a test proves is a **unit**: a rule, or an event of a state machine. A rule lists the
@@ -115,10 +116,6 @@ fn without_mark_references(bytes: Vec<u8>) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn owned(c: &Component, f: &str) -> bool {
-    c.owns.iter().any(|p| path_matches(&p.path, f)) && !c.owns_not.iter().any(|p| path_matches(&p.path, f))
-}
-
 pub fn find_rule<'a>(model: &'a Model, reference: &str) -> Option<&'a Rule> {
     let (c, r) = reference.split_once('/')?;
     model.components.get(c)?.rules.iter().find(|x| x.id == r)
@@ -167,6 +164,8 @@ pub struct Context<'a> {
     pub marks: BTreeMap<String, BTreeSet<String>>,
     /// Unit → the production files that declare they implement it.
     pub implementations: crate::impact::Index,
+    /// Reference (component or rule) → the files that name it in an `implements:` mark.
+    pub direct: crate::impact::Index,
     pub assigned: BTreeSet<String>,
     /// Unit → method → locations of explicit test links.
     pub method_links: BTreeMap<String, BTreeMap<String, Vec<String>>>,
@@ -177,8 +176,6 @@ pub struct Context<'a> {
     foreign: RefCell<HashMap<String, Rc<std::collections::HashSet<String>>>>,
     /// The folder where the extensions of this verification pass share their results.
     pub pass: RefCell<Option<PathBuf>>,
-    /// Whether `files` is sorted, as `folder::files` lists them: then a pattern is looked up by bisection.
-    sorted: bool,
 }
 
 /// The counted files and their marks (`coverage::counted_marks`).
@@ -195,6 +192,7 @@ pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String>
         } else if coverage::resolves(model,&m.reference) {cx.add_mark(m);}
     }
     cx.implementations = crate::impact::expand(model, &direct);
+    cx.direct = direct;
     cx.assigned = cx.implementations.values().flatten().cloned().collect();
     Ok(cx)
 }
@@ -216,13 +214,13 @@ impl<'a> Context<'a> {
             cites: BTreeMap::new(),
             marks: BTreeMap::new(),
             implementations: Default::default(),
+            direct: Default::default(),
             assigned: BTreeSet::new(),
             method_links: BTreeMap::new(),
             hashes: RefCell::new(None),
             owned: RefCell::new(HashMap::new()),
             foreign: RefCell::new(HashMap::new()),
             pass: RefCell::new(None),
-            sorted: files.is_sorted(),
             files,
         }
     }
@@ -258,40 +256,16 @@ impl Context<'_> {
         v
     }
 
-    /// The counted files a component owns.
+    /// The counted files that say they implement the component or one of its rules.
     pub fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
         if let Some(v) = self.owned.borrow().get(&c.id) {
             return v.clone();
         }
-        let v: Rc<Vec<String>> = Rc::new(if c.owns_rest.is_some() {
-            self.files.iter().filter(|f| crate::boundaries::owns(self.model, c, f)).cloned().collect()
-        } else {
-            self.matching(c.owns.iter().map(|o| o.path.as_str())).into_iter().filter(|f| owned(c, f)).cloned().collect()
-        });
+        let prefix = format!("{}/", c.id);
+        let files: BTreeSet<&String> = self.direct.iter().filter(|(r, _)| **r == c.id || r.starts_with(&prefix)).flat_map(|(_, f)| f).collect();
+        let v: Rc<Vec<String>> = Rc::new(files.into_iter().cloned().collect());
         self.owned.borrow_mut().insert(c.id.clone(), v.clone());
         v
-    }
-
-    /// The counted files any of `patterns` match (`coverage::path_matches`), in their order.
-    /// Git lists them sorted: each pattern looks only among the paths that start with what it
-    /// fixes before its first wildcard, found by bisection.
-    fn matching<'p>(&self, patterns: impl IntoIterator<Item = &'p str>) -> Vec<&String> {
-        self.matching_at(patterns).into_iter().map(|i| &self.files[i]).collect()
-    }
-
-    fn matching_at<'p>(&self, patterns: impl IntoIterator<Item = &'p str>) -> BTreeSet<usize> {
-        let mut at: BTreeSet<usize> = BTreeSet::new();
-        for p in patterns {
-            let range = if self.sorted {
-                let fixed = &p[..p.find(['*', '?']).unwrap_or(p.len())];
-                let lo = self.files.partition_point(|f| f.as_str() < fixed);
-                lo..lo + self.files[lo..].partition_point(|f| f.starts_with(fixed))
-            } else {
-                0..self.files.len()
-            };
-            at.extend(range.filter(|i| path_matches(p, &self.files[*i])));
-        }
-        at
     }
 
     /// The hash of a counted file, as every fingerprint reads it.
@@ -562,9 +536,9 @@ pub mod tests {
 
     const SUITE: &str = "component suite;\n\nmethod unit;\nmethod manual;\n";
 
-    const MONO_SHOP: &str = "component shop {\n  owns \"src/shop/\"\n  owns not \"src/shop/gen/\"\n}\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit, manual]\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid, shipped!;\n  pay: placed -> paid;\n  ship: paid -> shipped;\n}\n";
+    const MONO_SHOP: &str = "component shop;\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit, manual]\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid, shipped!;\n  pay: placed -> paid;\n  ship: paid -> shipped;\n}\n";
 
-    const MONO_PAY: &str = "component pay {\n  owns \"src/pay/\"\n}\n\nrule \"Charge\" {\n  when: \"an order is paid\"\n  then: \"the card is charged once\"\n  verify: [unit]\n}\n";
+    const MONO_PAY: &str = "component pay;\n\nrule \"Charge\" {\n  when: \"an order is paid\"\n  then: \"the card is charged once\"\n  verify: [unit]\n}\n";
 
     /// Three components with hundreds of files, tests that cite across components, a mark with no
     /// space, one in a symlink, one in a binary file, one in production code and one naming nothing.
@@ -636,7 +610,7 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const JUDGED: &str = "component x {\n  owns \"src/\"\n}\n\nmethod look judged capture;\nmethod read judged agent;\n\nrule \"Badge\" {\n  when: \"an order ships\"\n  then: \"the badge says shipped\"\n  verify: [look, read]\n  criteria: [\"The badge reads shipped\"]\n  evidence: [\"shots/*.png\"]\n}\n";
+    const JUDGED: &str = "component x;\n\nmethod look judged capture;\nmethod read judged agent;\n\nrule \"Badge\" {\n  when: \"an order ships\"\n  then: \"the badge says shipped\"\n  verify: [look, read]\n  criteria: [\"The badge reads shipped\"]\n  evidence: [\"shots/*.png\"]\n}\n";
 
     fn judgment_fingerprints(root: &Path) -> Vec<String> {
         let ws = crate::load(&[root.join("specs")], root);
@@ -648,14 +622,14 @@ pub mod tests {
     // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
     #[test]
     fn a_judgment_rests_on_its_meaning_criteria_judge_and_evidence() {
-        let root = repo("judgment", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("src/x.rs", "fn x() {}\n"), ("notes.txt", "n")]);
+        let root = repo("judgment", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n")), ("notes.txt", "n")]);
         let [look, read] = <[String; 2]>::try_from(judgment_fingerprints(&root)).unwrap();
         std::fs::write(root.join("notes.txt"), "changed").unwrap();
         assert_eq!(judgment_fingerprints(&root), [look.clone(), read.clone()]);
-        std::fs::write(root.join("src/x.rs"), "fn x() { 1; }\n").unwrap();
+        std::fs::write(root.join("src/x.rs"), concat!("// ", "implements: x/badge\nfn x() { 1; }\n")).unwrap();
         let edited = judgment_fingerprints(&root);
         assert_eq!(edited[0], look, "a capture judge does not read the code");
-        assert_ne!(edited[1], read, "an agent judge reads the code its component owns");
+        assert_ne!(edited[1], read, "an agent judge reads the code that implements the rule");
         let read = edited[1].clone();
         std::fs::write(root.join("shots/a.png"), "second").unwrap();
         let after = judgment_fingerprints(&root);
@@ -680,7 +654,7 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const CODE_JUDGED: &str = "component x {\n  owns \"src/\"\n}\n\nmethod read judged agent;\n\nrule \"Safe\" {\n  scope \"shared/flags.rs\"\n\n  when: \"a request arrives\"\n  then: \"it is refused\"\n  verify: [read]\n  criteria: [\"Nothing is allowed\"]\n}\n";
+    const CODE_JUDGED: &str = "component x;\n\nmethod read judged agent;\n\nrule \"Safe\" {\n  when: \"a request arrives\"\n  then: \"it is refused\"\n  verify: [read]\n  criteria: [\"Nothing is allowed\"]\n}\n";
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-rests-on-the-code-it-reads [unit]
     #[test]
@@ -690,7 +664,6 @@ pub mod tests {
             ("specs/x.probata", CODE_JUDGED),
             ("src/safe.rs", linked),
             ("src/other.rs", "fn other() {}\n"),
-            ("shared/flags.rs", "const FLAG: bool = false;\n"),
             ("lib/z.rs", "fn z() {}\n"),
         ]);
         let judgment = || {
@@ -701,25 +674,23 @@ pub mod tests {
             (j.fingerprint, j.read)
         };
         let (before, read) = judgment();
-        assert!(read.iter().any(|l| l == "[read] code src/safe.rs") && read.iter().any(|l| l == "[read] code shared/flags.rs"), "{read:?}");
+        assert!(read.iter().any(|l| l == "[read] code src/safe.rs"), "{read:?}");
         assert!(!read.iter().any(|l| l == "[read] code src/other.rs"), "{read:?}");
         std::fs::write(root.join("lib/z.rs"), "fn z() { 1; }\n").unwrap();
         std::fs::write(root.join("src/other.rs"), "fn other() { 1; }\n").unwrap();
-        assert_eq!(judgment().0, before, "neither linked nor in scope");
+        assert_eq!(judgment().0, before, "a file that implements nothing");
         std::fs::write(root.join("src/safe.rs"), linked.replace("false", "true")).unwrap();
         let implementation = judgment().0;
-        assert_ne!(implementation, before, "the linked implementation");
-        std::fs::write(root.join("shared/flags.rs"), "const FLAG: bool = true;\n").unwrap();
-        let scoped = judgment().0;
-        assert_ne!(scoped, implementation, "a scoped file");
-        std::fs::write(root.join("src/safe.rs"), "fn allowed() -> bool { true }\n").unwrap();
-        let unlinked = judgment().0;
-        std::fs::write(root.join("src/other.rs"), "fn other() { 2; }\n").unwrap();
-        assert_ne!(judgment().0, unlinked, "without a link, every file the component owns");
+        assert_ne!(implementation, before, "the file that implements the rule");
+        std::fs::write(root.join("src/other.rs"), concat!("// ", "implements: x\nfn other() { 2; }\n")).unwrap();
+        let component = judgment().0;
+        assert_ne!(component, implementation, "a file that implements the component");
+        std::fs::write(root.join("src/other.rs"), concat!("// ", "implements: x\nfn other() { 3; }\n")).unwrap();
+        assert_ne!(judgment().0, component);
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const NO_CODE: &str = "component sample {\n  scope \"src/\"\n}\n\nmethod review judged agent;\n\nrule \"Check\" {\n  when: \"starting\"\n  then: \"Inspect the code\"\n  verify: [review]\n  criteria: [\"the check is implemented\"]\n}\n";
+    const NO_CODE: &str = "component sample;\n\nmethod review judged agent;\n\nrule \"Check\" {\n  when: \"starting\"\n  then: \"Inspect the code\"\n  verify: [review]\n  criteria: [\"the check is implemented\"]\n}\n";
 
     /// What validate lists for `sample/check`, and what judging it `met` answers.
     fn review_of_check(root: &Path) -> (Vec<(&'static str, Vec<String>)>, Result<PathBuf, String>) {
@@ -734,44 +705,11 @@ pub mod tests {
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
     #[test]
-    fn a_code_judgment_is_refused_while_its_scope_matches_no_file() {
-        let root = repo("no-code-scope", &[("specs/sample.probata", NO_CODE)]);
-        let (listed, judged) = review_of_check(&root);
-        let why = "scope `src/` matches no file";
-        assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
-        assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
-
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("src/code.rs"), "fn check() {}\n").unwrap();
-        stage(&root, &["add", "-A"]);
-        let (listed, judged) = review_of_check(&root);
-        assert_eq!(listed.len(), 1, "{listed:?}");
-        judged.unwrap();
-        assert!(review_of_check(&root).0.is_empty(), "the judgment is valid once the scope holds code");
-
-        std::fs::write(root.join("src/more.rs"), "fn more() {}\n").unwrap();
-        stage(&root, &["add", "-A"]);
-        review_of_check(&root).1.unwrap();
-        let moved = root.with_extension("moved.rs");
-        std::fs::rename(root.join("src/code.rs"), &moved).unwrap();
-        let (listed, _) = review_of_check(&root);
-        assert!(listed.iter().all(|(_, read)| !read.iter().any(|l| l.contains("src/code.rs"))), "a file gone from the folder is not read: {listed:?}");
-        std::fs::rename(&moved, root.join("src/code.rs")).unwrap();
-
-        stage(&root, &["rm", "-q", "-f", "src/code.rs", "src/more.rs"]);
-        let (listed, judged) = review_of_check(&root);
-        assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
-        assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
-    #[test]
     fn a_code_judgment_is_refused_once_the_file_it_reads_is_gone_from_disk() {
-        let root = repo("code-gone", &[("specs/sample.probata", NO_CODE), ("src/file.rs", "fn check() {}\n")]);
+        let root = repo("code-gone", &[("specs/sample.probata", NO_CODE), ("src/file.rs", concat!("// ", "implements: sample/check\nfn check() {}\n"))]);
         let moved = root.with_extension("file.rs");
         std::fs::rename(root.join("src/file.rs"), &moved).unwrap();
-        let why = "scope `src/` matches no file";
+        let why = "no code to read: no file says `implements:` this rule, its parent or its component";
         let (_, judged) = review_of_check(&root);
         assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
         assert!(!root.join(".probata/ledger/sample/methods/check/review.json").exists(), "nothing is recorded");
@@ -783,11 +721,10 @@ pub mod tests {
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
     #[test]
     fn a_code_judgment_is_refused_without_code_to_read() {
-        let spec = NO_CODE.replace("component sample {\n  scope \"src/\"\n}", "component sample;");
-        let root = repo("no-code", &[("specs/sample.probata", &spec)]);
+        let root = repo("no-code", &[("specs/sample.probata", NO_CODE)]);
         let ws = crate::load(&[root.join("specs")], &root);
         assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
-        let why = "no code to read: no file implements it, matches its scopes or belongs to its component";
+        let why = "no code to read: no file says `implements:` this rule, its parent or its component";
         let (listed, judged) = review_of_check(&root);
         assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
         assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));

@@ -32,10 +32,9 @@ Choose the special forms by their prefixes before parsing ordinary facts and blo
 ```text
 file           = component declaration*
 component      = "component" id (";" | "{" componentItem* "}")
-componentItem  = ("owns" "not"? path | "exempt" path | "scope" path
-                 | "depends" "on" id) ";"?
+componentItem  = ("exempt" path | "depends" "on" id) ";"?
 declaration    = rule | runner | statement
-rule           = "rule" string "{" scope* property* rule* "}"
+rule           = "rule" string "{" property* rule* "}"
 runner         = "runner" id string properties? ";"?
 properties     = "{" (word+ ":" value ";"?)* "}"
 property       = word+ ":" value ";"?
@@ -47,11 +46,11 @@ path           = word | string
 ```
 
 Ignore standalone semicolons and semicolons after blocks. A component block begins another
-entry on an unquoted `owns`, `exempt`, `scope` or `depends`. Use a quoted path for a literal keyword.
+entry on an unquoted `exempt` or `depends`. Use a quoted path for a literal keyword.
 Read a property name as all words through the colon, joined with one space. Consume one
 scalar or one balanced list as its value. No trailing comma. A missing colon reports P110
 and skips the remainder of the offending line while preserving the closing brace. Skip a
-nested block that is neither a rule nor a `scope` as a unit and report P110. Braces and semicolons end a malformed
+nested block that is not a rule as a unit and report P110. Braces and semicolons end a malformed
 list so the enclosing block can still be checked.
 
 Report unmatched closing braces at the brace (P002), missing fact terminators at the
@@ -77,9 +76,8 @@ also changes the test reference.
 Collect terms, rules, machines **and decisions** in one component namespace. Report
 P070 on the later duplicate with the first file and line. A term
 needs a quoted `says`. Reject unknown declarations.
-Append ownership inclusions, exclusions and exemptions to separate lists. Ownership,
-exemptions and scopes take one project-relative path, directory or glob without a `.`
-or `..` segment. Deduplicate scopes.
+Append exemptions to a list. An exemption takes one project-relative path, directory or glob without a `.`
+or `..` segment.
 
 Resolve references after all files have contributed. Apply the
 [namespace rules](../reference.md#8-namespaces-and-resolution). Bare names are local.
@@ -111,8 +109,7 @@ rule "Return to cart" {
 
 Register each method once across the entire project. A method may bind itself to an
 installed package with `method unit uses bazel/test;`. Accept
-`when`, `then` and `verify` exactly once, plus optional `rests on` (see below) and
-optional `scope` entries before the properties. Require nonblank text for the first two
+`when`, `then` and `verify` exactly once, plus optional `rests on` (see below). Require nonblank text for the first two
 and a nonempty list of distinct, declared, unquoted names for the last. Preserve list
 order. Every listed method is required. P112 means unknown property, P113 missing,
 P114 incorrect value type, P116 duplicate and P119 invalid method or runner declaration
@@ -129,10 +126,7 @@ A rule may contain child rules, written as nested `rule "Title" { … }` blocks 
 own properties. A child's id is its parent's id, `/`, and the slug of its own title, and it
 records its parent. Two rules with one id are P070, across files; children with one title
 under different parents have different ids. A parent with no properties only groups its children; a composition review covers it and its direct children.
-A `scope "path"` entry names a file, folder or glob the rule depends on without
-owning it. It must come before the properties and child rules. A child inherits the
-scopes of its parents and of its component. A scope that matches no file is an
-operational error when the rule is evaluated.
+Code is tied to a rule only by an `implements: <component>[/<rule>]` comment in the file; `owns`, `scope` and `regenerates` are P016, which points to `implements:`.
 
 An unquoted name matches `[A-Za-z][A-Za-z0-9_-]*` after recognizing booleans and signed
 64-bit integers. Keep names distinct from quoted text through checking. Encode both as
@@ -244,3 +238,5 @@ before and after without source locations, since formatting changes line numbers
 ADR metadata is structural. The ID is a kebab-case identifier, title is text,
 supersedes is an optional resolved decision reference and status is derived.
 The body is opaque Markdown. Domain-specific content never requires a schema.
+
+<!-- implements: repository -->

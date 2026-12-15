@@ -1,3 +1,4 @@
+# implements: distribution
 module(name = "probata", version = "0.3.2")
 
 bazel_dep(name = "rules_rust", version = "0.74.0")

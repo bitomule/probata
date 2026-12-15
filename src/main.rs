@@ -1,3 +1,4 @@
+// implements: runtime
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -6,17 +7,16 @@ mod lsp;
 
 use probata::diag::{self, Diagnostic, Severity};
 use probata::model::{self, Builder, Model};
-use probata::{changes, context, coverage, folder, ledger, links, lint, rename, syntax, timing, verify};
+use probata::{changes, context, coverage, ledger, links, rename, syntax, timing, verify};
 use probata::{Validation, Workspace, default_specs, load, spec_files};
 
 const USAGE: &str = "\
 probata — an open spec language
 
 usage:
-  probata check [paths…] [--root dir] [--against git-rev] [--max-owned N]
+  probata check [paths…] [--root dir] [--against git-rev]
                                 parse and lint every .probata file (default: specs/ or .); paths start at
-                                --root: the one folder given, or .; warns when a component with checks
-                                owns more than N counted files (default 200)
+                                --root: the one folder given, or .
   probata fmt [--check] [paths…] rewrite files in the canonical layout; --check only lists them
   probata view [paths…] [--ref component[/id]] [--against git-rev] [--root dir]
                                 print the views of the model as JSON (probata.views/0); clients draw them.
@@ -44,8 +44,8 @@ usage:
   probata status [specs…] [--root dir] [--json] [--strict]
                                 every rule as passed, failed, stale or not verified, from the ledger
   probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
-                                what applies to some code before working on it: the components that own the
-                                paths (and rules of others that cite them), their rules with how each
+                                what applies to some code before working on it: the components the
+                                paths implement (and rules of others that cite them), their rules with how each
                                 is proven and its state, the decisions they rest on, the contracts they depend
                                 on, and what a change to those files reopens. --changed: the files changed in
                                 the working tree and since the merge-base with <base-rev> (default: upstream,
@@ -94,17 +94,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         eprintln!("--against requires a revision");
         return ExitCode::from(2);
     }
-    let (opts, _, pos) = options(args, &["--root", "--against", "--max-owned"], &[]);
-    let mut limits = lint::Limits::default();
-    if let Some((_, n)) = opts.iter().find(|(k, _)| k == "--max-owned") {
-        match n.parse() {
-            Ok(n) => limits.owned_files = n,
-            Err(_) => {
-                eprintln!("--max-owned takes a number of files");
-                return ExitCode::from(2);
-            }
-        }
-    }
+    let (opts, _, pos) = options(args, &["--root", "--against"], &[]);
     let mut paths: Vec<PathBuf> = pos.iter().map(PathBuf::from).collect();
     // Paths start at the root: --root, else the one folder given, else here.
     let root = match (opts.iter().find(|(f, _)| f == "--root"), paths.as_slice()) {
@@ -152,8 +142,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         eprintln!("no .probata files found");
         return ExitCode::from(2);
     }
-    let counted = folder::files(&root).ok();
-    let diags = ws.check(counted.as_deref(), &limits);
+    let diags = ws.check();
     for d in &diags {
         println!("{d}");
     }

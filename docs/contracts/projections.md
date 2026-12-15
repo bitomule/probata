@@ -101,7 +101,7 @@ produce multiple views. Report affected tests and reviews in
 ## Project method evidence
 
 For a declared method, a valid explicit link counts even when the file is
-owned. A file can serve several rules and methods. Preserve the existing
+marked `implements:`. A file can serve several rules and methods. Preserve the existing
 `tests[].runner` and `state` fields for file-based extensions. For explicit
 automated links, attach a `methods` array to the graph test file. Group by
 rule and method, sort by their names and collect the one-based lines for
@@ -144,3 +144,5 @@ a null path on another checkout. Available requires a readable regular file
 inside the project whose bytes still match. Compute the digest once per path
 per graph request. Never open a file from untrusted JSON without independent
 validation in the client.
+
+<!-- implements: repository -->

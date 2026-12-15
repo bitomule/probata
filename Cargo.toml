@@ -1,3 +1,4 @@
+# implements: distribution
 [package]
 name = "probata"
 version = "0.3.2"

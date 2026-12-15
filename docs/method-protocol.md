@@ -153,27 +153,6 @@ only affect execution. The host checks both lists against the files that count.
 The runner receives neither list. Executable name, bytes, remaining settings,
 linked files and any linked decisions also participate in the review.
 
-### `suite`: whatever changes, the tests must pass
-
-Most checks rest on what a rule points at: the tests that mark it, the code it `implements:` or its
-component `owns`, the contracts of the components it depends on. A project whose specs do not cover
-all its code has tests that reach what no spec names. `suite` is the way to say "whatever changes,
-these tests must still pass". A runner that sets `suite` (a non-empty value the runner receives as
-is, such as Bazel's `["//..."]`) runs tests no mark names, and the host cannot tell which files they
-read. Each of its checks then rests on every file that counts outside `.probata/` but the specs,
-whoever owns it: a change only a suite test reads reopens the checks, so a plain `probata validate`
-runs the suite again, and a suite test that now fails fails each check.
-
-Use it when the tests are the safety net of a project with partial spec coverage; leave it out when
-the marks already say what a rule rests on, because every edit then reopens every check of the
-method. It is opt-in per runner:
-
-```probata
-runner unit "extensions/bazel/probata-bazel" {
-  suite: ["//..."]
-}
-```
-
 ## Trusted CI exchange · probata.results/1
 
 In a trusted checkout export to a **new** file outside the files that count.
@@ -255,7 +234,6 @@ settings; it must name the capability's run command (`P119` otherwise):
 ```probata
 method unit uses bazel/test;
 runner unit "extensions/bazel/probata-bazel" {
-  suite: ["//..."]
   timeout: "20min"
 }
 ```
@@ -271,3 +249,4 @@ commands. It checks the copy, staged beside its place, before swapping it in, so
 a link it refuses or a hidden command it leaves out installs nothing. `probata extensions` lists what is installed, each capability's
 `uses` name, what it says it does and the methods that use it.
 
+<!-- implements: repository -->

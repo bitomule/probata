@@ -179,8 +179,7 @@ Now break something and watch:
 Specs are not a wall of text. `buyer-completes-purchase` and `refund-window` `rest on` the decision
 `hold-payments`, an architecture decision record that keeps its reasoning and the alternative that
 was turned down; a later record can supersede it without editing it. `shipping-price` has two child
-rules that prove it together. A rule can name files it depends on without owning them with
-`scope "path"`, so editing one re-opens its checks. Draw the specs at three zoom levels (an
+rules that prove it together. A file that starts with `// implements: checkout` ties its code to the component, so editing it re-opens the checks. Draw the specs at three zoom levels (an
 overview per component, short explanations per rule, full detail on demand), and review a spec
 change as marked sheets rather than a diff of text. The sample graph is generated with the shop as
 its own git repository, in a copy of `examples/shop`:
@@ -205,10 +204,10 @@ not enforce it.
 
 | | |
 |---|---|
-| **The language** | Rules (`when`, `then`, `verify`, nested child rules, `scope` for files a rule depends on without owning them), methods and runners, architecture decision records (`adr`) that rules `rest on`, terms, state machines whose events are checks, `[[references]]` in prose, `depends on`. Every construct earns its place: a test cites it, a check analyses it or a reviewer reads it; terms nothing uses are warnings. |
+| **The language** | Rules (`when`, `then`, `verify`, nested child rules), methods and runners, architecture decision records (`adr`) that rules `rest on`, terms, state machines whose events are checks, `[[references]]` in prose, `depends on`. Every construct earns its place: a test cites it, a check analyses it or a reviewer reads it; terms nothing uses are warnings. |
 | **`check`** | Errors and warnings with stable codes and positions, across files and components. |
 | **`fmt`** | One canonical layout, no options; `--check` for CI. |
-| **`coverage`** | Links from `spec:` marks in any comment and `implements:` links in production code; the deletion test over the files that count; `owns`, `owns not` and `exempt`. |
+| **`coverage`** | Links from `spec:` marks in any comment and `implements:` links in production code, which also say which component a file belongs to; the deletion test over the files that count; `exempt` for files that cannot carry a comment. |
 | **`validate` / `judge` / `status`** | One round of validation over rules and machine events: `validate` runs the pending checks through the runner of each method (Bazel, a suite command, any executable), writes a pass per check, and lists what is still not valid (tests nobody wrote, checks that failed, units to judge adequate, parents to judge against their children); `judge` records that a unit's tests really check it (`adequate`) or that a parent and its children say what it promises (`composition`). A ledger of fingerprints in `.probata/ledger/`, per check and judgement, so a change re-opens only what rests on it; joined across branches by a git merge driver. Passed ✓, failed ✗, stale ⟳, not verified ·, manual reminder !. |
 | **Methods** | A project declares how its rules are proven (`method unit uses bazel/test;`, `runner e2e "tools/e2e.sh"`) and which executables run them: see `extensions/` and the [method protocol](docs/method-protocol.md). |
 | **`view`** | The model's views as JSON (`probata.views/0`); a demo web renderer in `renderers/web/`. |

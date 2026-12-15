@@ -1,10 +1,11 @@
+// implements: discovery
 //! `probata coverage`: which artifacts cite which rules, and the deletion test —
 //! how much code no spec answers for.
 //!
 //! Deterministic by construction: only the files that count under the root (`folder::files`) are read,
-//! paths are relative to that root, and ownership comes only from `owns`/`owns not`.
+//! paths are relative to that root, and a file belongs to the component its `implements:` marks name.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::Serialize;
@@ -177,7 +178,7 @@ pub struct MachineCoverage {
 pub struct FileCoverage {
     pub file: String,
     pub lines: usize,
-    /// The component that owns it, if any.
+    /// The component its `implements:` marks name, if any.
     pub component: Option<String>,
     /// Rules and events the file cites.
     pub cites: Vec<String>,
@@ -222,11 +223,11 @@ pub struct Report {
 }
 
 impl Report {
-    /// (rule-linked, owned only, no spec) as (files, lines).
+    /// (rule-linked, implements a component only, no spec) as (files, lines).
     pub fn tiers(&self) -> [(usize, usize); 3] {
         let mut t = [(0, 0); 3];
         for f in self.files.iter().filter(|f| !f.exempt) {
-            let i = if !f.cites.is_empty() || !f.implements.is_empty() { 0 } else if f.component.is_some() { 1 } else { 2 };
+            let i = if !f.cites.is_empty() || f.implements.iter().any(|r| r.contains('/')) { 0 } else if !f.implements.is_empty() { 1 } else { 2 };
             t[i].0 += 1;
             t[i].1 += f.lines;
         }
@@ -234,48 +235,10 @@ impl Report {
     }
 }
 
-/// C001: every `owns` and `owns not` must match a counted file; reported where it is declared.
-fn unmatched_owns(model: &Model, files: &[String]) -> Vec<Problem> {
-    let mut out = vec![];
-    for c in model.components.values() {
-        let all = c.owns.iter().map(|o| (o, "owns")).chain(c.owns_not.iter().map(|o| (o, "owns not")));
-        for (o, kw) in all {
-            if !files.iter().any(|f| path_matches(&o.path, f)) {
-                out.push(Problem::error(
-                    o.loc.file.clone(),
-                    o.loc.line,
-                    "C001",
-                    format!("`{kw} {}` of `{}` matches no file that counts", o.path, c.id),
-                ));
-            }
-        }
-    }
-    out
-}
-
-/// C012: a scope that matches no file that counts; C013: a `regenerates` that matches none or a file
-/// its component does not own; C014: a boundary contract that is not a file that counts.
+/// C014: a boundary contract that is not a file that counts.
 fn unmatched_paths(model: &Model, files: &[String]) -> Vec<Problem> {
     let mut out = vec![];
     for c in model.components.values() {
-        let at = c.loc.as_ref().map_or((String::new(), 0), |l| (l.file.clone(), l.line));
-        let scopes = c.scopes.iter().map(|s| (s, at.clone()))
-            .chain(c.rules.iter().flat_map(|r| r.scopes.iter().map(|s| (s, (r.loc.file.clone(), r.loc.line)))));
-        for (s, (file, line)) in scopes {
-            if !files.iter().any(|f| path_matches(s, f)) {
-                out.push(Problem::error(file, line, "C012", format!("`scope {s}` of `{}` matches no file that counts", c.id)));
-            }
-        }
-        for g in &c.regenerates {
-            let matched: Vec<&String> = files.iter().filter(|f| path_matches(&g.path, f)).collect();
-            let foreign = matched.iter().find(|f| !crate::boundaries::owns(model, c, f));
-            let msg = match (matched.is_empty(), foreign) {
-                (true, _) => format!("`regenerates {}` of `{}` matches no file that counts", g.path, c.id),
-                (false, Some(f)) => format!("`regenerates {}` of `{}` matches `{f}`, which `{}` does not own", g.path, c.id, c.id),
-                _ => continue,
-            };
-            out.push(Problem::error(g.loc.file.clone(), g.loc.line, "C013", msg));
-        }
         for b in &c.boundaries {
             if let Some(contract) = crate::boundaries::contract(b).filter(|p| !files.contains(p)) {
                 out.push(Problem::error(b.loc.file.clone(), b.loc.line, "C014", format!("contract `{contract}` of boundary `{}` is not a file that counts", b.id)));
@@ -370,25 +333,9 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
     let files = crate::folder::files(root)?;
     let mut problems = vec![];
 
-    // Ownership: every `owns` must match something; a file has at most one owner.
-    problems.extend(unmatched_owns(model, &files));
-    let mut owner: BTreeMap<&str, &str> = BTreeMap::new();
-    for c in model.components.values() {
-        for f in files.iter().filter(|f| crate::boundaries::owns(model, c, f)) {
-            if let Some(prev) = owner.insert(f, &c.id) {
-                problems.push(Problem::error(
-                    f.clone(),
-                    0,
-                    "C002",
-                    format!("owned by both `{prev}` and `{}`: a file belongs to one component", c.id),
-                ));
-            }
-        }
-    }
-
     problems.extend(unmatched_paths(model, &files));
 
-    // Exemptions: each must match something, and an owned file cannot be exempt.
+    // Exemptions: each must match something.
     let exempts: Vec<(&crate::model::Exempt, &str)> =
         model.components.values().flat_map(|c| c.exempt.iter().map(move |e| (e, c.id.as_str()))).collect();
     for (e, _) in &exempts {
@@ -416,16 +363,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         }
         dedupe(&mut cites);
         marks.extend(found);
-        let component = owner.get(f.as_str()).map(|s| s.to_string());
         let exempt = is_exempt(f);
-        if let (Some(c), true) = (&component, exempt) {
-            problems.push(Problem::error(
-                f.clone(),
-                0,
-                "C005",
-                format!("owned by `{c}` and exempt at once: use `owns not` or drop the exemption"),
-            ));
-        }
         let mut implements=vec![];
         if !exempt {
             for m in crate::impact::scan(f,&text){
@@ -436,6 +374,13 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
             }
         }
         dedupe(&mut implements);
+        let mut components: Vec<&str> = implements.iter().filter_map(|r| r.split('/').next()).collect();
+        let mut seen = BTreeSet::new();
+        components.retain(|c| seen.insert(*c));
+        if components.len() > 1 {
+            problems.push(Problem::error(f.clone(), 0, "C002", format!("implements `{}` and `{}`: a file belongs to one component", components[0], components[1])));
+        }
+        let component = components.first().map(|c| c.to_string());
         file_rows.push(FileCoverage { implements, file: f.clone(), lines: text.lines().count(), component, cites, exempt });
     }
 
@@ -581,21 +526,6 @@ mod tests {
         let mut v: Vec<String> = ["a/b", "a/c", "a/b", "a/c", "a/d"].map(String::from).to_vec();
         dedupe(&mut v);
         assert_eq!(v, ["a/b", "a/c", "a/d"]);
-    }
-
-    #[test]
-    fn unmatched_owns_is_reported_where_declared_and_as_written() {
-        let src = "component x;\n\nowns src/;\nowns not src/gone/;\nowns lib/;\n";
-        let (model, _) = crate::analyze(&[("x.probata".into(), src.into())]);
-        let files = vec!["src/a.rs".to_string()];
-        let got: Vec<(String, u32, String)> = unmatched_owns(&model, &files).into_iter().map(|p| (p.file, p.line, p.message)).collect();
-        assert_eq!(
-            got,
-            [
-                ("x.probata".to_string(), 5, "`owns lib/` of `x` matches no file that counts".to_string()),
-                ("x.probata".to_string(), 4, "`owns not src/gone/` of `x` matches no file that counts".to_string()),
-            ]
-        );
     }
 
     #[test]

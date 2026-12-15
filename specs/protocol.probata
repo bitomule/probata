@@ -1,8 +1,4 @@
-component protocol {
-  owns "src/methods/report.rs"
-  owns "tools/extensions_test.sh"
-  owns "tools/fmt_contract.sh"
-}
+component protocol;
 
 adr separate-media {
   title: "Keep media with the tool that produced it"

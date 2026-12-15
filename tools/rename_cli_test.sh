@@ -9,7 +9,6 @@ mkdir -p "$work"/{specs,tests}
 cd "$work"
 cat > specs/shop.probata <<'SPEC'
 component shop {
-  owns "src/shop/"
   depends on pay
 }
 
@@ -22,9 +21,7 @@ rule "Receipt" {
 }
 SPEC
 cat > specs/pay.probata <<'SPEC'
-component pay {
-  owns "src/pay/"
-}
+component pay;
 
 rule "Price" {
   when: "a basket is checked out"

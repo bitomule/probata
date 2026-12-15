@@ -1,3 +1,4 @@
+// implements: language
 //! Renaming or moving a rule: its title in the spec, the marks and `[[references]]` that name it
 //! or its children, and their ledger files.
 
@@ -269,7 +270,7 @@ pub mod tests {
         assert_eq!(retitled(text, Path::new("shop.probata"), 2, "New \"two\"").unwrap(), "component shop;\nrule \"New \\\"two\\\"\" { # kept\n");
     }
 
-    pub const SHOP: &str = "component shop {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n\n  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n";
+    pub const SHOP: &str = "component shop;\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n\n  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n";
 
     const LEDGER: &str = "{\"format\":1,\"entries\":[]}";
 
@@ -341,7 +342,7 @@ pub mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    const GUARD: &str = "component new {\n  owns \"src/\"\n}\n\nmethod unit;\n\nrule \"Safe\" {\n  when: \"a caller asks whether an action is allowed\"\n  then: \"nothing is allowed\"\n  verify: [unit]\n}\n";
+    const GUARD: &str = "component new;\n\nmethod unit;\n\nrule \"Safe\" {\n  when: \"a caller asks whether an action is allowed\"\n  then: \"nothing is allowed\"\n  verify: [unit]\n}\n";
 
     fn guard(name: &str, extra: &[(&str, &str)]) -> PathBuf {
         let mut files = vec![
@@ -420,7 +421,7 @@ pub mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    const CITING: &str = "component shop {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n}\n\nrule \"Receipt\" {\n  when: \"a basket is paid, see [[price]]\"\n  then: \"a receipt names the charge of [[shop/price]]\"\n  verify: [unit]\n}\n";
+    const CITING: &str = "component shop;\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n}\n\nrule \"Receipt\" {\n  when: \"a basket is paid, see [[price]]\"\n  then: \"a receipt names the charge of [[shop/price]]\"\n  verify: [unit]\n}\n";
 
     // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/renaming-keeps-marks-and-results [unit]
     #[test]
@@ -444,7 +445,7 @@ pub mod tests {
     // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/renaming-keeps-marks-and-results [unit]
     #[test]
     fn a_sample_in_an_exempt_file_keeps_its_reference_and_a_file_that_is_not_utf8_refuses_the_rename() {
-        let spec = CITING.replace("  owns \"src/\"\n", "  owns \"src/\"\n  exempt \"docs/\"\n");
+        let spec = CITING.replace("component shop;\n", "component shop {\n  exempt \"docs/\"\n}\n");
         let root = crate::verify::tests::repo("rename-exempt", &[
             ("specs/shop.probata", spec.as_str()),
             ("docs/guide.md", "// spe\x63: shop/price [unit]\n"),

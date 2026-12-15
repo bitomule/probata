@@ -137,7 +137,7 @@ case of the corpus holds.
   `parent`, so a rename keeps what was proven: `has_children`, `props` (each property as `name` and
   `value`, in the order written, `rests on` among them; bare names are JSON strings, whole numbers are
   numbers, lists are arrays) when it has any, and `rests_on` (the ADRs as
-  `component/adr`) when it has any. `scope` is not part of it: the files a scope matches are.
+  `component/adr`) when it has any.
   A text is the characters the spec holds: a quoted text with `\"` and `\\` unescaped, a text between
   triple quotes exactly as written, newlines and indentation included. Before hashing, each `[[…]]` in a
   text is written `[[]]`: a reference is read by what it points to, so renaming the rule it names does
@@ -186,22 +186,18 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
     settings as written, `inputs`, `selectors`, `timeout` and `hang` included. For a method of an
     installed package the config is `{"uses": "<package>/<capability>"}`.
   * The digest of each file, by role: `test` (marks the unit for this method; a mark in a file the
-    component exempts is a sample and marks nothing), `owned` (the component's: its `owns` paths less its
-    `owns not`; for `owns rest`, every file no other component owns that is not exempt and not a spec, less the component's
-    own `owns not`),
-    `implementation` (marked `implements:` the unit, or one of its parents), `scope` (matches a scope of the
-    unit, its parents or its component), `runner-input` (matches `inputs` or `selectors`) and `runner` (the
-    executable). For a package also `package` (its files) and `shared` (files other than specs that match the
-    package's selectors, or that no other component owns; when the unit has `implements:` marks, only those no
-    unit's marks assign). When the runner sets `suite`, `suite`: every file that counts under no
-    other role of this entry, the files of its `contract` roles included, but the specs. A scope, an input or an asset that matches no file, a contract that is not
-    a file that counts, and a file that cannot be read are errors that stop the command (exit 2).
+    component exempts is a sample and marks nothing), `implementation` (a file that says `implements:` the unit, one of its parents or its component),
+    `runner-input` (matches `inputs` or `selectors`) and `runner` (the executable). For a package also
+    `package` (its files) and `shared` (files other than specs that match the package's selectors, or that no
+    other component's `implements:` marks name; when the unit has `implements:` marks, only those no unit's
+    marks assign). An input or an asset that matches no file, a contract that is not a file that counts, and a
+    file that cannot be read are errors that stop the command (exit 2).
   * For each component this one `depends on`: `boundary` `<component>/<boundary>`, H(J) of the boundary's
     properties as an object, and `contract`, the digest of the contract file it names.
 * A **judgment** (the same file, for a `judged` method): `meaning` `rule`; `method` `<method>`,
   H(J(["judgment/1", kind, by])); `criteria` `rule`, H(J) of the list of criteria; `evidence`, each file
-  its patterns match; and, for an `agent` or a `person` kind, `code`, each file that implements the unit
-  (or that its component owns, when none does) or matches its scopes.
+  its patterns match; and, for an `agent` or a `person` kind, `code`, each file that says
+  `implements:` the unit, one of its parents or its component.
 * An **adequate** review (`adequate/<unit>.json`): `meaning` `rule`; `selection` `<method>` for each
   automated method, H(J([path, config, digest of the executable])) with `inputs`, `selectors`, `timeout` and
   `hang` left out of the config, or H(J([uses, run])) for a package; and its tests. For each automated
@@ -222,8 +218,8 @@ content (one letter of `spec:` is escaped so that this page marks nothing):
 ```project
 {
  "run.sh": "#!/bin/sh\n",
- "specs/shop.probata": "component shop {\n  owns \"src/\"\n}\n\nadr trust {\n  title: \"Deliver fast\"\n  body: \"Buyers come back.\"\n}\n\nmethod unit;\nmethod review judged agent;\nrunner unit \"run.sh\" { timeout: \"10min\" filter: \"fast\" }\n\nrule \"Buy\" {\n  given: [\"A basket\", \"\"\"\n    | sku | quantity |\n    | pen | 2        |\n  \"\"\"]\n  when: \"Pay\"\n  then: \"Deliver\"\n  verify: [unit]\n  rests on: [\"trust\"]\n\n  rule \"Refund\" {\n    given: [\"A paid order\"]\n    when: \"Return\"\n    then: \"Pay back\"\n    verify: [review]\n    criteria: [\"Once\"]\n  }\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid!;\n  pay: placed -> paid;\n}\n",
- "src/buy.rs": "pub fn buy() -> u32 { 1 }\n",
+ "specs/shop.probata": "component shop;\n\nadr trust {\n  title: \"Deliver fast\"\n  body: \"Buyers come back.\"\n}\n\nmethod unit;\nmethod review judged agent;\nrunner unit \"run.sh\" { timeout: \"10min\" filter: \"fast\" }\n\nrule \"Buy\" {\n  given: [\"A basket\", \"\"\"\n    | sku | quantity |\n    | pen | 2        |\n  \"\"\"]\n  when: \"Pay\"\n  then: \"Deliver\"\n  verify: [unit]\n  rests on: [\"trust\"]\n\n  rule \"Refund\" {\n    given: [\"A paid order\"]\n    when: \"Return\"\n    then: \"Pay back\"\n    verify: [review]\n    criteria: [\"Once\"]\n  }\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid!;\n  pay: placed -> paid;\n}\n",
+ "src/buy.rs": "// implement\u0073: shop\npub fn buy() -> u32 { 1 }\n",
  "tests/buy.rs": "use shop::buy;\n\nfn assert_bought(n: u32) {\n    assert_eq!(n, 1);\n}\n\n// spe\u0063: shop/buy [unit]\n#[test]\nfn buys() {\n    assert_bought(buy());\n}\n\n#[test]\nfn buys_nothing_twice() {\n    assert_eq!(buy() + buy(), 2);\n}\n\n// spe\u0063: shop/Order/pay [unit]\n#[test]\nfn pays() {\n    assert!(true);\n}\n"
 }
 ```
@@ -238,12 +234,12 @@ event shop/Order/pay = b8379e9765332550866973da51b3b951 [[[["placed"],"paid",nul
 meaning of shop/buy = f1086840f65344517df5d9bdf899719d ["057ab0c6c1eaae5d24dcc3321a1fe5f8",["49798df1772072773c5df0d8a54eba56"]]
 meaning of shop/buy/refund = 82415f4176f4f8b3385781eaf3f5daeb ["5f65aa2da8d114ed29c060730bc85669",[{"table":[["sku","quantity"],["pen","2"]],"text":"A basket"}]]
 check shop/buy[unit]: method unit = f6aa521a7ee0910acf5eef1f06f6f187 ["probata.methods/1","run.sh",{"filter":"fast","timeout":"10min"}]
-check shop/buy[unit] = 398541882ce1bb070a1e336778524c78 [["meaning","rule","f1086840f65344517df5d9bdf899719d"],["method","unit","f6aa521a7ee0910acf5eef1f06f6f187"],["owned","src/buy.rs","0b46f316e1f1bbc10c543447f845ffd1"],["runner","run.sh","bc1f407a11c9377c8b9b13f956b279c8"],["test","tests/buy.rs","7285bd05ecf94b7dbeb1ffaa86ef7491"]]
+check shop/buy[unit] = cfa7d6d5cdd4a08ed5b02a2161136b50 [["implementation","src/buy.rs","67fb4415ae0f187e3b522162a8d12f5c"],["meaning","rule","f1086840f65344517df5d9bdf899719d"],["method","unit","f6aa521a7ee0910acf5eef1f06f6f187"],["runner","run.sh","bc1f407a11c9377c8b9b13f956b279c8"],["test","tests/buy.rs","7285bd05ecf94b7dbeb1ffaa86ef7491"]]
 adequate shop/buy: selection unit = 0eb43a01636fdba46050bdde1ddf9532 ["run.sh",{"filter":"fast"},"bc1f407a11c9377c8b9b13f956b279c8"]
 adequate shop/buy = 2bbda32fb2f2cec0d1730b3977a72384 [["meaning","rule","f1086840f65344517df5d9bdf899719d"],["selection","unit","0eb43a01636fdba46050bdde1ddf9532"],["test","tests/buy.rs","7285bd05ecf94b7dbeb1ffaa86ef7491"]]
 judgment shop/buy/refund[review]: method review = acac82d068cfb51b3e6329a315acdc1d ["judgment/1","agent","agent"]
 judgment shop/buy/refund[review]: criteria rule = 02c3e5ea08a6c4a3df23cc63943e81a1 ["Once"]
-judgment shop/buy/refund[review] = 7258727723e09629819b3c4948d87199 [["code","src/buy.rs","0b46f316e1f1bbc10c543447f845ffd1"],["criteria","rule","02c3e5ea08a6c4a3df23cc63943e81a1"],["meaning","rule","82415f4176f4f8b3385781eaf3f5daeb"],["method","review","acac82d068cfb51b3e6329a315acdc1d"]]
+judgment shop/buy/refund[review] = e0a00206d855909d3882b52ede19be86 [["code","src/buy.rs","67fb4415ae0f187e3b522162a8d12f5c"],["criteria","rule","02c3e5ea08a6c4a3df23cc63943e81a1"],["meaning","rule","82415f4176f4f8b3385781eaf3f5daeb"],["method","review","acac82d068cfb51b3e6329a315acdc1d"]]
 composition shop/buy: parent rule = 85a3cbe1d6ee7a28aee34f4f99af36f427c3a82c7ecf562135f4a64512937ed1 [{"props":{"given":["A basket","\n    | sku | quantity |\n    | pen | 2        |\n  "],"rests on":["trust"],"then":"Deliver","verify":["unit"],"when":"Pay"}},[{"digest":"49798df1772072773c5df0d8a54eba56","ref":"shop/trust"}]]
 composition shop/buy: child shop/buy/refund = 5b21d604d520abd1dbf86671eb36d80c0b6cf422271ef3784147e4990aa07025 [{"props":{"criteria":["Once"],"given":["A paid order"],"then":"Pay back","verify":["review"],"when":"Return"}},[]]
 composition shop/buy = 6a6f507f561a81a49adca74f42e304bf [["child","","5b21d604d520abd1dbf86671eb36d80c0b6cf422271ef3784147e4990aa07025"],["parent","rule","85a3cbe1d6ee7a28aee34f4f99af36f427c3a82c7ecf562135f4a64512937ed1"]]

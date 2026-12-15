@@ -1,3 +1,4 @@
+// implements: verification
 //! Project methods. Evaluation is local. Only verify invokes the method executables.
 //! A check is one (rule, method) pair. A task may cover several checks, and
 //! adequacy is a single review of the union of a rule's linked tests.
@@ -50,7 +51,7 @@ pub struct Limits {
 }
 
 /// The settings of a runner that mean something to Probata; any other is part of its config as written.
-pub const RUNNER_SETTINGS: &[&str] = &["inputs", "selectors", "suite", "timeout", "hang"];
+pub const RUNNER_SETTINGS: &[&str] = &["inputs", "selectors", "timeout", "hang"];
 
 fn limits(d: &RunnerDecl) -> Result<Limits, String> {
     let config = crate::rules::props_json(&d.settings);
@@ -77,11 +78,6 @@ fn settings(d: &RunnerDecl) -> Result<(Value, Vec<String>, Duration), String> {
     obj.remove("hang");
     let timeout = duration(obj.remove("timeout"), "timeout", process::RUN)?;
     Ok((config, inputs, timeout))
-}
-
-/// Whether the runner also runs a suite (its `suite` setting): a suite's tests can read any file.
-fn runs_suite(d: &RunnerDecl) -> bool {
-    crate::rules::props_json(&d.settings).get("suite").is_some_and(|v| !v.is_null() && *v != json!([]))
 }
 
 pub fn check_runner(model: &Model, d: &RunnerDecl) -> Result<(), String> {
@@ -204,26 +200,9 @@ pub fn affected_runners(model: &Model, given: &BTreeSet<String>) -> Result<BTree
     Ok(affected)
 }
 
-pub fn scope(c:&Component,r:&Rule)->BTreeSet<String>{
-    let mut paths:BTreeSet<_>=c.scopes.iter().cloned().collect();
-    let mut cur=Some(r);
-    for _ in 0..=c.rules.len() {
-        let Some(node)=cur else{break};
-        paths.extend(node.scopes.iter().cloned());
-        cur=node.parent.as_ref().and_then(|id|c.rules.iter().find(|x|format!("{}/{}",c.id,x.id)==*id));
-    }
-    paths
-}
-
-/// The code an agent or a person judge reads: the files that implement the unit and the files its
-/// scopes match, or every file its component owns when nothing implements it.
-fn code_read(cx: &Context, c: &Component, reference: &str, scopes: &BTreeSet<String>) -> BTreeSet<String> {
-    let mut files: BTreeSet<String> = match cx.implementations.get(reference) {
-        Some(linked) => linked.clone(),
-        None => cx.owned_files(c).iter().cloned().collect(),
-    };
-    files.extend(cx.files.iter().filter(|f| scopes.iter().any(|p| path_matches(p, f))).cloned());
-    files
+/// The code an agent or a person judge reads: the files that say they implement the unit.
+fn code_read(cx: &Context, c: &Component, reference: &str) -> BTreeSet<String> {
+    cx.implementations.get(reference).or_else(|| cx.direct.get(&c.id)).cloned().unwrap_or_default()
 }
 
 /// What a check proves: a rule, or an event of a machine.
@@ -234,7 +213,6 @@ struct Subject<'a> {
     spec: String,
     names: Vec<&'a str>,
     meaning: String,
-    scopes: BTreeSet<String>,
     /// What a manual reminder shows.
     reminder: String,
     /// What a judge checks, and the files a capture or a video judge looks at.
@@ -299,7 +277,6 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
         spec: format!("{}:{}", r.loc.file, r.loc.line),
         names: r.methods().expect("method rule").collect(),
         meaning,
-        scopes: scope(c, r),
         reminder: crate::rules::props_json(&r.props)["then"].as_str().unwrap_or_default().into(),
         criteria: crate::rules::texts(r, "criteria"),
         assets: assets.into_keys().collect(),
@@ -316,7 +293,6 @@ pub fn evaluate_event(cx: &Context, c: &Component, m: &Machine, event: &str) -> 
         spec: format!("{}:{line}", m.loc.file),
         names: m.verify.iter().map(String::as_str).collect(),
         meaning: verify::event_hash(m, event),
-        scopes: c.scopes.iter().cloned().collect(),
         reminder: format!("event `{event}` of machine `{}`", m.id),
         criteria: vec![],
         evidence: vec![],
@@ -331,7 +307,7 @@ fn unreadable(role: &str, hashes: &BTreeMap<String, String>) -> Option<String> {
 }
 
 fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Evaluation, String> {
-    let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder, criteria, evidence, assets, gone } = subject;
+    let Subject { reference, ledger_id, spec, names, meaning, reminder, criteria, evidence, assets, gone } = subject;
     let mut items = vec![];
     let mut judgments = vec![];
     let mut checks = vec![];
@@ -373,10 +349,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 ji.add("evidence", f.clone(), h.clone());
             }
             if !j.looks_at_files() {
-                missing = scopes.iter().find(|p| !cx.files.iter().any(|f| path_matches(p, f))).map(|p| format!("scope `{p}` matches no file"));
-                let code = code_read(cx, c, &reference, &scopes);
-                if code.is_empty() && missing.is_none() {
-                    missing = Some("no code to read: no file implements it, matches its scopes or belongs to its component".into());
+                let code = code_read(cx, c, &reference);
+                if code.is_empty() {
+                    missing = Some("no code to read: no file says `implements:` this rule, its parent or its component".into());
                 }
                 let code: Vec<(String, String)> = code.into_iter().map(|f| { let h = cx.file_hash(&f); (f, h) }).collect();
                 if missing.is_none() {
@@ -449,12 +424,8 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             .collect();
         let files: BTreeSet<_> = links.iter().map(|l| l.file.clone()).collect();
         let mut roles: Vec<(&str, String)> = files.iter().map(|f| ("test", f.clone())).collect();
-        roles.extend(cx.owned_files(c).iter().map(|f| ("owned", f.clone())));
-        if let Some(mapped)=cx.implementations.get(&reference){roles.extend(mapped.iter().map(|f| ("implementation", f.clone())));}
-        for path in &scopes {
-            let matched:Vec<_>=cx.files.iter().filter(|f|path_matches(path,f)).cloned().collect();
-            if matched.is_empty(){return Err(format!("unmatched scope {path} on {reference}"))}
-            roles.extend(matched.into_iter().map(|f| ("scope", f)));
+        if let Some(mapped) = cx.implementations.get(&reference).or_else(|| cx.direct.get(&c.id)) {
+            roles.extend(mapped.iter().map(|f| ("implementation", f.clone())));
         }
         let (_, patterns, _) = settings(d)?;
         for pattern in patterns {
@@ -479,13 +450,6 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             roles.extend(pkg.files().into_iter().map(|f| ("package", f.clone())));
         }
         roles.push(("runner", d.path.clone()));
-        if runs_suite(d) {
-            let mut counted: BTreeSet<String> = roles.iter().map(|(_, f)| f.clone()).collect();
-            counted.extend(contracts(cx, c).into_iter().filter_map(|(_, b)| crate::boundaries::contract(b)));
-            roles.extend(cx.files.iter()
-                .filter(|f| !f.starts_with(".probata/") && !f.ends_with(".probata") && !counted.contains(*f))
-                .map(|f| ("suite", f.clone())));
-        }
         let mut fpi = Inputs::default();
         for (role, f) in &roles {
             let h = cx.file_hash(f);

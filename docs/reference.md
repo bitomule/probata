@@ -44,9 +44,7 @@ The test index covers every file that counts under the chosen root.
 ### Project verification methods
 
 ```probata
-component formatting {
-  owns "src/fmt.rs"
-}
+component formatting;
 
 method unit uses bazel/test;
 method cli;
@@ -176,7 +174,7 @@ Inside its own component, a reference may leave out the component: `shipping-pri
 ## 4. Top-level declarations
 
 After `component`, a file holds any number of the declarations below, in any order: `depends on`,
-`owns`, `exempt`, `scope`, `method`, `runner`, `term`, `rule`, `machine` and `adr`. Any other
+`exempt`, `method`, `runner`, `term`, `rule`, `machine` and `adr`. Any other
 keyword is `P016`.
 
 ### `component`
@@ -186,20 +184,19 @@ component checkout;
 ```
 
 Exactly two tokens: the keyword and a kebab-case ID. Or the block form, written without `;`,
-which holds what the component owns, leaves out and depends on:
+which holds what the component leaves out and depends on:
 
 ```probata
 component checkout {
-  owns "src/checkout/"
-  owns not "src/checkout/generated/"
   exempt "BUILD.bazel"
-  scope "config/shipping.toml"
   depends on app
 }
 ```
 
-Each entry starts with `owns`, `exempt`, `depends`, `scope` or `regenerates` and means what the
-statement of the same name means (below); anything else in the block is `P110`.
+Each entry starts with `exempt` or `depends` and means what the statement of the same name
+means (below); anything else in the block is `P110`. `owns`, `owns not`, `owns rest`, `scope` and
+`regenerates` no longer exist and are `P016`: a file says which component or rule it implements
+with an `implements:` mark (§11).
 
 ### `depends on`
 
@@ -265,43 +262,7 @@ relative paths or globs whose changes re-open the check), `selectors` (more such
 `timeout` (`"90s"`, `"10min"` or `"2h"`, more than zero, one hour by default) and `hang` (the
 same form, four hours by default: the bound of the whole call when the extension applies
 `timeout` to execution alone, [method protocol](method-protocol.md)); every other setting is
-sent to the runner as JSON. A non-empty `suite` is also sent, and makes each check rest on every
-file that counts but the specs ([fingerprints](#fingerprints)).
-
-### `owns` and `owns not`
-
-```probata
-owns "src/checkout/";
-owns not "src/checkout/generated/";
-```
-
-`owns <path>;` declares code the component answers for; `owns not <path>;` excludes paths from the
-component's own `owns`. The path is a word or a quoted string, and is one of:
-
-- an exact file: `src/checkout/shipping.rs`
-- a folder, ending in `/`: everything under it, at any depth
-- a glob: `*` matches within one path segment, `?` matches one character, and a segment `**`
-  matches any number of segments (including none): `crates/*/src/disk_*.rs`, `src/**/*.rs`
-
-Paths use `/`, are relative to the coverage root (§12), and may not start with `/` or contain a `.`
-or `..` segment (`P010`). Any other form is `P010`.
-
-`owns rest;` makes the component own what is left: every file that counts that no other component
-owns, that is not exempt, and that is neither a `.probata` file nor under `.probata/`, less its own
-`owns not`. A file leaves it as soon as another component owns it. A project has at most one such
-component, it names no `owns` path of its own, and `owns rest` is given once (`P143`). Its rules'
-checks rest on all of those files (§14), so a change anywhere outside other components reopens them.
-
-### `regenerates`
-
-```probata
-regenerates "src/checkout/api/";
-```
-
-Exactly `regenerates "<path>";`: one quoted path, folder or glob, relative to the root, without `.`
-or `..` (`P010`). It names files the component's specs regenerate, so a client can set them aside
-and rebuild them from the specs. Coverage (§12) reports `C013` when the path matches no file that counts
-file or a file the component does not own. Views and the graph list them.
+sent to the runner as JSON. 
 
 ### `boundary`
 
@@ -340,21 +301,11 @@ crossing with `crosses` (§5); a crossing that no rule crosses is warning `W111`
 exempt "BUILD.bazel";
 ```
 
-Exactly `exempt <path>;`. The path follows the rules of `owns`. Any other form is `P017`. Exempt
-files are left out of the deletion test (§12). `exempt` is declared in a component, but it applies
-to files regardless of who owns them.
-
-### `scope`
-
-```probata
-scope "config/shipping.toml";
-```
-
-Exactly `scope "<path>";`: one quoted, distinct, non-empty path, folder or glob, relative to the
-root (`P010` otherwise). It names files the component's rules depend on without owning
-them. In a component, it applies to every rule; in a rule (§5), to that rule and its child rules.
-A change to a file in scope re-opens the rule's checks (§14). A scope is not ownership, so the
-deletion test (§12) is unchanged.
+Exactly `exempt <path>;`. The path is a word or a quoted string: an exact file, a folder ending in
+`/` (everything under it), or a glob (`*` within one segment, `?` one character, `**` any number of
+segments). It is relative to the coverage root (§12), without a leading `/`, `.` or `..` (`P010`).
+Any other form is `P017`. Exempt files are left out of the deletion test (§12). `exempt` is
+declared in a component, but it applies to files whatever component they implement.
 
 ### `term`
 
@@ -415,7 +366,6 @@ block. Missing the name, adding extra words, or ending with `;` instead of a blo
 
 ```probata
 rule "Shipping price" {
-  scope "src/checkout/shipping.rs"
   when: "a basket is checked out"
   then: "shipping is charged by the parcel's weight and the basket's total"
   verify: [unit]
@@ -473,11 +423,9 @@ rule "Heavy parcels" {
 }
 ```
 
-- **`scope`** entries come before the properties and the child rules (§4, `scope`).
 - **Child rules.** A rule may hold nested `rule "Title" { … }` blocks after its properties. A child's
   id is its parent's id, `/`, and the slug of its own title, and its parent is recorded:
-  `shipping-price/heavy-parcels` has `parent` `checkout/shipping-price`. A child inherits the scopes of its
-  parents and of its component. Any other block in a rule is `P110`.
+  `shipping-price/heavy-parcels` has `parent` `checkout/shipping-price`. Any other block in a rule is `P110`.
 - **Background.** A parent's `given` steps come first in each of its children, the farthest
   ancestor's first (`background` in views and the graph), and are part of what each child means:
   changing them reopens the children.
@@ -574,8 +522,7 @@ model, and formatting twice gives the same result.
 
 - Two-space indentation; one statement per line; every fact ends with `;`, except the properties
   of a rule, an ADR or a runner and the entries of a component block, which have none.
-- A `scope` stays before the properties of its rule, followed by a blank line; child rules follow
-  the properties after a blank line. The body of an ADR written between `"""` is kept as written.
+- Child rules follow the properties after a blank line. The body of an ADR written between `"""` is kept as written.
 - Every block opens with `{` at the end of its head line and closes with `}` on its own line, even
   when it holds one fact, so lengthening a text never changes the block's layout.
 - A stray `;` after a `}` is removed.
@@ -634,17 +581,14 @@ Any other first argument, or none, prints the usage to stderr and exits `2`.
 ### `check`
 
 ```text
-probata check [paths…] [--root dir] [--against git-rev] [--max-owned N]
+probata check [paths…] [--root dir] [--against git-rev]
 ```
 
 Reads every file, builds the model, and runs all checks: syntax, structure, names, methods,
 machines, namespaces and references. With `--against <git-rev>` it also compares the ADRs with
 the specs at that revision and reports `P125` for one that was removed or edited (§4, `adr`).
-It also warns about validations that rest on far more than they verify: a component whose rules
-or events a runner checks and that owns more than `N` files (200 by default) is `W112`,
-since a change to any of them reopens every one of those checks; two methods that run the same
-runner with the same settings, other than `inputs` and `selectors`, are `W113` (without such
-settings each method runs only the tests marked with it). `W112` counts the files that count under the root.
+It also warns when two methods run the same runner with the same settings, other than `inputs`
+and `selectors` (`W113`; without such settings each method runs only the tests marked with it).
 Prints every diagnostic as
 
 ```text
@@ -703,7 +647,7 @@ probata graph [specs…] [--root dir] [--against git-rev]
 ```
 
 Prints the spec graph as JSON (§16): every component, every rule with its parent, the ADRs it
-rests on, its scope, the tests that cite it and its state; every ADR with its status; every
+rests on, the files that implement it, the tests that cite it and its state; every ADR with its status; every
 machine event; and every test with the methods it serves, their runners and state. Reads the specs (default `specs/` if present, otherwise the root). States and
 tests come from the same code as `status`, over the files that count under `--root` (default `.`). With
 `--against <git-rev>`, every item is marked against the specs at that revision (§17).
@@ -722,7 +666,7 @@ probata context [specs…] [--root dir] (<path>… | --component <id> | --change
 ```
 
 What applies to some code before working on it, for an agent, an editor or a CI job: the
-components that own the given paths (and the rules whose `scope` matches them or that they cite),
+components whose `implements:` marks name the given paths (and the rules they implement or that cite them),
 a named component, or what changed since the merge-base with `<base-rev>` (default: the upstream,
 else `main`). For each: its rules with their key properties, how each is proven (its methods and the
 tests that cite it) and its state (from the same code as `status`; `null` is never given: files that cannot be read are an error), the
@@ -750,7 +694,7 @@ Reads the specs (default `specs/` if present, otherwise the root), then measures
 | 1 | A spec has an error (nothing is measured), or the report has at least one error (`C…`). |
 | 2 | The root cannot be read. |
 
-Spec paths are relative to the current directory; `owns`, `owns not` and `exempt` paths are
+Spec paths are relative to the current directory; `exempt` paths are
 relative to `--root`.
 
 ### `validate`
@@ -778,7 +722,7 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 | `unrun` | A check that a test cites but whose method has no runner. | The project declares a runner for the method (§4). | The test locations. |
 | `test` | A check that a test cites and a runner runs. | The ledger holds a pass at its current fingerprint. | The test locations. |
 | `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
-| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or the scope that matches no file, or that there is no code to read; or a file it reads that cannot be read. |
+| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or that there is no code to read; or a file it reads that cannot be read. |
 | `adequate` | A unit all of whose automated checks passed. | Its latest judgement at the current fingerprint is `met`. | The rule or event (`file:line`), each runner and every test location. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
@@ -829,7 +773,7 @@ With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "sub
 `composition`. Only `manual` items never make the status `pending`.
 
 A `stale` item carries `changed`: what was added, removed or changed since its newest entry
-(§14), each `added|removed|changed <role> <id>`, such as `changed owned src/shop/total.rs` or
+(§14), each `added|removed|changed <role> <id>`, such as `changed implementation src/shop/total.rs` or
 `changed test tests/shop_test.rs`. `--why` prints the same lines under each item as
 `why: …`. An entry recorded before Probata kept its inputs says `recorded before Probata kept its
 inputs`.
@@ -871,7 +815,7 @@ exist.
 |---|---|
 | 0 | Clean: nothing but `manual` reminders, and every check that ran passed. |
 | 1 | At least one item is pending, a check that ran failed, or the checks or the import could not be run or recorded. |
-| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, a file of the root or an input of a check cannot be read (`missing or unreadable input`) or a scope, an asset or a runner input matches no file, or the options do not go together. |
+| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, a file of the root or an input of a check cannot be read (`missing or unreadable input`) or an asset or a runner input matches no file, or the options do not go together. |
 
 ### `judge`
 
@@ -897,8 +841,8 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
   the content of every file its `evidence` matches; each of those files and its hash go to the
   ledger entry as evidence. An `agent` or a `person` judgment also rests on the content of the code
   it reads, each file whole (`code`), which `validate` lists as `[<method>] code <file>`: the files marked `implements:` the
-  rule, its component or a parent rule, and the files the rule's scopes match; when nothing is
-  marked as implementing the rule, every file its component owns instead. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
+  rule, its component or a parent rule; when nothing is marked as implementing the rule, there is
+  no code to read and the judgment is refused. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
   like a test's pass. `validate` lists it as a `judgment` until it is recorded, again when any of
   those inputs changes, and as failed while it is `unmet`. A pending judgment does not hold back
   the `adequate` review of the rule's tests.
@@ -919,8 +863,7 @@ A judgement is refused when:
   joint review`);
 - `composition`: the rule has no child rules;
 - a judgment: the rule lists no judgment method of that name, `--by` is not the method's judge,
-  an `evidence` pattern matches no file, or, for an agent or a person method, a scope matches no
-  file or there is no code to read, or an evidence or code file cannot be read.
+  an `evidence` pattern matches no file, or, for an agent or a person method, there is no code to read, or an evidence or code file cannot be read.
 
 A new judgement at the same fingerprint replaces the previous one.
 
@@ -999,9 +942,9 @@ holds results is refused and nothing is written; so is a non-UTF-8 file that nam
 (a reference to a rule that does not exist) do not stop it; any other error does.
 
 A `[[reference]]` is not part of a rule's meaning, so rewriting one never reopens the rule that
-holds it. The rule's own meaning does not change either, but its fingerprints cover what its
-component owns and runs: after a move to another component, results stay valid only if the
-new component owns and runs the same files.
+holds it. The rule's own meaning does not change either, but its fingerprints cover the files that
+say they implement it: after a move to another component, results stay valid only if those files
+name the new component or rule.
 
 ### `extensions` and `install`
 
@@ -1119,16 +1062,12 @@ spec answers for (the **deletion test**: if this code were deleted, which spec w
 It is deterministic: only the files that count (see [Files and bytes](#files-and-bytes)) are read, and their paths are
 taken relative to the root.
 
-### Ownership
+### Membership
 
-- A file is owned by a component when one of the component's `owns` matches it and none of its
-  `owns not` does.
-- A file can have one owner. A file owned by two components is `C002`.
-- Every `owns` and `owns not` path must match at least one file that counts (`C001`, reported at the
-  line that declares it).
+- A file belongs to the component its `implements:` marks name (a component or one of its rules).
+  A file that implements two components is `C002`.
 - Every `exempt` path must match at least one file that counts (`C004`).
-- A file both owned and exempt is `C005`: use `owns not` or drop the exemption.
-- A `scope` (§4) is not ownership: a file in scope keeps its owner, or none.
+- An exempt file holds no marks: its `spec:` and `implements:` lines are quoted text.
 
 ### The report
 
@@ -1146,9 +1085,9 @@ groups:
 
 | Group | Meaning |
 |---|---|
-| cites a rule | The file holds at least one valid mark or implementation link, owned or not. |
-| owned, no rule cited | A component owns it, but it cites no rule. |
-| no spec at all | No owner and no mark. |
+| cites a rule | The file holds at least one valid `spec:` mark or an `implements:` mark that names a rule. |
+| implements a component, no rule | The file says `implements:` a component, but cites and implements no rule. |
+| no spec at all | No mark. |
 
 The text report prints, per group, the number of files and lines (and the file names for the last
 two groups), and the share of lines in the last group, rounded to the nearest percent. Exempt files
@@ -1196,7 +1135,6 @@ declaration, with the spec path as given on the command line.
   "components": [
     {
       "id": "checkout", "files": ["…/checkout.probata"],
-      "owns": ["src/checkout/"], "owns_not": ["src/checkout/generated/"],
       "exempt": [ { "path": "BUILD.bazel", "source": { … } } ],
       "depends": ["app"],
       "rules": 4, "machines": 1, "decisions": 1
@@ -1206,8 +1144,8 @@ declaration, with the spec path as given on the command line.
 }
 ```
 
-`components` lists every component (sorted by ID), with its files, its `owns` and `owns not` paths,
-its exemptions, the components it depends on, and the number of rules, machines and ADRs. It is not
+`components` lists every component (sorted by ID), with its files, its exemptions,
+ the components it depends on, and the number of rules, machines and ADRs. It is not
 filtered by `--ref`.
 
 `views` holds, for each component in ID order: its glossary (if it has terms), one state-machine
@@ -1362,12 +1300,10 @@ read the same ledger.
 - A **method check's fingerprint**, for one rule or event and one method, covers the check's
   identity, the meaning of the rule or event, the runner and its settings, and every file that counts and
   file the check can depend on: the test files that cite it for that method (`test`), the files
-  the component owns (`owned`, `owns` minus `owns not`, or the rest for `owns rest`), the files in
-  the rule's scope, its own, its parents' and its component's (`scope`), the implementation files
-  linked to it (`implementation`), the runner's `inputs` and `selectors` (`runner-input`), and the
-  runner executable (`runner`). For an extension method, also the files no component owns
-  (`shared`) and the files that select its tests, whoever owns them. When the runner sets `suite`,
-  every other file that counts but the specs (`suite`). Otherwise another component
+  the files that say they implement the rule, one of its parents or its component (`implementation`),
+  the runner's `inputs` and `selectors` (`runner-input`) and the runner executable (`runner`).
+  For an extension method, also the files no other component's `implements:` marks name
+  (`shared`) and the files that select its tests. Another component
   counts only through its contract: for each component this one `depends on`, each of its
   boundaries (`boundary`) and the contract file each names (`contract`), never its code. A
   contract that is not a file that counts
@@ -1382,8 +1318,8 @@ read the same ledger.
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
 A change to one component's code, tests or rules re-opens that component's checks; every other
 check stays valid. A change to the code re-opens the checks, not the adequate judgement; a change to
-a test re-opens both for the units it cites; a change to a file in scope re-opens the checks of
-the rules whose scope includes it; a change to an ADR, part of the meaning of the rules that
+a test re-opens both for the units it cites; a change to a file that says `implements:` a rule re-opens the checks of
+that rule; a change to an ADR, part of the meaning of the rules that
 rest on it, re-opens their checks and judgements; a change to a child rule re-opens the composition
 judgement of its parent.
 
@@ -1448,12 +1384,12 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P002` | `}` without a matching `{` | A stray closing brace. |
 | `P003` | fact without its closing `;` | A fact is not ended by `;` before the end of the file or before `}`. |
 | `P004` | block `{` is never closed with `}` | A block runs to the end of the file. |
-| `P010` | `kw` takes one quoted text / scope needs a distinct nonempty quoted relative path / paths are relative… | A text fact without exactly one quoted string; an `owns`, `owns not`, `exempt` or `scope` path that is empty, absolute or has a `.` or `..` segment. |
+| `P010` | `kw` takes one quoted text / scope needs a distinct nonempty quoted relative path / paths are relative… | A text fact without exactly one quoted string; an `exempt` path that is empty, absolute or has a `.` or `..` segment. |
 | `P011` | `x` is not a valid … name / an ADR identifier must be kebab-case | A component, term, ADR, state or event name that is not kebab-case, or a machine name that is not a type name. |
 | `P012` | expected `kw <id> { … }` | A `term` or `machine` without exactly one name and a block. |
 | `P013` | a `term` only holds `says "…";` | Anything but `says` inside a term. |
 | `P014` | term `x` needs `says "…";` | A term without `says`. |
-| `P016` | unknown declaration `x` / a declaration starts with a keyword | A top-level statement that is not `term`, `rule`, `machine`, `adr`, `method`, `runner`, `owns`, `exempt`, `scope` or `depends on`. |
+| `P016` | unknown declaration `x` / a declaration starts with a keyword | A top-level statement that is not `term`, `rule`, `machine`, `adr`, `method`, `runner`, `exempt` or `depends on`; the removed `owns`, `owns not`, `owns rest`, `scope` and `regenerates` are `P016` too, and the message names `implements:`. |
 | `P017` | expected `exempt "<path>";` | An exemption in another form. |
 | `P020` | a file starts with `component <id>;` / empty file | The first statement is not `component <id>;`, or the file has no statements. |
 | `P021` | one `component` per file, on its first line | A second `component` statement. |
@@ -1474,7 +1410,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P094` | expected an ADR with an identifier and a property block / an ADR holds title, body and optional supersedes as text / ADR `d` requires a nonblank title and body | A malformed ADR (§4). |
 | `P095` | decision `d` is superseded: name the decision that replaces it / decision `d` is accepted, not superseded / `superseded by x` names no decision / cannot be superseded by itself / `x` replaces `d` but is rejected itself / expected one `superseded by <decision>;` | A supersession that does not hold: a superseded decision must name a replacement that stands, and only a superseded one names one. |
 | `P096` | expected `rests on <decision>;` / `rests on c/d` names no decision / `rests on d` is already declared | A malformed, unknown or repeated `rests on`. |
-| `P110` | a rule is `rule "Title" { … }` / a property is `name: value` / `p` has a value that is not "text", a number, true or false, a name, or a list / put scope before properties and child rules / write properties before child rules / a component block holds `owns`, `owns not`, `exempt`, `scope` and `depends on` / needs a title with letters or digits | A malformed rule, property, value or component block (§5). |
+| `P110` | a rule is `rule "Title" { … }` / a property is `name: value` / `p` has a value that is not "text", a number, true or false, a name, or a list / write properties before child rules / a component block holds `exempt` and `depends on` / needs a title with letters or digits | A malformed rule, property, value or component block (§5). |
 | `P112` | a `t` rule has no property `p` (it has …) | A property its type does not have. |
 | `P113` | a `t` rule needs `p: T`: … | A required property is missing. |
 | `P114` | `p` is T, and a text was written | A value of the wrong type. |
@@ -1492,7 +1428,6 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P140` | boundary `b` needs `p` / `p` of boundary `b` is empty or malformed | A boundary without its title, consumers, compatibility or crossings, with an unknown property, a malformed value, a repeated crossing, or writers without data (§4). |
 | `P141` | consumer or writer `x` of boundary `b` names no component | A consumer or writer given by name that is not a component; quote an outside consumer (§4). |
 | `P142` | `x` names no operation, event or data of a boundary | A `crosses` entry that names no crossing, or that is not a list of quoted references (§5). |
-| `P143` | `c` owns the rest, and so does `d` | More than one component with `owns rest`, one that also names `owns` paths, or `owns rest` twice (§4). |
 
 ### Warnings (`W`)
 
@@ -1504,7 +1439,6 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
 | `W110` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead | A rule resting on an ADR that a later one superseded: the rule still checks, but what it was judged against no longer stands. |
 | `W111` | boundary `b` declares kind `x`, but no rule crosses it | A crossing of a boundary without a rule that says what it does (§4). |
-| `W112` | component `c` owns n files, more than N | Every check of its rules and events rests on all of them: split it or map each rule's implementation (§10, `check`). |
 | `W113` | methods `a` and `b` run `p` with the same settings | Each pass runs the same tests twice: verify the rules with one of them (§10, `check`). |
 | `W114` | proposed file `f` is not a spec under the paths read: it is not read | A library caller's proposal adds or replaces a file that reading the folder would not read once written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, ignored by `.gitignore` or `.probataignore`, or not a `.probata` file ([library](library.md)). |
 
@@ -1512,15 +1446,11 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 
 | Code | Message (abridged) | Meaning |
 |---|---|---|
-| `C001` | `owns p` / `owns not p` of `comp` matches no file that counts | An `owns` or `owns not` path matches no file that counts under the root. Error. |
-| `C002` | owned by both `a` and `b` | A file matched by two components. Error. |
+| `C002` | implements `a` and `b` | A file whose `implements:` marks name two components. Error. |
 | `C003` | `ref` is not a reference / there is no component / has no rule / has no machine / has no event / event `e` has n transitions with different guards | A broken `spec:` mark. Error. |
 | `C004` | `exempt p` matches no file that counts | An exemption that matches nothing. Error. |
-| `C005` | owned by `comp` and exempt at once | A file both owned and exempt. Error. |
 | `C008` | `spec: x` has `c`, which no reference has | A mark with characters no reference has; it is not read. Warning. |
 | `C011` | Invalid implementation link | A production annotation must name a declared component or rule. |
-| `C012` | `scope p` of `comp` matches no file that counts | A component's or rule's scope that matches nothing. Error. |
-| `C013` | `regenerates p` of `comp` matches no file that counts / matches a file `comp` does not own | Error. |
 | `C014` | contract `p` of boundary `b` is not a file that counts | Error. |
 
 Positions: syntax and structure errors carry the exact line and column. `P070`, the dependency and
@@ -1541,7 +1471,6 @@ events, the tests that cite them and the runners that run those tests, with ever
   "schema": "probata.graph/0",
   "components": [
     { "id": "checkout", "depends": [],
-      "owns": ["src/checkout/"], "owns_not": ["src/checkout/generated/"],
       "exempt": ["BUILD.bazel"],
       "source": { "file": "examples/shop/specs/checkout.probata", "line": 1 } }
   ],
@@ -1553,7 +1482,6 @@ events, the tests that cite them and the runners that run those tests, with ever
       "parent": "checkout/shipping-price",
       "rests_on": [],
       "properties": { "when": "the parcel weighs more than 30 kg", "then": "shipping costs 12 €", "verify": ["unit"] },
-      "scope": ["config/shipping.toml"], "scope_local": [], "scope_files": ["config/shipping.toml"],
       "implementation_files": ["src/checkout/shipping.rs"],
       "source": { "file": "examples/shop/specs/checkout.probata", "line": 24 },
       "tests": ["tests/shipping_test.rs"],
@@ -1585,15 +1513,14 @@ events, the tests that cite them and the runners that run those tests, with ever
 
 | Field | Value |
 |---|---|
-| `components` | Every component, sorted by ID: the components it depends on, its `owns`, `owns not` and `exempt` paths, and where it is first declared (`source`, or `null`). |
+| `components` | Every component, sorted by ID: the components it depends on, its `exempt` paths, and where it is first declared (`source`, or `null`). |
 | `rules[].title` | The rule's title as written. |
 | `rules[].parent` | The parent rule, `component/rule`, when the rule is a child; absent otherwise. |
 | `rules[].properties` | The rule's properties, name → value as written. |
 | `rules[].rests_on` | The ADRs the rule rests on, `component/adr`; their status is in `decisions`. |
-| `rules[].scope`, `scope_local`, `scope_files` | Present when the rule has a scope: the effective patterns (its own, its parents' and its component's), the ones written on the rule itself, and the files that count they match. |
 | `rules[].implementation_files` | The files whose `implements:` link names the rule, its parents or its component. |
 | `rules[].composition` | For a rule with child rules: `missing`, `stale`, `met` or `unmet`. |
-| `rules[].tests`, `events[].tests` | The test files that cite the unit. A test is a file linked to a method, or a file with a mark that no component owns; production code that carries a mark is not listed. |
+| `rules[].tests`, `events[].tests` | The test files that cite the unit. A test is a file linked to a method, or a file with a mark that implements nothing; production code that carries a mark is not listed. |
 | `machines`, `events` | Every machine with its states (`initial`, `final`) and the methods that verify it, for drawing it; each event once, with its transitions. |
 | `decisions` | Every ADR: its status, title, body, the ADR it replaces and its successor, and the rules that rest on it. |
 | `state`, `why` | As `probata status --json` gives them (§10, §14). |
@@ -1624,8 +1551,8 @@ comment leaves it `unchanged`.
 
 | Item | Compared over | Marked in |
 |---|---|---|
-| component | `depends`, `owns`, `owns_not`, `exempt` | `components[]` of both outputs |
-| rule | its meaning: `title`, `properties`, `scopes`, `parent`, `rests_on` | `rules[]` (graph); the `rule` view (views) |
+| component | `depends`, `exempt` | `components[]` of both outputs |
+| rule | its meaning: `title`, `properties`, `parent`, `rests_on` | `rules[]` (graph); the `rule` view (views) |
 | event | its `transitions` and the methods that verify it | `events[]` (graph); each edge of the `state-machine` view |
 | ADR | `status`, `title`, `body`, `supersedes`, `superseded_by` | `decisions[]` (graph); the `decision` view (views) |
 

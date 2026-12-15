@@ -15,7 +15,6 @@ import xml.etree.ElementTree as ET
 
 PROTOCOL = "probata.methods/1"
 LABEL = re.compile(r"(?:@@?[\w.+~-]+)?//[^:\s]*:[^:\s*]+")
-PATTERN = re.compile(r"(?:@@?[\w.+~-]+)?//[^:\s]*(?::[^:\s]+)?")
 # How long Bazel may take to exit after it reported its end, and to stop after an interrupt.
 FINISH_GRACE = 60
 STOP_GRACE = 10
@@ -107,8 +106,8 @@ def discover(command, files, data):
 
 def resolve(req):
     cfg = req.get("config")
-    if not isinstance(cfg, dict) or set(cfg) - {"command", "test", "targets", "data", "suite"}:
-        raise ValueError("config accepts targets, data, suite, command and test")
+    if not isinstance(cfg, dict) or set(cfg) - {"command", "test", "targets", "data"}:
+        raise ValueError("config accepts targets, data, command and test")
     command = texts(cfg.get("command", ["bazelisk"]), "command")
     if not command:
         raise ValueError("command must include a program")
@@ -121,10 +120,6 @@ def resolve(req):
     data = texts(cfg.get("data", []), "data")
     if data:
         routes(data)
-    suite = texts(cfg.get("suite", []), "suite")
-    for pattern in suite:
-        if not PATTERN.fullmatch(pattern):
-            raise ValueError(f"suite takes Bazel target patterns like //... or //pkg/..., got {pattern!r}")
     method = req.get("method")
     if not isinstance(method, str) or not method:
         raise ValueError("missing method")
@@ -162,8 +157,6 @@ def resolve(req):
                 raise ValueError(f"{key}: no Bazel target configured for {file}")
         by_check[key] = sorted({t for f in files for t in mapping[f]})
     payload = {"command": command, "test": flags, "targets": by_check}
-    if suite:
-        payload["suite"] = sorted(set(suite))
     return [{"id": f"bazel-{method}", "satisfies": sorted(by_check), "inputs": [], "payload": payload}]
 
 
@@ -240,16 +233,6 @@ def supervise(proc, report, limit, clock=time.monotonic, sleep=time.sleep):
         sleep(0.2)
 
 
-def within(label, pattern):
-    """Whether a target pattern such as //..., //pkg/... or //pkg:all names the label."""
-    if pattern.endswith("/..."):
-        base = pattern[:-4]
-        return base == "//" or label.startswith(base + "/") or label.startswith(base + ":")
-    if pattern.endswith((":all", ":*", ":all-targets")):
-        return label.split(":")[0] == pattern.split(":")[0]
-    return label == pattern
-
-
 def known(task, pass_dir):
     """Summaries this verification pass already has for the same command and flags."""
     if not pass_dir:
@@ -266,20 +249,16 @@ def known(task, pass_dir):
 def run(task, raw=False, limit=None, pass_dir=None, popen=subprocess.Popen, clock=time.monotonic, sleep=time.sleep):
     payload = task["payload"]
     by_check = payload["targets"]
-    suite = payload.get("suite", [])
     targets = sorted({target for labels in by_check.values() for target in labels})
     cache_path, cache = known(task, pass_dir)
     done = cache.get("targets", {})
-    patterns = [p for p in suite if p not in cache.get("suite", {})]
-    wanted = [t for t in targets if t not in done] + patterns
-    # A target the pass already ran stays out of the suite's patterns: it counts with its summary.
-    skip = sorted(t for t in done if any(within(t, p) for p in patterns))
-    statuses, suites, cached = dict(done), dict(cache.get("suite", {})), []
+    wanted = [t for t in targets if t not in done]
+    statuses, cached = dict(done), []
     code = 0
     if wanted:
         with tempfile.TemporaryDirectory(prefix="probata-bazel-") as tmp:
             report = Path(tmp) / "events.jsonl"
-            argv = payload["command"] + ["test"] + payload["test"] + [f"--build_event_json_file={report}"] + (["--"] if skip else []) + wanted + [f"-{t}" for t in skip]
+            argv = payload["command"] + ["test"] + payload["test"] + [f"--build_event_json_file={report}"] + wanted
             # Keep stdout exclusively for the response. Bound diagnostics even for large builds.
             with tempfile.TemporaryFile() as log:
                 proc = popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -298,46 +277,30 @@ def run(task, raw=False, limit=None, pass_dir=None, popen=subprocess.Popen, cloc
             ran, cached = summaries(report, code)
         mine = {t: v for t, v in ran.items() if t in targets}
         statuses.update(mine)
-        if suite:
-            for pattern in (p for p in suite if p not in suites):
-                suites[pattern] = {**{t: done[t] for t in skip if within(t, pattern)}, **ran}
         if cache_path:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
-            cache_path.write_text(json.dumps({"targets": {**cache.get("targets", {}), **ran}, "suite": suites}))
+            cache_path.write_text(json.dumps({"targets": {**cache.get("targets", {}), **ran}}))
     observed = {"exit": code, "summaries": {t: statuses[t] for t in targets if t in statuses}, "cached": cached}
-    if suite:
-        observed["suite"] = {t: v for pattern in suite for t, v in suites.get(pattern, {}).items()}
     return observed if raw else assess(task, observed)
 
 
 def assess(task, observed):
     by_check = task["payload"]["targets"]
-    suite = task["payload"].get("suite")
     targets = sorted({target for labels in by_check.values() for target in labels})
     code, statuses = observed["exit"], observed["summaries"]
-    groups = [statuses] + ([observed.get("suite")] if suite else [])
-    if code not in (0, 3) or any(not isinstance(g, dict) or any(
+    if code not in (0, 3) or not isinstance(statuses, dict) or any(
         not isinstance(v, list) or not v or not all(isinstance(s, str) for s in v)
-        for v in g.values()) for g in groups):
+        for v in statuses.values()):
         raise ValueError("invalid test evidence")
-    everything = {t: v for g in groups for t, v in g.items()}
     # Exit 3 means test failures. Only allow partial success when the failure is accounted for.
-    if code == 3 and not any(s in ("FAILED", "TIMEOUT") for v in everything.values() for s in v):
+    if code == 3 and not any(s in ("FAILED", "TIMEOUT") for v in statuses.values() for s in v):
         raise ValueError("Bazel failed without a failing requested target in the report")
     cached = set(observed.get("cached", []))
-    suite_failed = None
-    if suite:
-        tests = observed["suite"]
-        bad = [f"{t} ({', '.join(v)})" for t, v in sorted(tests.items()) if any(s != "PASSED" for s in v)]
-        suite_failed = ("suite ran no test" if not tests else
-                        f"suite {' '.join(suite)}: {', '.join(bad)}" if bad else None)
     results = []
     for key in task["satisfies"]:
         labels = by_check[key]
         failed = [f"{t} ({', '.join(statuses.get(t, ['missing testSummary: filtered out or not run']))})"
                   for t in labels if t not in statuses or any(s != "PASSED" for s in statuses[t])]
-        if suite_failed:
-            failed.append(suite_failed)
         note = " (cached)" if any(t in cached for t in labels) else ""
         results.append({"id": key, "passed": not failed, "artifacts": [],
                         "detail": ", ".join(failed) if failed else f"Bazel passed{note}: {', '.join(labels)}"})

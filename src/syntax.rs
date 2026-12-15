@@ -1,3 +1,4 @@
+// implements: language
 //! Generic syntax tree: every fact is `head… ;` and every block is `head… { children }`.
 //! Four forms are written without `;` and recognised by their first tokens: a rule
 //! (`rule "Title" { name: value … }`), an ADR (`adr id { … }`), a runner declaration
@@ -11,7 +12,7 @@ use crate::lexer::{Comment, Tok, Token, lex};
 pub const BLANK: &str = "\u{1}blank";
 
 /// The words that start an entry of a component block.
-const COMPONENT_ITEMS: &[&str] = &["owns", "exempt", "depends", "scope", "regenerates"];
+const COMPONENT_ITEMS: &[&str] = &["exempt", "depends", "owns", "scope", "regenerates"];
 
 #[derive(Debug, Clone)]
 pub struct Stmt {
@@ -273,7 +274,7 @@ impl Parser {
                         self.errors.push(Diagnostic::error(
                             at,
                             "P110",
-                            "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\"`, `scope \"path\"` and `depends on <component>`",
+                            "a component block holds `exempt \"path\"` and `depends on <component>`",
                         ));
                         self.i += 1;
                     }
@@ -331,13 +332,8 @@ impl Parser {
             let blank_before = start > prev + 1;
             if let Some(kids) = children.as_deref_mut() {
                 if self.word_at(0)==Some("scope") && matches!(self.tok_at(1),Some(Tok::Str(_))) {
-                    if kids.iter().any(|k|k.keyword()==Some("rule")) || !out.is_empty() {
-                        self.errors.push(Diagnostic::error(t.pos,"P110","put scope before properties and child rules"));
-                    }
-                    let head=self.tokens[self.i..self.i+2].to_vec();
-                    let end_line=head[1].pos.line;
+                    self.errors.push(Diagnostic::error(t.pos,"P016","`scope` is gone: write `implements: <rule>` in the files that implement it"));
                     self.i+=2;
-                    kids.push(Stmt{head,body:None,leading,trailing:self.take_trailing(end_line),pos:t.pos,end_line,blank_before,props:None,bare:true});
                     continue;
                 }
                 if self.word_at(0) == Some("rule") && matches!(self.tok_at(1), Some(Tok::Str(_))) {

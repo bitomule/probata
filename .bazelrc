@@ -1,3 +1,4 @@
+# implements: distribution
 startup --digest_function=blake3
 common --cache_computed_file_digests=500000
 

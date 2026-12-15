@@ -1,3 +1,4 @@
+// implements: library
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -6,7 +7,7 @@ use serde_json::{Value, json};
 use crate::verify::tests::{repo, stage};
 use crate::{Source, Workspace, baseline, format, lint, merge_ledger, read};
 
-const BILLING: &str = "# Refunds, in plain words: «reembolso» is a refund.\ncomponent billing {\n  owns \"src/\"\n}\n\nmethod unit;\nmethod manual;\n\nrunner unit \"tools/marker.sh\";\n\nrule \"Reembolso rápido\" {\n  when: \"un comprador pide el reembolso\"\n  then: \"se paga en 48 horas — sin excepciones\"\n  verify: [unit]\n}\n";
+const BILLING: &str = "# Refunds, in plain words: «reembolso» is a refund.\ncomponent billing;\n\nmethod unit;\nmethod manual;\n\nrunner unit \"tools/marker.sh\";\n\nrule \"Reembolso rápido\" {\n  when: \"un comprador pide el reembolso\"\n  then: \"se paga en 48 horas — sin excepciones\"\n  verify: [unit]\n}\n";
 
 const ORDERS: &str = "component orders;\n\n# A lost order cannot be reached: W104 on purpose.\nmachine Order {\n  verify: [unit];\n  states placed*, paid, lost;\n  pay: placed -> paid;\n}\n";
 
@@ -158,9 +159,8 @@ fn every_operation_runs_from_the_library() {
     let root = project("operations");
     let specs = [root.join("specs")];
     let ws = read(&Source::Folder, &specs, &root).unwrap();
-    let files = crate::folder::files(&root).unwrap();
-    let checked = ws.check(Some(&files), &lint::Limits { owned_files: 0 });
-    assert!(checked.iter().any(|d| d.code == "W112") && checked.iter().any(|d| d.code == "W104"), "{checked:?}");
+    let checked = ws.check();
+    assert!(checked.iter().any(|d| d.code == "W104"), "{checked:?}");
 
     let items = ws.validate(&root, crate::Validation::List).unwrap().items;
     assert!(items.iter().any(|i| i.subject.starts_with("billing/reembolso-rapido")), "{:?}", items.iter().map(|i| &i.subject).collect::<Vec<_>>());

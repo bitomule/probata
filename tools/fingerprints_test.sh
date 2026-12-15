@@ -15,7 +15,6 @@ import unittest
 
 PROBATA = sys.argv.pop()
 SHOP = '''component shop {
-  owns "src/shop/"
   depends on pay
 }
 
@@ -41,9 +40,7 @@ rule "Checkout" {
   }
 }
 '''
-PAY = '''component pay {
-  owns "src/pay/"
-}
+PAY = '''component pay;
 
 boundary charging {
   title: "Charging"
@@ -84,6 +81,7 @@ else:
     reply["results"] = [{"id": key, "passed": True, "detail": "fixture"} for key in ids]
 print(json.dumps(reply))
 '''
+MARKED = "// " + "implements: shop\npub fn x() {}\n"
 TOTAL = "shop/checkout/total"
 SHIPPING = "shop/checkout/shipping"
 
@@ -96,7 +94,7 @@ class Fingerprints(unittest.TestCase):
         files = {
             "specs/shop.probata": SHOP, "specs/pay.probata": PAY, "runner": RUNNER, "project.cfg": "fixture",
             "docs/pay.json": '{"charge": {}}\n', "design/total.png": "v1", "README.md": "Shop\n",
-            "src/shop/total.rs": "pub fn total() -> u32 { 3 }\n", "src/pay/charge.rs": "pub fn charge() {}\n",
+            "src/shop/total.rs": "// " + "implements: shop\npub fn total() -> u32 { 3 }\n", "src/pay/charge.rs": "// " + "implements: pay\npub fn charge() {}\n",
             "tests/shop_test.rs": TEST,
         }
         for path, text in files.items():
@@ -135,7 +133,7 @@ class Fingerprints(unittest.TestCase):
     def test_the_newest_entry_keeps_what_its_fingerprint_rests_on(self):
         entry = json.loads((self.root / ".probata/ledger/shop/methods/checkout/total/unit.json").read_text())["entries"]
         roles = {(i["role"], i["id"]) for i in entry[0]["inputs"]}
-        self.assertTrue({("meaning", "rule"), ("test", "tests/shop_test.rs"), ("owned", "src/shop/total.rs"),
+        self.assertTrue({("meaning", "rule"), ("test", "tests/shop_test.rs"), ("implementation", "src/shop/total.rs"),
                          ("contract", "docs/pay.json"), ("runner", "runner")} <= roles, roles)
         self.assertTrue(all(set(i) == {"role", "id", "digest"} for i in entry[0]["inputs"]))
         review = json.loads((self.root / ".probata/ledger/shop/adequate/checkout/total.json").read_text())["entries"][0]
@@ -149,9 +147,9 @@ class Fingerprints(unittest.TestCase):
     def test_validate_says_what_changed(self):
         self.write("src/shop/total.rs", "3", "4")
         out = self.cli(1, "validate", "--list", "--why")
-        self.assertIn("why: changed owned src/shop/total.rs", out)
+        self.assertIn("why: changed implementation src/shop/total.rs", out)
         items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
-        self.assertEqual({tuple(i["changed"]) for i in items}, {("changed owned src/shop/total.rs",)})
+        self.assertEqual({tuple(i["changed"]) for i in items}, {("changed implementation src/shop/total.rs",)})
 
     # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
     def test_another_component_counts_through_its_contract(self):
@@ -226,9 +224,9 @@ class Fingerprints(unittest.TestCase):
         (self.root / ".probataignore").write_text("src/shop/scratch.rs\n")
         self.cli(0, "validate", "--list")
         for ignored in ["generated.rs", "scratch.rs"]:
-            (self.root / "src/shop" / ignored).write_text("pub fn x() {}\n")
+            (self.root / "src/shop" / ignored).write_text(MARKED)
             self.cli(0, "validate", "--list")
-        (self.root / "src/shop/counted.rs").write_text("pub fn x() {}\n")
+        (self.root / "src/shop/counted.rs").write_text(MARKED)
         self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]

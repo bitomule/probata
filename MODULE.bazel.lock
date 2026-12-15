@@ -222,7 +222,7 @@
         "usagesDigest": "N+7kys/1rhAULYI1igmKv3r+CFToWLNCzD+0pv/hy5U=",
         "recordedFileInputs": {
           "@@//Cargo.lock": "2f2d45960451974afcc77ef3c78e2ab1c8110509041b457cf483a4a22b894582",
-          "@@//Cargo.toml": "0077caee3aeec09ae9c9be46dcc39497692abcec61716fe065624da3835ae9f8"
+          "@@//Cargo.toml": "7b418f2547cc4cbddb075c342dce445176e9a7c562159db020115857c98ec747"
         },
         "recordedDirentsInputs": {},
         "envVariables": {

@@ -1,4 +1,4 @@
-// implements: discovery/inherit-implementation-inputs verification
+// implements: discovery/inherit-implementation-inputs
 //! A composition judgement covers the parent and its direct children's contracts.
 //! Execution and adequacy still belong to each rule separately.
 use crate::{

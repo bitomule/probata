@@ -18,7 +18,7 @@ Exactly one scope:
 
 | Scope | What is in scope |
 |---|---|
-| `<path>…` | Files or folders, relative to `--root` (or to the working directory when they are not found under it). A folder stands for the files that count under it. In scope: the component that **owns** each file (`owns`, minus `owns not`), the rules whose `scope` matches it, the rules a file **cites** (`spec:` and `implements:` marks), and every component declared in it when it is a spec file. |
+| `<path>…` | Files or folders, relative to `--root` (or to the working directory when they are not found under it). A folder stands for the files that count under it. In scope: the component named by the file's `implements:` marks, the rules those marks and its `spec:` marks name, and every component declared in it when it is a spec file. |
 | `--component <id>` | That component. |
 | `--changed [<base-rev>]` | The files changed in the working tree and since the merge-base of `HEAD` with `<base-rev>` (default: the upstream, else `main`), treated as `<path>…`. One `git diff --merge-base` call; two when there is no upstream. Untracked files are not listed: `git add -N` them to include them. |
 
@@ -38,8 +38,7 @@ prints the time of each phase on stderr.
 ## What reopens
 
 A pass or a judgement holds at a fingerprint (reference §14). A fingerprint hashes some files: a
-method's pass hashes the tests that cite the rule for that method, the component's code, the files
-in the rule's `scope`, the runner and its inputs; an adequate judgement hashes the tests that cite
+method's pass hashes the tests that cite the rule for that method, the files that `implements:` the rule, its parent or its component, the runner and its inputs, and the boundary and contract of the components it `depends on`; an adequate judgement hashes the tests that cite
 the rule and the selection of runners; a composition judgement hashes the contracts of a parent
 and its direct children. `context` computes each fingerprint once while noting the
 files it hashes, and reports every item whose fingerprint hashes one of the given files: a change
@@ -57,17 +56,15 @@ always present (`null` where stated); integrators MUST ignore fields they do not
   "git": true,
   "scope": { "by": "paths", "component": null, "base": null, "files": ["src/checkout/shipping.rs"] },
   "files": [
-    { "file": "src/checkout/shipping.rs", "owner": "checkout", "scoped_by": [], "cites": ["checkout/shipping-price"],
+    { "file": "src/checkout/shipping.rs", "owner": "checkout", "implemented_by": ["checkout"], "cites": ["checkout/shipping-price"],
       "spec_of": [], "covered": true }
   ],
   "uncovered": [],
   "components": [
     {
       "id": "checkout",
-      "in_scope_by": ["owns", "cites", "reopens"],
+      "in_scope_by": ["implements", "cites", "reopens"],
       "complete": true,
-      "owns": ["src/checkout/"],
-      "owns_not": ["src/checkout/generated/"],
       "source": { "file": "examples/shop/specs/checkout.probata", "line": 1 },
       "rules": [
         {
@@ -114,8 +111,8 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 | Field | Type | Meaning |
 |---|---|---|
 | `file` | string | The path. |
-| `owner` | string \| null | The component that owns it. |
-| `scoped_by` | [string] | Rules (`component/rule`) whose `scope` matches it, in spec order. |
+| `owner` | string \| null | The component named by its `implements:` marks. |
+| `implemented_by` | [string] | What its `implements:` marks name (`component` or `component/rule`), sorted. |
 | `cites` | [string] | What its `spec:` and `implements:` marks cite, exactly, sorted. |
 | `spec_of` | [string] | When it is a spec file: the components it declares. |
 | `covered` | bool | Whether any of the above holds. |
@@ -125,9 +122,8 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | string | |
-| `in_scope_by` | [string] | Why it is here, in this order: `component`, `owns`, `spec`, `scope`, `cites`, `reopens`. |
-| `complete` | bool | `true` when it is in scope by `component`, `owns` or `spec`: `rules` holds all its rules. Otherwise `rules` holds only the rules the files touch (scope, cite or reopen). |
-| `owns`, `owns_not` | [string] | Its ownership paths, as written. |
+| `in_scope_by` | [string] | Why it is here, in this order: `component`, `implements`, `spec`, `implements-rule`, `cites`, `reopens`. |
+| `complete` | bool | `true` when it is in scope by `component`, `implements` or `spec`: `rules` holds all its rules. Otherwise `rules` holds only the rules the files touch (implements-rule, cite or reopen). |
 | `source` | {file, line} \| null | Where it is declared. |
 | `rules` | [Rule] | In spec order. |
 | `decisions` | [{ref, status, title}] | The decisions the listed rules rest on, in first-cited order; `status` and `title` are `null` when the reference is unknown. |
@@ -170,7 +166,7 @@ Integrators SHOULD check `schema` and MUST ignore unknown fields.
 ## Text
 
 ```text
-checkout — owns src/checkout/ (not src/checkout/generated/)
+checkout
   Heavy parcels
     unit · shipping_test.rs · not verified — shipping_test.rs has not passed yet
     when: the parcel weighs more than 30 kg
@@ -200,3 +196,5 @@ The text is for reading; its layout is not part of the protocol. Parse the JSON.
   (`probata judge`).
 
 The command never runs tests or writes the ledger.
+
+<!-- implements: repository -->

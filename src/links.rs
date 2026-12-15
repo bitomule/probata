@@ -1,3 +1,4 @@
+// implements: language
 //! Second pass, once every file is read: `[[references]]` in texts, dependencies between
 //! components, and the history of ADRs.
 

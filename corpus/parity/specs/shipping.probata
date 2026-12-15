@@ -1,6 +1,4 @@
-component shipping {
-  owns "src/shipping/"
-}
+component shipping;
 
 rule "Refunds are recorded" {
   when: "the shipping of a returned parcel is refunded"

@@ -19,9 +19,7 @@ import unittest
 PROBATA = sys.argv.pop()
 EXTENSIONS = Path(sys.argv.pop())
 
-SPEC = '''component billing {
-  owns "src/"
-}
+SPEC = '''component billing;
 
 method surface uses contract/snapshot;
 method cli uses suite/command;
@@ -64,6 +62,7 @@ class Extensions(unittest.TestCase):
         (self.root / "specs").mkdir()
         (self.root / "contracts").mkdir()
         (self.root / "specs" / "billing.probata").write_text(SPEC)
+        (self.root / "specs" / "extensions.probata").write_text("component extensions;\n")
         (self.root / "src" / "surface.py").write_text(f"print({SURFACE!r}, end='')\n")
         (self.root / "contracts" / "surface.txt").write_text(CONTRACT)
         (self.root / "run_tests.py").write_text("# " + "spec: billing/refunds-are-paid [cli]\nraise SystemExit(0)\n")

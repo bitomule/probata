@@ -1,3 +1,4 @@
+// implements: projections
 //! Change marks: the specs read over a baseline. With `--against <git-rev>`, `view` and `graph`
 //! read the specs at that revision (with `git ls-tree` and `git show`, never checking anything
 //! out) and mark every component, rule, event and decision as `new`, `changed`, `removed`
@@ -182,12 +183,11 @@ pub fn meaning<T: Serialize>(x: &T) -> Fields {
     m
 }
 
-/// A rule's meaning: its title, properties, scopes, parent and the decisions it rests on.
+/// A rule's meaning: its title, properties, parent and the decisions it rests on.
 pub fn rule_meaning(r: &Rule) -> Fields {
     let mut m = Fields::new();
     m.insert("title".into(), json!(r.title));
     m.insert("properties".into(), crate::rules::props_json(&r.props));
-    m.insert("scopes".into(), json!(r.scopes));
     m.insert("parent".into(), json!(r.parent));
     m.insert("rests_on".into(), json!(r.rests_on.iter().map(|l| &l.path).collect::<Vec<_>>()));
     m
@@ -206,15 +206,7 @@ pub fn decision_meaning(d: &Decision) -> Fields {
 pub fn component_meaning(c: &Component) -> Fields {
     let mut m = Fields::new();
     m.insert("depends".into(), json!(c.depends.iter().map(|d| &d.component).collect::<Vec<_>>()));
-    m.insert("owns".into(), json!(c.owns.iter().map(|o| &o.path).collect::<Vec<_>>()));
-    m.insert("owns_not".into(), json!(c.owns_not.iter().map(|o| &o.path).collect::<Vec<_>>()));
     m.insert("exempt".into(), json!(c.exempt.iter().map(|e| &e.path).collect::<Vec<_>>()));
-    if c.owns_rest.is_some() {
-        m.insert("owns_rest".into(), json!(true));
-    }
-    if !c.regenerates.is_empty() {
-        m.insert("regenerates".into(), json!(c.regenerates.iter().map(|o| &o.path).collect::<Vec<_>>()));
-    }
     if !c.boundaries.is_empty() {
         m.insert("boundaries".into(), json!(c.boundaries.iter().map(|b| json!({ "id": b.id, "properties": crate::rules::props_json(&b.props) })).collect::<Vec<_>>()));
     }

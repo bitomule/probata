@@ -1,3 +1,4 @@
+// implements: projections
 //! `probata context`: what an agent, an editor or any integrator needs before working on some code.
 //! For the components in scope (the ones that own the given files, the rules of others whose scope
 //! holds them or whose tests cite them, a named component, or what a branch changed): their rules with how each is proven
@@ -12,7 +13,6 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::coverage::path_matches;
 use crate::graph;
 use crate::model::{Component, Model, Rule};
 use crate::verify::{self, Context, State};
@@ -27,10 +27,6 @@ pub enum Scope {
     Component(String),
     /// What changed in the working tree and since the merge-base with `base` (see `changed_files`).
     Changed { base: String, files: Vec<String> },
-}
-
-fn owns(c: &Component, f: &str) -> bool {
-    c.owns.iter().any(|p| path_matches(&p.path, f)) && !c.owns_not.iter().any(|p| path_matches(&p.path, f))
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -94,14 +90,14 @@ fn expand(path: &str, known: &[String]) -> Vec<String> {
 #[derive(Default)]
 struct FileLinks {
     owner: Option<String>,
-    scoped_by: Vec<String>,
+    implemented_by: Vec<String>,
     cites: Vec<String>,
     spec_of: Vec<String>,
 }
 
 impl FileLinks {
     fn covered(&self) -> bool {
-        self.owner.is_some() || !self.scoped_by.is_empty() || !self.cites.is_empty() || !self.spec_of.is_empty()
+        self.owner.is_some() || !self.implemented_by.is_empty() || !self.cites.is_empty() || !self.spec_of.is_empty()
     }
 }
 
@@ -228,11 +224,10 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
     let spec_canon: Vec<(Option<PathBuf>, &PathBuf)> = spec_files.iter().map(|p| (canon(p), p)).collect();
     let mut links: BTreeMap<String, FileLinks> = BTreeMap::new();
     for f in &given {
-        let mut l = FileLinks { owner: model.components.values().find(|c| owns(c, f)).map(|c| c.id.clone()), ..Default::default() };
+        let mut l = FileLinks { owner: model.components.values().find(|c| cx.direct.iter().any(|(reference, set)| set.contains(f) && reference.split('/').next() == Some(c.id.as_str()))).map(|c| c.id.clone()), ..Default::default() };
         for c in model.components.values() {
-            for r in c.rules.iter().filter(|r| crate::methods::scope(c,r).iter().any(|p|path_matches(p,f))
-                    || cx.implementations.get(&format!("{}/{}",c.id,r.id)).is_some_and(|set|set.contains(f))) {
-                l.scoped_by.push(format!("{}/{}", c.id, r.id));
+            for r in c.rules.iter().filter(|r| cx.implementations.get(&format!("{}/{}", c.id, r.id)).is_some_and(|set| set.contains(f))) {
+                l.implemented_by.push(format!("{}/{}", c.id, r.id));
             }
         }
         l.cites = cx.marks.get(f).map(|m| m.iter().cloned().collect()).unwrap_or_default();
@@ -253,14 +248,14 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
     if let Scope::Component(id) = scope {
         why.entry(id.clone()).or_default().insert("component");
     }
-    for l in links.values() {
-        if let Some(o) = &l.owner {
-            why.entry(o.clone()).or_default().insert("owns");
+    for (file, l) in &links {
+        if let Some(o) = l.owner.as_ref().filter(|o| cx.direct.get(*o).is_some_and(|set| set.contains(file))) {
+            why.entry(o.clone()).or_default().insert("implements");
         }
         for c in &l.spec_of {
             why.entry(c.clone()).or_default().insert("spec");
         }
-        for (list, tag) in [(&l.scoped_by, "scope"), (&l.cites, "cites")] {
+        for (list, tag) in [(&l.implemented_by, "implements-rule"), (&l.cites, "cites")] {
             for r in list {
                 why.entry(comp_of(r)).or_default().insert(tag);
                 // A mark may name an event (`Machine/event`): only rules are listed.
@@ -287,7 +282,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
             }
         }
     }
-    let whole = |c: &str| why.get(c).is_some_and(|w| w.iter().any(|t| matches!(*t, "owns" | "spec" | "component")));
+    let whole = |c: &str| why.get(c).is_some_and(|w| w.iter().any(|t| matches!(*t, "implements" | "spec" | "component")));
     let listed = |c: &Component, r: &Rule| whole(&c.id) || touched.get(&c.id).is_some_and(|t| t.contains(&format!("{}/{}", c.id, r.id)));
     // States only for the rules listed.
     let states: BTreeMap<String, verify::RuleStatus> = verify::status_where(cx, |reference| {
@@ -354,15 +349,13 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
                 .map(|r| json!({ "kind": r.kind, "subject": r.subject, "rules": r.rules, "state": r.state, "because": r.because }))
                 .collect::<Vec<_>>()
         });
-        let order = ["component", "owns", "spec", "scope", "cites", "reopens"];
+        let order = ["component", "implements", "spec", "implements-rule", "cites", "reopens"];
         let mut in_scope_by: Vec<&str> = tags.iter().copied().collect();
         in_scope_by.sort_by_key(|t| order.iter().position(|o| o == t));
         components.push(json!({
             "id": c.id,
             "in_scope_by": in_scope_by,
             "complete": whole(id),
-            "owns": c.owns.iter().map(|o| &o.path).collect::<Vec<_>>(),
-            "owns_not": c.owns_not.iter().map(|o| &o.path).collect::<Vec<_>>(),
             "source": c.loc.as_ref().map(graph::source),
             "rules": rules,
             "decisions": decisions,
@@ -374,7 +367,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
         .iter()
         .map(|(f, l)| {
             json!({
-                "file": f, "owner": l.owner, "scoped_by": l.scoped_by, "cites": l.cites,
+                "file": f, "owner": l.owner, "implemented_by": l.implemented_by, "cites": l.cites,
                 "spec_of": l.spec_of, "covered": l.covered(),
             })
         })
@@ -426,15 +419,7 @@ pub fn text(v: &Value) -> String {
     for c in v["components"].as_array().into_iter().flatten() {
         let titles: BTreeMap<String, String> = c["rules"].as_array().into_iter().flatten().map(|r| (s(&r["ref"]), s(&r["title"]))).collect();
         let name = |r: &str| titles.get(r).map(|t| format!("\"{t}\"")).unwrap_or_else(|| r.to_string());
-        let owns = list(&c["owns"]);
-        let not = list(&c["owns_not"]);
         let mut head = s(&c["id"]);
-        if !owns.is_empty() {
-            head.push_str(&format!(" — owns {}", owns.join(", ")));
-        }
-        if !not.is_empty() {
-            head.push_str(&format!(" (not {})", not.join(", ")));
-        }
         if c["complete"] == json!(false) {
             head.push_str(&format!("  [only the rules the files touch: {}]", list(&c["in_scope_by"]).join(", ")));
         }
@@ -511,9 +496,9 @@ mod tests {
 
     const TESTING: &str = "component testing;\n\nmethod unit;\nrunner unit \"tools/unit\";\n";
 
-    const PAY: &str = "component pay {\n  owns \"pay/\"\n}\n\nrule \"Charge the card once\" {\n  when: \"an order is paid\"\n  then: \"the card is charged once\"\n  verify: [unit]\n}\n";
+    const PAY: &str = "component pay;\n\nrule \"Charge the card once\" {\n  when: \"an order is paid\"\n  then: \"the card is charged once\"\n  verify: [unit]\n}\n";
 
-    const SHOP: &str = "component shop {\n  owns \"src/\"\n  owns not \"src/gen/\"\n  depends on pay\n}\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  scope \"app/routes.rs\"\n\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit]\n}\n";
+    const SHOP: &str = "component shop {\n  depends on pay\n}\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit]\n}\n";
 
     fn vcs(root: &Path, args: &[&str]) {
         let ok = Command::new("git").arg("-C").arg(root).args(["-c", "user.email=t@t", "-c", "user.name=t"]).args(args).output().unwrap().status.success();
@@ -529,10 +514,10 @@ mod tests {
             ("pay.probata", PAY),
             ("shop.probata", SHOP),
             ("tools/unit", "#!/bin/sh\n"),
-            ("pay/card.rs", "fn charge() {}\n"),
-            ("src/hold.rs", "fn hold() {}\n"),
+            ("pay/card.rs", concat!("// ", "implements: pay\nfn charge() {}\n")),
+            ("src/hold.rs", concat!("// ", "implements: shop\nfn hold() {}\n")),
             ("src/gen/api.rs", "// generated\n"),
-            ("app/routes.rs", "routes\n"),
+            ("app/routes.rs", concat!("// ", "implements: shop/refund\nroutes\n")),
             ("docs/notes.txt", "notes\n"),
             ("tests/hold_test.rs", concat!("// ", "spec: shop/hold [unit]\n")),
         ];
@@ -592,12 +577,12 @@ mod tests {
     }
 
     #[test]
-    fn an_owned_file_brings_its_whole_component_and_what_it_reopens() {
-        let root = repo("owns");
+    fn a_file_implementing_a_component_brings_it_whole_with_what_it_reopens() {
+        let root = repo("implements");
         let v = run(&root, paths(&["src/hold.rs"]));
         assert_eq!(ids(&v), ["shop"]);
         let shop = comp(&v, "shop");
-        assert_eq!(shop["in_scope_by"], json!(["owns", "reopens"]));
+        assert_eq!(shop["in_scope_by"], json!(["implements", "implements-rule", "reopens"]));
         assert_eq!(shop["complete"], json!(true));
         assert_eq!(rule_refs(shop), ["shop/hold", "shop/refund"]);
         let hold = &shop["rules"][0];
@@ -619,24 +604,24 @@ mod tests {
     }
 
     #[test]
-    fn owns_not_scopes_cites_and_unowned_files() {
-        let root = repo("scoping");
+    fn a_file_implementing_a_rule_cites_and_unassociated_files() {
+        let root = repo("rules");
         let v = run(&root, paths(&["src/gen/api.rs", "app/routes.rs", "docs/notes.txt", "tests/hold_test.rs"]));
-        // `owns not` takes generated code out of `shop`; nothing else covers it or the notes.
+        // The generated code and the notes implement nothing and cite nothing.
         assert_eq!(v["uncovered"], json!(["docs/notes.txt", "src/gen/api.rs"]));
         let files = v["files"].as_array().unwrap();
         let routes = files.iter().find(|f| f["file"] == json!("app/routes.rs")).unwrap();
-        assert_eq!((routes["owner"].clone(), routes["scoped_by"].clone()), (Value::Null, json!(["shop/refund"])));
+        assert_eq!((routes["owner"].clone(), routes["implemented_by"].clone()), (json!("shop"), json!(["shop/refund"])));
         let test = files.iter().find(|f| f["file"] == json!("tests/hold_test.rs")).unwrap();
         assert_eq!(test["cites"], json!(["shop/hold"]));
-        // Only the rules the files touch: `refund` holds routes in its scope, the test cites `hold`.
+        // Only the rules the files touch: `refund` is implemented by routes, the test cites `hold`.
         let shop = comp(&v, "shop");
-        assert_eq!(shop["in_scope_by"], json!(["scope", "cites", "reopens"]));
+        assert_eq!(shop["in_scope_by"], json!(["implements-rule", "cites", "reopens"]));
         assert_eq!(shop["complete"], json!(false));
         assert_eq!(rule_refs(shop), ["shop/hold", "shop/refund"]);
         let kinds: Vec<(String, Value)> = shop["reopens"].as_array().unwrap().iter().map(|r| (r["kind"].as_str().unwrap().to_string(), r["because"].clone())).collect();
         assert_eq!(kinds, [("run".to_string(), json!(["tests/hold_test.rs"]))]);
-        // A file in a rule's scope alone: just that rule; no test cites `refund`.
+        // A file implementing a rule alone: just that rule; no test cites `refund`.
         let v = run(&root, paths(&["app/routes.rs"]));
         assert_eq!(rule_refs(comp(&v, "shop")), ["shop/refund"]);
         assert_eq!(comp(&v, "shop")["reopens"], json!([]));
@@ -677,7 +662,7 @@ mod tests {
     #[test]
     fn changed_files_since_the_merge_base() {
         let root = repo("changed");
-        std::fs::write(root.join("pay/card.rs"), "fn charge() { once() }\n").unwrap();
+        std::fs::write(root.join("pay/card.rs"), concat!("// ", "implements: pay\nfn charge() { once() }\n")).unwrap();
         vcs(&root, &["checkout", "-q", "-b", "work"]);
         std::fs::write(root.join("docs/notes.txt"), "more notes\n").unwrap();
         vcs(&root, &["commit", "-q", "-m", "notes", "docs/notes.txt"]);
@@ -706,9 +691,9 @@ mod tests {
         assert_eq!(v["schema"], json!("probata.context/0"));
         assert_eq!(keys(&v), ["components", "files", "root", "schema", "scope", "uncovered"]);
         assert_eq!(keys(&v["scope"]), ["base", "by", "component", "files"]);
-        assert_eq!(keys(&v["files"][0]), ["cites", "covered", "file", "owner", "scoped_by", "spec_of"]);
+        assert_eq!(keys(&v["files"][0]), ["cites", "covered", "file", "implemented_by", "owner", "spec_of"]);
         let shop = comp(&v, "shop");
-        assert_eq!(keys(shop), ["complete", "decisions", "depends_on", "id", "in_scope_by", "owns", "owns_not", "reopens", "rules", "source"]);
+        assert_eq!(keys(shop), ["complete", "decisions", "depends_on", "id", "in_scope_by", "reopens", "rules", "source"]);
         assert_eq!(keys(&shop["rules"][0]), ["examples", "id", "proof", "properties", "ref", "rests_on", "source", "state", "title", "type", "why"]);
         assert_eq!(keys(&shop["rules"][0]["proof"]), ["by", "evidence"]);
         assert_eq!(keys(&shop["reopens"][0]), ["because", "kind", "rules", "state", "subject"]);
@@ -757,7 +742,7 @@ mod tests {
         let root = repo("text");
         let t = text(&run(&root, paths(&["src/hold.rs", "docs/notes.txt"])));
         let expected = "\
-shop — owns src/ (not src/gen/)
+shop
   Hold
     unit · hold_test.rs · not verified — unit test missing
     when: a buyer pays

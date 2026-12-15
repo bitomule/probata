@@ -63,11 +63,11 @@ binary as their first argument. The packaging and extensions scripts use only
 the working tree. Expose data fixtures as runfiles. Do not make any acceptance
 test call validate on the outer checkout from inside a Bazel test.
 
-The layout in owns is part of this repository's own verification inputs. Under
+The layout under src/ is part of this repository's own verification inputs. Under
 src/ provide the CLI and timing, lexer, syntax, diagnostics, model, rules,
 formatter, rendering, discovery, verification, ledger, methods, reviews, views,
 graph, context, changes and LSP. Keep each domain independently
-testable. A new implementation may move boundaries if it updates ownership and
+testable. A new implementation may move boundaries if it updates the `implements:` marks and
 test mapping explicitly. Recreate unit tests for every [unit] obligation, linked
 in the relevant source files. Avoid duplicating expectations by generating tests
 from current output. Check the nearest wrong implementations separately.
@@ -115,3 +115,5 @@ separation of local artifacts and portable results in the method protocol.
 No built-in AI service, hosted artifact storage or upload credentials are required.
 
 Recreate the installed capability from extensions/bazel/extension.json and the method protocol. A plain validate that runs checks publishes .probata/runs/results.json locally.
+
+<!-- implements: repository -->

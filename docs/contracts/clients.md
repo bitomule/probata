@@ -56,13 +56,13 @@ Read the prefix through the cursor. Disregard hash comments and quoted contents 
 
 | Context | Suggestions |
 | --- | --- |
-| File | component, depends, term, rule, machine, adr, method, runner, owns, exempt, scope |
-| Component block | owns, exempt, scope, depends |
+| File | component, depends, term, rule, machine, adr, method, runner, exempt |
+| Component block | exempt, depends |
 | Machine | verify, states, then machine state names in transition slots after a colon |
 | Term | says |
 | After depends / depends on | on / other component ids |
 
-For `rule "Title" { … }` offer `scope`, then `when:`, `then:` and `verify:` once each. Offer `rests on:` when a local component or a declared dependency has a proposed or accepted decision. Within this list suggest quoted ids, qualifying external decisions and excluding superseded or rejected ones. For `adr id { … }` use `title:`, `body:` and `supersedes:`. Detect preceding fields without relying on semicolons. Ignore delimiters in triple-quoted bodies across lines. Inside the verification list, including immediately after `[` or a comma, offer project method names excluding earlier selections. Do not invent built-in names from runners.
+For `rule "Title" { … }` offer `when:`, `then:` and `verify:` once each. Offer `rests on:` when a local component or a declared dependency has a proposed or accepted decision. Within this list suggest quoted ids, qualifying external decisions and excluding superseded or rejected ones. For `adr id { … }` use `title:`, `body:` and `supersedes:`. Detect preceding fields without relying on semicolons. Ignore delimiters in triple-quoted bodies across lines. Inside the verification list, including immediately after `[` or a comma, offer project method names excluding earlier selections. Do not invent built-in names from runners.
 
 ## VS Code walkthrough
 
@@ -144,3 +144,5 @@ Use a sample project with a single rule requiring unit and end-to-end checks, pl
 Run `tools/clients_contract_test.sh <probata-binary>` from the project root. It needs Python 3 and a JavaScript engine (Node.js or the built-in macOS `osascript` JavaScript runtime). It exercises stdio with real buffers and runs both inline page programs against a small simulated DOM. The walkthroughs also require a browser and VS Code to inspect layout and editor integration.
 
 Only the first workspace folder sets the base, and relative runner paths depend on the process working directory. Review groups by component, rule list and rule detail. It does not derive a separate hierarchy of refinements. Offline artifact metadata describes the export and cannot confirm the current contents of external files.
+
+<!-- implements: clients -->

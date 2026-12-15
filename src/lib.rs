@@ -1,3 +1,4 @@
+// implements: library
 //! Probata as a library: read specs from a folder, a git revision or proposed files, check them,
 //! say what is left to validate, run and record it, and write them back canonically.
 //! Reading never runs a method nor writes a file. The command line and the language server are

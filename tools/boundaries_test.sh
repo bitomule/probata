@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boundaries, the component that owns the rest and regenerated files, through the public CLI only.
+# Boundaries and the component a file implements, through the public CLI only.
 set -euo pipefail
 bin="${1:-probata}"
 if [[ ! -x "$bin" ]]; then bin="$(command -v "$bin")"; fi
@@ -14,10 +14,7 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-HOST = '''component host {
-  owns "src/host/"
-  regenerates "src/host/gen/"
-}
+HOST = '''component host;
 
 method unit;
 
@@ -42,7 +39,6 @@ rule "Resolve" {
 }
 '''
 RUNNERS = '''component runners {
-  owns rest
   depends on host
 }
 
@@ -69,6 +65,7 @@ print(json.dumps(reply))
 
 
 class Boundaries(unittest.TestCase):
+    maxDiff = None
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -79,9 +76,9 @@ class Boundaries(unittest.TestCase):
             "runner": RUNNER,
             "project.cfg": "fixture",
             "docs/protocol.md": "# Protocol\n",
-            "src/host/plan.rs": "fn plan() {}\n",
-            "src/host/gen/api.rs": "fn api() {}\n",
-            "tools/report.py": "print('report')\n",
+            "src/host/plan.rs": "// " + "implements: host\nfn plan() {}\n",
+            "src/host/gen/api.rs": "// " + "implements: host\nfn api() {}\n",
+            "tools/report.py": "# " + "implements: runners\nprint('report')\n",
             "tests/resolve_test.py": "# " + "spec: host/resolve [unit]\n",
             "tests/ledger_test.py": "# " + "spec: runners/keep-the-ledger [unit]\n",
         }
@@ -141,49 +138,31 @@ class Boundaries(unittest.TestCase):
             "events": [],
             "data": [{"name": "ledger", "crossed_by": ["runners/keep-the-ledger"]}],
             "writers": ["host"], "contract": "docs/protocol.md", "compatibility": "Fields are only added",
-            "source": {"file": "./specs/host.probata", "line": 12},
+            "source": {"file": "./specs/host.probata", "line": 9},
         }
         components = json.loads(self.cli(0, "view"))["components"]
         host = next(c for c in components if c["id"] == "host")
-        runners = next(c for c in components if c["id"] == "runners")
         self.assertEqual(host["boundaries"], [want])
-        self.assertEqual((host["regenerates"], runners["owns_rest"]), (["src/host/gen/"], True))
         graph = json.loads(self.cli(0, "graph"))
         self.assertEqual(next(c for c in graph["components"] if c["id"] == "host")["boundaries"], [want])
 
-    # spec: boundaries/components-own-what-is-left-and-say-what-they-regenerate/own-the-rest [cli]
-    def test_the_rest_belongs_to_one_component(self):
+    # spec: boundaries/a-contract-is-a-real-file [cli]
+    def test_a_contract_is_a_real_file(self):
+        self.edit("host.probata", '"docs/protocol.md"', '"docs/missing.md"')
+        self.assertIn("error[C014]", self.cli(1, "coverage"))
+
+    def test_a_file_belongs_to_the_component_it_implements(self):
         report = json.loads(self.cli(0, "coverage", "--json"))
         owners = {f["file"]: f["component"] for f in report["files"]}
         self.assertEqual(owners["tools/report.py"], "runners")
         self.assertEqual(owners["src/host/plan.rs"], "host")
-        self.assertNotIn("specs/host.probata", {f for f, c in owners.items() if c})
         self.cli(1, "validate")
         self.cli(0, "judge", "host/resolve", "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
         self.cli(0, "judge", "runners/keep-the-ledger", "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
         self.cli(0, "validate", "--list")
-        (self.root / "tools/report.py").write_text("print('changed')\n")
+        (self.root / "tools/report.py").write_text("# " + "implements: runners\nprint('changed')\n")
         stale = {i["subject"] for i in json.loads(self.cli(1, "validate", "--list", "--json"))["items"]}
         self.assertEqual(stale, {"runners/keep-the-ledger"})
-        (self.root / "specs/other.probata").write_text("component other {\n  owns rest\n}\n")
-        self.assertIn("error[P143]", self.cli(1, "check"))
-
-    # spec: boundaries/components-own-what-is-left-and-say-what-they-regenerate/declare-regenerated-files [cli]
-    def test_regenerated_files_are_owned(self):
-        self.edit("host.probata", '"src/host/gen/"', '"tools/"')
-        self.assertIn("error[C013]", self.cli(1, "coverage"))
-        self.edit("host.probata", '"tools/"', '"src/host/none/"')
-        self.assertIn("error[C013]", self.cli(1, "coverage"))
-        self.edit("host.probata", '"src/host/none/"', '"../gen/"')
-        self.assertIn("error[P010]", self.cli(1, "check"))
-
-    # spec: boundaries/components-own-what-is-left-and-say-what-they-regenerate/paths-are-checked-against-real-files [cli]
-    def test_paths_are_checked_against_real_files(self):
-        self.edit("host.probata", '  regenerates "src/host/gen/"\n', '  regenerates "src/host/gen/"\n  scope "config/missing.toml"\n')
-        self.assertIn("error[C012]", self.cli(1, "coverage"))
-        self.edit("host.probata", '  scope "config/missing.toml"\n', "")
-        self.edit("host.probata", '"docs/protocol.md"', '"docs/missing.md"')
-        self.assertIn("error[C014]", self.cli(1, "coverage"))
 
 
 unittest.main(argv=["boundaries"], verbosity=2)

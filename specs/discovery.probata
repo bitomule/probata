@@ -1,6 +1,4 @@
-component discovery {
-  owns "src/coverage.rs"
-}
+component discovery;
 
 rule "Validation finds the right specs and follows edits to their tests" {
   rule "Prefer the project specs" {
@@ -29,7 +27,7 @@ rule "Index implementation links" {
 }
 
 rule "Inherit implementation inputs" {
-  when: "A parent or component declares a scope or is linked from production code"
+  when: "A parent or component is linked from production code"
   then: "Include its inputs for every descendant, expose them in the graph and keep the design review separate from code changes. Reopen composition when a direct child contract changes."
   verify: [cli]
 }
