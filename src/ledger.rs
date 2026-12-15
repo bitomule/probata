@@ -110,6 +110,24 @@ pub fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T, Stri
     }
 }
 
+/// Refuses an entry of another format or with a verdict Probata does not know.
+pub fn check(entry: &JudgedEntry) -> Result<(), String> {
+    if entry.format != FORMAT {
+        return Err(format!("format {} is not {FORMAT}", entry.format));
+    }
+    match entry.entries.iter().find(|j| !matches!(j.verdict.as_str(), "met" | "unmet" | "incomplete")) {
+        Some(j) => Err(format!("`{}` is not a verdict", j.verdict)),
+        None => Ok(()),
+    }
+}
+
+/// A judged entry, refused when its format or a verdict is not one Probata knows.
+pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
+    let entry: JudgedEntry = read(path)?;
+    check(&entry).map_err(|why| format!("{}: not a ledger entry Probata can read: {why}", path.display()))?;
+    Ok(entry)
+}
+
 pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(value).unwrap() + "\n";
@@ -178,8 +196,9 @@ pub fn merge_driver(args: &[String]) -> Result<(), String> {
 
 /// The join of two texts of one ledger file, ending in a newline.
 pub fn join_texts(ours: &str, theirs: &str) -> Result<String, String> {
-    match (serde_json::from_str::<JudgedEntry>(ours), serde_json::from_str::<JudgedEntry>(theirs)) {
-        (Ok(a), Ok(b)) => Ok(serde_json::to_string_pretty(&join_judged(&a, &b)).unwrap() + "\n"),
+    let parse = |text: &str| serde_json::from_str::<JudgedEntry>(text).ok().filter(|e| check(e).is_ok());
+    match (parse(ours), parse(theirs)) {
+        (Some(a), Some(b)) => Ok(serde_json::to_string_pretty(&join_judged(&a, &b)).unwrap() + "\n"),
         _ => Err("invalid_ledger: one side is not a ledger entry Probata can read".into()),
     }
 }
@@ -283,5 +302,26 @@ mod tests {
     #[test]
     fn unknown_fields_are_not_a_ledger_entry() {
         assert!(serde_json::from_str::<JudgedEntry>(r#"{"format":1,"entries":[],"note":"x"}"#).is_err());
+    }
+
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    #[test]
+    fn a_merge_refuses_another_format_or_an_unknown_verdict() {
+        let entry = |format: u32, verdict: &str| format!(r#"{{"format":{format},"entries":[{{"fingerprint":"f","verdict":"{verdict}","evidence":[]}}]}}"#);
+        join_texts(&entry(1, "met"), &entry(1, "unmet")).unwrap();
+        for (ours, theirs) in [(entry(2, "met"), entry(1, "met")), (entry(1, "met"), entry(2, "met")), (entry(1, "met"), entry(1, "weird")), (entry(1, "weird"), entry(1, "met"))] {
+            assert!(join_texts(&ours, &theirs).unwrap_err().starts_with("invalid_ledger"), "{ours} + {theirs}");
+        }
+        let base = std::env::var("TEST_TMPDIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let dir = base.join(format!("probata-ledger-format-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("review.json");
+        std::fs::write(&path, entry(2, "met")).unwrap();
+        assert!(read_judged(&path).unwrap_err().ends_with("not a ledger entry Probata can read: format 2 is not 1"));
+        std::fs::write(&path, entry(1, "weird")).unwrap();
+        assert!(read_judged(&path).unwrap_err().ends_with("`weird` is not a verdict"));
+        std::fs::write(&path, entry(1, "met")).unwrap();
+        assert_eq!(read_judged(&path).unwrap().entries.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

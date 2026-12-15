@@ -92,12 +92,7 @@ fn read_entry(path: &Path) -> Result<JudgedEntry, String> {
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let entry: JudgedEntry = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    if entry.format != ledger::FORMAT
-        || entry
-            .entries
-            .iter()
-            .any(|j| !matches!(j.verdict.as_str(), "met" | "unmet" | "incomplete"))
-    {
+    if ledger::check(&entry).is_err() {
         return Err(format!("invalid method ledger: {}", path.display()));
     }
     Ok(entry)

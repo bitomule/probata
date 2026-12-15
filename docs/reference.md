@@ -976,7 +976,7 @@ two ledger files does not depend on it.
 | Exit | When |
 |---|---|
 | 0 | The join was written. |
-| 1 | Fewer than three arguments, a file cannot be read or written, or one side is not a ledger file Probata can read (`invalid_ledger`). `<ours>` is left untouched, and git reports a conflict. |
+| 1 | Fewer than three arguments, a file cannot be read or written, or one side is not a ledger file Probata can read (`invalid_ledger`): not JSON, a field Probata does not know, a `format` other than `1` or a verdict other than `met`, `unmet` or `incomplete`. `<ours>` is left untouched, and git reports a conflict. |
 
 ### `register-merge-driver`
 
