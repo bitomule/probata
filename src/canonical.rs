@@ -1,23 +1,42 @@
-//! The text every fingerprint digests: JSON with the keys of each object sorted at every depth and
-//! arrays in their order. A program can turn on serde_json's `preserve_order` through another
-//! dependency; its objects then keep insertion order, and without this text its fingerprints
-//! would differ from the command line's on the same ledger.
+//! The text every fingerprint digests: JSON with the keys of each object sorted by their bytes at
+//! every depth and arrays in their order. It is written here, not by `serde_json`'s object, so it
+//! does not depend on the features of `serde_json` a program that links Probata turns on.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 pub fn json(v: &Value) -> String {
-    sorted(v).to_string()
+    let mut out = String::new();
+    write(v, &mut out);
+    out
 }
 
-fn sorted(v: &Value) -> Value {
+fn write(v: &Value, out: &mut String) {
     match v {
         Value::Object(m) => {
-            let mut keys: Vec<&String> = m.keys().collect();
-            keys.sort();
-            Value::Object(keys.into_iter().map(|k| (k.clone(), sorted(&m[k]))).collect::<Map<_, _>>())
+            let mut entries: Vec<(&String, &Value)> = m.iter().collect();
+            entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+            out.push('{');
+            for (i, (key, value)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(key.clone()).to_string());
+                out.push(':');
+                write(value, out);
+            }
+            out.push('}');
         }
-        Value::Array(a) => Value::Array(a.iter().map(sorted).collect()),
-        other => other.clone(),
+        Value::Array(a) => {
+            out.push('[');
+            for (i, item) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write(item, out);
+            }
+            out.push(']');
+        }
+        scalar => out.push_str(&scalar.to_string()),
     }
 }
 
@@ -26,6 +45,18 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use serde_json::json;
+
+    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+    #[test]
+    fn keys_are_written_in_byte_order_at_every_depth_whatever_order_they_were_added_in() {
+        let mut inner = serde_json::Map::new();
+        inner.insert("b".into(), json!(1));
+        inner.insert("a".into(), json!([{"z": null, "y": "x\""}]));
+        let mut outer = serde_json::Map::new();
+        outer.insert("é".into(), json!(true));
+        outer.insert("B".into(), serde_json::Value::Object(inner));
+        assert_eq!(super::json(&serde_json::Value::Object(outer)), r#"{"B":{"a":[{"y":"x\"","z":null}],"b":1},"é":true}"#);
+    }
 
     use crate::verify::tests::repo;
     use crate::verify::{self, JudgeArgs};
