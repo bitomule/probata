@@ -18,7 +18,7 @@ depends on testing;
 method unit;
 
 rule "Price" {
-  when: "see { [[testing/device]] and [[Order/pay]] and [[heavy]]"  # }
+  when: "see { [[testing/device]] and [[Order/pay]] and [[price/heavy]]"  # }
   then: "shipping is priced"
   verify: [unit]
 
@@ -130,7 +130,7 @@ def session(root):
     query("nested", "hover", "term dev", alternate, vocabulary)
     query("location", "definition", "testing/dev")
     query("pay", "hover", "Order/pa")
-    query("heavy", "hover", "[[hea")
+    query("price/heavy", "hover", "[[price/hea")
     query("unknown", "definition", "the tot")
     query("unsupported", "references")
     for key, prefix in {
@@ -159,14 +159,14 @@ def session(root):
     send("exit")
     result, diags = rpc(root, messages)
 
-    # spec: clients/language-server-session [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/language-server-session [cli]
     caps = result["start"]["capabilities"]
     assert caps["textDocumentSync"] == {"change": 1, "openClose": True, "save": True}
     assert all(caps[x + "Provider"] for x in ["hover", "definition", "documentFormatting"])
     assert set(caps["completionProvider"]["triggerCharacters"]) == set(" :|/[,")
     assert result["unsupported"] is None and result["shutdown"] is None
 
-    # spec: clients/independent-spec-workspaces [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/independent-spec-workspaces [cli]
     assert set(diags["term"]) == {p.as_uri() for p in (shop, terms, alternate)}, diags["term"]
     assert "A tablet." in result["nested"]["contents"]["value"]
     assert "A handset." in result["term"]["contents"]["value"]
@@ -176,7 +176,7 @@ def session(root):
     assert not any(d["severity"] == 1 for d in diags["local"][draft.as_uri()]), diags["local"]
     assert not draft.exists() and draft.as_uri() in diags["outside"]
 
-    # spec: clients/fresh-diagnostics [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/fresh-diagnostics [cli]
     assert any(d["severity"] == 2 and d["code"] == "W107"
                for d in diags["term"][alternate.as_uri()]), diags["term"]
     for key, path in [("broken", shop), ("outside", draft)]:
@@ -189,19 +189,19 @@ def session(root):
     for key in ["fixed", "saved", "watched"]:
         assert not any(d["severity"] == 1 for d in diags[key][shop.as_uri()]), diags[key]
 
-    # spec: clients/editor-formatting [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/editor-formatting [cli]
     assert result["broken"] is None
     edit, = result["fixed"]
     assert edit["newText"] == 'component shop;\n\nterm receipt {\n  says "ok";\n}\n', edit
     assert edit["range"]["start"] == position("") and edit["range"]["end"]["line"] >= 2
     assert result["saved"] == result["fixed"] and shop.read_text() == spec
 
-    # spec: clients/navigate-symbols [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/navigate-symbols [cli]
     point = {"line": 2, "character": 0}
     assert result["location"] == {"uri": terms.as_uri(), "range": {"start": point, "end": point}}
     assert result["unknown"] is None
     for key, fragments in {"term": ["testing/device"], "pay": ["placed -> paid", "payment cleared"],
-                           "heavy": ["over 30 kg", "charge 12 €"]}.items():
+                           "price/heavy": ["over 30 kg", "charge 12 €"]}.items():
         contents = result[key]["contents"]
         assert contents["kind"] == "markdown" and all(x in contents["value"] for x in fragments), contents
 
@@ -210,9 +210,9 @@ def session(root):
         assert reply["isIncomplete"] is False
         return {x["label"]: (x["kind"], x["detail"]) for x in reply["items"]}
 
-    # spec: clients/contextual-completion [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion [cli]
     assert suggestions("top")["rule"] == (14, "keyword")
-    assert {"heavy", "Order/pay", "testing/device"} <= suggestions("refs").keys()
+    assert {"price/heavy", "Order/pay", "testing/device"} <= suggestions("refs").keys()
     assert set(suggestions("depends")) == {"testing"}
     assert set(suggestions("states")) == {"placed", "paid"}
     assert set(suggestions("machineVerify")) == {"unit"}
@@ -221,7 +221,7 @@ def session(root):
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     session(root)
-    # spec: clients/method-rules-in-the-editor [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/method-rules-in-the-editor [cli]
     standalone = root / "titled"
     standalone.mkdir()
     target = standalone / "rule.probata"
@@ -238,7 +238,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert '  when: "Requested"\n  then: "Show help"\n  verify: [cli]' in result[1][0]["newText"]
 
 
-    # spec: clients/complete-project-methods [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/complete-project-methods [cli]
     declarations = standalone / "methods.probata"
     declarations.write_text("component tools;\nmethod cli;\nmethod snapshot;\nmethod manual;\n"
                             'adr track { title: "Keep records" body: "Trace results." }\n')
@@ -300,8 +300,8 @@ term cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
     def labels(key):
         return {x["label"] for x in result[key]["items"]}
 
-    assert labels("keys") == {"when:", "then:", "verify:", "rests on:"}, labels("keys")
-    assert labels("left") == {"verify:", "rests on:"}, labels("left")
+    assert labels("keys") == {"given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "rests on:"}, labels("keys")
+    assert labels("left") == {"given:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "rests on:"}, labels("left")
     assert labels("choices") == {"cli", "snapshot", "manual"}
     assert labels("more") == {"snapshot", "manual"}
     assert result["method"]["uri"] == declarations.as_uri()
@@ -309,22 +309,22 @@ term cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
     assert "reminder" in result["manual"]["contents"]["value"].lower()
     hover = result["title"]["contents"]["value"]
     assert all(t in hover for t in ["Show help", "Requested", "Offer help", "cli, snapshot, manual"]), hover
-    # spec: clients/read-architecture-decisions [cli]
+    # spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/read-architecture-decisions [cli]
     assert labels("standing") == {'"next"', '"tools/track"'}, labels("standing")
     assert result["support"]["range"]["start"] == {"line": 9, "character": 0}
-    assert labels("done") == set(), labels("done")
+    assert labels("done") == {"given:", "examples:", "criteria:", "evidence:", "assets:"}, labels("done")
     assert labels("adr") == {"title:", "body:", "supersedes:"}
     assert labels("replacement") == {"supersedes:"}
     assert result["adrJump"]["range"]["start"] == {"line": 8, "character": 0}
     exported = json.loads(subprocess.check_output([binary, "view"], cwd=standalone, timeout=15))
-    # spec: clients/utf16-editor-positions [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/utf16-editor-positions [cli]
     assert result["ref"] == result["title"] and "show-help" in labels("refs")
     assert result["layout"][0]["range"]["end"] == position(titled)
     issue = next(e for e in diags["bad"][target.as_uri()] if e["code"] == "P002")
     assert issue["range"] == {"start": position(bad[:-1]), "end": position(bad)}, issue
 
 
-# spec: clients/editor-registration [cli]
+# spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/editor-registration [cli]
 editor = Path("editors/vscode")
 package = json.loads((editor / "package.json").read_text())
 assert "onLanguage:probata" in package["activationEvents"]
@@ -348,7 +348,7 @@ assert all(item["include"][1:] in grammar["repository"] for item in grammar["pat
 assert re.match(grammar["repository"]["comment"]["match"], "# Title")
 assert re.fullmatch(config["wordPattern"], "payments/charge-card")
 
-# spec: clients/offline-renderer-inputs [cli]
+# spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/offline-renderer-inputs [cli]
 web = Path("renderers/web")
 for page, name in [("index", "views"), ("review", "graph")]:
     html = (web / (page + ".html")).read_text()
@@ -364,7 +364,7 @@ assert all(r["component"] in components and set(r["tests"]) <= tests for r in gr
 assert any(r["change"] == "changed" and r["was"] for r in graph["rules"])
 assert {"tests", "judgements"} <= graph["against"]["reopens"].keys()
 
-# spec: clients/highlight-method-rules [cli]
+# spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/highlight-method-rules [cli]
 patterns = grammar["repository"]["method"]["patterns"]
 for token in ["method cli", "runner screenshots", "adr use-shots", 'rule "Show help"', "when:", "then:", "rests on:", "body:"]:
     assert any("match" in x and re.fullmatch(x["match"], token) for x in patterns), token
@@ -373,8 +373,8 @@ assert re.fullmatch(verify["begin"], "verify: [") and re.fullmatch(verify["end"]
 assert any("match" in x and re.fullmatch(x["match"], "ios-snapshot") for x in verify["patterns"])
 assert grammar["repository"]["raw"]["begin"] == grammar["repository"]["raw"]["end"] == '"""'
 
-# spec: clients/read-method-contracts [cli]
-# spec: clients/inspect-method-evidence [cli]
+# spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/read-method-contracts [cli]
+# spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/inspect-method-evidence [cli]
 # Execute the actual inline programs. A tiny DOM receives the rendered HTML.
 engine = ["node"] if shutil.which("node") else ["osascript", "-l", "JavaScript"]
 dom = """
@@ -449,7 +449,7 @@ for page, check in checks.items():
     code = "(() => {\nconst project = " + json.dumps(exported) + ";\n" + dom + script + check + "\n})();"
     subprocess.run(engine, input=code, text=True, timeout=15, check=True)
 
-# spec: clients/validation-skill-interface [cli]
+# spec: clients/a-second-agent-can-challenge-the-evidence-before-accepting-a-rule/validation-skill-interface [cli]
 skill = Path("skills/probata-validation/SKILL.md").read_text()
 _, header, body = skill.split("---\n", 2)
 assert re.search(r"^name: probata-validation$", header, re.M)

@@ -50,7 +50,9 @@ pub fn composition(cx: &Context, c: &Component, r: &Rule) -> Result<Composition,
         read.push(format!("{}/{} {}:{}", c.id, x.id, x.loc.file, x.loc.line));
         sources.push(contract(cx, c, x));
     }
-    let fingerprint = blake3::hash(json!(["composition/1", sources]).to_string().as_bytes())
+    let mut meanings: Vec<_> = sources.iter().map(|s| s["digest"].as_str().unwrap_or_default()).collect();
+    meanings[1..].sort_unstable();
+    let fingerprint = blake3::hash(json!(["composition/1", meanings]).to_string().as_bytes())
         .to_hex()
         .to_string();
     let entry: ledger::JudgedEntry = ledger::read(&path)?;

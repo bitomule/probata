@@ -10,6 +10,7 @@ mod lsp;
 mod model;
 mod methods;
 mod render;
+mod rename;
 mod ledger;
 mod syntax;
 mod timing;
@@ -51,7 +52,12 @@ usage:
                                 run the pending checks of each method through its runner and write a pass to
                                 the ledger for each that passes; --report and --import exchange method results
                                 with CI, never judgements or media
-  probata judge <c/rule> <met|unmet> --kind adequate|composition --reasoning TEXT [--nearest-wrong TEXT]
+  probata rename <c/rule> (--title TEXT | --to <c/rule>) [specs…] [--root dir]
+                                give a rule a new title, or, after moving it in its spec, its new reference;
+                                rewrites the marks and [[references]] to it and its children and moves their
+                                ledger files, so what passed stays passed
+  probata judge <c/rule> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT
+  probata judge <c/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata status [specs…] [--root dir] [--json] [--strict]
                                 every rule as passed, failed, stale or not verified, from the ledger
@@ -504,10 +510,10 @@ fn cmd_verify(args: &[String]) -> ExitCode {
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
-    let (opts, _, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong"], &[]);
+    let (opts, _, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &[]);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
-        eprintln!("usage: probata judge <component/rule> <met|unmet> --kind adequate|composition --reasoning \"…\" [--nearest-wrong \"…\"] [--root dir] [specs…]");
+        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method <name> --by agent|person) --reasoning \"…\" [--root dir] [specs…]");
         return ExitCode::from(2);
     };
     let (root, specs) = root_and_specs(&opts, specs);
@@ -518,10 +524,12 @@ fn cmd_judge(args: &[String]) -> ExitCode {
     };
     let a = verify::JudgeArgs {
         reference: reference.clone(),
-        kind: get("--kind").unwrap_or_default(),
+        kind: get("--kind").unwrap_or_else(|| if get("--method").is_some() { "judgment".into() } else { String::new() }),
         verdict: verdict.clone(),
         reasoning: get("--reasoning").unwrap_or_default(),
         nearest_wrong: get("--nearest-wrong"),
+        method: get("--method"),
+        by: get("--by"),
     };
     match verify::judge(&cx, &a) {
         Ok(p) => {
@@ -565,8 +573,8 @@ fn cmd_validate(args: &[String]) -> ExitCode {
                 0 => String::new(),
                 k => format!("{k} linked without a runner, "),
             };
-            println!("\npending: {} untested (its author writes the test), {linked}{} checks to run (probata verify), {} adequate to judge (probata judge)",
-                n("untested"), n("test"), n("adequate"));
+            println!("\npending: {} untested (its author writes the test), {linked}{} checks to run (probata verify), {} judgments to make (probata judge --method), {} adequate to judge (probata judge)",
+                n("untested"), n("test"), n("judgment"), n("adequate"));
         }
     }
     if pending { ExitCode::FAILURE } else { ExitCode::SUCCESS }
@@ -702,6 +710,42 @@ fn cmd_merge_ledger(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_rename(args: &[String]) -> ExitCode {
+    let (opts, _, pos) = options(args, &["--root", "--title", "--to"], &[]);
+    let value = |flag: &str| opts.iter().find(|(f, _)| f == flag).map(|(_, v)| v.clone());
+    let target = match (value("--title"), value("--to")) {
+        (Some(title), None) => rename::Target::Title(title),
+        (None, Some(to)) => rename::Target::Reference(to),
+        _ => {
+            eprintln!("probata rename <c/rule> needs --title TEXT or --to <c/rule>");
+            return ExitCode::from(2);
+        }
+    };
+    let Some((from, specs)) = pos.split_first() else {
+        eprintln!("probata rename needs the reference of the rule to rename");
+        return ExitCode::from(2);
+    };
+    let (root, specs) = root_and_specs(&opts, specs);
+    let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
+    let result = coverage::git_files(&root).and_then(|files| rename::rename(&ws.model, &ws.files, &root, &files, from, target));
+    match result {
+        Ok(report) => {
+            println!("{} -> {}", report.from, report.to);
+            for f in &report.rewritten {
+                println!("  rewrote {f}");
+            }
+            for m in &report.moved {
+                println!("  moved {m}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("probata rename: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn cmd_register(args: &[String]) -> ExitCode {
     let (opts, _, pos) = options(args, &["--root"], &[]);
     let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
@@ -737,6 +781,7 @@ fn main() -> ExitCode {
         Some("context") => cmd_context(&args[1..]),
         Some("verify") => cmd_verify(&args[1..]),
         Some("judge") => cmd_judge(&args[1..]),
+        Some("rename") => cmd_rename(&args[1..]),
         Some("validate") => cmd_validate(&args[1..]),
         Some("status") => cmd_status(&args[1..]),
         Some("merge-ledger") => cmd_merge_ledger(&args[1..]),

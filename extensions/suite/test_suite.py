@@ -1,4 +1,4 @@
-# spec: protocol/read-fresh-individual-evidence [cli]
+# spec: protocol/projects-can-connect-independent-tools-and-check-their-results/read-fresh-individual-evidence [cli]
 """Public protocol checks. Invoked by tools/extensions_test.sh."""
 
 import json

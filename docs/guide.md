@@ -160,9 +160,11 @@ rule "Shipping price" {
 }
 ```
 
-A child is a rule of its own: it has its own ID, `checkout/heavy-parcels`, not
-`checkout/shipping-price/heavy-parcels`, and a test cites it by that ID. The parent only says
-which rule it belongs to. A parent may hold no properties of its own, as a plain heading; its
+A child is a rule of its own: its ID is its parent's followed by the slug of its own title,
+`checkout/shipping-price/heavy-parcels`, and a test cites it by that ID. Two children with the
+same title under different parents are different rules; moving a rule to another parent changes
+its ID, and `probata rename <old> --to <new>` rewrites the marks and moves its results, to another component's ledger too when the rule
+moved there. A rename that would overwrite results already recorded is refused and writes nothing. A parent may hold no properties of its own, as a plain heading; its
 children then prove it. Whoever validates a parent also reviews that it and its direct children
 say what it promises (see [Judging](#judging)).
 
@@ -329,7 +331,7 @@ rule "Buyer completes purchase" {
   component is `"component/id"` and needs `depends on`.
 - A decision is never edited once it is recorded. To change one, write a new ADR with
   `supersedes: "hold-payments"`: the old one becomes `superseded`, keeps its text, and a rule
-  that still rests on it is an error (`P097`) that names the ADR to rest on instead.
+  that still rests on it gets a warning (`W110`) that names the ADR to rest on instead.
   `probata check --against HEAD` reports an ADR that was removed or edited since a revision
   (`P125`).
 - The meaning of the decisions a rule rests on is part of its adequate judgement, so changing
@@ -365,7 +367,7 @@ A test says which rule it proves, and with which method, with a comment that sta
 in whatever comment syntax the file uses:
 
 ```rust
-// spec: checkout/heavy-parcels [unit]
+// spec: checkout/shipping-price/heavy-parcels [unit]
 #[test]
 fn heavy_parcel_costs_twelve() {
     assert_eq!(shipping_price(31.0, 10.0), 12.0);
@@ -378,7 +380,7 @@ the bracketed method it exercises. It must come right after the comment opener (
 is not, and neither is `spec:` inside a string or after a `#!` shebang. A mark proves a rule only
 for the methods it names: a rule that requires `unit` and `flow` needs a mark for each. A mark that
 names something that does not exist is reported by `coverage` (the shop's `tests/shipping_test.rs`
-cites `checkout/fre-over-50` and `tests/order_test.rs` cites `checkout/Order/refund` on purpose).
+cites `checkout/shipping-price/fre-over-50` and `tests/order_test.rs` cites `checkout/Order/refund` on purpose).
 A mark with characters no reference has, such as `spec: checkout/shipping_price`, is reported as
 warning `C008` instead of being cut short.
 
@@ -387,7 +389,7 @@ Production code says which rules it implements, on a line of its own:
 ```rust
 // implements: checkout/shipping-price
 pub fn shipping_price(weight_kg: f64, basket_eur: f64) -> f64 {
-    // implements: checkout/heavy-parcels
+    // implements: checkout/shipping-price/heavy-parcels
     if weight_kg > 30.0 {
         return 12.0;
     }
@@ -450,8 +452,8 @@ Coverage of examples/shop (8 versioned files)
 
 Rules
   checkout/shipping-price            — no artifact cites it
-  checkout/heavy-parcels             1 artifact
-  checkout/free-over-50              — no artifact cites it
+  checkout/shipping-price/heavy-parcels             1 artifact
+  checkout/shipping-price/free-over-50              — no artifact cites it
   checkout/buyer-completes-purchase  — no artifact cites it
   checkout/refund-window             — no artifact cites it
 
@@ -468,7 +470,7 @@ Exempt (left out of the test)
   BUILD.bazel
 
 tests/order_test.rs:9: error[C003]: `checkout/Order/refund`: machine `checkout/Order` has no event `refund` (events: cancel, deliver, pay, ship)
-tests/shipping_test.rs:9: error[C003]: `checkout/fre-over-50`: component `checkout` has no rule `fre-over-50`
+tests/shipping_test.rs:9: error[C003]: `checkout/shipping-price/fre-over-50`: component `checkout` has no rule `shipping-price/fre-over-50`
 ```
 
 Reading it: `heavy-parcels` has one test; `free-over-50` has a test, but its mark misspells the rule,
@@ -489,7 +491,7 @@ was read.
 
 What a test proves on its own is a **unit**: a rule, or an event of a machine
 (`checkout/Order/pay`). Each method a unit requires is one **check** of it, named
-`checkout/heavy-parcels[unit]`. A unit proven by tests needs three things:
+`checkout/shipping-price/heavy-parcels[unit]`. A unit proven by tests needs three things:
 
 - a test that cites each check, with its method, run by a runner;
 - every such check passed;
@@ -510,9 +512,9 @@ probata validate --root examples/shop
 ```text
 untested missing checkout/shipping-price [unit]
                  examples/shop/specs/checkout.probata:19
-test     missing checkout/heavy-parcels [unit]
+test     missing checkout/shipping-price/heavy-parcels [unit]
                  tests/shipping_test.rs:3
-untested missing checkout/free-over-50 [unit]
+untested missing checkout/shipping-price/free-over-50 [unit]
                  examples/shop/specs/checkout.probata:30
 manual   advice  checkout/buyer-completes-purchase [manual]
                  examples/shop/specs/checkout.probata:46
@@ -529,11 +531,11 @@ untested missing checkout/Order/cancel [unit]
                  examples/shop/specs/checkout.probata:42
 composition missing checkout/shipping-price
                  checkout/shipping-price examples/shop/specs/checkout.probata:19
-                 checkout/free-over-50 examples/shop/specs/checkout.probata:30
-                 checkout/heavy-parcels examples/shop/specs/checkout.probata:24
+                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.probata:30
+                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 Each item has a kind, a state and what to read:
@@ -543,6 +545,8 @@ Each item has a kind, a state and what to read:
 - `unrun`: a test cites the check, but its method has no runner. Declare one.
 - `test`: a check with a test but no pass at its current fingerprint. `probata verify` runs it.
 - `manual`: a reminder for a person. It blocks nothing and is never recorded as passed.
+- `judgment`: a check of a judgment method waiting for its judge (see "Judging what tests
+  cannot" below).
 - `adequate`: a unit whose automated checks all passed, waiting for a validator to judge that the
   tests really check it. Read the rule or the event and its tests.
 - `composition`: a parent rule waiting for a validator to judge it against its direct children.
@@ -567,8 +571,8 @@ probata verify --root examples/shop
 ```text
 ▶ unit / bazel-unit (3 checks)
 ✓ checkout/Order/pay[unit]  Bazel passed: //examples/shop:order_test
-✓ checkout/free-over-50[unit]  Bazel passed: //examples/shop:shipping_test
-✓ checkout/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
+✓ checkout/shipping-price/free-over-50[unit]  Bazel passed: //examples/shop:shipping_test
+✓ checkout/shipping-price/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
 ```
 
 `verify` asks the runner to group the pending checks into tasks, runs each task, and writes a pass
@@ -615,6 +619,45 @@ probata judge checkout/shipping-price met --kind composition --root examples/sho
 It rests on the title and properties of the parent and of each direct child, and on the decisions
 they rest on, not on code or tests.
 
+### Judging what tests cannot
+
+Some promises are seen, not asserted: a screen that reads well, a flow that feels right. Declare a
+judgment method for them, and say on the rule what is judged and on what:
+
+```probata
+method look judged capture;
+method review judged person;
+
+rule "The receipt reads well" {
+  when: "An order is paid"
+  then: "The receipt shows the total, the shipping and the date"
+  verify: [look]
+  criteria: ["The total is the largest figure", "Shipping has its own line"]
+  evidence: ["captures/receipt-*.png"]
+}
+```
+
+A `capture` or a `video` looks at the `evidence` files and is judged by an agent unless the method
+says `by person`; an `agent` or a `person` method reads the rule and its code. The judge records
+the verdict:
+
+```sh
+probata judge checkout/the-receipt-reads-well met --method look --by agent \
+  --reasoning "the total is the largest figure and shipping has its own line"
+```
+
+The judgment rests on the rule, its criteria, the method and its judge, and the content of each
+evidence file: a new capture asks for it again. An `agent` or a `person` judgment also rests on the
+code it reads: the files marked `implements:` the rule (or its component or a parent rule) and the
+files its scopes match, or every file the component owns when nothing is marked as implementing
+the rule. A change to that code asks for it again; a change elsewhere does not. The rule can be
+written before its code: until a scope matches a file and there is code to read, validate lists the
+judgment as missing and `probata judge` refuses it. When the rule must match an approved design, name
+it with `assets: ["design/receipt.png"]`: its content becomes part of what the rule means, so a
+new version of the design reopens the rule's tests and judgments, and the judge reads it beside
+the captures. It does not hold back the adequate judgement of
+the rule's tests.
+
 ### Who validates
 
 Validation is worth something only when it is done by someone who did not write the work. The
@@ -633,10 +676,10 @@ probata status --root examples/shop
 · checkout/Order/cancel              not verified (unit) — unit untested missing
 · checkout/Order/deliver             not verified (unit) — unit untested missing
 · checkout/Order/ship                not verified (unit) — unit untested missing
-· checkout/free-over-50              not verified (unit, adequate) — adequate missing
-· checkout/heavy-parcels             not verified (unit, adequate) — adequate missing
+· checkout/shipping-price/free-over-50              not verified (unit, adequate) — adequate missing
+· checkout/shipping-price/heavy-parcels             not verified (unit, adequate) — adequate missing
 · checkout/refund-window             not verified (unit) — unit untested missing
-· checkout/shipping-price            not verified (unit, composition missing, checkout/heavy-parcels, checkout/free-over-50) — unit untested missing
+· checkout/shipping-price            not verified (unit, composition missing, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — unit untested missing
 ✓ checkout/Order/pay                 passed (unit, adequate)
 ! checkout/buyer-completes-purchase  manual (manual) — manual manual advice
 1 manual checks
@@ -675,8 +718,8 @@ again; the order test passes, the shipping tests fail, and nothing is written fo
 ```text
 ▶ unit / bazel-unit (3 checks)
 ✓ checkout/Order/pay[unit]  Bazel passed: //examples/shop:order_test
-✗ checkout/free-over-50[unit]  //examples/shop:shipping_test (FAILED)
-✗ checkout/heavy-parcels[unit]  //examples/shop:shipping_test (FAILED)
+✗ checkout/shipping-price/free-over-50[unit]  //examples/shop:shipping_test (FAILED)
+✗ checkout/shipping-price/heavy-parcels[unit]  //examples/shop:shipping_test (FAILED)
 ```
 
 Put `12.0` back and the checks are valid again without running anything, because the ledger still

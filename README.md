@@ -16,7 +16,7 @@ rule "Formatting is stable" {
 }
 ```
 
-A test links itself with a comment such as `// spec: formatting/formatting-is-stable [unit]`.
+A test links itself with a comment such as `// spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]`.
 The project chooses how to run each method. The rule stays readable before any code exists.
 
 > **v0, a prototype.** The method protocol is a draft.
@@ -34,7 +34,7 @@ Run the executable at the root of your Git project. Keep the spec files under
 
 A production file can carry a standalone comment such as
 `// implements: formatting/formatting-is-stable`. A separate test uses
-`// spec: formatting/formatting-is-stable [unit]`. The first identifies
+`// spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]`. The first identifies
 what should be rechecked. Only the second can supply test evidence.
 The reference index lives in Git's local metadata and can be rebuilt.
 Use `probata context --json path/to/file` to inspect impact.
@@ -71,9 +71,9 @@ probata validate --root examples/shop       # what is not valid yet; never runs 
 ```text
 untested missing checkout/shipping-price [unit]
                  examples/shop/specs/checkout.probata:19
-test     missing checkout/heavy-parcels [unit]
+test     missing checkout/shipping-price/heavy-parcels [unit]
                  tests/shipping_test.rs:3
-untested missing checkout/free-over-50 [unit]
+untested missing checkout/shipping-price/free-over-50 [unit]
                  examples/shop/specs/checkout.probata:30
 manual   advice  checkout/buyer-completes-purchase [manual]
                  examples/shop/specs/checkout.probata:46
@@ -90,26 +90,26 @@ untested missing checkout/Order/cancel [unit]
                  examples/shop/specs/checkout.probata:42
 composition missing checkout/shipping-price
                  checkout/shipping-price examples/shop/specs/checkout.probata:19
-                 checkout/free-over-50 examples/shop/specs/checkout.probata:30
-                 checkout/heavy-parcels examples/shop/specs/checkout.probata:24
+                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.probata:30
+                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 What a test proves is a rule or a machine event, with the method it exercises. The `untested`
 items are the author's work, not the validator's: no command can close them, only a test that
 cites them.
 
-- `checkout/free-over-50`: `tests/shipping_test.rs` has a test for it, but its mark says
-  `checkout/fre-over-50`, a typo `coverage` reports as `C003`. Until the mark is right, nothing
+- `checkout/shipping-price/free-over-50`: `tests/shipping_test.rs` has a test for it, but its mark says
+  `checkout/shipping-price/fre-over-50`, a typo `coverage` reports as `C003`. Until the mark is right, nothing
   proves that rule.
 - `checkout/shipping-price`, `checkout/refund-window` and the `ship`, `deliver` and `cancel`
   events of the order machine: no test cites them at all.
 - `checkout/buyer-completes-purchase` asks a person to check it (`manual`): a reminder that blocks
   nothing and never records a pass.
 
-There is no list of tests in the spec: `tests/shipping_test.rs` cites `checkout/heavy-parcels
+There is no list of tests in the spec: `tests/shipping_test.rs` cites `checkout/shipping-price/heavy-parcels
 [unit]`, and the shop's `method unit uses bazel/test;` knows how to run it. Fix the typo, then
 `verify` asks the Bazel runner for each test's targets and runs them:
 
@@ -120,8 +120,8 @@ probata verify --root examples/shop
 ```text
 ▶ unit / bazel-unit (3 checks)
 ✓ checkout/Order/pay[unit]  Bazel passed: //examples/shop:order_test
-✓ checkout/free-over-50[unit]  Bazel passed: //examples/shop:shipping_test
-✓ checkout/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
+✓ checkout/shipping-price/free-over-50[unit]  Bazel passed: //examples/shop:shipping_test
+✓ checkout/shipping-price/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
 ```
 
 A passing test proves a rule only if it really checks it. A validator, ideally an agent or a
@@ -155,10 +155,10 @@ untested missing checkout/Order/ship [unit]
 · checkout/Order/cancel               not verified (unit) — unit untested missing
 · checkout/Order/deliver              not verified (unit) — unit untested missing
 · checkout/Order/ship                 not verified (unit) — unit untested missing
-· checkout/free-over-50               not verified (unit, adequate) — adequate missing
-· checkout/heavy-parcels              not verified (unit, adequate) — adequate missing
+· checkout/shipping-price/free-over-50               not verified (unit, adequate) — adequate missing
+· checkout/shipping-price/heavy-parcels              not verified (unit, adequate) — adequate missing
 · checkout/refund-window              not verified (unit) — unit untested missing
-· checkout/shipping-price             not verified (unit, composition missing, checkout/heavy-parcels, checkout/free-over-50) — unit untested missing
+· checkout/shipping-price             not verified (unit, composition missing, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — unit untested missing
 ✓ checkout/Order/pay                  passed (unit, adequate)
 ! checkout/buyer-completes-purchase   manual (manual) — manual manual advice
 1 manual checks

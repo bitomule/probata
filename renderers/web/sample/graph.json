@@ -47,7 +47,7 @@
       "change": "unchanged"
     },
     {
-      "ref": "checkout/heavy-parcels",
+      "ref": "checkout/shipping-price/heavy-parcels",
       "component": "checkout",
       "title": "Heavy parcels",
       "rests_on": [],
@@ -83,7 +83,7 @@
       }
     },
     {
-      "ref": "checkout/free-over-50",
+      "ref": "checkout/shipping-price/free-over-50",
       "component": "checkout",
       "title": "Free over 50",
       "rests_on": [],
@@ -324,11 +324,11 @@
     {
       "file": "tests/shipping_test.rs",
       "cites": [
-        "checkout/heavy-parcels"
+        "checkout/shipping-price/heavy-parcels"
       ],
       "methods": [
         {
-          "rule": "checkout/heavy-parcels",
+          "rule": "checkout/shipping-price/heavy-parcels",
           "method": "unit",
           "lines": [
             3
@@ -373,7 +373,7 @@
       ],
       "judgements": [
         {
-          "ref": "checkout/heavy-parcels",
+          "ref": "checkout/shipping-price/heavy-parcels",
           "kind": "adequate"
         }
       ]

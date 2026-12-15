@@ -49,7 +49,7 @@ class Language(unittest.TestCase):
         data = json.loads(self.cli("view").stdout)
         return [v for v in data["views"] if v["view"] == kind]
 
-    # spec: language/read-tokens-and-locate-errors [cli]
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/read-tokens-and-locate-errors [cli]
     def test_tokens(self):
         [glossary] = self.view(HEADER + r'term r { says "€#; -> \"yes\" \\ \n"; }#ignored', "glossary")
         self.assertEqual(glossary["terms"][0]["says"], '€#; -> "yes" \\ \\n')
@@ -60,7 +60,7 @@ class Language(unittest.TestCase):
             msg = self.check(HEADER + line, code)
             self.assertIn(f"shop.probata:2:{col}: error[{code}]: ", msg)
 
-    # spec: language/assemble-component-declarations [cli]
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/assemble-component-declarations [cli]
     def test_component(self):
         for bad, code in [("", "P020"), ("term r {}", "P020"), ("component Bad;", "P011"),
                           ("component no--way;", "P011"), (HEADER + HEADER, "P021")]:
@@ -79,7 +79,7 @@ class Language(unittest.TestCase):
                          ["shop/early", "shop/sell"])
         self.check(HEADER + 'term box { says "Box"; } rule "Box" { when: "E" then: "F" verify: [cli] }', "P070")
 
-    # spec: language/resolve-vocabulary-and-references [cli]
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/resolve-vocabulary-and-references [cli]
     def test_references(self):
         (self.root / "z.probata").write_text('component catalog; term item { says "An item"; }')
         rule = '''method cli;
@@ -92,7 +92,21 @@ class Language(unittest.TestCase):
                     ("P093", 'method cli; rule "R" { when: "[[missing]]" then: "x" verify: [cli] }')])
         self.check(HEADER + 'depends on catalog;', "W106", "W107")
 
-    # spec: language/check-method-rule-shape [cli]
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [cli]
+    def test_steps_and_examples(self):
+        src = HEADER + 'method cli;\nrule "Ship" {\n  given: ["a basket", """\n    | item | kg |\n    | lamp | 31 |\n  """]\n  when: "it weighs <kg>"\n  then: "pay"\n  verify: [cli]\n  examples: """\n    | kg |\n    | 31 |\n  """\n}\n'
+        [rule] = self.view(src)
+        steps = [{"text": "a basket", "table": [["item", "kg"], ["lamp", "31"]]}]
+        examples = {"columns": ["kg"], "rows": [["31"]]}
+        self.assertEqual((rule["given"], rule["examples"]), (steps, examples))
+        self.assertNotIn("given", rule["properties"])
+        self.cli("fmt")
+        [again] = [v for v in json.loads(self.cli("view").stdout)["views"] if v["view"] == "rule"]
+        self.assertEqual((again["given"], again["examples"]), (steps, examples))
+        self.check(src.replace("<kg>", "<g>"), "P122")
+        self.check(src.replace('["a basket", ', '['), "P120")
+
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/check-method-rule-shape [cli]
     def test_methods(self):
         good = 'method cli; rule "Buy" { when: "Tap" then: "Pay" verify: [cli] }'
         self.check(HEADER + good + ' runner cli "run" { inputs: ["src/"] timeout: "2min" }')
@@ -112,7 +126,7 @@ class Language(unittest.TestCase):
                       'runner cli "go" { timeout: "0s" }', 'runner cli "go" { inputs: ["../src"] }']:
             self.check(HEADER + good + " " + extra, "P119")
 
-    # spec: language/keep-adr-prose-intact [cli]
+    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/keep-adr-prose-intact [cli]
     def test_adr(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         prose = '\n# Trade-offs\n\n' + ('  > "€" \\path [[example]] {x} # raw\n' * 200)
@@ -144,7 +158,7 @@ class Language(unittest.TestCase):
             ("P001", 'adr bad { title: "X" body: """unfinished\n}'),
         ])
 
-    # spec: language/append-decision-replacements [cli]
+    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/append-decision-replacements [cli]
     def test_adr_history(self):
         old = self.root / "z.probata"
         old.write_text('component history; adr first { title: "A" body: "Cost" }')
@@ -161,12 +175,12 @@ class Language(unittest.TestCase):
         self.assertEqual((third["status"], third["supersedes"]), ("accepted", "shop/second"))
         self.assertEqual(old.read_bytes(), original)
         self.check(src.replace("depends on history;", ""), "P091")
-        self.check(src + 'method cli; rule "R" { when: "A" then: "B" verify: [cli] rests on: ["second"] }', "P097")
+        self.check(src + 'method cli; rule "R" { when: "A" then: "B" verify: [cli] rests on: ["second"] }', "W110")
         for bad in ['"second"', '"third"', '"unknown"', '["shop/x"]', 'true']:
             self.check(src.replace('"history/first"', bad), "P095")
         self.check(src + 'adr fourth { title: "D" body: "Cost" supersedes: "second" }', "P095")
 
-    # spec: language/explain-method-rules-with-decisions [cli]
+    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/explain-method-rules-with-decisions [cli]
     def test_method_decisions(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         (self.root / "ext.probata").write_text('component ui; adr design { title: "Design" body: "Style" }')
@@ -184,11 +198,11 @@ class Language(unittest.TestCase):
         self.assertEqual(row["rests_on"], ["shop/local", "ui/design"])
         self.assertEqual([d["rested_on_by"] for d in graph["decisions"]], [["shop/new-ui"]] * 2)
         self.check(src.replace("depends on ui;", ""), "P091")
-        self.check(src + 'adr next { title: "X" body: "Why" supersedes: "local" }', "P097")
+        self.check(src + 'adr next { title: "X" body: "Why" supersedes: "local" }', "W110")
         for bad in ['["local", "shop/local"]', '["missing"]', '[]', '"local"', '[local]']:
             self.check(src.replace('["local", "ui/design"]', bad), "P096")
 
-    # spec: language/protect-committed-adrs [cli]
+    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/protect-committed-adrs [cli]
     def test_adr_immutability(self):
         def git(*args):
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=t@example.org",
@@ -216,7 +230,7 @@ class Language(unittest.TestCase):
         against('# comment\n' + src.replace('"first"', '"shop/first"'), 0)
         against(src + 'adr third { title: "Third" body: "Version three" supersedes: "second" }', 0)
 
-    # spec: language/validate-machine-transitions [cli]
+    # spec: language/authors-can-describe-state-changes/validate-machine-transitions [cli]
     def test_machine(self):
         src = HEADER + '''method cli;
         machine Cart {
@@ -238,7 +252,7 @@ class Language(unittest.TestCase):
                                ("wait: idle->busy;", "", "W104"), ("done!", "done", "W105")]:
             self.check(src.replace(old, new), code)
 
-    # spec: language/print-canonical-syntax [cli]
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/print-canonical-syntax [cli]
     def test_format(self):
         src = '''#header
 component shop{owns "src/";} ;

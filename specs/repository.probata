@@ -21,3 +21,9 @@ component repository {
   exempt "docs/guide.md"
   exempt "docs/reference.md"
 }
+
+rule "Probata's own specs are clean" {
+  when: "A change to this repository is tested"
+  then: "`probata check specs` reports no error and no warning, and `probata fmt --check specs` lists no file."
+  verify: [cli]
+}

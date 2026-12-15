@@ -170,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    // spec: formatting/formatting-is-stable [unit]
+    // spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]
     fn idempotent_and_meaning_preserving_on_examples() {
         // Relative to the working directory: the package root under Bazel's runfiles.
         let dir = std::path::PathBuf::from("examples");

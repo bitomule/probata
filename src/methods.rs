@@ -5,7 +5,7 @@ use crate::coverage::path_matches;
 use crate::process;
 use crate::ledger::{self, JudgedEntry, Judgement};
 use crate::model::{Component, Machine, Model, Rule, RunnerDecl};
-use crate::verify::{self, Context, FileRun, Item, RuleStatus, State};
+use crate::verify::{self, Context, FileRun, Item, MISSING, RuleStatus, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,6 +116,7 @@ pub struct Evaluation {
     pub items: Vec<Item>,
     pub status: RuleStatus,
     pub review: Option<(String, Vec<String>)>,
+    pub judgments: Vec<Judgment>,
     checks: Vec<(String, Check, bool)>,
 }
 
@@ -160,6 +161,17 @@ pub fn scope(c:&Component,r:&Rule)->BTreeSet<String>{
     paths
 }
 
+/// The code an agent or a person judge reads: the files that implement the unit and the files its
+/// scopes match, or every file its component owns when nothing implements it.
+fn code_read(cx: &Context, c: &Component, reference: &str, scopes: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut files: BTreeSet<String> = match cx.implementations.get(reference) {
+        Some(linked) => linked.clone(),
+        None => cx.owned_files(c).iter().cloned().collect(),
+    };
+    files.extend(cx.files.iter().filter(|f| scopes.iter().any(|p| path_matches(p, f))).cloned());
+    files
+}
+
 /// What a check proves: a rule, or an event of a machine.
 struct Subject<'a> {
     reference: String,
@@ -171,15 +183,59 @@ struct Subject<'a> {
     scopes: BTreeSet<String>,
     /// What a manual reminder shows.
     reminder: String,
+    /// What a judge checks, and the files a capture or a video judge looks at.
+    criteria: Vec<String>,
+    evidence: Vec<String>,
+    /// The approved assets the rule must match.
+    assets: Vec<String>,
+    /// An asset git tracks that cannot be read: every check of the rule waits for it.
+    gone: Option<String>,
+}
+
+/// A judgment a judgment method asks for: where it is recorded, at which fingerprint, and the
+/// evidence files it rests on.
+pub struct Judgment {
+    pub method: String,
+    pub by: String,
+    pub path: PathBuf,
+    pub fingerprint: String,
+    /// Each evidence file and its hash.
+    pub evidence: BTreeMap<String, String>,
+    /// What must exist before it can be judged: an evidence pattern or a scope that matches no
+    /// file, or, for a code judgment, any code to read.
+    pub missing: Option<String>,
+    pub read: Vec<String>,
 }
 
 pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, String> {
     let mut meaning = verify::rule_hash(r);
+    let background = crate::rules::background(c, r);
+    if !background.is_empty() {
+        meaning = digest(json!([meaning, background]));
+    }
     if !r.rests_on.is_empty() {
         let decisions: Vec<_> = r.rests_on.iter().map(|l| {
             crate::links::find_decision(cx.model, &l.path).map(verify::decision_hash)
         }).collect();
         meaning = digest(json!([meaning, decisions]));
+    }
+    let mut assets = BTreeMap::new();
+    let mut gone = None;
+    for pattern in crate::rules::texts(r, "assets") {
+        let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).collect();
+        if matched.is_empty() {
+            return Err(format!("asset `{pattern}` of {}/{} matches no tracked file", c.id, r.id));
+        }
+        for f in matched {
+            let h = cx.file_hash(f);
+            if h == MISSING && gone.is_none() {
+                gone = Some(format!("asset `{f}` is missing or unreadable"));
+            }
+            assets.insert(f.clone(), h);
+        }
+    }
+    if !assets.is_empty() {
+        meaning = digest(json!([meaning, "assets", assets]));
     }
     evaluate_subject(cx, c, Subject {
         reference: format!("{}/{}", c.id, r.id),
@@ -189,6 +245,10 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
         meaning,
         scopes: scope(c, r),
         reminder: crate::rules::props_json(&r.props)["then"].as_str().unwrap_or_default().into(),
+        criteria: crate::rules::texts(r, "criteria"),
+        assets: assets.into_keys().collect(),
+        evidence: crate::rules::texts(r, "evidence"),
+        gone,
     })
 }
 
@@ -202,16 +262,27 @@ pub fn evaluate_event(cx: &Context, c: &Component, m: &Machine, event: &str) -> 
         meaning: verify::event_hash(m, event),
         scopes: c.scopes.iter().cloned().collect(),
         reminder: format!("event `{event}` of machine `{}`", m.id),
+        criteria: vec![],
+        evidence: vec![],
+        assets: vec![],
+        gone: None,
     })
 }
 
+/// The first file of `role` that git tracks but whose content cannot be read, said as a reason.
+fn unreadable(role: &str, hashes: &BTreeMap<String, String>) -> Option<String> {
+    hashes.iter().find(|(_, h)| h.as_str() == MISSING).map(|(f, _)| format!("{role} `{f}` is missing or unreadable"))
+}
+
 fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Evaluation, String> {
-    let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder } = subject;
+    let Subject { reference, ledger_id, spec, names, meaning, scopes, reminder, criteria, evidence, assets, gone } = subject;
     let mut items = vec![];
+    let mut judgments = vec![];
     let mut checks = vec![];
     let mut review_inputs = BTreeMap::new();
     let mut selection = BTreeMap::new();
     let mut read = vec![spec.clone()];
+    read.extend(assets.iter().map(|f| format!("asset {f}")));
     for &method in &names {
         let mut item = Item {
             method: Some(method.into()),
@@ -220,6 +291,59 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             state: "missing",
             read: vec![spec.clone()],
         };
+        if let Some(j) = cx.model.judged.get(method) {
+            item.kind = "judgment";
+            let patterns: &[String] = if j.looks_at_files() { &evidence } else { &[] };
+            let mut files = BTreeMap::new();
+            let mut missing = None;
+            for pattern in patterns {
+                let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(pattern, f)).collect();
+                if matched.is_empty() && missing.is_none() {
+                    missing = Some(format!("evidence `{pattern}` matches no file"));
+                }
+                for f in matched {
+                    files.insert(f.clone(), cx.file_hash(f));
+                }
+            }
+            if missing.is_none() {
+                missing = unreadable("evidence", &files);
+            }
+            let fp = if j.looks_at_files() {
+                digest(json!(["judgment/1", method, j.kind, j.by, meaning, criteria, files]))
+            } else {
+                missing = scopes.iter().find(|p| !cx.files.iter().any(|f| path_matches(p, f))).map(|p| format!("scope `{p}` matches no file"));
+                let code: BTreeMap<_, _> = code_read(cx, c, &reference, &scopes).into_iter().map(|f| { let h = cx.file_hash(&f); (f, h) }).collect();
+                if code.is_empty() && missing.is_none() {
+                    missing = Some("no code to read: no file implements it, matches its scopes or belongs to its component".into());
+                }
+                if missing.is_none() {
+                    missing = unreadable("code", &code);
+                }
+                item.read.extend(code.keys().map(|f| format!("[{method}] code {f}")));
+                digest(json!(["judgment/1", method, j.kind, j.by, meaning, criteria, files, code]))
+            };
+            if missing.is_none() {
+                missing.clone_from(&gone);
+            }
+            let path = cx.root.join(".probata/ledger").join(&c.id).join("methods").join(&ledger_id).join(format!("{method}.json"));
+            item.read.extend(criteria.iter().map(|t| format!("[{method}] criterion: {t}")));
+            item.read.extend(files.keys().map(|f| format!("[{method}] evidence {f}")));
+            if j.looks_at_files() {
+                item.read.extend(assets.iter().map(|f| format!("[{method}] asset {f}")));
+            }
+            item.state = match &missing {
+                Some(why) => {
+                    item.read.push(format!("[{method}] {why}"));
+                    "missing"
+                }
+                None => state(&path, &fp)?,
+            };
+            judgments.push(Judgment { method: method.into(), by: j.by.clone(), path, fingerprint: fp, evidence: files, missing, read: item.read.clone() });
+            if item.state != "valid" {
+                items.push(item);
+            }
+            continue;
+        }
         if method == "manual" {
             item.kind = "manual";
             item.state = "advice";
@@ -237,6 +361,12 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             items.push(item);
             continue;
         };
+        if let Some(why) = &gone {
+            item.kind = "test";
+            item.read.push(format!("[{method}] {why}"));
+            items.push(item);
+            continue;
+        }
         let links: Vec<_> = locations
             .iter()
             .map(|loc| {
@@ -275,13 +405,13 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         }
         inputs.insert(d.path.clone());
         let hashes: BTreeMap<_, _> = inputs.iter().map(|f| (f, cx.file_hash(f))).collect();
-        if let Some((file, _)) = hashes.iter().find(|(_, h)| h.as_str() == "missing") {
+        if let Some((file, _)) = hashes.iter().find(|(_, h)| h.as_str() == MISSING) {
             return Err(format!("runner {method}: missing or unreadable input {file}"));
         }
         let id = format!("{reference}[{method}]");
         let config = crate::rules::props_json(&d.settings);
         let config=package.map_or(config,|p|json!({"uses":p.uses}));
-        let fp = digest(json!([PROTOCOL, id, meaning, d.path, config, hashes]));
+        let fp = digest(json!([PROTOCOL, method, meaning, d.path, config, hashes]));
         selection.insert(method, json!([d.path, settings(d)?.0, cx.file_hash(&d.path)]));
         read.push(format!("[{method}] runner {}:{}", d.loc.file, d.loc.line));
         let path = cx
@@ -327,8 +457,8 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         ));
     }
     let mut review = None;
-    if !checks.is_empty() && items.iter().all(|i| i.kind == "manual") {
-        let fp = digest(json!(["method-review/1", reference, meaning, selection, review_inputs]));
+    if !checks.is_empty() && items.iter().all(|i| i.kind == "manual" || i.kind == "judgment") {
+        let fp = digest(json!(["method-review/1", meaning, selection, review_inputs]));
         let current = state(&ledger::adequate_path(&cx.root, &c.id, &ledger_id), &fp)?;
         if current != "valid" {
             items.push(Item {
@@ -369,6 +499,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         items,
         checks,
         review,
+        judgments,
         status: RuleStatus {
             reference,
             state,

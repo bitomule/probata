@@ -63,7 +63,7 @@ A method can be declared once anywhere in the loaded specs. No executable is nee
 texts and a non-empty `verify` list. All listed methods are required. The title supplies the
 rule's id, its slug (§5).
 
-A test comment such as `// spec: formatting/formatting-is-stable [unit]` supplies
+A test comment such as `// spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]` supplies
 one link. The bracketed method must match exactly. A bare reference supplies no method.
 Only Git-tracked files count. Use `git add -N` to include a new test without staging its contents.
 
@@ -162,7 +162,7 @@ References:
 
 | Reference | Names |
 |---|---|
-| `component/id` | A rule, term, machine or ADR of a component (`checkout/shipping-price`, `checkout/hold-payments`). A child rule has its own flat id: `checkout/heavy-parcels`. |
+| `component/id` | A rule, term, machine or ADR of a component (`checkout/shipping-price`, `checkout/hold-payments`). A child rule's id is its parent's followed by the slug of its own title: `checkout/shipping-price/heavy-parcels`. |
 | `component/Machine/event` | The transitions of a machine that share an event (`checkout/Order/pay`). |
 
 Inside its own component, a reference may leave out the component: `shipping-price`,
@@ -197,7 +197,7 @@ component checkout {
 }
 ```
 
-Each entry starts with `owns`, `exempt`, `scope` or `depends` and means what the statement of the
+Each entry starts with `owns`, `exempt`, `depends` or `scope` and means what the statement of the
 same name means (below); anything else in the block is `P110`.
 
 ### `depends on`
@@ -225,6 +225,9 @@ or prohibition on imports in the implementation. See [boundaries](boundaries.md)
 method unit;
 method cli uses bazel/test;
 method manual;
+method look judged capture;
+method demo judged video by person;
+method review judged person;
 ```
 
 Declares a way of proving a rule, by name. A method is declared once anywhere in the loaded
@@ -232,6 +235,18 @@ specs, with a kebab-case name (`P119` otherwise). `uses <package>/<capability>` 
 installed package of the project's extensions (`extensions/bazel` offers `bazel/test`); without
 `uses`, a `runner` can still supply an executable. `manual` is reserved: a method a person checks,
 which gives a reminder and has no runner and no ledger pass.
+A method's name carries no meaning of its own and no method ranks above another: a rule requires
+every method its `verify` lists, and the reviewer judges whether their combined evidence
+demonstrates the rule.
+
+`judged <kind> [by <judge>]` declares a judgment method: a judge records a verdict with
+`probata judge --method` (§10) instead of a runner running a test. The kind says what the judge
+looks at: `capture` and `video` look at the rule's `evidence` files; `agent` and `person` read the
+rule and its code. A capture or a video is judged by an agent unless it says `by person`; an agent
+or a person method is judged by itself and takes no `by`. A judgment method takes no `uses` or runner, `manual` cannot be
+one, and a machine's `verify` cannot list one: its events are proved by tests (`P119`). Obligation,
+criteria, evidence and judge stay apart: the rule's `verify` asks for the judgment, its `criteria`
+say what is judged, its `evidence` what is looked at, and the method who judges.
 
 ### `runner`
 
@@ -365,27 +380,56 @@ rule "Shipping price" {
 `rule "<Title>" { … }`, written without `;`; braces delimit the body and whitespace carries no
 meaning.
 
-- **The title is the rule.** Its id is the title's slug: lowercase ASCII letters and digits, every
-  other run of characters one `-` (`"Free over 50"` → `free-over-50`). `spec:` marks cite that id
-  (`spec: checkout/free-over-50 [unit]`), and it shares the component's namespace with every other
+- **The title is the rule.** Its id is the title's slug: lowercase ASCII letters and digits,
+  accented Latin letters without their accent, every other run of characters one `-`
+  (`"Free over 50"` → `free-over-50`, `"Pago en línea"` → `pago-en-linea`). `spec:` marks cite that id
+  (`spec: checkout/shipping-price/free-over-50 [unit]`), and it shares the component's namespace with every other
   declaration (`P070`). A title with no letter or digit is `P110`.
 - **Properties** are `<name>: <value>`; the name is every word up to the colon, so `rests on` is
   one. Each appears once (`P116`), and a name not listed below is `P112`.
 
 | Property | Value | Notes |
 |---|---|---|
+| `given` | a non-empty list of steps: texts, each optionally followed by a table | Optional. What holds before `when`, in order. A table belongs to the step before it (`P120`). |
 | `when` | non-blank text | The condition. Required (`P113`, `P114`). |
 | `then` | non-blank text | What must happen. Required. |
 | `verify` | a non-empty list of distinct declared method names, unquoted: `[unit, flow]` | Every listed method is required. Required (`P113`, `P119`). |
-| `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`) that is not superseded (`P097`: rest on its successor); another component's needs `depends on` (`P091`). |
+| `examples` | a table: a header row and at least one more | Optional. Each `<name>` in `when`, `then` or `given` names one of its columns (`P122`); the rule holds for every row. Without `examples`, `<name>` is plain text. |
+| `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
+| `criteria` | a non-empty list of non-blank texts | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
+| `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every tracked file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no tracked file stops `validate` (exit 2). A file it matches that git tracks but that cannot be read from disk leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
+| `evidence` | a non-empty list of quoted paths or globs relative to the root, without `..` | The files a capture or a video judge looks at. Required when `verify` lists one, and only then (`P124`). |
+
+- **Tables** are triple-quoted text with one `| a | b |` row per line; every row has the same
+  number of cells (`P121`). Views and the graph give `given` as `[{ "text", "table"? }]` and
+  `examples` as `{ "columns", "rows" }`, cells as text, and take both out of `properties`.
+
+```probata
+rule "Heavy parcels" {
+  given: ["a basket", """
+    | item | kg |
+    | lamp | 31 |
+  """]
+  when: "the parcel weighs <kg> kg"
+  then: "shipping costs <price>"
+  verify: [unit]
+  examples: """
+    | kg | price |
+    | 31 | 12 €  |
+  """
+}
+```
 
 - **`scope`** entries come before the properties and the child rules (§4, `scope`).
-- **Child rules.** A rule may hold nested `rule "Title" { … }` blocks after its properties. A child
-  has its own flat id, the slug of its own title, never prefixed by its parent's, and its parent
-  is recorded: `heavy-parcels` has `parent` `shipping-price`. A child inherits the scopes of its
+- **Child rules.** A rule may hold nested `rule "Title" { … }` blocks after its properties. A child's
+  id is its parent's id, `/`, and the slug of its own title, and its parent is recorded:
+  `shipping-price/heavy-parcels` has `parent` `checkout/shipping-price`. A child inherits the scopes of its
   parents and of its component. Any other block in a rule is `P110`.
-- **A parent that only groups.** A rule with child rules and no property at all is a heading: it
-  needs no `when`, `then` or `verify`, and its children prove it. Any parent also gets a
+- **Background.** A parent's `given` steps come first in each of its children, the farthest
+  ancestor's first (`background` in views and the graph), and are part of what each child means:
+  changing them reopens the children.
+- **A parent that only groups.** A rule with child rules and no property but `given` is a heading:
+  it needs no `when`, `then` or `verify`, and its children prove it. Any parent also gets a
   composition judgement of its own contract and the contracts of its direct children (§10,
   `judge`).
 
@@ -445,7 +489,7 @@ A property (§4 `runner` settings, §5 rules) is `<name>: <value>`. A value is o
 
 | Value | Written | Example |
 |---|---|---|
-| Text | a quoted string | `"a basket is checked out"` |
+| Text | a quoted string, or triple-quoted text over several lines | `"a basket is checked out"` |
 | Number | a whole number, optionally signed | `3`, `-3` |
 | Boolean | `true` or `false` | `true` |
 | Name | one bare word | `unit` |
@@ -568,7 +612,7 @@ the reference names, that sit under it, or that contain it:
 
 - `--ref checkout` keeps everything of the component, including its glossary.
 - `--ref checkout/shipping-price` keeps the rule view of that rule; a child rule is cited the same
-  way (`--ref checkout/heavy-parcels`).
+  way (`--ref checkout/shipping-price/heavy-parcels`).
 - `--ref checkout/peak` (a term) keeps its glossary.
 - `--ref checkout/Order` or `--ref checkout/Order/pay` (a machine or one of its events) keeps the
   state-machine view.
@@ -650,12 +694,12 @@ probata validate [specs…] [--root dir] [--json]
 ```
 
 Lists every item that is not valid at the current fingerprints (§14), as one round of work. It
-never runs a test. Reads the specs (default `specs/` if present, otherwise the root) and measures
-the files git tracks under `--root` (default `.`), like `coverage`.
+never runs a test. With `--json` it prints `{ "status", "items" }`. Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
+`--root` (default `.`), like `coverage`.
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
 (`component/Machine/event`). Each method a unit requires is a **check** of that unit, named
-`component/rule[method]`. There are six kinds of item:
+`component/rule[method]`. There are seven kinds of item:
 
 | Kind | Subject | Valid when | What to read |
 |---|---|---|---|
@@ -663,6 +707,7 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 | `unrun` | A check that a test cites but whose method has no runner. | The project declares a runner for the method (§4). | The test locations. |
 | `test` | A check that a test cites and a runner runs. | The ledger holds a pass at its current fingerprint. | The test locations. |
 | `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
+| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or the scope that matches no file, or that there is no code to read; or a file it reads that git tracks but that cannot be read from disk. |
 | `adequate` | A unit all of whose automated checks passed. | Its latest judgement at the current fingerprint is `met`. | The rule or event (`file:line`), each runner and every test location. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
@@ -675,9 +720,9 @@ before anything ran:
 ```text
 untested missing checkout/shipping-price [unit]
                  examples/shop/specs/checkout.probata:19
-test     missing checkout/heavy-parcels [unit]
+test     missing checkout/shipping-price/heavy-parcels [unit]
                  tests/shipping_test.rs:3
-untested missing checkout/free-over-50 [unit]
+untested missing checkout/shipping-price/free-over-50 [unit]
                  examples/shop/specs/checkout.probata:30
 manual   advice  checkout/buyer-completes-purchase [manual]
                  examples/shop/specs/checkout.probata:46
@@ -694,11 +739,11 @@ untested missing checkout/Order/cancel [unit]
                  examples/shop/specs/checkout.probata:42
 composition missing checkout/shipping-price
                  checkout/shipping-price examples/shop/specs/checkout.probata:19
-                 checkout/free-over-50 examples/shop/specs/checkout.probata:30
-                 checkout/heavy-parcels examples/shop/specs/checkout.probata:24
+                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.probata:30
+                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 A unit is offered as `adequate` only once every automated check of it passed, and a parent as
@@ -741,7 +786,7 @@ Before each task it prints `▶ <method> / <task> (<n> checks)`; then one line p
 
 ```text
 ▶ unit / bazel-unit (2 checks)
-✓ checkout/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
+✓ checkout/shipping-price/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
 ✓ checkout/Order/pay[unit]  Bazel passed: //examples/shop:order_test
 ```
 
@@ -766,6 +811,7 @@ reviews passed`; `nothing to run: no rule or machine names a method` when nothin
 
 ```text
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--root dir] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--root dir] [specs…]
 ```
 
 Records a validator's judgement of a unit: a rule, `component/rule`, or a machine event,
@@ -779,8 +825,19 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
 - `--kind composition` judges that a parent rule and its direct children together say what the
   parent promises. It rests on the contract of the parent and of each direct child. `--nearest-wrong`
   names a possible gap between them.
+- `--method NAME --by agent|person` records the judgment a judgment method of the rule asks for
+  (§4, `method`). `--by` must be the method's judge. It rests on the rule's meaning (with its
+  parents' `given` and the ADRs it rests on), its `criteria`, the method, its kind and judge, and
+  the content of every file its `evidence` matches; each of those files and its hash go to the
+  ledger entry as evidence. An `agent` or a `person` judgment also rests on the content of the code
+  it reads, which `validate` lists as `[<method>] code <file>`: the files marked `implements:` the
+  rule, its component or a parent rule, and the files the rule's scopes match; when nothing is
+  marked as implementing the rule, every file its component owns instead. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
+  like a test's pass. `validate` lists it as a `judgment` until it is recorded, again when any of
+  those inputs changes, and as failed while it is `unmet`. A pending judgment does not hold back
+  the `adequate` review of the rule's tests.
 - `--reasoning` says what was read and why it holds or not. It is required, and so is
-  `--nearest-wrong`.
+  `--nearest-wrong` for `adequate` and `composition`.
 
 The fingerprint and verdict go to the ledger (§14). The reasoning, the nearest wrong behaviour, the
 sources read and the time go, as one JSON line, to `<root>/.probata/runs/judgements.jsonl`, which
@@ -794,7 +851,11 @@ A judgement is refused when:
 - `adequate`: the unit lists no methods because its children prove it (judge its composition
   instead), or an automated check of it has not passed (`every automated method must pass before a
   joint review`);
-- `composition`: the rule has no child rules.
+- `composition`: the rule has no child rules;
+- a judgment: the rule lists no judgment method of that name, `--by` is not the method's judge,
+  an `evidence` pattern matches no file, or, for an agent or a person method, a scope matches no
+  file or there is no code to read, or an evidence or code file git tracks cannot be read from
+  disk (moved or deleted without staging it).
 
 A new judgement at the same fingerprint replaces the previous one.
 
@@ -818,10 +879,10 @@ Computes the state of every unit, rules and machine events, from the ledger agai
 · checkout/Order/deliver             not verified (unit) — unit untested missing
 · checkout/Order/pay                 not verified (unit) — unit test missing
 · checkout/Order/ship                not verified (unit) — unit untested missing
-· checkout/free-over-50              not verified (unit) — unit untested missing
-· checkout/heavy-parcels             not verified (unit) — unit test missing
+· checkout/shipping-price/free-over-50              not verified (unit) — unit untested missing
+· checkout/shipping-price/heavy-parcels             not verified (unit) — unit test missing
 · checkout/refund-window             not verified (unit) — unit untested missing
-· checkout/shipping-price            not verified (unit, composition missing, checkout/heavy-parcels, checkout/free-over-50) — unit untested missing
+· checkout/shipping-price            not verified (unit, composition missing, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — unit untested missing
 ! checkout/buyer-completes-purchase  manual (manual) — manual manual advice
 1 manual checks
 
@@ -907,7 +968,7 @@ A test links itself to a rule or a machine event, and the method it exercises, w
 comment:
 
 ```text
-// spec: checkout/heavy-parcels [unit]
+// spec: checkout/shipping-price/heavy-parcels [unit]
 # spec: checkout/shipping-price [unit, cli]
 // spec: checkout/Order/pay [unit]
 ```
@@ -996,8 +1057,8 @@ are listed apart with their reason. Problems are printed last as
   "versioned_files": 8,                  // every file git tracks under the root
   "rules": [
     {
-      "ref": "checkout/heavy-parcels",
-      "cited_by": [ { "method": "unit", "file": "tests/shipping_test.rs", "line": 3, "ref": "checkout/heavy-parcels" } ]
+      "ref": "checkout/shipping-price/heavy-parcels",
+      "cited_by": [ { "method": "unit", "file": "tests/shipping_test.rs", "line": 3, "ref": "checkout/shipping-price/heavy-parcels" } ]
     }
   ],
   "machines": [
@@ -1005,7 +1066,7 @@ are listed apart with their reason. Problems are printed last as
   ],
   "files": [
     { "file": "src/checkout/shipping.rs", "lines": 12, "component": "checkout",
-      "cites": [], "implements": ["checkout/shipping-price", "checkout/heavy-parcels", "checkout/free-over-50"],
+      "cites": [], "implements": ["checkout/shipping-price", "checkout/shipping-price/heavy-parcels", "checkout/shipping-price/free-over-50"],
       "exempt": false }
   ],
   "problems": [
@@ -1128,8 +1189,9 @@ git.
 - `format` is `1`. A file with any other field, or that is not JSON, is not a ledger file: the
   commands that read it fail.
 - `entries` holds the verdicts, newest first, each with its fingerprint, `met`, `unmet` or (for a
-  method check) `incomplete`, and the hash of every artifact the runner reported (empty for a
-  judgement).
+  method check) `incomplete`, and its `evidence`: for a method check, `blake3:<hash>` of every
+  artifact the runner reported; for a capture or video judgment, `<path> <digest>` of each
+  evidence file it judged; empty for any other judgement.
 - Only fingerprints: no dates, no names, no free text. Who ran what, and when, is in the commit.
 - Each file keeps the last 8 fingerprints. A new verdict at a fingerprint already listed replaces
   the earlier one.
@@ -1249,15 +1311,20 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P094` | expected an ADR with an identifier and a property block / an ADR holds title, body and optional supersedes as text / ADR `d` requires a nonblank title and body | A malformed ADR (§4). |
 | `P095` | decision `d` is superseded: name the decision that replaces it / decision `d` is accepted, not superseded / `superseded by x` names no decision / cannot be superseded by itself / `x` replaces `d` but is rejected itself / expected one `superseded by <decision>;` | A supersession that does not hold: a superseded decision must name a replacement that stands, and only a superseded one names one. |
 | `P096` | expected `rests on <decision>;` / `rests on c/d` names no decision / `rests on d` is already declared | A malformed, unknown or repeated `rests on`. |
-| `P097` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead / … which is rejected | A rule resting on a decision that no longer stands. |
 | `P110` | a rule is `rule "Title" { … }` / a property is `name: value` / `p` has a value that is not "text", a number, true or false, a name, or a list / put scope before properties and child rules / write properties before child rules / a component block holds `owns`, `owns not`, `exempt`, `scope` and `depends on` / needs a title with letters or digits | A malformed rule, property, value or component block (§5). |
 | `P112` | a `t` rule has no property `p` (it has …) | A property its type does not have. |
 | `P113` | a `t` rule needs `p: T`: … | A required property is missing. |
 | `P114` | `p` is T, and a text was written | A value of the wrong type. |
 | `P116` | `p` is given twice in rule `r` | A property given twice. |
 | `P117` | a runner is declared as `runner <method> "<path>"` / not a valid runner name / a runner's path is relative to the root | A malformed runner declaration (§4). |
-| `P119` | invalid method declaration or verification list | Methods need unique kebab-case names. Each verify list names one or more distinct declared methods. |
+| `P119` | invalid method declaration or verification list | Methods need unique kebab-case names, then optionally `uses <package>/<capability>` (`manual` takes none), or `judged <kind> [by <judge>]` (§4). Each verify list names one or more distinct declared methods. |
+| `P120` | a table in `given` follows the step it belongs to / each step is a text or a table / a step needs text / `given` is a list of steps | A malformed `given` (§5). |
+| `P121` | every row of a table has the same number of cells / `examples` is a table | A table with rows of different widths, or `examples` that is not a table of a header and at least one row (§5). |
+| `P122` | `<name>` names no column of the rule's `examples` | A placeholder in `when`, `then` or `given` that is not a column of `examples` (§5). |
+| `P123` | rule `r` is judged: give `criteria` | `criteria` missing on a rule a judgment method verifies, present on one none does, or not a non-empty list of texts (§5). |
+| `P124` | rule `r` is judged on a capture or a video: give `evidence` | `evidence` missing on a rule a capture or video method verifies, present on one none does, or not a list of relative paths (§5). |
 | `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with supersedes. |
+| `P126` | assets needs a non-empty list of paths or globs | `assets` that is not a non-empty list of relative paths inside the root (§5). |
 
 ### Warnings (`W`)
 
@@ -1267,6 +1334,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `W105` | state `s` of `M` has no way out and is not final | A dead end not marked `!`. |
 | `W106` | `depends on c` is never used | A dependency nothing in the component cites. |
 | `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
+| `W110` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead | A rule resting on an ADR that a later one superseded: the rule still checks, but what it was judged against no longer stands. |
 
 ### Coverage problems (`C`)
 
@@ -1282,7 +1350,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 
 Positions: syntax and structure errors carry the exact line and column. `P070`, the dependency and
 reference checks (`P090`–`P093`), the decision checks of `P095` that need the whole model,
-`P096` and `P097` (at the line of the `rests on`), the unused check `W107`, and the machine checks
+`P096` and `W110` (at the line of the `rests on`), the unused check `W107`, and the machine checks
 `P066`–`P068`, `W104` and `W105` point at column 1 of the line involved (for `W104` and `W105`,
 the machine's first line).
 
@@ -1304,7 +1372,7 @@ events, the tests that cite them and the runners that run those tests, with ever
   ],
   "rules": [
     {
-      "ref": "checkout/heavy-parcels",
+      "ref": "checkout/shipping-price/heavy-parcels",
       "component": "checkout",
       "title": "Heavy parcels",
       "parent": "checkout/shipping-price",
@@ -1398,7 +1466,7 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
   },
   "reopens": {
     "tests": ["tests/shipping_test.rs"],
-    "judgements": [ { "ref": "checkout/heavy-parcels", "kind": "adequate" } ]
+    "judgements": [ { "ref": "checkout/shipping-price/heavy-parcels", "kind": "adequate" } ]
   }
 }
 ```

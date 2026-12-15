@@ -202,8 +202,7 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
         }
     }
     let (cid, local) = match name.split_once('/') {
-        Some((c, n)) if !n.contains('/') => (c, n),
-        Some(_) => return None,
+        Some((c, n)) => (c, n),
         None => (comp, name),
     };
     let c = model.components.get(cid)?;
@@ -260,6 +259,10 @@ fn symbol_at(model: &Model, comp: &str, path: &Path, text: &str, line: u32, col:
         let loc = model.methods.get(&word)?;
         let detail = match (word.as_str(), model.runners.get(&word)) {
             ("manual", _) => "Manual reminder. No recorded verdict.".to_string(),
+            _ if model.judged.contains_key(&word) => {
+                let j = &model.judged[&word];
+                format!("Judgment: {} judged by {}. Record it with `probata judge --method {word} --by {}`.", j.kind, j.by, j.by)
+            }
             (_, Some(runner)) => format!("Runner: `{}`", runner.path),
             _ => "No runner configured.".to_string(),
         };
@@ -405,7 +408,7 @@ impl Server {
                     .map(|n| (n.clone(), "verification method".into())).collect());
             }
             if body.matches('"').count() % 2 != 0 { return vec![]; }
-            let mut keys = if method_rule { vec!["when", "then", "verify"] } else { vec!["title", "body", "supersedes"] };
+            let mut keys = if method_rule { vec!["given", "when", "then", "examples", "verify", "criteria", "evidence", "assets"] } else { vec!["title", "body", "supersedes"] };
             if method_rule {
                 let mut decisions = vec![];
                 for c in model.components.values() {
@@ -590,7 +593,7 @@ mod tests {
         assert!(diags.iter().all(|d| d.severity != Severity::Error), "{diags:?}");
         let s = Server { roots: vec![], open: BTreeMap::new(), models: BTreeMap::new(), published: BTreeSet::new() };
         let base = "component item;\nrule \"Other\" {\n  ";
-        assert_eq!(labels(&s, &model, base), ["when:", "then:", "verify:", "rests on:"]);
+        assert_eq!(labels(&s, &model, base), ["given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "rests on:"]);
         assert_eq!(labels(&s, &model, &format!("{base}verify: [unit, ")), ["cli"]);
         assert_eq!(labels(&s, &model, &format!("{base}rests on: [")), ["\"keep\""]);
         assert!(labels(&s, &model, &format!("{base}then: \"like [[")).contains(&"card".to_string()));

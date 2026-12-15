@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spec: protocol/merge-parallel-work [cli]
+# spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/merge-parallel-work [cli]
 # Two branches run the same method and judge the same rule in parallel; git merges them through
 # `probata merge-ledger` with no conflict, keeping both passes, and `unmet` wins on one fingerprint.
 set -euo pipefail

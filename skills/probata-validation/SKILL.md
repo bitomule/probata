@@ -18,6 +18,7 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 | `untested` | Return the missing citation to the author with its spec location and method if present. For method rules each automated method needs its own mark in a Git-tracked file. |
 | `unrun` | A test cites the method but the project has no runner for it. Report the method and test location to the author. |
 | `test` | Run pending work as described below. |
+| `judgment` | A check that a person or an agent makes instead of a test. Judge it as described below once its `read` list names no missing file. |
 | `composition` | Read the parent and all direct child contracts. Identify any missing promise. A green child test alone cannot establish composition. |
 | `adequate` | Review whether the linked evidence proves the rule or machine event. |
 | `manual` | Relay the reminder and its acceptance condition to the person. No verdict or ledger entry is required. Report it even when validation is clean. |
@@ -25,6 +26,15 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 ## Run pending tests
 
 Run `probata verify` once for the selected scope and wait for completion. Runners may batch checks. Use `--all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Method rules can cause exit 1 even when all tests passed because an adequacy review is still pending. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
+
+## Record judgments
+
+A `judgment` item names its method (for example `review`) and the judge it asks for, `agent` or `person`; never record a person's judgment yourself. Read every line of its `read` list: the rule, each criterion, each evidence file and asset for a capture or video judge, or the code it reads for an agent or person judge. While that list names a file that is missing or a pattern that matches nothing, report it to the author: recording is refused until it is back. Use `met` only when every criterion holds in what you read.
+
+```sh
+probata judge <component/rule> <met|unmet> --method <name> --by <agent|person> \
+  --reasoning "what I read and why each criterion holds or fails"
+```
 
 ## Review composition
 
@@ -39,7 +49,7 @@ probata judge <reference> <met|unmet> --kind composition --reasoning "<which chi
 
 ## Review adequacy
 
-For each `adequate` item, read its full spec and every listed test, including the runner selection and the cited lines. For a rule with `verify: [unit, e2e]` wait until both methods pass. Assess the evidence together. The methods may complement each other. Record one judgement per rule, even if a suite covers many rules.
+For each `adequate` item, read its full spec and every listed test, including the runner selection and the cited lines. For a rule with `verify: [unit, e2e]` wait until both methods pass. Assess the evidence together: whether the combined evidence of the required methods demonstrates the rule, whatever the project named them. The methods may complement each other. Record one judgement per rule, even if a suite covers many rules.
 
 Check the trigger and outcome against assertions, boundaries and plausible counterexamples. A free-shipping test with a basket of €60 alone would accept free shipping for every basket. For a machine event inspect every source state, guard and destination.
 

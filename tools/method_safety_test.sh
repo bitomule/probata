@@ -144,6 +144,9 @@ class Methods(unittest.TestCase):
         (self.root/'shared').mkdir()
         (self.root/'shared/a').write_text('one')
         (self.root/'p.py').write_text('# implements: shop/parent\n')
+        checks=self.root/'checks.py'
+        checks.write_text(checks.read_text().replace('shop/','shop/parent/'))
+        nested=tuple(r.replace('shop/','shop/parent/') for r in RULES)
         subprocess.run(['git','add','.'],cwd=self.root,check=True)
         self.cli(1,'verify')
         self.assertEqual(self.pending()['shop/parent'],'composition')
@@ -154,7 +157,7 @@ class Methods(unittest.TestCase):
             self.assertEqual(r['implementation_files'],['p.py'])
             self.assertEqual(r['scope_files'],['shared/a'])
         (self.root/'p.py').write_text('# implements: shop/parent\nv=2\n')
-        self.assertEqual(self.pending(),dict.fromkeys(RULES,'test'))
+        self.assertEqual(self.pending(),dict.fromkeys(nested,'test'))
         self.spec.write_text(self.spec.read_text().replace('Payment clears','Payment fails'))
         rows=json.loads(self.cli(0,'graph'))['rules']
         self.assertFalse(rows[0]['reviews']['composition']['current'])
@@ -169,7 +172,7 @@ class Methods(unittest.TestCase):
                      "--nearest-wrong", "Repeated webhooks may duplicate the operation")
         self.cli(0, "validate")
 
-    # spec: verification/only-requested-results-count [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/only-requested-results-count [cli]
     def test_reject_foreign_and_duplicate_results(self):
         for mode in ("foreign", "duplicate"):
             with self.subTest(mode=mode):
@@ -178,7 +181,7 @@ class Methods(unittest.TestCase):
                 self.assertEqual((self.root / "last-target").read_text(), "suite-a")
                 self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
 
-    # spec: verification/only-requested-results-count [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/only-requested-results-count [cli]
     def test_omitted_result_cannot_reuse_previous_pass(self):
         self.approved_baseline()
         self.mode.write_text("omit")
@@ -186,7 +189,7 @@ class Methods(unittest.TestCase):
         self.assertEqual(self.pending().get("shop/refund"), "test")
         self.cli(1, "status", "--strict")
 
-    # spec: verification/verify-current-inputs [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/verify-current-inputs [cli]
     def test_changed_rule_does_not_get_credit(self):
         self.approved_baseline()
         self.mode.write_text("rewrite")
@@ -197,13 +200,13 @@ class Methods(unittest.TestCase):
         self.spec.write_text(SPEC)
         self.assertEqual(self.pending().get("shop/charge"), "test")
 
-    # spec: verification/verify-current-inputs [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/verify-current-inputs [cli]
     def test_unstaged_input_deletion_blocks_validation(self):
         self.cli(1, "validate")
         (self.root / "project.cfg").unlink()
         self.cli(2, "validate")
 
-    # spec: verification/review-the-selected-tests [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/review-the-selected-tests [cli]
     def test_target_change_requires_new_review(self):
         self.approved_baseline()
         self.spec.write_text(SPEC.replace("suite-a", "suite-b"))
@@ -212,7 +215,7 @@ class Methods(unittest.TestCase):
         self.assertEqual((self.root / "last-target").read_text(), "suite-b")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
 
-    # spec: verification/review-the-selected-tests [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/review-the-selected-tests [cli]
     def test_build_file_selects_a_different_test(self):
         self.spec.write_text(SPEC.replace('inputs: ["project.cfg"]','selectors: ["project.cfg"]'))
         self.approved_baseline()
@@ -221,7 +224,7 @@ class Methods(unittest.TestCase):
         self.cli(1, "verify")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
 
-    # spec: verification/manual-checks-are-reminders [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/manual-checks-are-reminders [cli]
     def test_manual_only_needs_no_ledger(self):
         self.spec.write_text('''component shop;
 method manual;

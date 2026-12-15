@@ -15,7 +15,7 @@ fn source(loc: &Loc) -> Value {
 }
 
 fn rule_view(comp: &Component, r: &Rule) -> Value {
-    json!({
+    crate::rules::described(comp, r, json!({
         "view": "rule",
         "ref": format!("{}/{}", comp.id, r.id),
         "id": r.id,
@@ -23,9 +23,8 @@ fn rule_view(comp: &Component, r: &Rule) -> Value {
         "title": r.title,
         "parent": r.parent,
         "rests_on": r.rests_on.iter().map(|l| &l.path).collect::<Vec<_>>(),
-        "properties": crate::rules::props_json(&r.props),
         "source": source(&r.loc),
-    })
+    }))
 }
 
 fn decision_view(comp: &Component, d: &Decision, rested_on_by: Vec<String>) -> Value {
@@ -47,11 +46,11 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
     let old = base.map(|b| &b.model);
     let rested = crate::graph::rested_on_by(model);
     let mut out = vec![];
-    // A view is wanted when `--ref` names it, something above it (its component), or an item
-    // it contains (`comp/Machine/event`).
+    // A view is wanted when `--ref` names it, its component, or an item it contains
+    // (`comp/Machine/event`); a parent rule's reference does not select its children.
     let wanted = |r: &str, items: &[String]| match only {
         None => true,
-        Some(o) => r == o || r.starts_with(&format!("{o}/")) || items.iter().any(|i| i == o),
+        Some(o) => r == o || (!o.contains('/') && r.starts_with(&format!("{o}/"))) || items.iter().any(|i| i == o),
     };
     for comp in model.components.values() {
         let refs = |ids: Vec<&str>| ids.into_iter().map(|id| format!("{}/{id}", comp.id)).collect::<Vec<_>>();

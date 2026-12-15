@@ -83,7 +83,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
       "source": { "file": "examples/shop/specs/checkout.probata", "line": 1 },
       "rules": [
         {
-          "ref": "checkout/heavy-parcels",
+          "ref": "checkout/shipping-price/heavy-parcels",
           "id": "heavy-parcels",
           "title": "Heavy parcels",
           "type": "unit",
@@ -99,7 +99,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
       "decisions": [],
       "depends_on": [],
       "reopens": [
-        { "kind": "run", "subject": "checkout/heavy-parcels[unit]", "rules": ["checkout/heavy-parcels"],
+        { "kind": "run", "subject": "checkout/shipping-price/heavy-parcels[unit]", "rules": ["checkout/shipping-price/heavy-parcels"],
           "state": "not-verified", "because": ["src/checkout/shipping.rs"] }
       ]
     }

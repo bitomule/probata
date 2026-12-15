@@ -21,12 +21,12 @@ rule "Approve" {
   verify: [unit]
 }
 ''')
-    # spec: runtime/diagnostics-stay-out-of-json [cli]
+    # spec: runtime/automation-can-distinguish-command-results-from-diagnostics/diagnostics-stay-out-of-json [cli]
     a=run('validate','--json',code=1)
     b=run('validate','--json',code=1,timing='1')
     assert json.loads(a.stdout)==json.loads(b.stdout)
     assert 'timing:' in b.stderr and 'timing:' not in a.stderr
-    # spec: runtime/distinguish-errors-from-work [cli]
+    # spec: runtime/automation-can-distinguish-command-results-from-diagnostics/distinguish-errors-from-work [cli]
     spec.write_text('component ;')
     run('validate',code=2)
     run('unknown',code=2)
