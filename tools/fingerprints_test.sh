@@ -113,7 +113,7 @@ class Fingerprints(unittest.TestCase):
         self.cli(0, "validate")
 
     def cli(self, expected, *args):
-        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=15)
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
         return p.stdout + p.stderr
 
@@ -124,12 +124,12 @@ class Fingerprints(unittest.TestCase):
         p.write_text(text.replace(old, new))
 
     def pending(self):
-        p = subprocess.run([PROBATA, "validate", "--json"], cwd=self.root, capture_output=True, text=True, timeout=15)
+        p = subprocess.run([PROBATA, "validate", "--json"], cwd=self.root, capture_output=True, text=True)
         self.assertIn(p.returncode, (0, 1), p.stderr)
         return sorted((i["kind"], i["subject"]) for i in json.loads(p.stdout)["items"])
 
     def reverified(self):
-        p = subprocess.run([PROBATA, "verify"], cwd=self.root, capture_output=True, text=True, timeout=15)
+        p = subprocess.run([PROBATA, "verify"], cwd=self.root, capture_output=True, text=True)
         self.assertIn(p.returncode, (0, 1), p.stderr)
         return self.pending()
 

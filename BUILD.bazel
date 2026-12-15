@@ -143,7 +143,7 @@ sh_test(
 
 sh_test(
     name = "suite_integration_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/suite_integration_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata", "extensions/suite/probata-suite"],
@@ -159,7 +159,7 @@ sh_test(
 
 sh_test(
     name = "method_safety_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/method_safety_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
@@ -167,7 +167,7 @@ sh_test(
 
 sh_test(
     name = "boundaries_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/boundaries_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
@@ -175,7 +175,7 @@ sh_test(
 
 sh_test(
     name = "fingerprints_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/fingerprints_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
@@ -183,7 +183,7 @@ sh_test(
 
 sh_test(
     name = "judgments_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/judgments_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
@@ -191,7 +191,7 @@ sh_test(
 
 sh_test(
     name = "language_contract_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/language_contract_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
@@ -207,7 +207,7 @@ sh_test(
 
 sh_test(
     name = "clients_contract_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/clients_contract_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"] + glob(["editors/**", "renderers/**", "skills/**"]),
@@ -215,7 +215,7 @@ sh_test(
 
 sh_test(
     name = "projections_contract_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/projections_contract_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],

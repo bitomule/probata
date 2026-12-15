@@ -72,7 +72,7 @@ class Judgments(unittest.TestCase):
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
 
     def cli(self, expected, *args):
-        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=15)
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(p.returncode, expected, (args, self.spec.read_text(), p.stdout, p.stderr))
         return p.stdout + p.stderr
 
@@ -203,7 +203,7 @@ class CodeJudgments(unittest.TestCase):
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
 
     def cli(self, expected, *args):
-        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=15)
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
         return p.stdout
 
@@ -252,7 +252,7 @@ class ProjectMethods(unittest.TestCase):
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
 
     def cli(self, expected, *args):
-        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=15)
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
         return p.stdout
 

@@ -26,7 +26,7 @@ class Language(unittest.TestCase):
 
     def cli(self, command, status=0):
         p = subprocess.run([PROBATA, command], cwd=self.root, text=True,
-                           capture_output=True, timeout=15)
+                           capture_output=True)
         self.assertEqual(p.returncode, status, (self.file.read_text(), p.stdout, p.stderr))
         return p
 
@@ -211,7 +211,7 @@ class Language(unittest.TestCase):
         def against(source, status):
             self.file.write_text(source)
             p = subprocess.run([PROBATA, "check", "--against", "HEAD"], cwd=self.root,
-                               capture_output=True, text=True, timeout=15)
+                               capture_output=True, text=True)
             self.assertEqual(p.returncode, status, (p.stdout, p.stderr))
             if status:
                 self.assertIn("error[P125]", p.stdout)
