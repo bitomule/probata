@@ -163,6 +163,18 @@ class Fingerprints(unittest.TestCase):
         self.assertIn("why: changed contract docs/pay.json", self.cli(1, "validate", "--list", "--why"))
         self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
 
+    # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
+    def test_a_contract_that_cannot_be_read_stops_validate(self):
+        ledger = self.root / ".probata/ledger/shop/methods/checkout/total/unit.json"
+        before = ledger.read_text()
+        self.write("specs/pay.probata", "docs/pay.json", "docs/protocol.md")
+        self.assertIn("contract `docs/protocol.md` of boundary `pay/charging` is not a versioned file", self.cli(2, "validate"))
+        self.assertEqual(ledger.read_text(), before)
+        self.write("specs/pay.probata", "docs/protocol.md", "docs/pay.json")
+        (self.root / "docs/pay.json").unlink()
+        self.assertIn("missing or unreadable input docs/pay.json", self.cli(2, "validate"))
+        self.assertEqual(ledger.read_text(), before)
+
     # spec: verification/results-say-what-they-rest-on/adequacy-follows-the-marked-test-function [cli]
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
     def test_an_assertion_helper_reopens_only_its_callers(self):

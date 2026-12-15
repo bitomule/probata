@@ -16,7 +16,7 @@ rule "Merging branches keeps recent passes and preserves objections" {
   }
 
   rule "Refuse unknown ledger fields" {
-    when: "Either side of a ledger merge contains an unrecognised field"
+    when: "Either side of a ledger merge contains an unrecognised field, another format or a verdict Probata does not know"
     then: "Refuse the merge and leave our file untouched so the developer can resolve the conflict."
     verify: [unit, cli]
   }

@@ -382,7 +382,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
         k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition, or judgment with --method")),
     };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
-    let mut entry: JudgedEntry = ledger::read(&path)?;
+    let mut entry = ledger::read_judged(&path)?;
     ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs });
     ledger::write(&path, &entry)?;
     let runs = cx.root.join(".probata/runs");
@@ -494,7 +494,7 @@ pub fn print_status(rows: &[RuleStatus]) {
 pub struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
-    /// untested, unrun, test, manual, adequate or composition.
+    /// untested, unrun, test, manual, judgment, adequate or composition.
     pub kind: &'static str,
     /// A unit: `component/rule` or `component/Machine/event`.
     pub subject: String,
@@ -874,14 +874,27 @@ pub mod tests {
         let cx = context(&ws.model, &root).unwrap();
         let error = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).err().unwrap();
         assert_eq!(error, "asset `design/*.jpg` of x/badge matches no tracked file");
-        std::fs::write(root.join("specs/x.probata"), &spec).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/rules-rest-on-approved-assets [unit]
+    #[test]
+    fn an_asset_gone_from_disk_leaves_the_rule_missing_and_refuses_judging() {
+        let spec = JUDGED.replace("  evidence:", "  assets: [\"design/*.png\"]\n  evidence:");
+        let root = repo("asset-gone", &[("specs/x.probata", &spec), ("shots/a.png", "shot"), ("design/badge.png", "v1"), ("src/x.rs", "fn x() {}\n")]);
         let moved = root.with_extension("badge.png");
         std::fs::rename(root.join("design/badge.png"), &moved).unwrap();
         let ws = crate::load(&[root.join("specs")], &root);
         let cx = context(&ws.model, &root).unwrap();
-        let error = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).err().unwrap();
-        assert_eq!(error, "asset `design/badge.png` of x/badge is missing or unreadable", "a deletion git has not staged");
+        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
+        let gone = "asset `design/badge.png` is missing or unreadable";
+        let listed: Vec<_> = e.items.iter().map(|i| (i.method.as_deref().unwrap(), i.state, i.read.last().unwrap().clone())).collect();
+        assert_eq!(listed, [("look", "missing", format!("[look] {gone}")), ("read", "missing", format!("[read] {gone}"))], "a deletion git has not staged");
+        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()) };
+        assert_eq!(judge(&cx, &args).unwrap_err(), format!("{gone}: add it before judging"));
+        assert!(!root.join(".probata/ledger/x/methods/badge/look.json").exists(), "nothing is recorded");
         std::fs::rename(&moved, root.join("design/badge.png")).unwrap();
+        judge(&context(&ws.model, &root).unwrap(), &args).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 }
