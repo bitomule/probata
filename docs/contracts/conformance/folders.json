@@ -1,0 +1,144 @@
+[
+  {
+    "name": "gitignore-counts-without-a-repository",
+    "files": {
+      ".gitignore": "*.log\nbuild/\n",
+      "a.log": "",
+      "build/out.txt": "",
+      "src/a.rs": ""
+    },
+    "counted": [
+      ".gitignore",
+      "src/a.rs"
+    ]
+  },
+  {
+    "name": "probataignore-outranks-gitignore-in-one-folder",
+    "files": {
+      ".gitignore": "x.txt\ny.txt\n",
+      ".probataignore": "!x.txt\ny.txt\nz.txt\n",
+      "x.txt": "",
+      "y.txt": "",
+      "z.txt": ""
+    },
+    "counted": [
+      ".gitignore",
+      ".probataignore",
+      "x.txt"
+    ]
+  },
+  {
+    "name": "the-deeper-folder-decides",
+    "files": {
+      ".gitignore": "*.log\n",
+      "sub/.gitignore": "!keep.log\n",
+      "sub/keep.log": "",
+      "sub/other.log": "",
+      "top.log": ""
+    },
+    "counted": [
+      ".gitignore",
+      "sub/.gitignore",
+      "sub/keep.log"
+    ]
+  },
+  {
+    "name": "nothing-comes-back-from-an-ignored-folder",
+    "files": {
+      ".gitignore": "build/\n!build/keep.txt\n",
+      "build/keep.txt": "",
+      "build/drop.txt": "",
+      "a.txt": ""
+    },
+    "counted": [
+      ".gitignore",
+      "a.txt"
+    ]
+  },
+  {
+    "name": "a-slash-at-the-start-anchors-a-pattern",
+    "files": {
+      ".gitignore": "/top.txt\nnote.txt\n",
+      "top.txt": "",
+      "sub/top.txt": "",
+      "note.txt": "",
+      "sub/note.txt": ""
+    },
+    "counted": [
+      ".gitignore",
+      "sub/top.txt"
+    ]
+  },
+  {
+    "name": "probata-state-and-git-are-not-project-files-at-any-depth",
+    "files": {
+      ".probata/ledger/a/adequate/r.json": "{}",
+      ".probata/runs/results.json": "{}",
+      "examples/shop/.probata/ledger/shop/methods/r/unit.json": "{}",
+      ".git/config": "",
+      "sub/.git": "gitdir: ../.git/modules/sub",
+      "specs/a.probata": "component a;\n",
+      "examples/shop/src/b.rs": ""
+    },
+    "counted": [
+      "examples/shop/src/b.rs",
+      "specs/a.probata"
+    ]
+  },
+  {
+    "name": "what-a-machine-leaves-behind-does-not-count",
+    "files": {
+      ".DS_Store": "",
+      "Thumbs.db": "",
+      "desktop.ini": "",
+      ".idea/x.xml": "",
+      ".vscode/s.json": "",
+      "a.swp": "",
+      "a.swo": "",
+      "b~": "",
+      ".#c": "",
+      "sub/.DS_Store": "",
+      "src/a.rs": ""
+    },
+    "counted": [
+      "src/a.rs"
+    ]
+  },
+  {
+    "name": "a-probataignore-brings-them-back",
+    "files": {
+      ".probataignore": "!.DS_Store\n!.idea/\n",
+      ".DS_Store": "",
+      ".idea/x.xml": "",
+      "sub/.DS_Store": "",
+      "Thumbs.db": ""
+    },
+    "counted": [
+      ".DS_Store",
+      ".idea/x.xml",
+      ".probataignore",
+      "sub/.DS_Store"
+    ]
+  },
+  {
+    "name": "paths-sort-by-their-bytes",
+    "files": {
+      "b.txt": "",
+      "C.txt": "",
+      "a/b.txt": "",
+      "a.txt": "",
+      "é.txt": "",
+      "z.txt": "",
+      "_.txt": ""
+    },
+    "counted": [
+      "C.txt",
+      "_.txt",
+      "a.txt",
+      "a/b.txt",
+      "b.txt",
+      "z.txt",
+      "é.txt"
+    ]
+  }
+]

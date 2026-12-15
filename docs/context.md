@@ -18,7 +18,7 @@ Exactly one scope:
 
 | Scope | What is in scope |
 |---|---|
-| `<path>…` | Files or folders, relative to `--root` (or to the working directory when they are not found under it). A folder stands for the versioned files under it. In scope: the component that **owns** each file (`owns`, minus `owns not`), the rules whose `scope` matches it, the rules a file **cites** (`spec:` and `implements:` marks), and every component declared in it when it is a spec file. |
+| `<path>…` | Files or folders, relative to `--root` (or to the working directory when they are not found under it). A folder stands for the files that count under it. In scope: the component that **owns** each file (`owns`, minus `owns not`), the rules whose `scope` matches it, the rules a file **cites** (`spec:` and `implements:` marks), and every component declared in it when it is a spec file. |
 | `--component <id>` | That component. |
 | `--changed [<base-rev>]` | The files changed in the working tree and since the merge-base of `HEAD` with `<base-rev>` (default: the upstream, else `main`), treated as `<path>…`. One `git diff --merge-base` call; two when there is no upstream. Untracked files are not listed: `git add -N` them to include them. |
 
@@ -28,8 +28,8 @@ Specs are the `.probata` files given as arguments, and the folders given with `-
 
 Without `--json` it prints text for a person or an agent (see [Text](#text)); with `--json`, one JSON
 object, described below. Exit `0` when the context was printed, `1` when a spec has an error or a
-ledger file cannot be read, `2` for a usage error, `--changed` outside git, or a revision git does
-not know.
+ledger file cannot be read, `2` for a usage error, a file under the root that cannot be read, `--changed` outside git, or a
+revision git does not know.
 
 Cost: it grows with the components in scope, not with the repository. The specs are read once;
 states come from the same code as `probata status`, for the rules listed only. The root is walked once and each file that counts is read once to find its `spec:` marks. Then only the fingerprints of the components in scope are computed, so only the files they hash are read, each once. What a change reopens is computed without touching any file or running anything. `PROBATA_TIMING=1`
@@ -101,7 +101,6 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 |---|---|---|
 | `schema` | string | `"probata.context/0"`. |
 | `root` | string | `--root` as given. Every path below is relative to it. |
-| `git` | bool | Whether the root is in a git repository. When `false`, every `state`, `why`, `proof.evidence`, `proof.by` and `reopens` is `null`. |
 | `scope.by` | `"paths"` \| `"component"` \| `"changed"` | The scope asked for. |
 | `scope.component` | string \| null | With `component`. |
 | `scope.base` | string \| null | With `changed`: the revision compared with (`@{upstream}`, `main` or the one given). |
@@ -144,7 +143,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 | `properties` | object | Its properties as written, without `verify` and `examples`: `when` and `then`. |
 | `examples` | [string] | Example texts, if any. |
 | `rests_on` | [string] | As written. |
-| `proof.evidence` | [string] \| null | The versioned files that cite the rule, sorted. |
+| `proof.evidence` | [string] | The files that count and cite the rule, sorted. |
 | `proof.by` | [string] \| null | What `status` weighed: test file names, `adequate`, `composition`, child rules. |
 | `state` | `"passed"` \| `"failed"` \| `"stale"` \| `"not-verified"` \| null | As `probata status` computes it. |
 | `why` | string \| null | Why it is not passed. |

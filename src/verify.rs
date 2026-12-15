@@ -47,6 +47,7 @@ pub fn rule_hash(rule: &Rule) -> String {
         for name in ["id", "title", "parent"] {
             m.remove(name);
         }
+        m.get_mut("props").into_iter().for_each(crate::links::blank_references_in);
     }
     hash(crate::canonical::json(&v).as_bytes())
 }
@@ -66,10 +67,15 @@ pub fn event_hash(m: &Machine, event: &str) -> String {
 /// A file's text as it is hashed, with the references of its marks left out; `None` when it is
 /// not readable text.
 pub fn hashed_text(root: &Path, f: &str) -> Option<String> {
-    String::from_utf8(without_mark_references(crate::folder::read(root, f).ok()?)).ok()
+    hashed_text_of(crate::folder::read(root, f).ok()?)
 }
 
-/// What `file_hash` gives a file git tracks whose content cannot be read.
+/// `hashed_text` of the normalized bytes of a file.
+pub fn hashed_text_of(bytes: Vec<u8>) -> Option<String> {
+    String::from_utf8(without_mark_references(bytes)).ok()
+}
+
+/// What `file_hash` gives a file that counts whose content cannot be read.
 pub(crate) const MISSING: &str = "missing";
 
 fn file_hash(root: &Path, f: &str) -> String {
@@ -150,7 +156,7 @@ pub fn units(model: &Model) -> Vec<(&Component, String)> {
     out
 }
 
-/// Everything the commands need, computed once from the model and the files git tracks.
+/// Everything the commands need, computed once from the model and the files that count.
 pub struct Context<'a> {
     pub model: &'a Model,
     pub root: PathBuf,
@@ -166,20 +172,19 @@ pub struct Context<'a> {
     pub method_links: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// File hashes, kept once `memoize_hashes` is called: for commands that change nothing on disk.
     hashes: RefCell<Option<HashMap<String, String>>>,
-    /// Component → the versioned files it owns, found once.
+    /// Component → the counted files it owns, found once.
     owned: RefCell<HashMap<String, Rc<Vec<String>>>>,
     foreign: RefCell<HashMap<String, Rc<std::collections::HashSet<String>>>>,
     /// The folder where the extensions of this verification pass share their results.
     pub pass: RefCell<Option<PathBuf>>,
-    /// Whether `files` is sorted, as git lists it: then a pattern is looked up by bisection.
+    /// Whether `files` is sorted, as `folder::files` lists them: then a pattern is looked up by bisection.
     sorted: bool,
 }
 
-/// The versioned files and their marks (`coverage::versioned_marks`: only the files the marks
-/// cache does not answer for are read).
+/// The counted files and their marks (`coverage::counted_marks`).
 pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
-    let (files, marks) = coverage::versioned_marks(root)?;
-    crate::timing::mark("versioned files and marks");
+    let (files, marks) = coverage::counted_marks(root)?;
+    crate::timing::mark("counted files and marks");
     let mut cx = Context::new(model, root, files);
     let exempt: Vec<_> = model.components.values().flat_map(|c| &c.exempt).collect();
     let mut direct=crate::impact::Index::new();
@@ -194,7 +199,7 @@ pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String>
     Ok(cx)
 }
 
-/// The context as `coverage::report` builds it, reading every versioned file: what `context` is
+/// The context as `coverage::report` builds it, reading every counted file: what `context` is
 /// compared with.
 #[cfg(test)]
 pub fn context_from_report<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
@@ -242,7 +247,7 @@ impl Context<'_> {
         self.hashes.borrow_mut().get_or_insert_with(HashMap::new);
     }
 
-    /// The versioned files other components own.
+    /// The counted files other components own.
     pub fn foreign_owned(&self, c: &Component) -> Rc<std::collections::HashSet<String>> {
         if let Some(v) = self.foreign.borrow().get(&c.id) {
             return v.clone();
@@ -253,7 +258,7 @@ impl Context<'_> {
         v
     }
 
-    /// The versioned files a component owns.
+    /// The counted files a component owns.
     pub fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
         if let Some(v) = self.owned.borrow().get(&c.id) {
             return v.clone();
@@ -267,7 +272,7 @@ impl Context<'_> {
         v
     }
 
-    /// The versioned files any of `patterns` match (`coverage::path_matches`), in their order.
+    /// The counted files any of `patterns` match (`coverage::path_matches`), in their order.
     /// Git lists them sorted: each pattern looks only among the paths that start with what it
     /// fixes before its first wildcard, found by bisection.
     fn matching<'p>(&self, patterns: impl IntoIterator<Item = &'p str>) -> Vec<&String> {
@@ -289,7 +294,7 @@ impl Context<'_> {
         at
     }
 
-    /// The hash of a versioned file, as every fingerprint reads it.
+    /// The hash of a counted file, as every fingerprint reads it.
     pub fn file_hash(&self, f: &str) -> String {
         if let Some(memo) = self.hashes.borrow_mut().as_mut() {
             return memo.entry(f.to_string()).or_insert_with(|| file_hash(&self.root, f)).clone();

@@ -37,7 +37,7 @@ out with `git worktree add` and validate that folder.
 
 | Call | What it does |
 |---|---|
-| `ws.check(Some(&versioned_files), &lint::Limits::default())` | The diagnostics `probata check` prints, with the warnings about validations that rest on too much (`W112`, `W113`). |
+| `ws.check(Some(&counted_files), &lint::Limits::default())` | The diagnostics `probata check` prints, with the warnings about validations that rest on too much (`W112`, `W113`). |
 | `ws.validate(&root, Validation::List)` | Every item not valid, as `probata validate --list` lists them. Runs nothing. |
 | `ws.validate(&root, Validation::Run { all, report })` / `ws.validate(&root, Validation::Import(report))` | Runs the pending checks through their runners, every check with `all` (or records a trusted CI report), writes each pass to the ledger, then lists what is left, as `probata validate` does. |
 | `ws.judge(&root, &JudgeArgs { … })` | Records a validator's judgement. |

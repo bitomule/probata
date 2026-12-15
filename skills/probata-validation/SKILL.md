@@ -15,7 +15,7 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 
 | Kind | Action |
 | --- | --- |
-| `untested` | Return the missing citation to the author with its spec location and method if present. For method rules each automated method needs its own mark in a Git-tracked file. |
+| `untested` | Return the missing citation to the author with its spec location and method if present. For method rules each automated method needs its own mark in a file that counts. |
 | `unrun` | A test cites the method but the project has no runner for it. Report the method and test location to the author. |
 | `test` | Run pending work as described below. |
 | `judgment` | A check that a person or an agent makes instead of a test. Judge it as described below once its `read` list names no missing file. |

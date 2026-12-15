@@ -239,6 +239,9 @@ mod tests {
         let page = std::fs::read_to_string("docs/contracts/runtime.md").unwrap();
         let block = |name: &str| page.split_once(&format!("```{name}\n")).unwrap().1.split_once("\n```").unwrap().0.to_string();
         let files: std::collections::BTreeMap<String, String> = serde_json::from_str(&block("project")).unwrap();
+        let corpus: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string("docs/contracts/conformance/projects.json").unwrap()).unwrap();
+        let shop = corpus.iter().find(|c| c["name"] == "shop").expect("the corpus holds the worked example");
+        assert_eq!(serde_json::to_value(&files).unwrap(), shop["project"], "the worked example is the corpus project `shop`");
         let files: Vec<_> = files.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
         let root = crate::verify::tests::repo("published-recipe", &files);
         let ws = crate::load(&[root.join("specs")], &root);
@@ -257,6 +260,7 @@ mod tests {
             ("adr shop/trust".into(), crate::verify::decision_hash(crate::links::find_decision(&ws.model, "shop/trust").unwrap())),
             ("event shop/Order/pay".into(), crate::verify::event_hash(&shop.machines[0], "pay")),
             ("meaning of shop/buy".into(), bought.review_inputs.iter().find(|i| i.role == "meaning").unwrap().digest.clone()),
+            ("meaning of shop/buy/refund".into(), refunded.judgments[0].inputs.iter().find(|i| i.role == "meaning").unwrap().digest.clone()),
         ];
         let entries = [
             ("check shop/buy[unit]", bought.fingerprints().next().unwrap().1.to_string(), bought.inputs()[0].to_vec()),

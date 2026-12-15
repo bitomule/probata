@@ -81,7 +81,7 @@ fn is_test(cx: &Context, file: &str) -> bool {
     })
 }
 
-/// The whole graph. With a verification context (the specs live in a git repository), every rule,
+/// The whole graph. With a verification context (the files under the root were read), every rule,
 /// event and test carries its state, computed by the same code as `probata status`; without one,
 /// states are `null` and no test is known. With a baseline, every item carries its change mark.
 pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Result<Value, String> {

@@ -15,15 +15,15 @@ rule "Validation finds the right specs and follows edits to their tests" {
     verify: [cli]
   }
 
-  rule "Follow edits to tracked tests" {
-    when: "A developer edits or deletes a tracked test without staging the change"
-    then: "On the next validation, report the current links and line numbers. Exclude untracked tests until Git knows them."
+  rule "Follow edits to tests" {
+    when: "A developer edits or deletes a test without staging the change"
+    then: "On the next validation, report the current links and line numbers. Exclude files that do not count, such as those a `.gitignore` or `.probataignore` ignores."
     verify: [cli]
   }
 }
 
 rule "Index implementation links" {
-  when: "A tracked file declares the components or rules it implements"
+  when: "A file that counts declares the components or rules it implements"
   then: "Keep implementation links distinct from tests. Resolve all references, reject unknown ones and reopen affected checks on edits, renames or removals. A rebuilt local index must give the same answer."
   verify: [cli]
 }

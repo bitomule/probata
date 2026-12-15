@@ -166,11 +166,11 @@ class Fingerprints(unittest.TestCase):
         ledger = self.root / ".probata/ledger/shop/methods/checkout/total/unit.json"
         before = ledger.read_text()
         self.write("specs/pay.probata", "docs/pay.json", "docs/protocol.md")
-        self.assertIn("contract `docs/protocol.md` of boundary `pay/charging` is not a versioned file", self.cli(2, "validate"))
+        self.assertIn("contract `docs/protocol.md` of boundary `pay/charging` is not a file that counts", self.cli(2, "validate"))
         self.assertEqual(ledger.read_text(), before)
         self.write("specs/pay.probata", "docs/protocol.md", "docs/pay.json")
         (self.root / "docs/pay.json").unlink()
-        self.assertIn("contract `docs/pay.json` of boundary `pay/charging` is not a versioned file", self.cli(2, "validate"))
+        self.assertIn("contract `docs/pay.json` of boundary `pay/charging` is not a file that counts", self.cli(2, "validate"))
         self.assertEqual(ledger.read_text(), before)
 
     # spec: verification/results-say-what-they-rest-on/adequacy-follows-the-marked-test-function [cli]

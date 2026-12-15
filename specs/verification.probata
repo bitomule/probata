@@ -12,7 +12,7 @@ rule "Reviewers can distinguish current results from work still to do" {
   }
 
   rule "Verify current inputs" {
-    when: "A runner needs a tracked input and a rule to produce a result"
+    when: "A runner needs an input that counts and a rule to produce a result"
     then: "Report an unreadable project if the required input is missing on disk. Refuse to credit a run if the rule changes during execution."
     verify: [cli]
   }
@@ -57,7 +57,7 @@ rule "People and agents judge what tests cannot" {
 
   rule "Record a judgment" {
     when: "A judge runs `probata judge <ref> met|unmet --method <name> --by agent|person --reasoning <text>`"
-    then: "Refuse a judge other than the method's. Record the verdict at a fingerprint of the rule's meaning and criteria, the method, its judge and the evidence files it names. An evidence file git tracks but that cannot be read from disk is named by validate, which lists the judgment as missing, and recording it is refused, even when the other evidence files are readable. Validate lists the judgment until it is recorded, again when any of those changes, and as failed while it is unmet. Pending judgments do not hold back the adequate review of the rule's tests."
+    then: "Refuse a judge other than the method's. Record the verdict at a fingerprint of the rule's meaning and criteria, the method, its judge and the evidence files it names. An evidence file that counts but cannot be read is named by validate, which lists the judgment as missing, and recording it is refused, even when the other evidence files are readable. Validate lists the judgment until it is recorded, again when any of those changes, and as failed while it is unmet. Pending judgments do not hold back the adequate review of the rule's tests."
     verify: [unit, cli]
   }
 
@@ -68,7 +68,7 @@ rule "People and agents judge what tests cannot" {
   }
 
   rule "A code judgment needs code to read" {
-    when: "An agent or a person method judges a rule whose scope matches no tracked file, or that has no code to read: no file is marked as implementing it, matches its scopes or belongs to its component"
+    when: "An agent or a person method judges a rule whose scope matches no file that counts, or that has no code to read: no file is marked as implementing it, matches its scopes or belongs to its component"
     then: "The specs stay valid before the code exists. Validate lists the judgment as missing, naming the scope that matches no file or saying there is no code to read, and recording it is refused until there is. A scope whose files are removed after a judgment reopens it the same way, and so does a file it reads that git still tracks but that cannot be read from disk, even when the other files it reads are readable."
     verify: [unit]
   }
@@ -89,7 +89,7 @@ rule "Results say what they rest on" {
 
   rule "Other components count through their contracts" {
     when: "A rule's component depends on another component"
-    then: "A change to the other component's boundaries or the contract files they name reopens the rule's checks; a change to its code does not, unless the runner runs a suite, whose tests can read any file. A contract that is not a versioned file, or that git tracks but that cannot be read from disk, stops validate and names it, so no result rests on it. For an extension method, files no component owns and the files that select its tests still count."
+    then: "A change to the other component's boundaries or the contract files they name reopens the rule's checks; a change to its code does not, unless the runner runs a suite, whose tests can read any file. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For an extension method, files no component owns and the files that select its tests still count."
     verify: [cli]
   }
 

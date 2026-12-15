@@ -44,6 +44,9 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 /// The files changed in the working tree and since the merge-base of HEAD with `base` (default:
 /// the upstream, else `main`), relative to `root`: one `git diff`, two when there is no upstream.
 pub fn changed_files(root: &Path, base: Option<&str>) -> Result<(String, Vec<String>), String> {
+    if git(root, &["rev-parse", "--git-dir"]).is_err() {
+        return Err(format!("--changed needs a git repository: {} is not in one", root.display()));
+    }
     let diff = |rev: &str| git(root, &["diff", "--name-only", "-z", "--relative", "--merge-base", rev, "--"]);
     let (rev, out) = match base {
         Some(b) => (b.to_string(), diff(b)?),
@@ -56,31 +59,6 @@ pub fn changed_files(root: &Path, base: Option<&str>) -> Result<(String, Vec<Str
     files.sort();
     files.dedup();
     Ok((rev, files))
-}
-
-/// Every file under `root`, for a root outside git: skips hidden folders, `target` and links.
-fn walk_files(root: &Path) -> Vec<String> {
-    fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            let path = e.path();
-            if e.file_type().is_ok_and(|t| t.is_symlink()) {
-                continue;
-            }
-            if path.is_dir() {
-                if !(name.starts_with('.') || name == "target" || name == "node_modules") {
-                    walk(base, &path, out);
-                }
-            } else if let Ok(rel) = path.strip_prefix(base) {
-                out.push(rel.to_string_lossy().to_string());
-            }
-        }
-    }
-    let mut out = vec![];
-    walk(root, root, &mut out);
-    out.sort();
-    out
 }
 
 /// A path as typed → relative to the root: as is when it exists under the root, else from the
@@ -221,24 +199,20 @@ fn proof_type(r: &Rule) -> String {
     }
 }
 
-/// The context of `scope`, as `probata.context/0` JSON. `cx` is `None` outside a git repository:
-/// then states, evidence and what reopens are `null`. Only the fingerprints of the
+/// The context of `scope`, as `probata.context/0` JSON. Only the fingerprints of the
 /// components in scope are computed, so only the files they hash are read.
-pub fn context(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context>, scope: &Scope) -> Result<Value, String> {
+pub fn context(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope: &Scope) -> Result<Value, String> {
     build(model, root, spec_files, cx, scope, true)
 }
 
 /// `scoped`: what reopens is asked only of the components in scope; otherwise of every one.
-fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context>, scope: &Scope, scoped: bool) -> Result<Value, String> {
-    let known: Vec<String> = match cx {
-        Some(cx) => cx.files.clone(),
-        None => walk_files(root),
-    };
+fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope: &Scope, scoped: bool) -> Result<Value, String> {
+    let known: &[String] = &cx.files;
     // The files asked about, and how each relates to the specs.
     let given: Vec<String> = match scope {
         Scope::Changed { files, .. } => files.clone(),
         Scope::Paths(ps) => {
-            let mut v: Vec<String> = ps.iter().flat_map(|p| expand(p, &known)).collect();
+            let mut v: Vec<String> = ps.iter().flat_map(|p| expand(p, known)).collect();
             v.sort();
             v.dedup();
             v
@@ -257,13 +231,11 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
         let mut l = FileLinks { owner: model.components.values().find(|c| owns(c, f)).map(|c| c.id.clone()), ..Default::default() };
         for c in model.components.values() {
             for r in c.rules.iter().filter(|r| crate::methods::scope(c,r).iter().any(|p|path_matches(p,f))
-                    || cx.is_some_and(|cx|cx.implementations.get(&format!("{}/{}",c.id,r.id)).is_some_and(|set|set.contains(f)))) {
+                    || cx.implementations.get(&format!("{}/{}",c.id,r.id)).is_some_and(|set|set.contains(f))) {
                 l.scoped_by.push(format!("{}/{}", c.id, r.id));
             }
         }
-        if let Some(cx) = cx {
-            l.cites = cx.marks.get(f).map(|m| m.iter().cloned().collect()).unwrap_or_default();
-        }
+        l.cites = cx.marks.get(f).map(|m| m.iter().cloned().collect()).unwrap_or_default();
         if let Some(fc) = canon(&root.join(f)) {
             let spec = spec_canon.iter().find(|(c, _)| c.as_ref() == Some(&fc)).map(|(_, p)| p.display().to_string());
             if let Some(spec) = spec {
@@ -302,9 +274,9 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
     let given_set: BTreeSet<String> = given.iter().cloned().collect();
     // Every answer below is about these components.
     let in_scope: BTreeSet<String> = why.keys().cloned().collect();
-    let reopened = match (cx, scope) {
-        (Some(cx), Scope::Paths(_) | Scope::Changed { .. }) => Some(reopens(cx, &given_set, scoped.then_some(&in_scope))?),
-        _ => None,
+    let reopened = match scope {
+        Scope::Paths(_) | Scope::Changed { .. } => Some(reopens(cx, &given_set, scoped.then_some(&in_scope))?),
+        Scope::Component(_) => None,
     };
     crate::timing::mark("reopens");
     if let Some(rs) = &reopened {
@@ -318,19 +290,16 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
     let whole = |c: &str| why.get(c).is_some_and(|w| w.iter().any(|t| matches!(*t, "owns" | "spec" | "component")));
     let listed = |c: &Component, r: &Rule| whole(&c.id) || touched.get(&c.id).is_some_and(|t| t.contains(&format!("{}/{}", c.id, r.id)));
     // States only for the rules listed.
-    let states: BTreeMap<String, verify::RuleStatus> = match cx {
-        Some(cx) => verify::status_where(cx, |reference| {
-            let c = comp_of(reference);
-            match (model.components.get(&c), verify::find_rule(model, reference)) {
-                (Some(comp), Some(r)) => why.contains_key(&c) && listed(comp, r),
-                _ => false,
-            }
-        })?
-        .into_iter()
-        .map(|s| (s.reference.clone(), s))
-        .collect(),
-        None => BTreeMap::new(),
-    };
+    let states: BTreeMap<String, verify::RuleStatus> = verify::status_where(cx, |reference| {
+        let c = comp_of(reference);
+        match (model.components.get(&c), verify::find_rule(model, reference)) {
+            (Some(comp), Some(r)) => why.contains_key(&c) && listed(comp, r),
+            _ => false,
+        }
+    })?
+    .into_iter()
+    .map(|s| (s.reference.clone(), s))
+    .collect();
     crate::timing::mark("states");
     let mut components = vec![];
     for (id, tags) in &why {
@@ -339,9 +308,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
         let mut rests: Vec<String> = vec![];
         for r in c.rules.iter().filter(|r| listed(c, r)) {
             let reference = format!("{}/{}", c.id, r.id);
-            let evidence: Option<Vec<String>> = cx.map(|cx| {
-                cx.cites.iter().filter(|(_, us)| us.contains(&reference)).map(|(f, _)| f.clone()).collect()
-            });
+            let evidence: Vec<String> = cx.cites.iter().filter(|(_, us)| us.contains(&reference)).map(|(f, _)| f.clone()).collect();
             let st = states.get(&reference);
             for l in &r.rests_on {
                 if !rests.contains(&l.path) {
@@ -421,7 +388,6 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: Option<&Context
     Ok(json!({
         "schema": SCHEMA,
         "root": root.display().to_string(),
-        "git": cx.is_some(),
         "scope": { "by": by, "component": component, "base": base, "files": given },
         "files": files,
         "uncovered": uncovered,
@@ -476,9 +442,8 @@ pub fn text(v: &Value) -> String {
         out.push('\n');
         for r in c["rules"].as_array().into_iter().flatten() {
             let ev = match r["proof"]["evidence"].as_array() {
-                None => "evidence unknown (no git)".to_string(),
-                Some(a) if a.is_empty() => "no evidence".to_string(),
-                Some(a) => a.iter().map(|f| short(&s(f))).collect::<Vec<_>>().join(", "),
+                Some(a) if !a.is_empty() => a.iter().map(|f| short(&s(f))).collect::<Vec<_>>().join(", "),
+                _ => "no evidence".to_string(),
             };
             let st = match (&r["state"], &r["why"]) {
                 (Value::Null, _) => "state unknown".to_string(),
@@ -593,7 +558,7 @@ mod tests {
     fn run(root: &Path, scope: Scope) -> Value {
         let (model, names) = specs(root);
         let cx = verify::context(&model, root).unwrap();
-        context(&model, root, &names, Some(&cx), &scope).unwrap()
+        context(&model, root, &names, &cx, &scope).unwrap()
     }
 
     fn paths(ps: &[&str]) -> Scope {
@@ -704,11 +669,8 @@ mod tests {
         assert_eq!(comp(&v, "pay")["reopens"], Value::Null);
         assert_eq!(comp(&v, "pay")["rules"][0]["proof"]["evidence"], json!([]));
         let (model, names) = specs(&root);
-        assert!(context(&model, &root, &names, None, &Scope::Component("nope".into())).is_err());
-        // Outside a repository: no states, no evidence.
-        let v = context(&model, &root, &names, None, &Scope::Component("pay".into())).unwrap();
-        assert_eq!((v["git"].clone(), comp(&v, "pay")["rules"][0]["state"].clone()), (json!(false), Value::Null));
-        assert_eq!(comp(&v, "pay")["rules"][0]["proof"]["evidence"], Value::Null);
+        let cx = verify::context(&model, &root).unwrap();
+        assert!(context(&model, &root, &names, &cx, &Scope::Component("nope".into())).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -742,7 +704,7 @@ mod tests {
             k
         };
         assert_eq!(v["schema"], json!("probata.context/0"));
-        assert_eq!(keys(&v), ["components", "files", "git", "root", "schema", "scope", "uncovered"]);
+        assert_eq!(keys(&v), ["components", "files", "root", "schema", "scope", "uncovered"]);
         assert_eq!(keys(&v["scope"]), ["base", "by", "component", "files"]);
         assert_eq!(keys(&v["files"][0]), ["cites", "covered", "file", "owner", "scoped_by", "spec_of"]);
         let shop = comp(&v, "shop");
@@ -753,7 +715,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The context reads through the marks cache and asks only the components in scope what
+    /// The context asks only the components in scope what
     /// reopens; the reference reads every file and asks every component. Same JSON, for every file,
     /// folder, component and a branch's changes, with runs passed, stale and never run.
     #[test]
@@ -775,12 +737,12 @@ mod tests {
         let changed = ["src/shop/a000.rs", "tests/hold_test.rs", "tests/order_test.rs", "tools/unit", "gone.rs"];
         scopes.push(Scope::Changed { base: "main".into(), files: changed.map(String::from).to_vec() });
         for s in &scopes {
-            let a = context(&ws.model, &root, &ws.files, Some(&scoped), s).unwrap();
-            let b = build(&ws.model, &root, &ws.files, Some(&full), s, false).unwrap();
+            let a = context(&ws.model, &root, &ws.files, &scoped, s).unwrap();
+            let b = build(&ws.model, &root, &ws.files, &full, s, false).unwrap();
             assert_eq!(a, b, "{s:?}");
         }
         // The comparison covers something: runs of rules and events, passed and stale.
-        let v = context(&ws.model, &root, &ws.files, Some(&scoped), &Scope::Changed { base: "main".into(), files: changed.map(String::from).to_vec() }).unwrap();
+        let v = context(&ws.model, &root, &ws.files, &scoped, &Scope::Changed { base: "main".into(), files: changed.map(String::from).to_vec() }).unwrap();
         let runs: BTreeSet<(String, String)> = v["components"].as_array().unwrap().iter()
             .flat_map(|c| c["reopens"].as_array().unwrap().iter().map(|r| (r["subject"].as_str().unwrap().to_string(), r["state"].as_str().unwrap().to_string())))
             .collect();

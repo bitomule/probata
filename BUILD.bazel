@@ -50,9 +50,9 @@ rust_binary(
 rust_test(
     name = "probata_test",
     size = "small",
-    compile_data = ["docs/reference.md"],
+    compile_data = ["docs/reference.md"] + glob(["docs/contracts/conformance/*.json"]),
     crate = ":lib",
-    data = glob(["examples/**/*.probata", "src/**/*.rs"], allow_empty = True) + [
+    data = glob(["examples/**/*.probata", "src/**/*.rs", "docs/contracts/conformance/*.json"], allow_empty = True) + [
         "docs/contracts/runtime.md",
         "docs/reference.md",
         "//examples/shop:specs",
@@ -88,7 +88,7 @@ rust_test(
     name = "preserve_order_test",
     size = "small",
     args = ["canonical::"],
-    compile_data = ["docs/reference.md"],
+    compile_data = ["docs/reference.md"] + glob(["docs/contracts/conformance/*.json"]),
     crate = ":lib_preserve_order",
     edition = "2024",
 )
@@ -171,6 +171,14 @@ sh_test(
     name = "fmt_contract_test",
     size = "small",
     srcs = ["tools/fmt_contract.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "rename_cli_test",
+    size = "small",
+    srcs = ["tools/rename_cli_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
 )

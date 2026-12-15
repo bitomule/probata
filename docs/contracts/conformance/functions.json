@@ -1,0 +1,408 @@
+[
+  {
+    "marks": [
+      9,
+      15
+    ],
+    "name": "rust-helper-constant-and-two-tests",
+    "path": "tests/cart.rs",
+    "slices": [
+      {
+        "digest": "3d0b1b98fde2f75cc2b9473a926ba03e",
+        "function": "total",
+        "mark": 9,
+        "part": "fn assert_total(t: u32) {\n    assert_eq!(t, LIMIT);\n}\n#[test]\nfn total() {\n    assert_total(cart::total());\n}\n\nuse crate::cart;\n\nconst LIMIT: u32 = 3;\n\n\n// spe\u0063:  [unit]\n\n// spe\u0063:  [unit]"
+      },
+      {
+        "digest": "6cd90caeeaa256f91888dc5f9b3974bd",
+        "function": "empty",
+        "mark": 15,
+        "part": "#[test]\nfn empty() {\n    let s = \"}\";\n    assert!(cart::empty(s));\n}\n\nuse crate::cart;\n\nconst LIMIT: u32 = 3;\n\n\n// spe\u0063:  [unit]\n\n// spe\u0063:  [unit]"
+      }
+    ],
+    "text": "use crate::cart;\n\nconst LIMIT: u32 = 3;\n\nfn assert_total(t: u32) {\n    assert_eq!(t, LIMIT);\n}\n\n// spe\u0063: shop/total [unit]\n#[test]\nfn total() {\n    assert_total(cart::total());\n}\n\n// spe\u0063: shop/empty [unit]\n#[test]\nfn empty() {\n    let s = \"}\";\n    assert!(cart::empty(s));\n}\n"
+  },
+  {
+    "marks": [
+      1
+    ],
+    "name": "rust-helper-named-as-a-value-and-by-recursion",
+    "path": "tests/value.rs",
+    "slices": [
+      {
+        "digest": "7b024a7f2490695fe7df6d7e82140d1d",
+        "function": "test",
+        "mark": 1,
+        "part": "#[test]\nfn test() { [1].iter().for_each(check); }\nfn check(n: &i32) { assert_eq!(*n, 1); helper(*n); }\nfn helper(n: i32) { if n > 1 { helper(n - 1); } }\n\n// spe\u0063:  [unit]"
+      }
+    ],
+    "text": "// spe\u0063: c/r [unit]\n#[test]\nfn test() { [1].iter().for_each(check); }\nfn check(n: &i32) { assert_eq!(*n, 1); helper(*n); }\nfn helper(n: i32) { if n > 1 { helper(n - 1); } }\nfn unused() {}\n"
+  },
+  {
+    "marks": [
+      8
+    ],
+    "name": "rust-every-definition-of-a-name-is-kept",
+    "path": "tests/names.rs",
+    "slices": [
+      {
+        "digest": "4f61cc83aa23311f7c91074638dc8a74",
+        "function": "uses",
+        "mark": 8,
+        "part": "    pub fn check(n: i32) { assert_eq!(n, 1); }\n    pub fn check(n: i32) { assert_eq!(n, 2); }\n#[test]\nfn uses() {\n    a::check(1);\n}\n\nmod a {\n}\nmod b {\n}\n\n// spe\u0063:  [unit]"
+      }
+    ],
+    "text": "mod a {\n    pub fn check(n: i32) { assert_eq!(n, 1); }\n}\nmod b {\n    pub fn check(n: i32) { assert_eq!(n, 2); }\n}\n\n// spe\u0063: c/r [unit]\n#[test]\nfn uses() {\n    a::check(1);\n}\n"
+  },
+  {
+    "marks": [
+      5,
+      11
+    ],
+    "name": "rust-a-macro-of-the-file-makes-the-test-count-whole",
+    "path": "tests/macros.rs",
+    "slices": [
+      {
+        "function": null,
+        "mark": 5
+      },
+      {
+        "digest": "159101b28a4cf61a282dbcc49c868d7c",
+        "function": "other",
+        "mark": 11,
+        "part": "#[test]\nfn other() {\n    assert!(true);\n}\n\n\n// spe\u0063:  [unit]\n\n// spe\u0063:  [unit]"
+      }
+    ],
+    "text": "macro_rules! check {\n    ($n:expr) => { assert_eq!($n, 1) };\n}\n\n// spe\u0063: c/r [unit]\n#[test]\nfn uses() {\n    check!(1);\n}\n\n// spe\u0063: c/other [unit]\n#[test]\nfn other() {\n    assert!(true);\n}\n"
+  },
+  {
+    "marks": [
+      1,
+      11
+    ],
+    "name": "rust-the-eight-line-reach-of-a-mark",
+    "path": "tests/reach.rs",
+    "slices": [
+      {
+        "digest": "ecfc7c6de7be22f74e240428d72e71dc",
+        "function": "within",
+        "mark": 1,
+        "part": "fn within() {}\n\n// spe\u0063:  [unit]\n\n\n\n\n\n\n\n\n// spe\u0063:  [unit]\n\n\n\n\n\n\n\n"
+      },
+      {
+        "function": null,
+        "mark": 11
+      }
+    ],
+    "text": "// spe\u0063: c/in [unit]\n\n\n\n\n\n\n\nfn within() {}\n\n// spe\u0063: c/out [unit]\n\n\n\n\n\n\n\n\nfn too_far() {}\n"
+  },
+  {
+    "marks": [
+      1
+    ],
+    "name": "rust-braces-that-never-balance-count-the-whole-file",
+    "path": "tests/open.rs",
+    "slices": [
+      {
+        "function": null,
+        "mark": 1
+      }
+    ],
+    "text": "// spe\u0063: c/r [unit]\n#[test]\nfn broken() {\n    assert!(true);\n"
+  },
+  {
+    "marks": [
+      1
+    ],
+    "name": "rust-braces-in-strings-and-comments-do-not-count",
+    "path": "tests/strings.rs",
+    "slices": [
+      {
+        "digest": "a49f5dffcee79e63f88e22454cb056e5",
+        "function": "quoted",
+        "mark": 1,
+        "part": "#[test]\nfn quoted() {\n    let a = \"{\"; // }}\n    let c = `x}`;\n    assert!(a.len() > 0);\n}\n\n// spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "// spe\u0063: c/r [unit]\n#[test]\nfn quoted() {\n    let a = \"{\"; // }}\n    let c = `x}`;\n    assert!(a.len() > 0);\n}\n\nfn after() {}\n"
+  },
+  {
+    "marks": [
+      1
+    ],
+    "name": "rust-a-brace-in-single-quotes-is-counted",
+    "path": "tests/chars.rs",
+    "slices": [
+      {
+        "digest": "57f3fa7d4b95d29d9a35ab5688c4b1fc",
+        "function": "quoted",
+        "mark": 1,
+        "part": "#[test]\nfn quoted() {\n    let b = '}';\n\n// spe\u0063:  [unit]\n    assert!(b == '}');\n}"
+      }
+    ],
+    "text": "// spe\u0063: c/r [unit]\n#[test]\nfn quoted() {\n    let b = '}';\n    assert!(b == '}');\n}\n"
+  },
+  {
+    "marks": [
+      1
+    ],
+    "name": "rust-a-line-that-closes-more-than-it-opens-counts-the-whole-file",
+    "path": "tests/closes.rs",
+    "slices": [
+      {
+        "function": null,
+        "mark": 1
+      }
+    ],
+    "text": "// spe\u0063: c/r [unit]\nfn bad() { } }\nfn good() {}\n"
+  },
+  {
+    "marks": [
+      2
+    ],
+    "name": "rust-a-stray-brace-before-the-function-does-not-matter",
+    "path": "tests/extra.rs",
+    "slices": [
+      {
+        "digest": "bbd1b719a063b7576232d60fc85c51ee",
+        "function": "x",
+        "mark": 2,
+        "part": "#[test]\nfn x() {}\n\n}\n// spe\u0063:  [unit]"
+      }
+    ],
+    "text": "}\n// spe\u0063: c/r [unit]\n#[test]\nfn x() {}\n"
+  },
+  {
+    "marks": [
+      3
+    ],
+    "name": "rust-modifiers-and-names-in-any-letter",
+    "path": "tests/modifiers.rs",
+    "slices": [
+      {
+        "digest": "59a8b071d52a46e23bb7ef564d2dfa80",
+        "function": "año",
+        "mark": 3,
+        "part": "pub(crate) async fn ayuda() { assert!(true); }\n#[test]\nasync fn año() {\n    ayuda().await;\n}\n\n\n// spe\u0063:  [unit]"
+      }
+    ],
+    "text": "pub(crate) async fn ayuda() { assert!(true); }\n\n// spe\u0063: c/r [unit]\n#[test]\nasync fn año() {\n    ayuda().await;\n}\n"
+  },
+  {
+    "marks": [
+      1
+    ],
+    "name": "rust-crlf-is-read-as-lf-and-the-reference-of-the-mark-is-left-out",
+    "path": "tests/crlf.rs",
+    "slices": [
+      {
+        "digest": "f78b3a1b091f9ea838ffb442e68ad529",
+        "function": "total",
+        "mark": 1,
+        "part": "#[test]\nfn total() {\n    assert!(true);\n}\n\n// spe\u0063:  [unit]"
+      }
+    ],
+    "text": "// spe\u0063: shop/total [unit]\r\n#[test]\r\nfn total() {\r\n    assert!(true);\r\n}\r\n"
+  },
+  {
+    "marks": [
+      8
+    ],
+    "name": "swift-func-in-a-class",
+    "path": "Tests/CartTests.swift",
+    "slices": [
+      {
+        "digest": "b3b1d55879e407d97b30eb35b45211ef",
+        "function": "testTotal",
+        "mark": 8,
+        "part": "    private func assertTotal(_ n: Int) {\n        XCTAssertEqual(n, 3)\n    }\n    func testTotal() {\n        assertTotal(total())\n    }\n\nimport XCTest\n\nfinal class CartTests: XCTestCase {\n\n    // spe\u0063:  [unit]\n\n}"
+      }
+    ],
+    "text": "import XCTest\n\nfinal class CartTests: XCTestCase {\n    private func assertTotal(_ n: Int) {\n        XCTAssertEqual(n, 3)\n    }\n\n    // spe\u0063: shop/total [unit]\n    func testTotal() {\n        assertTotal(total())\n    }\n\n    func testOther() {\n        XCTAssertTrue(true)\n    }\n}\n"
+  },
+  {
+    "marks": [
+      11
+    ],
+    "name": "go-func",
+    "path": "cart_test.go",
+    "slices": [
+      {
+        "digest": "3d4bc995c3156ab66c9dc7dfc5f02367",
+        "function": "TestTotal",
+        "mark": 11,
+        "part": "func assertTotal(t *testing.T, n int) {\n\tif n != 3 {\n\t\tt.Fatal(n)\n\t}\n}\nfunc TestTotal(t *testing.T) {\n\tassertTotal(t, Total())\n}\n\npackage cart\n\nimport \"testing\"\n\n\n// spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "package cart\n\nimport \"testing\"\n\nfunc assertTotal(t *testing.T, n int) {\n\tif n != 3 {\n\t\tt.Fatal(n)\n\t}\n}\n\n// spe\u0063: shop/total [unit]\nfunc TestTotal(t *testing.T) {\n\tassertTotal(t, Total())\n}\n\nfunc TestOther(t *testing.T) {}\n"
+  },
+  {
+    "marks": [
+      5,
+      11
+    ],
+    "name": "javascript-a-function-line-and-an-arrow-that-no-scan-reads",
+    "path": "cart.test.js",
+    "slices": [
+      {
+        "digest": "23718cd6cd19f0ef806f5bcd8dcf2c5f",
+        "function": "totalIsThree",
+        "mark": 5,
+        "part": "function assertTotal(n) {\n  expect(n).toBe(3);\n}\nfunction totalIsThree() {\n  assertTotal(cart.total());\n}\n\n\n// spe\u0063:  [unit]\ntest('total', totalIsThree);\n\n// spe\u0063:  [unit]\ntest('other', () => {\n  expect(1).toBe(1);\n});"
+      },
+      {
+        "function": null,
+        "mark": 11
+      }
+    ],
+    "text": "function assertTotal(n) {\n  expect(n).toBe(3);\n}\n\n// spe\u0063: shop/total [unit]\nfunction totalIsThree() {\n  assertTotal(cart.total());\n}\ntest('total', totalIsThree);\n\n// spe\u0063: shop/other [unit]\ntest('other', () => {\n  expect(1).toBe(1);\n});\n"
+  },
+  {
+    "marks": [
+      7
+    ],
+    "name": "typescript-exported-async-function",
+    "path": "cart.test.ts",
+    "slices": [
+      {
+        "digest": "8b64a9b6f650c2524fa0f3f97a608713",
+        "function": "checksTotal",
+        "mark": 7,
+        "part": "export function assertTotal(n: number): void {\n  expect(n).toBe(3);\n}\nexport async function checksTotal(): Promise<void> {\n  assertTotal(await total());\n}\n\nimport { total } from './cart';\n\n\n// spe\u0063:  [unit]"
+      }
+    ],
+    "text": "import { total } from './cart';\n\nexport function assertTotal(n: number): void {\n  expect(n).toBe(3);\n}\n\n// spe\u0063: shop/total [unit]\nexport async function checksTotal(): Promise<void> {\n  assertTotal(await total());\n}\n"
+  },
+  {
+    "marks": [
+      6
+    ],
+    "name": "python-def-and-its-helper",
+    "path": "tests/test_cart.py",
+    "slices": [
+      {
+        "digest": "fa169104389d7ca7df5aefbf5adfa9d5",
+        "function": "test_total",
+        "mark": 6,
+        "part": "def check(t):\n    assert t == 3\ndef test_total():\n    check(cart.total())\n\nimport cart\n\n\n# spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "import cart\n\ndef check(t):\n    assert t == 3\n\n# spe\u0063: shop/total [unit]\ndef test_total():\n    check(cart.total())\n\ndef test_other():\n    assert True\n"
+  },
+  {
+    "marks": [
+      3,
+      8
+    ],
+    "name": "python-a-decorator-belongs-to-its-function-and-a-comment-does-not",
+    "path": "tests/test_decorated.py",
+    "slices": [
+      {
+        "digest": "047d3e8778adcebde6e0b1c0825b2a87",
+        "function": "test_total",
+        "mark": 3,
+        "part": "@pytest.mark.slow\ndef test_total():\n    assert True\n\nimport pytest\n\n# spe\u0063:  [unit]\n\n# spe\u0063:  [unit]\n# plain comment"
+      },
+      {
+        "digest": "9a62626a806b995ec0ec1b084854fde6",
+        "function": "test_other",
+        "mark": 8,
+        "part": "def test_other():\n    assert True\n\nimport pytest\n\n# spe\u0063:  [unit]\n\n# spe\u0063:  [unit]\n# plain comment"
+      }
+    ],
+    "text": "import pytest\n\n# spe\u0063: shop/total [unit]\n@pytest.mark.slow\ndef test_total():\n    assert True\n\n# spe\u0063: shop/other [unit]\n# plain comment\ndef test_other():\n    assert True\n"
+  },
+  {
+    "marks": [
+      3,
+      7
+    ],
+    "name": "python-a-test-that-takes-fixtures-counts-the-whole-file",
+    "path": "tests/test_fixture.py",
+    "slices": [
+      {
+        "function": null,
+        "mark": 3
+      },
+      {
+        "digest": "af4f094c1ba518a5e2f6ef1fc16e5826",
+        "function": "test_method",
+        "mark": 7,
+        "part": "    def test_method(self):\n        assert True\n\nimport cart\n\n# spe\u0063:  [unit]\n\n# spe\u0063:  [unit]\nclass Suite:"
+      }
+    ],
+    "text": "import cart\n\n# spe\u0063: shop/total [unit]\ndef test_total(basket):\n    assert cart.total(basket) == 3\n\n# spe\u0063: shop/method [unit]\nclass Suite:\n    def test_method(self):\n        assert True\n"
+  },
+  {
+    "marks": [
+      1
+    ],
+    "name": "python-nested-and-blank-lines-inside-a-body",
+    "path": "tests/test_nested.py",
+    "slices": [
+      {
+        "digest": "590a0d5de812775741df82a9ded8a7a4",
+        "function": "test_total",
+        "mark": 1,
+        "part": "def test_total():\n    def inner():\n        return 1\n\n    assert inner() == 1\n\n# spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "# spe\u0063: shop/total [unit]\ndef test_total():\n    def inner():\n        return 1\n\n    assert inner() == 1\n\ndef test_other():\n    assert True\n"
+  },
+  {
+    "marks": [
+      2
+    ],
+    "name": "java-methods-have-no-keyword-the-scan-reads",
+    "path": "src/test/java/CartTest.java",
+    "slices": [
+      {
+        "function": null,
+        "mark": 2
+      }
+    ],
+    "text": "class CartTest {\n    // spe\u0063: shop/total [unit]\n    @Test\n    public void total() {\n        assertEquals(3, total());\n    }\n}\n"
+  },
+  {
+    "marks": [
+      2
+    ],
+    "name": "kotlin-fun-is-not-a-keyword-of-the-scan",
+    "path": "src/test/kotlin/CartTest.kt",
+    "slices": [
+      {
+        "function": null,
+        "mark": 2
+      }
+    ],
+    "text": "class CartTest {\n    // spe\u0063: shop/total [unit]\n    @Test\n    fun total() {\n        assertEquals(3, total())\n    }\n}\n"
+  },
+  {
+    "marks": [
+      3
+    ],
+    "name": "c-has-no-keyword-the-scan-reads",
+    "path": "tests/cart_test.c",
+    "slices": [
+      {
+        "function": null,
+        "mark": 3
+      }
+    ],
+    "text": "#include <assert.h>\n\n// spe\u0063: shop/total [unit]\nint main(void) {\n    assert(total() == 3);\n    return 0;\n}\n"
+  },
+  {
+    "marks": [
+      1
+    ],
+    "name": "an-unknown-extension-counts-whole",
+    "path": "tests/cart_test.rb",
+    "slices": [
+      {
+        "function": null,
+        "mark": 1
+      }
+    ],
+    "text": "# spe\u0063: shop/total [unit]\ndef test_total\n  assert_equal 3, total\nend\n"
+  }
+]

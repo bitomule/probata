@@ -22,7 +22,7 @@ fn warning(loc: &Loc, code: &'static str, message: String) -> Diagnostic {
     d
 }
 
-/// W113 from the model alone; W112 also needs the versioned files under the root.
+/// W113 from the model alone; W112 also needs the counted files under the root.
 pub fn check(model: &Model, files: Option<&[String]>, limits: &Limits) -> Vec<Diagnostic> {
     let mut out = vec![];
     if let Some(files) = files {
@@ -93,7 +93,7 @@ mod tests {
         assert_eq!(ws.iter().map(|d| d.code).collect::<Vec<_>>(), ["W112"], "{ws:?}");
         assert_eq!((ws[0].file.as_str(), ws[0].pos.line), ("x.probata", 2));
         assert!(ws[0].message.contains("owns 4 files, more than 3"), "{}", ws[0].message);
-        assert!(check(&m, None, &limits).is_empty(), "no versioned files, no count");
+        assert!(check(&m, None, &limits).is_empty(), "no counted files, no count");
         let unrun = model(&SPEC.replace("method unit;", "method unit;\nmethod look;").replace("verify: [unit]", "verify: [look]"));
         assert!(check(&unrun, Some(&files(9)), &limits).is_empty(), "no check runs, nothing reopens");
     }

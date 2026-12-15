@@ -78,7 +78,7 @@ pub struct Component {
     pub rules: Vec<Rule>,
     pub machines: Vec<Machine>,
     pub decisions: Vec<Decision>,
-    /// `owns rest`: it owns every versioned file no other component owns.
+    /// `owns rest`: it owns every counted file no other component owns.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owns_rest: Option<Loc>,
     /// Files its specs regenerate.

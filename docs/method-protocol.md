@@ -149,19 +149,19 @@ Use the suite runner's JUnit mode when test-level identities are available.
 Both `inputs` and `selectors` accept arrays of project-relative patterns.
 A matched selector affects both the test result and the review, since a
 file such as BUILD.bazel can change which tests run. Ordinary shared inputs
-only affect execution. The host checks both lists against tracked files.
+only affect execution. The host checks both lists against the files that count.
 The runner receives neither list. Executable name, bytes, remaining settings,
 linked files and any linked decisions also participate in the review.
 
 A runner that sets `suite` (a non-empty value the runner receives as is, such
 as Bazel's `["//..."]`) runs tests no mark names, and the host cannot tell
-which files they read. Each of its checks then rests on every tracked file
+which files they read. Each of its checks then rests on every file that counts
 outside .probata/ but the specs, whoever owns it: a change only a suite test
 reads reopens the checks, so a plain `probata validate` runs the suite again.
 
 ## Trusted CI exchange · probata.results/1
 
-In a trusted checkout export to a **new** file outside versioned inputs.
+In a trusted checkout export to a **new** file outside the files that count.
 
 ```sh
 probata validate --all --report /tmp/probata-ci.json

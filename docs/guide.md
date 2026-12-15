@@ -439,7 +439,7 @@ component checkout {
 - Paths are relative to the root that `coverage` measures, with `/`, and without `.` or `..`.
 
 The **deletion test** asks: if this code were deleted, which spec would say something is missing?
-`probata coverage` sorts every file git tracks under the root into three groups: files that cite a
+`probata coverage` sorts every file that counts under the root into three groups: files that cite a
 rule (with a mark or an implementation link), files a component owns but that cite no rule, and
 files no spec answers for at all.
 
@@ -448,7 +448,7 @@ probata coverage --root examples/shop
 ```
 
 ```text
-Coverage of examples/shop (8 versioned files)
+Coverage of examples/shop (8 counted files)
 
 Rules
   checkout/shipping-price            — no artifact cites it
@@ -460,7 +460,7 @@ Rules
 Machines (transitions cited by event)
   checkout/Order   [pay ✓, ship ·, deliver ·, cancel ·]
 
-Deletion test (versioned files, without specs)
+Deletion test (counted files, without specs)
   cites a rule             3 files     41 lines
   owned, no rule cited      1 file     27 lines   src/checkout/order.rs
   no spec at all           2 files     15 lines   src/checkout/generated/api.rs, src/legacy/coupons.rs
@@ -479,7 +479,7 @@ a test. `order.rs` belongs to `checkout` but cites no rule. `coupons.rs` is code
 for: either it needs a spec or it can go. The errors make the command fail; a `C008` warning alone
 would not.
 
-Only files git tracks count, so the result is the same on every machine. A file can belong to one
+Only the files that count are read (see [Files and bytes](reference.md#files-and-bytes)), so the result is the same on every machine. A file can belong to one
 component only; an `owns` that matches nothing, a file owned by two components, or a file both
 owned and exempt are errors.
 

@@ -61,11 +61,13 @@ fn resolved(p: &Path) -> Result<PathBuf, String> {
 }
 
 /// The `.probata` files under `paths` at `rev`, with their text, named as reading the folder names
-/// them (each given path joined with the file's place under it), skipping the folders `check`
-/// skips. Three `git` calls whatever the number of files: the revision, the file list, and every
-/// file's text in one batch. Nothing is checked out.
-pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<Vec<(String, String)>, String> {
-    let Some(first) = paths.first() else { return Ok(vec![]) };
+/// them (each given path joined with the file's place under it), and the diagnostics of the ones
+/// the folder reader would refuse (`P000`). The files are the ones reading the folder reads: the
+/// folders `check` skips and the files the `.gitignore` and `.probataignore` files of the commit ignore
+/// are left out. Four `git` calls whatever the number of files: the revision, the file list, and every
+/// text in one batch. Nothing is checked out.
+pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>, Vec<crate::diag::Diagnostic>), String> {
+    let Some(first) = paths.first() else { return Ok((vec![], vec![])) };
     let first = resolved(first)?;
     let dir = if first.is_dir() { first.clone() } else { first.parent().map(Path::to_path_buf).unwrap_or(first.clone()) };
     let top = PathBuf::from(String::from_utf8_lossy(&git(&dir, &["rev-parse", "--show-toplevel"], None)?).trim());
@@ -81,30 +83,54 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<Vec<(String, String)>,
     let mut args: Vec<String> = ["ls-tree", "-r", "-z", "--full-name", "--name-only", &commit, "--"].map(String::from).to_vec();
     args.extend(given.iter().map(|(_, inside)| if inside.as_os_str().is_empty() { ".".to_string() } else { inside.display().to_string() }));
     let listed = git(&top, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
-    let mut names: BTreeMap<PathBuf, String> = BTreeMap::new();
-    for full in String::from_utf8_lossy(&listed).split('\0').filter(|n| n.ends_with(".probata")) {
-        let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, below))) else { continue };
-        let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
-        if !skipped {
-            let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
-            names.insert(name, full.to_string());
+    let listed = String::from_utf8_lossy(&listed);
+    let is_ignore_file = |full: &str| Path::new(full).file_name().is_some_and(|n| n == crate::folder::IGNORE_FILE || n == ".gitignore");
+    let mut wanted: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
+    let mut specs: Vec<(PathBuf, String, PathBuf, PathBuf)> = vec![];
+    for full in listed.split('\0').filter(|n| n.ends_with(".probata") || is_ignore_file(n)) {
+        let Some((as_given, inside, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, inside, below))) else { continue };
+        wanted.insert(full.to_string(), None);
+        if full.ends_with(".probata") {
+            let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
+            if !skipped {
+                let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
+                specs.push((name, full.to_string(), inside.clone(), below.to_path_buf()));
+            }
         }
     }
-    let request: String = names.values().map(|n| format!("{commit}:{n}\n")).collect();
+    let request: String = wanted.keys().map(|n| format!("{commit}:{n}\n")).collect();
     let out = git(&top, &["cat-file", "--batch"], Some(request.as_bytes()))?;
-    let texts = split_batch(&out)?;
-    Ok(names.into_keys().map(|n| n.display().to_string()).zip(texts).collect())
+    let bytes: BTreeMap<String, Vec<u8>> = wanted.into_keys().zip(split_batch(&out)?).collect();
+    let (mut texts, mut diags) = (BTreeMap::new(), vec![]);
+    for (name, full, inside, below) in specs {
+        let ignores = crate::folder::Ignores::new(|folder, file| bytes.get(&inside.join(folder).join(file).display().to_string()).map(|b| String::from_utf8_lossy(b).into_owned()));
+        if ignores.skips(&below) {
+            continue;
+        }
+        let shown = name.display().to_string();
+        match crate::folder::spec_text(bytes[&full].clone()) {
+            Ok(text) => {
+                texts.insert(name, text);
+            }
+            Err(e) => {
+                let mut d = crate::diag::Diagnostic::error(Default::default(), "P000", format!("cannot read: {e}"));
+                d.file = shown;
+                diags.push(d);
+            }
+        }
+    }
+    Ok((texts.into_iter().map(|(n, t)| (n.display().to_string(), t)).collect(), diags))
 }
 
 /// The objects of `git cat-file --batch`: `<sha> <type> <size>\n<bytes>\n` each.
-fn split_batch(mut out: &[u8]) -> Result<Vec<String>, String> {
+fn split_batch(mut out: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut texts = vec![];
     while !out.is_empty() {
         let nl = out.iter().position(|b| *b == b'\n').ok_or("git cat-file: a header without its end")?;
         let header = String::from_utf8_lossy(&out[..nl]).to_string();
         let size: usize = header.rsplit(' ').next().and_then(|x| x.parse().ok()).ok_or_else(|| format!("git cat-file: `{header}`"))?;
         let body = out.get(nl + 1..nl + 1 + size).ok_or("git cat-file: a short object")?;
-        texts.push(String::from_utf8_lossy(body).into_owned());
+        texts.push(body.to_vec());
         out = out.get(nl + 2 + size..).unwrap_or(&[]);
     }
     Ok(texts)
@@ -121,15 +147,21 @@ pub struct Baseline {
 impl Baseline {
     /// A baseline from spec files a caller already holds (a library, an editor): no git, no disk.
     pub fn from_sources(rev: &str, sources: &[(String, String)]) -> Baseline {
+        Baseline::from_read(rev, sources, &[])
+    }
+
+    /// A baseline from spec files and the diagnostics of the ones that could not be read.
+    pub fn from_read(rev: &str, sources: &[(String, String)], unread: &[crate::diag::Diagnostic]) -> Baseline {
         let (model, diags) = crate::analyze(sources);
-        let errors = diags.iter().filter(|d| d.severity == crate::diag::Severity::Error).count();
+        let errors = diags.iter().chain(unread).filter(|d| d.severity == crate::diag::Severity::Error).count();
         Baseline { rev: rev.to_string(), model, errors }
     }
 }
 
 /// The baseline at a git revision: the CLI's edge, where git is read.
 pub fn baseline(rev: &str, paths: &[PathBuf]) -> Result<Baseline, String> {
-    Ok(Baseline::from_sources(rev, &sources_at(rev, paths)?))
+    let (sources, unread) = sources_at(rev, paths)?;
+    Ok(Baseline::from_read(rev, &sources, &unread))
 }
 
 // ---------- meanings ----------
@@ -464,7 +496,7 @@ mod tests {
     #[test]
     fn a_batch_of_objects_is_split_by_size() {
         let out = b"abc blob 5\nhe\nlo\ndef blob 0\n\nghi blob 2\nok\n";
-        assert_eq!(split_batch(out).unwrap(), ["he\nlo", "", "ok"]);
+        assert_eq!(split_batch(out).unwrap(), [b"he\nlo".to_vec(), vec![], b"ok".to_vec()]);
     }
 
     fn model(src: &str) -> Model {

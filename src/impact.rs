@@ -13,7 +13,7 @@ fn implements_refs(line: &str) -> Option<(usize, &str)> {
     let trimmed = line.trim_start();
     let rest = ["//!", "//", "#", "--", "/*!", "/*", "*", "<!--", ";"]
         .iter()
-        .find_map(|prefix| trimmed.strip_prefix(prefix)?.trim_start().strip_prefix("implements:"))?;
+        .find_map(|prefix| trimmed.strip_prefix(prefix)?.trim_start_matches(['/', '*', '!', '#', '-', ';']).trim_start().strip_prefix("implements:"))?;
     let rest = rest.trim_end().trim_end_matches("*/").trim_end_matches("-->").trim();
     Some((rest.as_ptr() as usize - line.as_ptr() as usize, rest))
 }
@@ -88,4 +88,20 @@ pub fn expand(model: &Model, direct: &Index) -> Index {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_implements_mark_opens_like_a_spec_mark() {
+        for opener in ["//", "///", "//!", "/*", "/**", "/*!", "#", "##", "--", ";;", " *", "<!--"] {
+            let line = format!("{opener} implements: shop/price");
+            assert_eq!(scan("f", &line).len(), 1, "{opener}");
+        }
+        for not in ["let x = 1; // implements: shop/price", "implements: shop/price", "\"// implements: a/b\""] {
+            assert!(scan("f", not).is_empty(), "{not}");
+        }
+    }
 }

@@ -1,5 +1,5 @@
 //! `probata coverage`: which artifacts cite which rules, and the deletion test —
-//! how much versioned code no spec answers for.
+//! how much code no spec answers for.
 //!
 //! Deterministic by construction: only the files that count under the root (`folder::files`) are read,
 //! paths are relative to that root, and ownership comes only from `owns`/`owns not`.
@@ -116,15 +116,31 @@ pub fn scan_marks(file: &str, text: &str) -> (Vec<Mark>, Vec<(u32, String)>) {
                 ));
                 continue;
             }
-            let method = rest.split_whitespace().nth(1)
-                .and_then(|s| s.trim_end_matches("*/").trim_end_matches("-->").strip_prefix('['))
-                .and_then(|s| s.strip_suffix(']'))
-                .filter(|s| crate::model::is_kebab(s))
-                .map(str::to_owned);
-            out.push(Mark { method, file: file.to_string(), line: i as u32 + 1, reference: word.to_string() });
+            let methods = listed_methods(rest);
+            let reference = word.to_string();
+            let mark = |method: Option<String>| Mark { method, file: file.to_string(), line: i as u32 + 1, reference: reference.clone() };
+            if methods.is_empty() {
+                out.push(mark(None));
+            }
+            out.extend(methods.into_iter().map(|m| mark(Some(m))));
         }
     }
     (out, bad)
+}
+
+/// The methods a mark names after its reference: `[unit]` or `[unit, cli]`, with a comment closer
+/// allowed after the bracket. Nothing when the bracket is missing, unclosed or holds a name that
+/// is not a method.
+fn listed_methods(rest: &str) -> Vec<String> {
+    let after_reference = rest.find(char::is_whitespace).map_or("", |at| &rest[at..]);
+    let Some(inside) = after_reference.trim_start().strip_prefix('[').and_then(|s| s.split_once(']')).map(|x| x.0) else { return vec![] };
+    let names: Vec<&str> = inside.split(',').map(str::trim).collect();
+    if names.iter().all(|n| crate::model::is_kebab(n)) {
+        let mut seen = BTreeSet::new();
+        names.into_iter().filter(|n| seen.insert(*n)).map(str::to_owned).collect()
+    } else {
+        vec![]
+    }
 }
 
 /// Keeps the first occurrence of each item, in order.
@@ -187,7 +203,7 @@ impl Problem {
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub root: String,
-    pub versioned_files: usize,
+    pub counted_files: usize,
     pub rules: Vec<RuleCoverage>,
     pub machines: Vec<MachineCoverage>,
     pub files: Vec<FileCoverage>,
@@ -212,7 +228,7 @@ impl Report {
     }
 }
 
-/// C001: every `owns` and `owns not` must match a versioned file; reported where it is declared.
+/// C001: every `owns` and `owns not` must match a counted file; reported where it is declared.
 fn unmatched_owns(model: &Model, files: &[String]) -> Vec<Problem> {
     let mut out = vec![];
     for c in model.components.values() {
@@ -223,7 +239,7 @@ fn unmatched_owns(model: &Model, files: &[String]) -> Vec<Problem> {
                     o.loc.file.clone(),
                     o.loc.line,
                     "C001",
-                    format!("`{kw} {}` of `{}` matches no versioned file", o.path, c.id),
+                    format!("`{kw} {}` of `{}` matches no file that counts", o.path, c.id),
                 ));
             }
         }
@@ -231,8 +247,8 @@ fn unmatched_owns(model: &Model, files: &[String]) -> Vec<Problem> {
     out
 }
 
-/// C012: a scope that matches no versioned file; C013: a `regenerates` that matches none or a file
-/// its component does not own; C014: a boundary contract that is not a versioned file.
+/// C012: a scope that matches no file that counts; C013: a `regenerates` that matches none or a file
+/// its component does not own; C014: a boundary contract that is not a file that counts.
 fn unmatched_paths(model: &Model, files: &[String]) -> Vec<Problem> {
     let mut out = vec![];
     for c in model.components.values() {
@@ -241,14 +257,14 @@ fn unmatched_paths(model: &Model, files: &[String]) -> Vec<Problem> {
             .chain(c.rules.iter().flat_map(|r| r.scopes.iter().map(|s| (s, (r.loc.file.clone(), r.loc.line)))));
         for (s, (file, line)) in scopes {
             if !files.iter().any(|f| path_matches(s, f)) {
-                out.push(Problem::error(file, line, "C012", format!("`scope {s}` of `{}` matches no versioned file", c.id)));
+                out.push(Problem::error(file, line, "C012", format!("`scope {s}` of `{}` matches no file that counts", c.id)));
             }
         }
         for g in &c.regenerates {
             let matched: Vec<&String> = files.iter().filter(|f| path_matches(&g.path, f)).collect();
             let foreign = matched.iter().find(|f| !crate::boundaries::owns(model, c, f));
             let msg = match (matched.is_empty(), foreign) {
-                (true, _) => format!("`regenerates {}` of `{}` matches no versioned file", g.path, c.id),
+                (true, _) => format!("`regenerates {}` of `{}` matches no file that counts", g.path, c.id),
                 (false, Some(f)) => format!("`regenerates {}` of `{}` matches `{f}`, which `{}` does not own", g.path, c.id, c.id),
                 _ => continue,
             };
@@ -256,7 +272,7 @@ fn unmatched_paths(model: &Model, files: &[String]) -> Vec<Problem> {
         }
         for b in &c.boundaries {
             if let Some(contract) = crate::boundaries::contract(b).filter(|p| !files.contains(p)) {
-                out.push(Problem::error(b.loc.file.clone(), b.loc.line, "C014", format!("contract `{contract}` of boundary `{}` is not a versioned file", b.id)));
+                out.push(Problem::error(b.loc.file.clone(), b.loc.line, "C014", format!("contract `{contract}` of boundary `{}` is not a file that counts", b.id)));
             }
         }
     }
@@ -303,7 +319,7 @@ fn resolve(model: &Model, r: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A versioned file's text, where marks are looked for: not a spec, not binary, not over 4 MiB
+/// A counted file's text, where marks are looked for: not a spec, not binary, not over 4 MiB
 /// (not code a spec answers for), and readable.
 fn markable_text(root: &Path, f: &str) -> Option<String> {
     if f.ends_with(".probata") {
@@ -316,7 +332,7 @@ fn markable_text(root: &Path, f: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The marks of one versioned file, unresolved, as `report` scans them; `None` when it cannot be
+/// The marks of one counted file, unresolved, as `report` scans them; `None` when it cannot be
 /// read.
 fn scan_file(root: &Path, f: &str) -> Option<Vec<Mark>> {
     if f.ends_with(".probata") {
@@ -338,7 +354,7 @@ pub fn resolves(model: &Model, r: &str) -> bool {
 }
 
 /// The files that count under `root` and the marks they hold.
-pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
+pub fn counted_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
     let files = crate::folder::files(root)?;
     let marks = files.iter().flat_map(|f| scan_file(root, f).unwrap_or_default()).collect();
     Ok((files, marks))
@@ -371,12 +387,12 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         model.components.values().flat_map(|c| c.exempt.iter().map(move |e| (e, c.id.as_str()))).collect();
     for (e, _) in &exempts {
         if !files.iter().any(|f| path_matches(&e.path, f)) {
-            problems.push(Problem::error(e.loc.file.clone(), e.loc.line, "C004", format!("`exempt {}` matches no versioned file", e.path)));
+            problems.push(Problem::error(e.loc.file.clone(), e.loc.line, "C004", format!("`exempt {}` matches no file that counts", e.path)));
         }
     }
     let is_exempt = |f: &str| exempts.iter().any(|(e, _)| path_matches(&e.path, f));
 
-    // Marks in every versioned text file except the specs themselves.
+    // Marks in every text file that counts except the specs themselves.
     let mut marks = vec![];
     let mut file_rows = vec![];
     for f in &files {
@@ -448,11 +464,11 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         }
     }
     marks.retain(|m| resolve(model, &m.reference).is_ok());
-    Ok(Report { root: root.display().to_string(), versioned_files: files.len(), rules, machines, files: file_rows, problems, marks })
+    Ok(Report { root: root.display().to_string(), counted_files: files.len(), rules, machines, files: file_rows, problems, marks })
 }
 
 pub fn print(rep: &Report) {
-    println!("Coverage of {} ({} versioned files)\n", rep.root, rep.versioned_files);
+    println!("Coverage of {} ({} counted files)\n", rep.root, rep.counted_files);
     println!("Rules");
     let w = rep.rules.iter().map(|r| r.reference.len()).max().unwrap_or(0);
     for r in &rep.rules {
@@ -472,7 +488,7 @@ pub fn print(rep: &Report) {
     }
     let t = rep.tiers();
     let total: usize = t.iter().map(|x| x.1).sum();
-    println!("\nDeletion test (versioned files, without specs)");
+    println!("\nDeletion test (counted files, without specs)");
     let names = ["cites a rule", "owned, no rule cited", "no spec at all"];
     for (i, name) in names.iter().enumerate() {
         let list: Vec<&str> = rep
@@ -563,8 +579,8 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("x.probata".to_string(), 5, "`owns lib/` of `x` matches no versioned file".to_string()),
-                ("x.probata".to_string(), 4, "`owns not src/gone/` of `x` matches no versioned file".to_string()),
+                ("x.probata".to_string(), 5, "`owns lib/` of `x` matches no file that counts".to_string()),
+                ("x.probata".to_string(), 4, "`owns not src/gone/` of `x` matches no file that counts".to_string()),
             ]
         );
     }
@@ -575,5 +591,19 @@ mod tests {
         let text = concat!("// ", "spec: a/b\nlet spec: Spec = x;\n    # ", "spec: a/b/c-d\n/* ", "spec: x/y */\nprint(\"spec: no/no\")\n");
         let refs: Vec<String> = marks_in("f", text).into_iter().map(|m| m.reference).collect();
         assert_eq!(refs, ["a/b", "a/b/c-d", "x/y"]);
+    }
+
+    #[test]
+    fn a_mark_names_one_method_or_a_list_of_them() {
+        let spec = concat!("spe", "c:");
+        let methods = |line: String| marks_in("f", &line).into_iter().map(|m| m.method).collect::<Vec<_>>();
+        let some = |names: &[&str]| names.iter().map(|n| Some(n.to_string())).collect::<Vec<_>>();
+        assert_eq!(methods(format!("// {spec} a/b [unit]")), some(&["unit"]));
+        assert_eq!(methods(format!("# {spec} a/b [unit, cli]")), some(&["unit", "cli"]));
+        assert_eq!(methods(format!("# {spec} a/b [unit,cli,unit]")), some(&["unit", "cli"]));
+        assert_eq!(methods(format!("/* {spec} a/b [unit , cli] */")), some(&["unit", "cli"]));
+        for none in ["a/b", "a/b [unit", "a/b [unit, Cli]", "a/b [unit,]", "a/b []", "a/b unit"] {
+            assert_eq!(methods(format!("// {spec} {none}")), [None], "{none}");
+        }
     }
 }

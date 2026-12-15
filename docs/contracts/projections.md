@@ -24,17 +24,15 @@ Resolve components and links before projecting. Reject invalid specs with
 exit 1. On success return 0 and emit one JSON document for `graph`, `view`,
 and the `--json` variants of `coverage` and `context`. Keep diagnostics on
 stderr. The read commands never execute test suites or write ledger records.
-An extension may supply a read-only evidence check. Outside Git, graph and
-context omit live proof information using the nulls and empty arrays defined
-in their schemas. Coverage and Git comparisons need a repository.
+An extension may supply a read-only evidence check. Graph, context and coverage read the folder, with or without a
+repository. Only what compares revisions (`--against`, `--changed`) needs git.
 
 ## Coverage
 
-1. List the files that count under the root (see the runtime contract). Count them all in `versioned_files`.
-   Inspect current working bytes, including unstaged edits. Omit spec files,
+1. List the files that count under the root (see the runtime contract). Count them all in `counted_files`.
+   Inspect the bytes on disk. Omit spec files,
    unreadable text, NUL-containing files and files over 4 MiB from the line
-   inventory. Count a final unterminated line. A cache may reuse marks for
-   unchanged blobs. Preserve the method and line in each cache entry.
+   inventory. Count a final unterminated line.
 2. Apply each component's ownership patterns minus its exclusions. Preserve
    exemptions separately with their reason. Watching a file conveys no
    ownership. Follow §12 for conflicts and extension-discovered evidence.
@@ -46,16 +44,16 @@ in their schemas. Coverage and Git comparisons need a repository.
 4. Emit the valid subset alongside problems. Invalid reference characters
    yield warning C008. A well-formed unresolved reference yields C003.
    Any coverage error gives exit 1, warnings alone leave exit 0. See §15
-   for the other codes. Failure to enumerate Git files gives exit 2.
+   for the other codes. A file under the root that cannot be read gives exit 2.
 
 ## Scope and proof
 
 `context --json` selects exactly one scope. Reject missing or combined
 scopes with exit 2. A named component lists its whole contract. Paths expand
-folders into tracked files and deduplicate them in sorted order. For
+folders into the files that count and deduplicate them in sorted order. For
 `--changed REV`, start at the merge base of HEAD and REV and compare to
 the working tree. Include current-branch commits, staged and unstaged
-changes. Ignore untracked files. Use the upstream or fall back to main
+changes. Files git does not list in that diff, untracked ones, are not included. Use the upstream or fall back to main
 when no revision is supplied. Unknown revisions give exit 2.
 
 For each selected file collect ownership, rule scopes, citations,

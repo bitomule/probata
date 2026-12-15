@@ -1,6 +1,6 @@
 # Incremental verification in 0.2
 
-In a Git repository, write the following in `specs/orders.probata`.
+In your project, write the following in `specs/orders.probata`.
 
 ```probata
 component orders {

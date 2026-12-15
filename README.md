@@ -36,13 +36,12 @@ A production file can carry a standalone comment such as
 `// implements: formatting/formatting-is-stable`. A separate test uses
 `// spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]`. The first identifies
 what should be rechecked. Only the second can supply test evidence.
-The reference index lives in Git's local metadata and can be rebuilt.
 Use `probata context --json path/to/file` to inspect impact.
 
 ## Validate Probata's own specs
 
 At the repository root run `probata validate`. It discovers [the specs](specs/),
-links from Git-tracked tests and pending work. `probata validate` runs batches
+links from the tests in the folder and pending work. `probata validate` runs batches
 through [installed capabilities](specs/methods.probata) and publishes the local report in `.probata/runs/results.json`. Media stay with the tool that produced them. When all methods for
 a rule pass, a reviewer checks their combined adequacy. Manual reminders stay visible.
 See [how to reconstruct the project](docs/contracts/rebuild.md) and
@@ -209,7 +208,7 @@ not enforce it.
 | **The language** | Rules (`when`, `then`, `verify`, nested child rules, `scope` for files a rule depends on without owning them), methods and runners, architecture decision records (`adr`) that rules `rest on`, terms, state machines whose events are checks, `[[references]]` in prose, `depends on`. Every construct earns its place: a test cites it, a check analyses it or a reviewer reads it; terms nothing uses are warnings. |
 | **`check`** | Errors and warnings with stable codes and positions, across files and components. |
 | **`fmt`** | One canonical layout, no options; `--check` for CI. |
-| **`coverage`** | Links from `spec:` marks in any comment and `implements:` links in production code; the deletion test over the files git tracks; `owns`, `owns not` and `exempt`. |
+| **`coverage`** | Links from `spec:` marks in any comment and `implements:` links in production code; the deletion test over the files that count; `owns`, `owns not` and `exempt`. |
 | **`validate` / `judge` / `status`** | One round of validation over rules and machine events: `validate` runs the pending checks through the runner of each method (Bazel, a suite command, any executable), writes a pass per check, and lists what is still not valid (tests nobody wrote, checks that failed, units to judge adequate, parents to judge against their children); `judge` records that a unit's tests really check it (`adequate`) or that a parent and its children say what it promises (`composition`). A ledger of fingerprints in `.probata/ledger/`, per check and judgement, so a change re-opens only what rests on it; joined across branches by a git merge driver. Passed ✓, failed ✗, stale ⟳, not verified ·, manual reminder !. |
 | **Methods** | A project declares how its rules are proven (`method unit uses bazel/test;`, `runner e2e "tools/e2e.sh"`) and which executables run them: see `extensions/` and the [method protocol](docs/method-protocol.md). |
 | **`view`** | The model's views as JSON (`probata.views/0`); a demo web renderer in `renderers/web/`. |

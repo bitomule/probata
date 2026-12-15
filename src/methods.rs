@@ -248,7 +248,7 @@ struct Subject<'a> {
     evidence: Vec<String>,
     /// The approved assets the rule must match.
     assets: Vec<String>,
-    /// An asset git tracks that cannot be read: every check of the rule waits for it.
+    /// An asset that counts but cannot be read: every check of the rule waits for it.
     gone: Option<String>,
 }
 
@@ -330,7 +330,7 @@ pub fn evaluate_event(cx: &Context, c: &Component, m: &Machine, event: &str) -> 
     })
 }
 
-/// The first file of `role` that git tracks but whose content cannot be read, said as a reason.
+/// The first file of `role` that counts but whose content cannot be read, said as a reason.
 fn unreadable(role: &str, hashes: &BTreeMap<String, String>) -> Option<String> {
     hashes.iter().find(|(_, h)| h.as_str() == MISSING).map(|(f, _)| format!("{role} `{f}` is missing or unreadable"))
 }
@@ -503,7 +503,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             fpi.add("boundary", format!("{dep}/{}", b.id), digest(crate::rules::props_json(&b.props)));
             if let Some(path) = crate::boundaries::contract(b) {
                 if !cx.files.contains(&path) {
-                    return Err(format!("runner {method}: contract `{path}` of boundary `{dep}/{}` is not a versioned file", b.id));
+                    return Err(format!("runner {method}: contract `{path}` of boundary `{dep}/{}` is not a file that counts", b.id));
                 }
                 let h = cx.file_hash(&path);
                 if h == MISSING {

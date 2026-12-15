@@ -6,14 +6,14 @@ component projections {
 }
 
 rule "Developers can trace a file to its rules and tests" {
-  rule "Account for tracked text" {
+  rule "Account for text that counts" {
     when: "A developer asks which files the specs cover"
-    then: "Count tracked files, but list only readable text outside specs. Show ownership after exclusions, exemption reasons, citations and lines. Ignore untracked files."
+    then: "Count the files that count, but list only readable text outside specs. Show ownership after exclusions, exemption reasons, citations and lines."
     verify: [cli]
   }
 
   rule "Trace the exact citation" {
-    when: "A tracked file cites a method, a rule and a machine event"
+    when: "A file that counts cites a method, a rule and a machine event"
     then: "Return the file, line, reference and optional method for each citation. Count only direct marks on each event. Ignore lookalikes outside comments."
     verify: [cli]
   }

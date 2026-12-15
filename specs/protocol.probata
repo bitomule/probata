@@ -18,7 +18,7 @@ navigation. An expired file removes the preview, not the test result.
 rule "Projects can connect independent tools and check their results" {
   rule "Link tests before installing tools" {
     when: "A project has declared its methods without configuring runners"
-    then: "Distinguish a tracked test awaiting execution from a missing mark even after a warm cache read. An exempt guide cannot fill a gap."
+    then: "Distinguish a test awaiting execution from a missing mark even after a warm cache read. An exempt guide cannot fill a gap."
     verify: [cli]
   }
 

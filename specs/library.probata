@@ -45,8 +45,8 @@ rule "Programs can use Probata as a library" {
 
 rule "Check warns about validations that rest on too much" {
   rule "A component too large to check by parts" {
-    when: "A component whose rules or events a runner checks owns more versioned files than the limit, 200 by default or `check --max-owned N`"
-    then: "Check warns W112 at its first `owns`, with the number of files and of checked rules and events: any change to one of them reopens every check. Outside a git repository there is nothing to count and no warning."
+    when: "A component whose rules or events a runner checks owns more files that count than the limit, 200 by default or `check --max-owned N`"
+    then: "Check warns W112 at its first `owns`, with the number of files and of checked rules and events: any change to one of them reopens every check."
     verify: [unit]
   }
 
