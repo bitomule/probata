@@ -28,9 +28,10 @@ usage:
   probata coverage [specs…] [--root dir] [--json]
                                 which artifacts cite which rules, and the deletion test over the files
                                 git tracks under --root (default: .)
-  probata validate [specs…] [--root dir] [--json]
-                                list every item not valid: checks to run and rules to judge
-                                (0 clean, 1 pending, 2 unreadable); runs nothing
+  probata validate [specs…] [--root dir] [--json] [--why] [--list]
+                                run the pending checks a runner can do, then list every item still not
+                                valid: checks that failed or have no test, rules to judge
+                                (0 clean, 1 pending, 2 unreadable); --list runs nothing
   probata verify [specs…] [--root dir] [--all] [--report new.json | --import trusted.json]
                                 run the pending checks of each method through its runner and write a pass to
                                 the ledger for each that passes; --report and --import exchange method results
@@ -52,6 +53,11 @@ usage:
                                 the working tree and since the merge-base with <base-rev> (default: upstream,
                                 else main). Specs are the .probata files given, or --specs dir (default: specs/ or --root).
                                 JSON: probata.context/0 (docs/context.md)
+  probata extensions [--root dir] [--json]
+                                the installed extensions under extensions/: each capability, what it says it
+                                does and the methods that use it; reads descriptors, runs nothing
+  probata install <folder> [--root dir] [--replace]
+                                check an extension's descriptor and copy it to extensions/<name>; runs nothing
   probata register-merge-driver [program] [--root dir]
                                 route .probata/ledger through `probata merge-ledger` in this repo
   probata lsp                   language server over stdio (diagnostics, formatting, completion, hover,
@@ -401,12 +407,30 @@ fn cmd_judge(args: &[String]) -> ExitCode {
 }
 
 fn cmd_validate(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root"], &["--json", "--why"]);
+    let (opts, on, pos) = options(args, &["--root"], &["--json", "--why", "--list"]);
     let why = on.iter().any(|o| o == "--why");
+    let json = on.iter().any(|o| o == "--json");
     let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::from(2) };
     if let Err(code) = verification(&ws, &root) {
         return code;
+    }
+    // Without --list, the checks a runner can do run first: what is left is what needs a person,
+    // an agent or a test that does not exist yet.
+    let mut ran = vec![];
+    if !on.iter().any(|o| o == "--list") && !ws.model.runners.is_empty() {
+        let pending = ws.validate(&root).map(|items| items.iter().any(|i| i.kind == "test")).unwrap_or(false);
+        if pending {
+            match ws.verify(&root, false, None) {
+                Ok(v) => ran = v.runs,
+                Err(e) => eprintln!("not run: {e}"),
+            }
+        }
+        if !json {
+            for r in &ran {
+                println!("{} {}  {}", if r.passed { "✓" } else { "✗" }, r.file, r.detail);
+            }
+        }
     }
     let items = match ws.validate(&root) {
         Ok(i) => i,
@@ -416,8 +440,9 @@ fn cmd_validate(args: &[String]) -> ExitCode {
         }
     };
     let pending = items.iter().any(|i| i.kind != "manual");
-    if on.iter().any(|o| o == "--json") {
-        println!("{}", serde_json::json!({ "status": if pending { "pending" } else { "clean" }, "items": items }));
+    if json {
+        let ran: Vec<_> = ran.iter().map(|r| serde_json::json!({ "check": r.file, "passed": r.passed, "detail": r.detail })).collect();
+        println!("{}", serde_json::json!({ "status": if pending { "pending" } else { "clean" }, "ran": ran, "items": items }));
     } else {
         for i in &items { print_item_why(i, why); }
         if !pending {
@@ -606,6 +631,50 @@ fn cmd_rename(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_extensions(args: &[String]) -> ExitCode {
+    let (opts, on, pos) = options(args, &["--root"], &["--json"]);
+    let (root, specs) = root_and_specs(&opts, &pos);
+    let ws = load(&specs, &root);
+    let list = probata::methods::package::installed(&ws.model, &root);
+    if on.iter().any(|o| o == "--json") {
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "extensions": list })).unwrap());
+    } else if list.is_empty() {
+        println!("no extensions installed under {}", root.join("extensions").display());
+    }
+    if !on.iter().any(|o| o == "--json") {
+        for e in &list {
+            println!("{} {}  {}", e.name, e.version, e.description);
+            for c in &e.capabilities {
+                let used = if c.methods.is_empty() { "used by no method".to_string() } else { format!("used by {}", c.methods.join(", ")) };
+                println!("  {}  {used}  {}", c.uses, c.description);
+            }
+            if let Some(p) = &e.problem {
+                println!("  problem: {p}");
+            }
+        }
+    }
+    if list.iter().any(|e| e.problem.is_some()) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn cmd_install(args: &[String]) -> ExitCode {
+    let (opts, on, pos) = options(args, &["--root"], &["--replace"]);
+    let [from] = pos.as_slice() else {
+        eprintln!("usage: probata install <extension folder> [--root dir] [--replace]");
+        return ExitCode::from(2);
+    };
+    let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
+    match probata::methods::package::install(&root, Path::new(from), on.iter().any(|o| o == "--replace")) {
+        Ok(msg) => {
+            println!("{msg}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("not installed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn cmd_register(args: &[String]) -> ExitCode {
     let (opts, _, pos) = options(args, &["--root"], &[]);
     let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
@@ -646,6 +715,8 @@ fn main() -> ExitCode {
         Some("status") => cmd_status(&args[1..]),
         Some("merge-ledger") => cmd_merge_ledger(&args[1..]),
         Some("register-merge-driver") => cmd_register(&args[1..]),
+        Some("extensions") => cmd_extensions(&args[1..]),
+        Some("install") => cmd_install(&args[1..]),
         Some("lsp") => match lsp::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {

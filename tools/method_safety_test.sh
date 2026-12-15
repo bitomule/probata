@@ -89,7 +89,7 @@ class Methods(unittest.TestCase):
         return p.stdout
 
     def pending(self):
-        report = json.loads(self.cli(1, "validate", "--json"))
+        report = json.loads(self.cli(1, "validate", "--list", "--json"))
         self.assertEqual(report["status"], "pending")
         return {entry["subject"]: entry["kind"] for entry in report["items"]}
 
@@ -122,7 +122,7 @@ class Methods(unittest.TestCase):
         self.assertEqual(files(),dict.fromkeys(RULES,['order.py']))
         prod.write_text('# implements: shop/missing\n')
         self.assertIn('C011',self.cli(1,'coverage','--json'))
-        self.cli(2,'validate')
+        self.cli(2,'validate','--list')
         prod.write_text('# implements: shop\n')
         git('mv','order.py','moved.py')
         self.assertEqual(files(),dict.fromkeys(RULES,['moved.py']))
@@ -136,7 +136,7 @@ class Methods(unittest.TestCase):
         blob=subprocess.check_output(['git','hash-object','-w','checks.py'],cwd=self.root,text=True).strip()
         subprocess.run(['git','update-index','--index-info'],cwd=self.root,check=True,text=True,
             input=f'100644 {blob} 2\tconflict.py\n100644 {blob} 3\tconflict.py\n')
-        self.cli(2,'validate')
+        self.cli(2,'validate','--list')
 
     # spec: discovery/inherit-implementation-inputs [cli]
     def test_inheritance(self):
@@ -170,7 +170,7 @@ class Methods(unittest.TestCase):
             self.cli(0, "judge", rule, "met", "--kind", "adequate",
                      "--reasoning", "Synthetic review in an isolated workspace",
                      "--nearest-wrong", "Repeated webhooks may duplicate the operation")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/only-requested-results-count [cli]
     def test_reject_foreign_and_duplicate_results(self):
@@ -202,9 +202,9 @@ class Methods(unittest.TestCase):
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/verify-current-inputs [cli]
     def test_unstaged_input_deletion_blocks_validation(self):
-        self.cli(1, "validate")
+        self.cli(1, "validate", "--list")
         (self.root / "project.cfg").unlink()
-        self.cli(2, "validate")
+        self.cli(2, "validate", "--list")
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/review-the-selected-tests [cli]
     def test_target_change_requires_new_review(self):
@@ -235,7 +235,7 @@ rule "Haptic feedback" {
 }
 ''')
         self.cli(0, "verify")
-        report = json.loads(self.cli(0, "validate", "--json"))
+        report = json.loads(self.cli(0, "validate", "--list", "--json"))
         self.assertEqual(report["status"], "clean")
         [reminder] = report["items"]
         self.assertEqual((reminder["kind"], reminder["state"]), ("manual", "advice"))

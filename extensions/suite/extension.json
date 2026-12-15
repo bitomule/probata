@@ -1,0 +1,14 @@
+{
+  "name": "suite",
+  "version": "1.0.0",
+  "description": "Runs any test command once per batch; JUnit for results per test.",
+  "protocol": "probata.methods/1",
+  "capabilities": {
+    "command": {
+      "description": "A project test command, without a shell.",
+      "resolve": "probata-suite",
+      "run": "probata-suite",
+      "evidence": "probata-suite"
+    }
+  }
+}

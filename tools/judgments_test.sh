@@ -82,7 +82,7 @@ class Judgments(unittest.TestCase):
         self.spec.write_text(text.replace(old, new))
 
     def judgments(self):
-        items = json.loads(self.cli(1, "validate", "--json"))["items"]
+        items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
         return [(i["method"], i["state"]) for i in items if i["kind"] == "judgment"]
 
     def check(self, code):
@@ -135,14 +135,14 @@ class Judgments(unittest.TestCase):
         self.assertEqual([e.split(" ")[0] for e in entry["entries"][0]["evidence"]], ["captures/cart-light.png"])
         record = json.loads((self.root / ".probata/runs/judgements.jsonl").read_text().splitlines()[-1])
         self.assertEqual((record["kind"], record["method"], record["by"]), ("judgment", "look", "agent"))
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         # A new evidence file, a changed one or new criteria reopen it.
         self.capture.write_bytes(b"\x89PNG second")
         self.assertEqual(self.judgments(), [("look", "stale")])
         self.cli(0, "judge", RULE, "unmet", "--method", "look", "--by", "agent", *REASONING)
         self.assertEqual(self.judgments(), [("look", "unmet")])
         self.cli(0, "judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING)
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         self.edit("shipping is included", "shipping is included and named")
         self.assertEqual(self.judgments(), [("look", "stale")])
         self.edit('["captures/cart-*.png"]', '["captures/cart-*.png", "captures/missing.png"]')
@@ -160,14 +160,14 @@ class Judgments(unittest.TestCase):
         self.cli(1, "verify")
         self.cli(0, "judge", RULE, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", "A total without shipping")
         self.cli(0, "judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING)
-        self.cli(0, "validate")
-        items = json.loads(self.cli(0, "validate", "--json"))["items"]
+        self.cli(0, "validate", "--list")
+        items = json.loads(self.cli(0, "validate", "--list", "--json"))["items"]
         self.assertEqual(items, [])
         design.write_bytes(b"\x89PNG approved again")
-        kinds = sorted((i["kind"], i["state"]) for i in json.loads(self.cli(1, "validate", "--json"))["items"])
+        kinds = sorted((i["kind"], i["state"]) for i in json.loads(self.cli(1, "validate", "--list", "--json"))["items"])
         self.assertEqual(kinds, [("judgment", "stale"), ("test", "stale")])
         self.edit('"design/*.png"', '"design/*.svg"')
-        self.assertIn("asset `design/*.svg` of cart/total-includes-shipping matches no tracked file", self.cli(2, "validate"))
+        self.assertIn("asset `design/*.svg` of cart/total-includes-shipping matches no tracked file", self.cli(2, "validate", "--list"))
         self.edit('["design/*.svg"]', '["../design.png"]')
         self.assertIn("error[P126]", self.cli(1, "check"))
 
@@ -208,16 +208,16 @@ class CodeJudgments(unittest.TestCase):
         return p.stdout
 
     def judgments(self):
-        items = json.loads(self.cli(1, "validate", "--json"))["items"]
+        items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
         return [(i["method"], i["state"]) for i in items if i["kind"] == "judgment"]
 
     # spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-rests-on-the-code-it-reads [cli]
     def test_a_code_judgment_reopens_when_its_implementation_changes(self):
         self.assertEqual(self.judgments(), [("review", "missing")])
         self.cli(0, "judge", "old/safe", "met", "--method", "review", "--by", "agent", "--reasoning", "checked")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         self.unrelated.write_text("fn unrelated() { 1; }\n")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         self.code.write_text(self.code.read_text().replace("{false}", "{true}"))
         self.assertEqual(self.judgments(), [("review", "stale")])
 
@@ -260,7 +260,7 @@ class ProjectMethods(unittest.TestCase):
     def test_a_rule_requires_every_method_its_project_names(self):
         self.assertFalse((self.root / "extensions").exists())
         self.cli(0, "check")
-        items = json.loads(self.cli(1, "validate", "--json"))["items"]
+        items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
         listed = sorted((i["subject"], i["method"], i["kind"]) for i in items)
         self.assertEqual(listed, [
             ("orchard/ripe-fruit-is-sold-first", "banana", "untested"),

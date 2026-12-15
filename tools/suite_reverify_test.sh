@@ -90,7 +90,7 @@ class SuiteReverify(unittest.TestCase):
         return p.stdout + p.stderr
 
     def check(self):
-        items = json.loads(self.cli("validate", "--json"))["items"]
+        items = json.loads(self.cli("validate", "--list", "--json"))["items"]
         return [i["state"] for i in items if i["kind"] == "test" and i["subject"] == TOTAL]
 
     def runs(self):
@@ -104,7 +104,7 @@ class SuiteReverify(unittest.TestCase):
         self.assertEqual(self.runs(), ["//shop:total_test", "//pay:smoke_test"])
         (self.root / "src/pay/rate.txt").write_text("6\n")
         self.assertEqual(self.check(), ["stale"], "another component's file the suite reads reopens the check")
-        self.assertIn("why: changed suite src/pay/rate.txt", self.cli("validate", "--why"))
+        self.assertIn("why: changed suite src/pay/rate.txt", self.cli("validate", "--list", "--why"))
         self.cli("verify")
         self.assertEqual(self.runs()[2:], ["//shop:total_test", "//pay:smoke_test"], "a plain verify runs the suite again")
         self.assertEqual(self.check(), ["unmet"])

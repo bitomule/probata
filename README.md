@@ -65,7 +65,7 @@ Probata reports):
 ```sh
 probata check examples/shop                 # parse and lint every spec
 probata coverage --root examples/shop       # which tests cite which rule, and the deletion test
-probata validate --root examples/shop       # what is not valid yet; never runs anything
+probata validate --root examples/shop       # runs what a runner can, lists what is left (--list runs nothing)
 ```
 
 ```text

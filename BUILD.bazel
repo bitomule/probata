@@ -181,6 +181,19 @@ sh_test(
     data = [":probata"],
 )
 
+# Installing, listing and configuring extensions; validate running what it can; the contract and
+# command extensions, through the CLI.
+sh_test(
+    name = "extensions_cli_test",
+    size = "small",
+    srcs = ["tools/extensions_cli_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [
+        ":extensions",
+        ":probata",
+    ],
+)
+
 sh_test(
     name = "judgments_test",
     size = "medium",

@@ -748,11 +748,15 @@ relative to `--root`.
 ### `validate`
 
 ```text
-probata validate [specs…] [--root dir] [--json] [--why]
+probata validate [specs…] [--root dir] [--json] [--why] [--list]
 ```
 
-Lists every item that is not valid at the current fingerprints (§14), as one round of work. It
-never runs a test. With `--json` it prints `{ "status", "items" }`. Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
+Runs the pending `test` checks through their runners, as `verify` does, then lists every item
+that is still not valid at the current fingerprints (§14), as one round of work: what is left
+needs a test that does not exist yet, a judge or a person. With `--list` it runs nothing and only
+lists, which is what a gate that may not start tests uses (the library's `validate` is this list).
+With `--json` it prints `{ "status", "ran", "items" }`: `ran` holds each check run, with
+`check`, `passed` and `detail` (empty with `--list`). Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
 `--root` (default `.`), like `coverage`.
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
@@ -846,7 +850,7 @@ present, otherwise the root) and measures the files git tracks under `--root` (d
 | `--report <file>` | Write the complete method results to a new file for a CI job to exchange; never overwrites one. |
 | `--import <file>` | Restore the passes and failures a trusted CI job reported for identical inputs, without running anything or importing a judgement. |
 
-Before each task it prints `▶ <method> / <task> (<n> checks)`; then one line per check:
+Before each task it prints `▶ <method> / <task> (<n> checks)` on stderr; then one line per check:
 
 ```text
 ▶ unit / bazel-unit (2 checks)
@@ -980,6 +984,24 @@ two ledger files does not depend on it.
 |---|---|
 | 0 | The join was written. |
 | 1 | Fewer than three arguments, a file cannot be read or written, or one side is not a ledger file Probata can read (`invalid_ledger`): not JSON, a field Probata does not know, a `format` other than `1` or a verdict other than `met`, `unmet` or `incomplete`. `<ours>` is left untouched, and git reports a conflict. |
+
+### `extensions` and `install`
+
+```text
+probata extensions [--root dir] [--json]
+probata install <folder> [--root dir] [--replace]
+```
+
+`extensions` lists the extensions under `extensions/`: name, version, description, and each
+capability with its `uses` name, what it says it does and the methods that use it. A folder whose
+descriptor cannot be read, or that names another extension, is listed with its `problem` and the
+command exits 1. `install` checks the descriptor of the extension in `<folder>` and copies it to
+`extensions/<name>`; an installed one is replaced only with `--replace`. The copy goes first to a
+staging folder beside it and is checked there: it refuses a link, copies no hidden file, and
+needs every command the descriptor declares, executable, in the copy. Only then does it take the
+place of the installed one, which is put back if the swap fails; a failed install changes nothing
+and leaves no staging folder. Neither runs any command of an extension
+([method protocol](method-protocol.md)).
 
 ### `register-merge-driver`
 
