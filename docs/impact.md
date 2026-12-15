@@ -38,12 +38,11 @@ its descendants. Repeated links are combined. This is a whole-file association,
 even if the comment is near a function. Use the same comment style as test
 marks. The scanner recognises comment prefixes, without parsing the host
 language. Exempt files are ignored. Binary files, specs, files over 4 MiB and
-untracked files do not supply comment links. Declare a scope for those tracked
+ignored files do not supply comment links. Declare a scope for those
 inputs that cannot carry a comment. A bare production link supplies no evidence.
 
-Put a test mark by the test and add the files to Git. In Python the mark is
-`# spec: orders/cancel-before-dispatch [unit]`. Use `git add -N` for new files
-when you want to keep edits unstaged. Run the following from the project root.
+Put a test mark by the test. In Python the mark is
+`# spec: orders/cancel-before-dispatch [unit]`. Run the following from the project root.
 
 ```sh
 probata check
@@ -83,8 +82,3 @@ review of its direct children. Reviewers should read the validation skill.
 `scope_local`, `scope_files` and `parent` on rules. The file's `scoped_by`
 in `context --json` includes implementation and scope matches. Local review
 notes in graph output can contain private text. Inspect an export before sharing.
-
-The index under the Git common directory, `probata/marks-4`, uses blob IDs,
-a checksum and atomic replacement. Changed files are scanned from disk.
-A missing or corrupt index is rebuilt. Unresolved merge entries block
-verification. Keep run output local. A fresh checkout builds its own index.

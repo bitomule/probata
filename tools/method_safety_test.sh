@@ -101,16 +101,11 @@ class Methods(unittest.TestCase):
             return {r['ref']:r.get('implementation_files',[]) for r in json.loads(self.cli(0,'graph'))['rules']}
         prod=self.root/'order.py'
         prod.write_text('# implements: shop/charge\nprice = 1\n')
-        # Cold index uses git grep, then a different process reads the cache.
         for n in range(260):
             (self.root/f'fixture{n}').write_text(str(n))
         git('add','.')
         want={RULES[0]:['order.py'],RULES[1]:[]}
         self.assertEqual(files(),want)
-        self.assertEqual(files(),want)
-        cache=self.root/'.git/probata/marks-4'
-        self.assertTrue(cache.exists())
-        cache.write_bytes(b'bad cache')
         self.assertEqual(files(),want)
         self.approved_baseline()
         prod.write_text('# implements: shop/charge\nprice = 2\n')
@@ -131,12 +126,6 @@ class Methods(unittest.TestCase):
         self.assertIn(RULES[0],self.pending())
         (self.root/'checks.py').write_text('# implements: shop/charge\n')
         self.assertEqual(self.pending(),dict.fromkeys(RULES,'untested'))
-
-    def test_conflicted_index_cannot_authorize_reuse(self):
-        blob=subprocess.check_output(['git','hash-object','-w','checks.py'],cwd=self.root,text=True).strip()
-        subprocess.run(['git','update-index','--index-info'],cwd=self.root,check=True,text=True,
-            input=f'100644 {blob} 2\tconflict.py\n100644 {blob} 3\tconflict.py\n')
-        self.cli(2,'validate','--list')
 
     # spec: discovery/inherit-implementation-inputs [cli]
     def test_inheritance(self):

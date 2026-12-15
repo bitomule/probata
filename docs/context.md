@@ -32,19 +32,7 @@ ledger file cannot be read, `2` for a usage error, `--changed` outside git, or a
 not know.
 
 Cost: it grows with the components in scope, not with the repository. The specs are read once;
-states come from the same code as `probata status`, for the rules listed only. Three git calls, run
-at once, list the versioned files with their blob ids (`git ls-files -s`) and the ones that differ
-from the index (`git diff-files`). Which `spec:` marks a file holds depends only on its content, so
-it is kept per blob id in a cache in the git directory (`<git-common-dir>/probata/marks-1`, shared
-by every worktree, never committed, rebuilt when missing or unreadable): a file is read only when
-the cache does not know its blob, when it differs from the index, or when it is a link. The first
-run on a repository, or after a pull that brings many new blobs, asks one `git grep -l spec:`
-which of them can hold a mark. Then only the fingerprints of the components in scope are computed,
-so only the files they hash are read, each once. What a change reopens is computed without touching
-any versioned file or running anything.
-
-On a repository of 30,000 versioned files (6 components owning 900 files each), the context of one
-file takes about 0.25 s; the first run, which fills the cache, about 1.9 s. `PROBATA_TIMING=1`
+states come from the same code as `probata status`, for the rules listed only. The root is walked once and each file that counts is read once to find its `spec:` marks. Then only the fingerprints of the components in scope are computed, so only the files they hash are read, each once. What a change reopens is computed without touching any file or running anything. `PROBATA_TIMING=1`
 prints the time of each phase on stderr.
 
 ## What reopens

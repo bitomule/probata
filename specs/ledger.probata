@@ -23,12 +23,6 @@ rule "Merging branches keeps recent passes and preserves objections" {
   }
 }
 
-rule "Every result keeps how it was produced" {
-  when: "A test run or a judgment records a method's result, and the file later gets newer results, is merged, or the specs change its method or remove it"
-  then: "The entry keeps saying test or judgment, among its inputs so that every build still reads the file; an entry that does not say, or two that disagree at one fingerprint, is unknown and never guessed from the specs"
-  verify: [unit]
-}
-
 rule "Every program that links Probata reads the same ledger" {
   when: "Two programs record and read the same ledger, and another dependency of one of them turns on serde_json's `preserve_order` feature"
   then: "Both compute the same fingerprints and write the same ledger bytes, so what one records as valid the other reads as valid: every fingerprint digests JSON with the keys of each object sorted at every depth and arrays in their order"

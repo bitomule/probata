@@ -20,6 +20,7 @@ rust_library(
     version = "0.3.2",
     deps = [
         "@crates//:blake3",
+        "@crates//:ignore",
         "@crates//:serde",
         "@crates//:serde_json",
     ],
@@ -49,6 +50,7 @@ rust_binary(
 rust_test(
     name = "probata_test",
     size = "small",
+    compile_data = ["docs/reference.md"],
     crate = ":lib",
     data = glob(["examples/**/*.probata", "src/**/*.rs"], allow_empty = True) + [
         "docs/contracts/runtime.md",
@@ -76,6 +78,7 @@ rust_library(
     version = "0.3.2",
     deps = [
         "@crates_preserve_order//:blake3",
+        "@crates_preserve_order//:ignore",
         "@crates_preserve_order//:serde",
         "@crates_preserve_order//:serde_json",
     ],
@@ -85,6 +88,7 @@ rust_test(
     name = "preserve_order_test",
     size = "small",
     args = ["canonical::"],
+    compile_data = ["docs/reference.md"],
     crate = ":lib_preserve_order",
     edition = "2024",
 )

@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::changes::Baseline;
 use crate::diag::{Diagnostic, Severity};
-use crate::{Source, Workspace, changes, context, coverage, graph, ledger, lint, methods, rename, syntax, verify, view};
+use crate::{Source, Workspace, changes, context, graph, ledger, lint, methods, rename, syntax, verify, view};
 
 /// What `validate` does before it lists what is left.
 #[derive(Clone, Copy, Default)]
@@ -33,27 +33,6 @@ impl Workspace {
         self.diags.iter().filter(|d| d.severity == Severity::Error)
     }
 
-    /// Specs with errors give a partial model, whose results would pass for complete: nothing is
-    /// listed or recorded from it.
-    pub(crate) fn refuse_errors(&self) -> Result<(), String> {
-        // Nothing to verify is not "everything verified".
-        if self.files.is_empty() {
-            return Err("no .probata files found".into());
-        }
-        let errors: Vec<_> = self.errors().map(|d| d.to_string()).collect();
-        if errors.is_empty() { Ok(()) } else { Err(format!("the specs have errors:\n{}", errors.join("\n"))) }
-    }
-
-    fn verification(&self, root: &Path) -> Result<verify::Context<'_>, String> {
-        self.refuse_errors()?;
-        let cx = verify::context(&self.model, root)?;
-        let new: Vec<_> = cx.untracked(&self.files).into_iter().map(|f| f.display().to_string()).collect();
-        if !new.is_empty() {
-            return Err(format!("git does not track {}: `git add` it first, a commit would not hold it", new.join(", ")));
-        }
-        Ok(cx)
-    }
-
     /// What `check` reports: the diagnostics of the specs, and, given the versioned files, the
     /// warnings about validations that rest on far more than they verify.
     pub fn check(&self, files: Option<&[String]>, limits: &lint::Limits) -> Vec<Diagnostic> {
@@ -69,25 +48,18 @@ impl Workspace {
         let runs = match how {
             Validation::List => vec![],
             Validation::Run { all, report } => self.run_checks(root, all, report)?,
-            Validation::Import(report) => methods::report::import(&self.verification(root)?, report, self)?,
+            Validation::Import(report) => methods::report::import(&verify::context(&self.model, root)?, report, self)?,
         };
         if !matches!(how, Validation::List) {
             self.ensure_current()?;
         }
-        let cx = self.verification(root)?;
+        let cx = verify::context(&self.model, root)?;
         cx.memoize_hashes();
         Ok(Validated { runs, items: verify::validate(&cx)? })
     }
 
-    /// The current fingerprint of one result: see `verify::fingerprint`.
-    pub fn fingerprint(&self, root: &Path, subject: &str, kind: &str, method: Option<&str>) -> Result<String, String> {
-        let cx = self.verification(root)?;
-        cx.memoize_hashes();
-        verify::fingerprint(&cx, subject, kind, method)
-    }
-
     fn run_checks(&self, root: &Path, all: bool, report: Option<&Path>) -> Result<Vec<verify::FileRun>, String> {
-        let cx = self.verification(root)?;
+        let cx = verify::context(&self.model, root)?;
         let mut runs = vec![];
         if !self.model.runners.is_empty() {
             self.ensure_current()?;
@@ -95,46 +67,44 @@ impl Workspace {
         }
         if !self.model.runners.is_empty() || report.is_some() {
             self.ensure_current()?;
-            methods::report::publish(&self.verification(root)?, report)?;
+            methods::report::publish(&verify::context(&self.model, root)?, report)?;
         }
         Ok(runs)
     }
 
     /// Records a validator's judgement; returns the ledger file written.
     pub fn judge(&self, root: &Path, args: &verify::JudgeArgs) -> Result<PathBuf, String> {
-        verify::judge(&self.verification(root)?, args)
+        verify::judge(&verify::context(&self.model, root)?, args)
     }
 
     /// Every rule as passed, failed, stale or not verified, from the ledger.
     pub fn status(&self, root: &Path) -> Result<Vec<verify::RuleStatus>, String> {
-        let cx = self.verification(root)?;
+        let cx = verify::context(&self.model, root)?;
         cx.memoize_hashes();
         verify::status(&cx)
     }
 
     /// The graph (`probata.graph/0`); states need a git repository at `root`, else they are null.
     pub fn graph(&self, root: &Path, base: Option<&Baseline>) -> Result<Value, String> {
-        self.refuse_errors()?;
         let cx = verify::context(&self.model, root).ok();
         graph::graph(&self.model, cx.as_ref(), base)
     }
 
     /// The views (`probata.views/0`), of one reference or all.
     pub fn views(&self, root: &Path, only: Option<&str>, base: Option<&Baseline>) -> Value {
-        let cx = base.and_then(|_| self.verification(root).ok());
+        let cx = base.and_then(|_| verify::context(&self.model, root).ok());
         view::views_against(&self.model, only, base, cx.as_ref())
     }
 
     /// What changed since `base`, by meaning: counts of new, changed, moved, renamed, removed
     /// and unchanged items, and what that reopens when `root` is a git repository.
     pub fn diff(&self, root: &Path, base: &Baseline) -> Value {
-        let cx = self.verification(root).ok();
+        let cx = verify::context(&self.model, root).ok();
         changes::summary(base, &self.model, cx.as_ref())
     }
 
     /// What applies to some code before working on it (`probata.context/0`).
     pub fn context(&self, root: &Path, scope: &context::Scope) -> Result<Value, String> {
-        self.refuse_errors()?;
         let cx = verify::context(&self.model, root).ok();
         if let Some(cx) = &cx {
             cx.memoize_hashes();
@@ -144,17 +114,14 @@ impl Workspace {
 
     /// Renames a rule, rewriting its marks and references and moving its ledger files.
     pub fn rename(&self, root: &Path, from: &str, target: rename::Target) -> Result<rename::Report, String> {
-        let files = coverage::git_files(root)?;
+        let files = crate::folder::files(root)?;
         rename::rename(&self.model, &self.files, root, &files, from, target)
     }
 }
 
 /// The specs from `source` as the baseline of a comparison, labelled `rev`.
-pub fn baseline(source: &Source, paths: &[PathBuf], rev: &str, root: &Path) -> Result<Baseline, String> {
-    let (texts, diags) = crate::sources(source, paths)?;
-    let mut baseline = Baseline::from_sources(rev, &texts, root);
-    baseline.errors += diags.iter().filter(|d| d.severity == Severity::Error).count();
-    Ok(baseline)
+pub fn baseline(source: &Source, paths: &[PathBuf], rev: &str) -> Result<Baseline, String> {
+    Ok(Baseline::from_sources(rev, &crate::sources(source, paths)?.0))
 }
 
 /// A spec's text in the canonical layout: comments, Unicode and the meaning are kept.

@@ -14,10 +14,9 @@ and retain the complete source snapshots. Collect diagnostics in file and positi
 order. Keep JSON stdout parseable. With PROBATA_TIMING set to a nonempty value
 other than 0, emit phase durations and cumulative milliseconds on stderr.
 
-For coverage and validation, enumerate Git's tracked paths including intent-to-add,
-then read working tree bytes. Never count an exempt file's sample references.
-An index cache must be observationally equivalent to rescanning, including unstaged
-changes, deletions and new method names. Test selection is per exact (reference,
+For coverage and validation, walk the root (never ask git) and read the bytes of the
+files that count, as "Files and bytes" below says. Never count an exempt file's sample references.
+Test selection is per exact (reference,
 method) pair. Keep every line for navigation and deduplicate files for hashing.
 A marker never supplies a passing result. See the [projection contracts](projections.md)
 for graph, context and revision comparisons.
@@ -50,11 +49,35 @@ for graph, context and revision comparisons.
    rerunning a current success. If the review fingerprint remains identical,
    restoring execution can reuse an existing review.
 
+## Files and bytes
+
+Which files count and how their bytes are read are the same with or without a git repository:
+
+1. Walk the root. Skip `.git`. Do not follow symbolic links; a link to a regular file counts, any other
+   entry does not. A file matched by a `.gitignore` or a `.probataignore` (gitignore syntax) at or
+   below the root does not count. The user's global git ignore, `.git/info/exclude` and ignore files
+   above the root are not read, because they differ between machines. A file that is not on disk
+   does not count, whatever git holds.
+2. Name each file by its path from the root with `/` as separator, whatever the system, and sort the
+   paths by their UTF-8 bytes.
+3. Read each file as bytes. A file is text unless its first 8000 bytes hold a NUL byte, as git decides.
+   In text, every `\r\n` is read as `\n`; a lone `\r` stays. A binary file is read as it is. Spec files
+   are read the same way, and one that is not UTF-8 is `P000`.
+
+```normalization
+"a\r\nb\r\n"  ->  "a\nb\n"
+"a\rb\r\r\n"  ->  "a\rb\r\n"
+"\0a\r\n"      ->  "\0a\r\n"
+```
+
+`git ls-files` is never asked. To validate an old commit, deploy it (`git worktree add <folder> <rev>`)
+and validate that folder.
+
 ## Fingerprints and compatibility
 
 H is the first 32 lowercase hex digits of BLAKE3 over bytes. J is the canonical JSON
 text of a value: UTF-8, compact, with no trailing newline, the keys of every object sorted
-at every depth and arrays in their order. Characters outside ASCII are written as they are.
+at every depth and arrays in their order. Characters outside ASCII are written as they are. File content uses the bytes "Files and bytes" gives.
 Use H("abc") = 6437b3ac38465133ffb63b75273a8db5 and H(empty) =
 af1349b9f5f9a1a6a0404dea36dcc949 as sanity checks.
 

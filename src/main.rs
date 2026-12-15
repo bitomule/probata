@@ -6,7 +6,7 @@ mod lsp;
 
 use probata::diag::{self, Diagnostic, Severity};
 use probata::model::{self, Builder, Model};
-use probata::{changes, context, coverage, ledger, links, lint, rename, syntax, timing, verify};
+use probata::{changes, context, coverage, folder, ledger, links, lint, rename, syntax, timing, verify};
 use probata::{Validation, Workspace, default_specs, load, spec_files};
 
 const USAGE: &str = "\
@@ -27,7 +27,7 @@ usage:
                                 against git-rev, by meaning, and says what the change re-opens
   probata coverage [specs…] [--root dir] [--json]
                                 which artifacts cite which rules, and the deletion test over the files
-                                git tracks under --root (default: .)
+                                that count under --root (default: .)
   probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
                                 run the pending checks a runner can do and write a pass to the ledger for each
                                 that passes, then list every item still not valid: checks that failed or have
@@ -151,8 +151,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         eprintln!("no .probata files found");
         return ExitCode::from(2);
     }
-    // Outside a git repository there are no versioned files to count: W112 needs them.
-    let versioned = coverage::git_files(&root).ok();
+    let versioned = folder::files(&root).ok();
     let diags = ws.check(versioned.as_deref(), &limits);
     for d in &diags {
         println!("{d}");
@@ -227,7 +226,7 @@ fn cmd_view(args: &[String]) -> ExitCode {
         eprintln!("no views: fix the errors first (probata check)");
         return ExitCode::FAILURE;
     }
-    let base = match get("--against").map(|rev| baseline(&rev, &rest, &root)).transpose() {
+    let base = match get("--against").map(|rev| baseline(&rev, &rest)).transpose() {
         Ok(b) => b,
         Err(code) => return code,
     };
@@ -241,8 +240,8 @@ fn cmd_view(args: &[String]) -> ExitCode {
 }
 
 /// The specs at a git revision, for `--against`; exit 2 when git cannot read them.
-fn baseline(rev: &str, specs: &[PathBuf], root: &Path) -> Result<changes::Baseline, ExitCode> {
-    match changes::baseline(rev, specs, root) {
+fn baseline(rev: &str, specs: &[PathBuf]) -> Result<changes::Baseline, ExitCode> {
+    match changes::baseline(rev, specs) {
         Ok(b) => {
             if b.errors > 0 {
                 eprintln!("note: the specs at {rev} have {} error(s); compared as far as they could be read", b.errors);
@@ -333,7 +332,7 @@ fn load_checked(specs: &[PathBuf], root: &Path) -> Option<Workspace> {
     None
 }
 
-/// Validate, judge and status need the files git tracks under the root: exit 2 without.
+/// Validate, judge and status read the files of the root: exit 2 when they cannot.
 fn verification(ws: &Workspace, root: &Path) -> Result<(), ExitCode> {
     verify::context(&ws.model, root).map(|_| ()).map_err(|e| {
         eprintln!("{e}");
@@ -500,11 +499,10 @@ fn cmd_graph(args: &[String]) -> ExitCode {
     let (opts, _, pos) = options(args, &["--root", "--against"], &[]);
     let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
-    let base = match opts.iter().find(|(f, _)| f == "--against").map(|(_, rev)| baseline(rev, &specs, &root)).transpose() {
+    let base = match opts.iter().find(|(f, _)| f == "--against").map(|(_, rev)| baseline(rev, &specs)).transpose() {
         Ok(b) => b,
         Err(code) => return code,
     };
-    // States need the files git tracks; outside a repository the graph has none.
     match ws.graph(&root, base.as_ref()) {
         Ok(g) => {
             println!("{}", serde_json::to_string_pretty(&g).unwrap());
@@ -543,7 +541,6 @@ fn cmd_context(args: &[String]) -> ExitCode {
     }
     timing::mark("start");
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
-    // States and what reopens need the files git tracks; outside a repository they are null.
     let cx = verify::context(&ws.model, &root).ok();
     if let Some(cx) = &cx {
         cx.memoize_hashes();

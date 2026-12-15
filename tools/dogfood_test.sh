@@ -18,8 +18,6 @@ import sys
 
 
 def run(expected, *args):
-    # A commit holds only what git has, so verification refuses a spec nobody added.
-    subprocess.run(["git", "add", "-N", "--", "*.probata"], capture_output=True)
     result = subprocess.run([sys.argv[1], *args], text=True, capture_output=True)
     if result.returncode != expected:
         raise AssertionError((args, result.returncode, result.stdout, result.stderr))
@@ -114,9 +112,13 @@ for name, line in [("unit", 3), ("cli", 4)]:
     assert locations == [[f"{test}:{line}"]], items
 test.unlink()
 assert missing() == {"unit", "cli"}
-Path("untracked.py").write_text(f"{marker} [unit]\n")
+Path("ignored.py").write_text(f"{marker} [unit]\n")
+Path(".gitignore").write_text("ignored.py\n")
 assert missing() == {"unit", "cli"}
-subprocess.run(["git", "add", "untracked.py"], check=True)
+Path(".gitignore").unlink()
+Path(".probataignore").write_text("ignored.py\n")
+assert missing() == {"unit", "cli"}
+Path(".probataignore").unlink()
 assert missing() == {"cli"}
 
 

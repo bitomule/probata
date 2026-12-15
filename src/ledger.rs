@@ -31,33 +31,9 @@ pub struct Judgement {
     #[serde(default)]
     pub evidence: Vec<String>,
     /// What went into the fingerprint, kept on the newest entry only: `validate --why` compares it
-    /// with what goes in now. A method's result also keeps, on every entry, how it was produced.
+    /// with what goes in now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<Input>,
-}
-
-/// The role of the input that says whether a test run or a judgment produced a method's result.
-/// It takes no part in the fingerprint and is an input so that every build reads the file.
-const KIND: &str = "kind";
-
-impl Judgement {
-    /// `test` or `judgment`; `None` when the entry does not say.
-    pub fn kind(&self) -> Option<&str> {
-        self.inputs.iter().find(|i| i.role == KIND).map(|i| i.id.as_str())
-    }
-
-    pub fn set_kind(&mut self, kind: Option<&str>) {
-        self.inputs.retain(|i| i.role != KIND);
-        if let Some(kind) = kind {
-            self.inputs.push(Input { role: KIND.into(), id: kind.into(), digest: String::new() });
-            self.inputs.sort();
-        }
-    }
-
-    /// The inputs of its fingerprint.
-    pub fn fingerprint_inputs(&self) -> Vec<Input> {
-        self.inputs.iter().filter(|i| i.role != KIND).cloned().collect()
-    }
 }
 
 /// One thing a fingerprint rests on: its role (`meaning`, `test`, `owned`, `contract`…), what it
@@ -150,12 +126,7 @@ pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
     if !path.try_exists().map_err(|e| format!("{}: {e}", path.display()))? {
         return Ok(JudgedEntry { format: FORMAT, entries: vec![] });
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    parse_judged(path, &bytes)
-}
-
-pub fn parse_judged(path: &Path, bytes: &[u8]) -> Result<JudgedEntry, String> {
-    let entry: JudgedEntry = serde_json::from_slice(bytes).map_err(|e| format!("{}: not a ledger entry Probata can read: {e}", path.display()))?;
+    let entry: JudgedEntry = read(path)?;
     check(&entry).map_err(|why| format!("{}: not a ledger entry Probata can read: {why}", path.display()))?;
     Ok(entry)
 }
@@ -186,10 +157,6 @@ fn alternate<T: Clone>(ours: &[T], theirs: &[T], key: impl Fn(&T) -> String) -> 
 
 pub fn join_judged(ours: &JudgedEntry, theirs: &JudgedEntry) -> JudgedEntry {
     let mut entries = alternate(&ours.entries, &theirs.entries, |j| j.fingerprint.clone());
-    for e in &mut entries {
-        let kinds: std::collections::BTreeSet<&str> = ours.entries.iter().chain(&theirs.entries).filter(|o| o.fingerprint == e.fingerprint).filter_map(Judgement::kind).collect();
-        e.set_kind(kinds.first().copied().filter(|_| kinds.len() == 1));
-    }
     // The same fingerprint judged both ways: unmet wins, and the evidence of both is kept.
     for e in &mut entries {
         for other in ours.entries.iter().chain(&theirs.entries).filter(|o| o.fingerprint == e.fingerprint) {
@@ -210,7 +177,7 @@ pub fn add_judgement(entry: &mut JudgedEntry, j: Judgement) {
     entry.format = FORMAT;
     entry.entries.retain(|e| e.fingerprint != j.fingerprint);
     for older in &mut entry.entries {
-        older.inputs.retain(|i| i.role == KIND);
+        older.inputs.clear();
     }
     entry.entries.insert(0, j);
     entry.entries.truncate(KEEP);
@@ -368,28 +335,6 @@ mod tests {
     fn joining_with_itself_changes_nothing() {
         let a = s(&["a", "b"]);
         assert_eq!(join_judged(&a, &a), a);
-    }
-
-    // spec: ledger/every-result-keeps-how-it-was-produced [unit]
-    #[test]
-    fn the_kind_of_a_result_survives_newer_results_and_merges() {
-        let j = |fp: &str, kind: Option<&str>| {
-            let mut j = Judgement { fingerprint: fp.into(), verdict: "met".into(), evidence: vec![], inputs: vec![Input { role: "meaning".into(), id: "rule".into(), digest: "m".into() }] };
-            j.set_kind(kind);
-            j
-        };
-        let kinds = |e: &JudgedEntry| e.entries.iter().map(|j| (j.fingerprint.clone(), j.kind().map(String::from))).collect::<Vec<_>>();
-        let of = |e: &[(&str, Option<&str>)]| e.iter().map(|(f, k)| (f.to_string(), k.map(String::from))).collect::<Vec<_>>();
-        let mut entry = JudgedEntry::default();
-        add_judgement(&mut entry, j("a", Some("judgment")));
-        add_judgement(&mut entry, j("b", Some("test")));
-        assert_eq!(kinds(&entry), of(&[("b", Some("test")), ("a", Some("judgment"))]));
-        assert!(entry.entries[1].fingerprint_inputs().is_empty(), "an older entry keeps only its kind");
-        let one = |fp, kind| JudgedEntry { format: 1, entries: vec![j(fp, kind)] };
-        for (ours, theirs, kind) in [(None, Some("test"), Some("test")), (Some("test"), None, Some("test")), (None, None, None), (Some("test"), Some("judgment"), None)] {
-            assert_eq!(kinds(&join_judged(&one("f", ours), &one("f", theirs))), of(&[("f", kind)]), "{ours:?} {theirs:?}");
-        }
-        assert_eq!(kinds(&join_judged(&entry, &one("c", None))), of(&[("b", Some("test")), ("c", None), ("a", Some("judgment"))]));
     }
 
     // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval [unit]

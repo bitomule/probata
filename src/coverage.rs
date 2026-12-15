@@ -1,17 +1,15 @@
 //! `probata coverage`: which artifacts cite which rules, and the deletion test —
 //! how much versioned code no spec answers for.
 //!
-//! Deterministic by construction: only files git tracks under the root count,
+//! Deterministic by construction: only the files that count under the root (`folder::files`) are read,
 //! paths are relative to that root, and ownership comes only from `owns`/`owns not`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::Command;
 
 use serde::Serialize;
 
 use crate::model::Model;
-use crate::tree::{Git, Tree};
 
 /// `spec:` must follow one of these comment openers on its line. `//!` and `/*!` are Rust's
 /// inner doc comments (`///` and `/**` already end in an opener); `#!` is a shebang, not one.
@@ -214,31 +212,6 @@ impl Report {
     }
 }
 
-pub fn git_files(root: &Path) -> Result<Vec<String>, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["ls-files", "-z", "--full-name"])
-        .output()
-        .map_err(|e| format!("cannot run git: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("{} is not inside a git repository", root.display()));
-    }
-    // --full-name gives paths from the repository root; keep those under `root`.
-    let prefix = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "--show-prefix"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .filter_map(|s| s.strip_prefix(&prefix).map(str::to_string))
-        .collect())
-}
-
 /// C001: every `owns` and `owns not` must match a versioned file; reported where it is declared.
 fn unmatched_owns(model: &Model, files: &[String]) -> Vec<Problem> {
     let mut out = vec![];
@@ -336,21 +309,27 @@ fn markable_text(root: &Path, f: &str) -> Option<String> {
     if f.ends_with(".probata") {
         return None;
     }
-    let bytes = std::fs::read(root.join(f)).ok()?;
+    let bytes = crate::folder::read(root, f).ok()?;
     if bytes.len() > 4 << 20 || bytes.contains(&0) {
         return None;
     }
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn scan_bytes(f: &str, bytes: &[u8]) -> Vec<Mark> {
-    if f.ends_with(".probata") || bytes.len() > 4 << 20 || bytes.contains(&0) {
-        return vec![];
+/// The marks of one versioned file, unresolved, as `report` scans them; `None` when it cannot be
+/// read.
+fn scan_file(root: &Path, f: &str) -> Option<Vec<Mark>> {
+    if f.ends_with(".probata") {
+        return Some(vec![]);
+    }
+    let bytes = crate::folder::read(root, f).ok()?;
+    if bytes.len() > 4 << 20 || bytes.contains(&0) {
+        return Some(vec![]);
     }
     let text=String::from_utf8_lossy(&bytes);
     let mut marks=scan_marks(f,&text).0;
     marks.extend(crate::impact::scan(f,&text));
-    marks
+    Some(marks)
 }
 
 /// Whether a reference names something declared: the marks `report` keeps.
@@ -358,111 +337,15 @@ pub fn resolves(model: &Model, r: &str) -> bool {
     resolve(model, r).is_ok()
 }
 
+/// The files that count under `root` and the marks they hold.
 pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
-    Ok(tree_marks(&Tree::Git(Git::working(root)?)))
-}
-
-/// The versioned files of a commit or a working folder, and their marks, as git stores them: the
-/// marks of a blob are the same anywhere, so both share one cache.
-pub(crate) fn tree_marks(tree: &Tree) -> (Vec<String>, Vec<Mark>) {
-    let Tree::Git(git) = tree else { return Default::default() };
-    let common = Command::new("git").arg("-C").arg(git.dir()).args(["rev-parse", "--git-common-dir"]).output().ok().filter(|o| o.status.success());
-    let cache_path = common.map(|o| git.dir().join(String::from_utf8_lossy(&o.stdout).trim()).join("probata/marks-4"));
-    let files = git.files();
-    let blob: HashMap<&str, Option<&str>> = git.blobs().collect();
-    let scan = |f: &str| tree.read(f).ok().flatten().map(|bytes| scan_bytes(f, &bytes));
-    let marks = marks_through_cache(&files, |f| blob.get(f).copied().flatten(), cache_path.as_deref(), || git.with_marks(), scan);
-    (files, marks)
-}
-
-/// The marks of `files`: from the cache for the blobs it knows (`cached` names a file's blob when
-/// the cache may answer for it), from `scan` for the rest.
-fn marks_through_cache<'a>(
-    files: &[String],
-    cached: impl Fn(&str) -> Option<&'a str>,
-    cache_path: Option<&Path>,
-    grep: impl FnOnce() -> Option<HashSet<String>>,
-    scan: impl Fn(&str) -> Option<Vec<Mark>>,
-) -> Vec<Mark> {
-    let mut cache = cache_path.map(read_marks_cache).unwrap_or_default();
-    let (mut marks, mut unknown) = (vec![], vec![]);
-    let mut seen = HashSet::new();
-    for f in files.iter().filter(|f| seen.insert(f.as_str())) {
-        if f.ends_with(".probata") { continue; }
-        match cached(f) {
-            Some(sha) => match cache.get(sha) {
-                Some(ms) => marks.extend(ms.iter().map(|(line, r, method)| Mark { method: method.clone(), file: f.clone(), line: *line, reference: r.clone() })),
-                None => unknown.push((f, sha.to_string())),
-            },
-            None => marks.extend(scan(f).unwrap_or_default()),
-        }
-    }
-    if unknown.is_empty() {
-        return marks;
-    }
-    // Many new blobs: one `git grep` (git reads them in parallel) says which can hold a mark.
-    let with_spec = if unknown.len() > 256 { grep() } else { None };
-    for (f, sha) in unknown {
-        let found = if with_spec.as_ref().is_some_and(|w| !w.contains(f)) { Some(vec![]) } else { scan(f) };
-        // A file that cannot be read now is not remembered as holding nothing.
-        let Some(found) = found else { continue };
-        cache.insert(sha, found.iter().map(|m| (m.line, m.reference.clone(), m.method.clone())).collect());
-        marks.extend(found);
-    }
-    if let Some(p) = cache_path {
-        write_marks_cache(p, &cache);
-    }
-    marks
-}
-
-type MarksCache = HashMap<String, Vec<(u32, String, Option<String>)>>;
-
-/// `<blob>\t<line>:<reference>[:<method>]…` per line; a blob alone holds no mark. Missing or unreadable: empty.
-fn read_marks_cache(path: &Path) -> MarksCache {
-    let Ok(text) = std::fs::read_to_string(path) else { return HashMap::new() };
-    let Some((sum,text))=text.split_once('\n') else{return HashMap::new()};
-    if blake3::hash(text.as_bytes()).to_hex().as_str()!=sum{return HashMap::new()}
-    text.lines()
-        .filter_map(|l| {
-            let mut it = l.split('\t');
-            let sha = it.next().filter(|s| !s.is_empty())?.to_string();
-            let ms = it.filter_map(|m| m.split_once(':')).filter_map(|(n, r)| {
-                let (reference, method) = match r.split_once(':') {
-                    Some((reference, method)) => (reference, Some(method.to_string())),
-                    None => (r, None),
-                };
-                Some((n.parse().ok()?, reference.to_string(), method))
-            }).collect();
-            Some((sha, ms))
-        })
-        .collect()
-}
-
-/// Written whole, through a temporary file, so a reader never sees half of it. Best effort: a
-/// cache that cannot be written is read from the files again next time.
-fn write_marks_cache(path: &Path, cache: &MarksCache) {
-    let mut text = String::with_capacity(cache.len() * 48);
-    for (sha, ms) in cache {
-        text.push_str(sha);
-        for (line, r, method) in ms {
-            text.push_str(&format!("\t{line}:{r}"));
-            if let Some(name) = method {
-                text.push(':');
-                text.push_str(name);
-            }
-        }
-        text.push('\n');
-    }
-    let text=format!("{}\n{text}",blake3::hash(text.as_bytes()).to_hex());
-    let Some(dir) = path.parent() else { return };
-    let tmp = dir.join(format!("marks-4.{}.tmp", std::process::id()));
-    if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let files = crate::folder::files(root)?;
+    let marks = files.iter().flat_map(|f| scan_file(root, f).unwrap_or_default()).collect();
+    Ok((files, marks))
 }
 
 pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
-    let files = git_files(root)?;
+    let files = crate::folder::files(root)?;
     let mut problems = vec![];
 
     // Ownership: every `owns` must match something; a file has at most one owner.

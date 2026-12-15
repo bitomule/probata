@@ -100,7 +100,6 @@ class Projections(unittest.TestCase):
         (self.root / "binary").write_bytes(b"\0" + TEST.encode())
         self.git("add", ".")
         self.git("commit", "-qm", "base")
-        self.write("untracked", TEST)
 
     def write(self, name, text):
         file = self.root / name

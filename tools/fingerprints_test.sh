@@ -104,8 +104,6 @@ class Fingerprints(unittest.TestCase):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
         (self.root / "runner").chmod(0o755)
-        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
-        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         self.cli(1, "validate")
         for unit in [TOTAL, SHIPPING]:
             self.cli(0, "judge", unit, "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
@@ -145,7 +143,7 @@ class Fingerprints(unittest.TestCase):
         self.write("src/shop/total.rs", "3", "4")
         self.cli(0, "validate")
         entries = json.loads((self.root / ".probata/ledger/shop/methods/checkout/total/unit.json").read_text())["entries"]
-        self.assertEqual((len(entries), len(entries[0]["inputs"]) > 1, [i["role"] for i in entries[1]["inputs"]]), (2, True, ["kind"]))
+        self.assertEqual((len(entries), bool(entries[0]["inputs"]), "inputs" in entries[1]), (2, True, False))
 
     # spec: verification/results-say-what-they-rest-on/validate-says-why [cli]
     def test_validate_says_what_changed(self):
@@ -172,7 +170,7 @@ class Fingerprints(unittest.TestCase):
         self.assertEqual(ledger.read_text(), before)
         self.write("specs/pay.probata", "docs/protocol.md", "docs/pay.json")
         (self.root / "docs/pay.json").unlink()
-        self.assertIn("missing or unreadable input docs/pay.json", self.cli(2, "validate"))
+        self.assertIn("contract `docs/pay.json` of boundary `pay/charging` is not a versioned file", self.cli(2, "validate"))
         self.assertEqual(ledger.read_text(), before)
 
     # spec: verification/results-say-what-they-rest-on/adequacy-follows-the-marked-test-function [cli]
@@ -205,6 +203,42 @@ class Fingerprints(unittest.TestCase):
         # A lost mark: a gap, never a reuse.
         self.write("tests/shop_test.rs", "spe" + "c: shop/checkout/shipping [unit]", "shipping")
         self.assertIn(("untested", SHIPPING), self.pending())
+
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    def test_line_endings_of_text_files_do_not_reopen_anything(self):
+        for p in self.root.rglob("*"):
+            if p.is_file() and ".probata" not in p.parts:
+                p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
+        self.cli(0, "validate", "--list")
+
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    def test_a_binary_file_is_read_as_it_is(self):
+        png = self.root / "design/total.png"
+        png.write_bytes(b"\0a\r\nb")
+        self.assertEqual(self.reverified(), [("adequate", TOTAL)])
+        self.cli(0, "judge", TOTAL, "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
+        self.cli(0, "validate", "--list")
+        png.write_bytes(b"\0a\nb")
+        self.assertEqual(self.pending(), [("test", TOTAL)])
+
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    def test_what_gitignore_and_probataignore_ignore_does_not_count(self):
+        (self.root / ".gitignore").write_text("src/shop/generated.rs\n")
+        (self.root / ".probataignore").write_text("src/shop/scratch.rs\n")
+        self.cli(0, "validate", "--list")
+        for ignored in ["generated.rs", "scratch.rs"]:
+            (self.root / "src/shop" / ignored).write_text("pub fn x() {}\n")
+            self.cli(0, "validate", "--list")
+        (self.root / "src/shop/counted.rs").write_text("pub fn x() {}\n")
+        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
+
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    def test_a_repository_makes_no_difference(self):
+        before = self.cli(0, "validate", "--list")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.assertEqual(self.cli(0, "validate", "--list"), before)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        self.assertEqual(self.cli(0, "validate", "--list"), before)
 
 
 unittest.main(argv=["fingerprints"], verbosity=2)

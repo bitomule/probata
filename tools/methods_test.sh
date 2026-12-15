@@ -20,8 +20,6 @@ import subprocess
 import sys
 
 def run(code, *args):
-    # A commit holds only what git has, so verification refuses a spec nobody added.
-    subprocess.run(["git", "add", "-N", "--", "*.probata"], capture_output=True)
     out = subprocess.run([sys.argv[1], *args], text=True, capture_output=True)
     assert out.returncode == code, (args, out.returncode, out.stdout, out.stderr)
     return out.stdout + out.stderr

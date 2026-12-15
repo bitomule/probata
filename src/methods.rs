@@ -112,29 +112,19 @@ struct Check {
     fingerprint_inputs: Vec<ledger::Input>,
 }
 
-fn read_entry(cx: &Context, path: &Path) -> Result<JudgedEntry, String> {
-    let Some(bytes) = cx.tree.read_at_path(path)? else {
+fn read_entry(path: &Path) -> Result<JudgedEntry, String> {
+    if !path.try_exists().map_err(|e| e.to_string())? {
         return Ok(JudgedEntry::default());
-    };
-    parse_entry(path, &bytes)
-}
-/// The entry on disk, for what writes it or reads the working folder.
-fn stored_entry(path: &Path) -> Result<JudgedEntry, String> {
-    match std::fs::read(path) {
-        Ok(bytes) => parse_entry(path, &bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(JudgedEntry::default()),
-        Err(e) => Err(format!("{}: {e}", path.display())),
     }
-}
-pub(crate) fn parse_entry(path: &Path, bytes: &[u8]) -> Result<JudgedEntry, String> {
-    let entry: JudgedEntry = serde_json::from_slice(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let entry: JudgedEntry = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     if ledger::check(&entry).is_err() {
         return Err(format!("invalid method ledger: {}", path.display()));
     }
     Ok(entry)
 }
-fn state(cx: &Context, path: &Path, fp: &str) -> Result<&'static str, String> {
-    let entry = read_entry(cx, path)?;
+fn state(path: &Path, fp: &str) -> Result<&'static str, String> {
+    let entry = read_entry(path)?;
     Ok(
         match entry.entries.iter().find(|j| j.fingerprint == fp).map(|j| j.verdict.as_str()) {
             Some("met") => "valid",
@@ -148,14 +138,14 @@ fn state(cx: &Context, path: &Path, fp: &str) -> Result<&'static str, String> {
 
 /// The state of a check at a fingerprint, and what changed since the newest recorded entry when it
 /// is stale.
-fn state_of(cx: &Context, path: &Path, fp: &str, now: &Inputs) -> Result<(&'static str, Vec<String>), String> {
-    let s = state(cx, path, fp)?;
+fn state_of(path: &Path, fp: &str, now: &Inputs) -> Result<(&'static str, Vec<String>), String> {
+    let s = state(path, fp)?;
     if s != "stale" {
         return Ok((s, vec![]));
     }
-    let entry = read_entry(cx, path)?;
-    let stored = entry.entries.first().map(Judgement::fingerprint_inputs).unwrap_or_default();
-    Ok((s, if stored.is_empty() { vec!["recorded before Probata kept its inputs".into()] } else { ledger::changes(&stored, &now.list()) }))
+    let entry = read_entry(path)?;
+    let stored = entry.entries.first().map(|e| e.inputs.as_slice()).unwrap_or_default();
+    Ok((s, if stored.is_empty() { vec!["recorded before Probata kept its inputs".into()] } else { ledger::changes(stored, &now.list()) }))
 }
 
 /// The boundaries of the components a component depends on: a change there reopens its checks
@@ -168,7 +158,7 @@ fn contracts<'a>(cx: &Context<'a>, c: &Component) -> Vec<(&'a str, &'a crate::mo
 /// The marked functions of a test file this unit's marks name, with their same-file helpers and
 /// the file's common lines, as `file#function` → digest; `None` when any of them cannot be sliced.
 fn test_functions(cx: &Context, file: &str, links: &[Link]) -> Option<Vec<(String, String)>> {
-    let text = crate::verify::hashed_text(&cx.tree, file)?;
+    let text = crate::verify::hashed_text(&cx.root, file)?;
     links.iter().filter(|l| l.file == file).map(|l| {
         crate::functions::slice(file, &text, l.line).map(|(name, part)| (format!("{file}#{name}"), digest(json!(part))))
     }).collect()
@@ -200,11 +190,6 @@ impl Evaluation {
     #[cfg(test)]
     pub fn inputs(&self) -> Vec<&[ledger::Input]> {
         self.checks.iter().map(|(_, check, _)| check.fingerprint_inputs.as_slice()).collect()
-    }
-
-    /// The fingerprint of the check of a method with a runner and a marked test.
-    pub fn fingerprint_of(&self, method: &str) -> Option<&str> {
-        self.checks.iter().find(|(m, _, _)| m == method).map(|(_, check, _)| check.fp.as_str())
     }
 
     /// The exact hashed inputs of each runnable method. Keep the execution protocol private.
@@ -300,7 +285,7 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
     for pattern in crate::rules::texts(r, "assets") {
         let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).collect();
         if matched.is_empty() {
-            return Err(format!("asset `{pattern}` of {}/{} matches no tracked file", c.id, r.id));
+            return Err(format!("asset `{pattern}` of {}/{} matches no file", c.id, r.id));
         }
         for f in matched {
             let h = cx.file_hash(f);
@@ -367,8 +352,6 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             state: "missing",
             read: vec![spec.clone()],
             changed: vec![],
-            fingerprint: None,
-            by: None,
         };
         if let Some(j) = cx.model.judged.get(method) {
             item.kind = "judgment";
@@ -413,7 +396,6 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 missing.clone_from(&gone);
             }
             let fp = ji.fingerprint();
-            item.by = Some(j.by.clone());
             let path = cx.root.join(".probata/ledger").join(&c.id).join("methods").join(&ledger_id).join(format!("{method}.json"));
             item.read.extend(criteria.iter().map(|t| format!("[{method}] criterion: {t}")));
             item.read.extend(files.keys().map(|f| format!("[{method}] evidence {f}")));
@@ -426,8 +408,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                     "missing"
                 }
                 None => {
-                    item.fingerprint = Some(fp.clone());
-                    let (s, changed) = state_of(cx, &path, &fp, &ji)?;
+                    let (s, changed) = state_of(&path, &fp, &ji)?;
                     item.changed = changed;
                     s
                 }
@@ -452,7 +433,6 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         item.read = locations.clone();
         let Some(d) = cx.model.runners.get(method) else {
             item.kind = "unrun";
-            item.read.extend(cx.model.unadded.get(method).map(|why| format!("[{method}] {why}")));
             items.push(item);
             continue;
         };
@@ -476,18 +456,16 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         let mut roles: Vec<(&str, String)> = files.iter().map(|f| ("test", f.clone())).collect();
         roles.extend(cx.owned_files(c).iter().map(|f| ("owned", f.clone())));
         if let Some(mapped)=cx.implementations.get(&reference){roles.extend(mapped.iter().map(|f| ("implementation", f.clone())));}
-        // A file deleted from the folder is in no commit of it, staged or not.
-        let versioned: Vec<&String> = cx.files.iter().filter(|f| !cx.tree.deleted(f)).collect();
         for path in &scopes {
-            let matched:Vec<_>=versioned.iter().copied().filter(|f|path_matches(path,f)).cloned().collect();
+            let matched:Vec<_>=cx.files.iter().filter(|f|path_matches(path,f)).cloned().collect();
             if matched.is_empty(){return Err(format!("unmatched scope {path} on {reference}"))}
             roles.extend(matched.into_iter().map(|f| ("scope", f)));
         }
         let (_, patterns, _) = settings(d)?;
         for pattern in patterns {
-            let matched: Vec<_> = versioned.iter().copied().filter(|f| path_matches(&pattern, f)).cloned().collect();
+            let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).cloned().collect();
             if matched.is_empty() {
-                return Err(format!("runner {method}: input `{pattern}` matches no tracked file"));
+                return Err(format!("runner {method}: input `{pattern}` matches no file"));
             }
             roles.extend(matched.into_iter().map(|f| ("runner-input", f)));
         }
@@ -498,7 +476,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             // explicit mapping isolates a file this rule does not need.
             let mapped = cx.implementations.contains_key(&reference);
             let foreign = cx.foreign_owned(c);
-            roles.extend(versioned.iter().copied().filter(|f| {
+            roles.extend(cx.files.iter().filter(|f| {
                 let selects = pkg.selectors.iter().any(|p| path_matches(p, f));
                 !f.starts_with(".probata/") && !f.ends_with(".probata")
                     && (selects || (!foreign.contains(f.as_str()) && (!mapped || !cx.assigned.contains(*f))))
@@ -508,11 +486,10 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         roles.push(("runner", d.path.clone()));
         if runs_suite(d) {
             let counted: BTreeSet<String> = roles.iter().map(|(_, f)| f.clone()).collect();
-            roles.extend(versioned.iter().copied()
+            roles.extend(cx.files.iter()
                 .filter(|f| !f.starts_with(".probata/") && !f.ends_with(".probata") && !counted.contains(*f))
                 .map(|f| ("suite", f.clone())));
         }
-        roles.retain(|(role, f)| *role == "runner" || !cx.tree.deleted(f));
         let mut fpi = Inputs::default();
         for (role, f) in &roles {
             let h = cx.file_hash(f);
@@ -550,12 +527,11 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             .join("methods")
             .join(&ledger_id)
             .join(format!("{method}.json"));
-        let (current, changed) = state_of(cx, &path, &fp, &fpi)?;
+        let (current, changed) = state_of(&path, &fp, &fpi)?;
         if current != "valid" {
             item.kind = "test";
             item.state = current;
             item.changed = changed;
-            item.fingerprint = Some(fp.clone());
             items.push(item);
         }
         let mut review_files = files.clone();
@@ -598,7 +574,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             review_inputs.add("selection", m.to_string(), digest(s.clone()));
         }
         let fp = review_inputs.fingerprint();
-        let (current, changed) = state_of(cx, &ledger::adequate_path(&cx.root, &c.id, &ledger_id), &fp, &review_inputs)?;
+        let (current, changed) = state_of(&ledger::adequate_path(&cx.root, &c.id, &ledger_id), &fp, &review_inputs)?;
         if current != "valid" {
             items.push(Item {
                 method: None,
@@ -607,8 +583,6 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 state: current,
                 read: read.clone(),
                 changed,
-                fingerprint: Some(fp.clone()),
-                by: None,
             });
         }
         review = Some((fp, read));
@@ -754,10 +728,16 @@ fn plan(cx: &Context, d: &RunnerDecl, checks: &[Check]) -> Result<Vec<Task>, Str
 }
 
 fn record(c: &Check, verdict: &str, evidence: Vec<String>) -> Result<(), String> {
-    let mut entry = stored_entry(&c.path)?;
-    let mut result = Judgement { fingerprint: c.fp.clone(), verdict: verdict.into(), evidence, inputs: c.fingerprint_inputs.clone() };
-    result.set_kind(Some("test"));
-    ledger::add_judgement(&mut entry, result);
+    let mut entry = read_entry(&c.path)?;
+    ledger::add_judgement(
+        &mut entry,
+        Judgement {
+            fingerprint: c.fp.clone(),
+            verdict: verdict.into(),
+            evidence,
+            inputs: c.fingerprint_inputs.clone(),
+        },
+    );
     ledger::write(&c.path, &entry)
 }
 
@@ -843,7 +823,7 @@ fn execute_pass(cx: &Context, all: bool, ws: &crate::Workspace) -> Result<Vec<Fi
         let d = &cx.model.runners[&name];
         // An interrupted recheck must not leave the previous green result active.
         for c in &checks {
-            if matches!(state(cx, &c.path, &c.fp)?, "valid" | "unmet") {
+            if matches!(state(&c.path, &c.fp)?, "valid" | "unmet") {
                 record(c, "incomplete", vec![])?;
             }
         }

@@ -65,10 +65,7 @@ rule's id, its slug (§5).
 
 A test comment such as `// spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]` supplies
 one link. The bracketed method must match exactly. A bare reference supplies no method.
-Only Git-tracked files count. Use `git add -N` to include a new test without staging its contents.
-Specs and runner packages too: `validate`, `status` and `judge` refuse a spec git does not track
-until it is added, `check` still reads it, and a spec git ignores is not read at all. A check
-whose runner package is not added says so.
+Only files that count (see [Files and bytes](#files-and-bytes)) supply links.
 
 `probata validate` reports each rule and method pair once, with each matching location.
 In JSON, `method` names the method, `kind: untested` means the link is missing and
@@ -353,7 +350,7 @@ scope "config/shipping.toml";
 ```
 
 Exactly `scope "<path>";`: one quoted, distinct, non-empty path, folder or glob, relative to the
-root (`P010` otherwise). It names tracked files the component's rules depend on without owning
+root (`P010` otherwise). It names files the component's rules depend on without owning
 them. In a component, it applies to every rule; in a rule (§5), to that rule and its child rules.
 A change to a file in scope re-opens the rule's checks (§14). A scope is not ownership, so the
 deletion test (§12) is unchanged.
@@ -452,7 +449,7 @@ meaning.
 | `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
 | `criteria` | a non-empty list of non-blank texts | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
 | `crosses` | a non-empty list of quoted `boundary/name` or `component/boundary/name` | Optional. The operations, events or data of a boundary (§4) the rule promises. One that names nothing is `P142`; another component's needs `depends on` (`P091`). |
-| `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every tracked file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no tracked file stops `validate` (exit 2). A file it matches that git tracks but that cannot be read from disk leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
+| `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no file stops `validate` (exit 2). A file it matches that cannot be read leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
 | `evidence` | a non-empty list of quoted paths or globs relative to the root, without `..` | The files a capture or a video judge looks at. Required when `verify` lists one, and only then (`P124`). |
 
 - **Tables** are triple-quoted text with one `| a | b |` row per line; every row has the same
@@ -642,8 +639,7 @@ It also warns about validations that rest on far more than they verify: a compon
 or events a runner checks and that owns more than `N` versioned files (200 by default) is `W112`,
 since a change to any of them reopens every one of those checks; two methods that run the same
 runner with the same settings, other than `inputs` and `selectors`, are `W113` (without such
-settings each method runs only the tests marked with it). `W112` counts the files git tracks under the root, so
-outside a git repository it is not reported.
+settings each method runs only the tests marked with it). `W112` counts the files that count under the root.
 Prints every diagnostic as
 
 ```text
@@ -686,7 +682,7 @@ the reference names, that sit under it, or that contain it:
 
 With `--against <git-rev>`, every component, rule, event edge and ADR is marked
 against the specs at that revision (§17), removed items come back with their old content, and the
-object carries an `against` summary. `--root` (default `.`) is where git tracks the files, to say
+object carries an `against` summary. `--root` (default `.`) is where the files are read, to say
 which tests the change re-opens.
 
 | Exit | When |
@@ -704,8 +700,7 @@ probata graph [specs…] [--root dir] [--against git-rev]
 Prints the spec graph as JSON (§16): every component, every rule with its parent, the ADRs it
 rests on, its scope, the tests that cite it and its state; every ADR with its status; every
 machine event; and every test with the methods it serves, their runners and state. Reads the specs (default `specs/` if present, otherwise the root). States and
-tests come from the same code as `status`, over the files git tracks under `--root` (default `.`);
-when the root is not inside a git repository they are `null` and no test is listed. With
+tests come from the same code as `status`, over the files that count under `--root` (default `.`). With
 `--against <git-rev>`, every item is marked against the specs at that revision (§17).
 `renderers/web/review.html` draws it: the map of levels, and the change review.
 
@@ -741,14 +736,14 @@ integrator's.
 
 ### `coverage`
 
-Reads the specs (default `specs/` if present, otherwise the root), then measures the files git tracks under `--root` (default
+Reads the specs (default `specs/` if present, otherwise the root), then measures the files that count under `--root` (default
 `.`). Prints the report described in §12, or, with `--json`, the report as JSON.
 
 | Exit | When |
 |---|---|
 | 0 | No coverage error (warnings such as `C008` allowed). |
 | 1 | A spec has an error (nothing is measured), or the report has at least one error (`C…`). |
-| 2 | `git` cannot be run, or the root is not inside a git repository. |
+| 2 | The root cannot be read. |
 
 Spec paths are relative to the current directory; `owns`, `owns not` and `exempt` paths are
 relative to `--root`.
@@ -765,7 +760,7 @@ what is left needs a test that does not exist yet, a judge or a person. With `--
 nothing and only lists, which is what a gate that may not start tests uses (the library's
 `validate` with `Validation::List`).
 With `--json` it prints `{ "status", "ran", "items" }`: `ran` holds each check run, with
-`check`, `passed` and `detail` (empty with `--list`). Reads the specs (default `specs/` if present, otherwise the root) and measures the files git tracks under
+`check`, `passed` and `detail` (empty with `--list`). Reads the specs (default `specs/` if present, otherwise the root) and measures the files that count under
 `--root` (default `.`), like `coverage`.
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
@@ -774,11 +769,11 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 
 | Kind | Subject | Valid when | What to read |
 |---|---|---|---|
-| `untested` | A check no test cites: no tracked file has a `spec:` mark with that method. | A test cites it. Its author writes that test: no validator can. | The rule or machine event (`file:line`). |
+| `untested` | A check no test cites: no file has a `spec:` mark with that method. | A test cites it. Its author writes that test: no validator can. | The rule or machine event (`file:line`). |
 | `unrun` | A check that a test cites but whose method has no runner. | The project declares a runner for the method (§4). | The test locations. |
 | `test` | A check that a test cites and a runner runs. | The ledger holds a pass at its current fingerprint. | The test locations. |
 | `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
-| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or the scope that matches no file, or that there is no code to read; or a file it reads that git tracks but that cannot be read from disk. |
+| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or the scope that matches no file, or that there is no code to read; or a file it reads that cannot be read. |
 | `adequate` | A unit all of whose automated checks passed. | Its latest judgement at the current fingerprint is `met`. | The rule or event (`file:line`), each runner and every test location. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
@@ -825,15 +820,8 @@ clean: no automated checks or judgements pending
 ```
 
 With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "subject", "state",
-"read": [..], "method", "changed": [..], "fingerprint", "by" }] }` on one line; `method` is absent
-for `adequate` and `composition`. `fingerprint` is what the item's result is recorded at, absent
-while there is nothing to record (`untested`, `unrun`, `manual`, and a `judgment` with no code to read
-or whose evidence matches no file); `by`, on a `judgment`, is `agent`
-or `person`. Only `manual` items never make the status `pending`.
-
-Files are hashed as git stores them: a working folder is read as `git add` would store each
-versioned file, so line-ending conversion and clean filters (Git LFS) give the fingerprints of the
-commit it makes.
+"read": [..], "method", "changed": [..] }] }` on one line; `method` is absent for `adequate` and
+`composition`. Only `manual` items never make the status `pending`.
 
 A `stale` item carries `changed`: what was added, removed or changed since its newest entry
 (§14), each `added|removed|changed <role> <id>`, such as `changed owned src/shop/total.rs` or
@@ -878,7 +866,7 @@ exist.
 |---|---|
 | 0 | Clean: nothing but `manual` reminders, and every check that ran passed. |
 | 1 | At least one item is pending, a check that ran failed, or the checks or the import could not be run or recorded. |
-| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, an input of a check cannot be read (`missing or unreadable input`) or a scope, an asset or a runner input matches no file, `git` cannot be run, the root is not inside a git repository, or the options do not go together. |
+| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, a file of the root or an input of a check cannot be read (`missing or unreadable input`) or a scope, an asset or a runner input matches no file, or the options do not go together. |
 
 ### `judge`
 
@@ -927,8 +915,7 @@ A judgement is refused when:
 - `composition`: the rule has no child rules;
 - a judgment: the rule lists no judgment method of that name, `--by` is not the method's judge,
   an `evidence` pattern matches no file, or, for an agent or a person method, a scope matches no
-  file or there is no code to read, or an evidence or code file git tracks cannot be read from
-  disk (moved or deleted without staging it).
+  file or there is no code to read, or an evidence or code file cannot be read.
 
 A new judgement at the same fingerprint replaces the previous one.
 
@@ -940,7 +927,7 @@ judged checkout/Order/pay adequate met: examples/shop/.probata/ledger/checkout/a
 |---|---|
 | 0 | The judgement was written; the ledger path is printed. |
 | 1 | A spec has an error, the judgement was refused (`not judged: <reason>` on stderr), or a file cannot be read or written. |
-| 2 | Missing arguments (usage on stderr), or `git` cannot be run. |
+| 2 | Missing arguments (usage on stderr), or a file of the root cannot be read. |
 
 ### `status`
 
@@ -973,7 +960,7 @@ in model order, where `state` is `failed`, `stale`, `not-verified`, `manual` or 
 |---|---|
 | 0 | No unit failed (with `--strict`: every unit passed or is a `manual` reminder). |
 | 1 | A unit failed, or, with `--strict`, a unit did not pass. |
-| 2 | A spec has an error, a ledger file or an input of a check cannot be read or matches no file, `git` cannot be run, or the root is not inside a git repository, as for `validate`. |
+| 2 | A spec has an error, a ledger file cannot be read, a file of the root or an input of a check cannot be read or matches no file, as for `validate`. |
 
 ### `merge-ledger`
 
@@ -1093,7 +1080,7 @@ component's rules) or rules (`component/rule`, the rule and its descendants), se
 An unknown reference is `C011`. An implementation link is not a test: it supplies no result, and
 only tells `context` and `graph` which code a rule rests on.
 
-Marks are read from every file git tracks under the coverage root, except `.probata` files, files
+Marks are read from every file that counts under the coverage root, except `.probata` files, files
 larger than 4 MiB, and files containing a NUL byte.
 
 ## 12. Coverage
@@ -1101,7 +1088,7 @@ larger than 4 MiB, and files containing a NUL byte.
 `probata coverage` answers two questions: which artifacts cite which rules, and how much code no
 spec answers for (the **deletion test**: if this code were deleted, which spec would notice?).
 
-It is deterministic: only files that `git ls-files` lists under the root count, and their paths are
+It is deterministic: only the files that count (see [Files and bytes](#files-and-bytes)) are read, and their paths are
 taken relative to the root.
 
 ### Ownership
@@ -1145,7 +1132,7 @@ are listed apart with their reason. Problems are printed last as
 ```text
 {
   "root": "examples/shop",
-  "versioned_files": 8,                  // every file git tracks under the root
+  "versioned_files": 8,                  // every file that counts under the root
   "rules": [
     {
       "ref": "checkout/shipping-price/heavy-parcels",
@@ -1294,15 +1281,34 @@ git.
   path, a name, a reference, or `rule` for the unit itself) and a `digest`, never content. Older
   entries keep only their fingerprints, so the file stays small. `validate --why` (§10) compares
   the stored list with the current one.
-- Every entry of a method also keeps the input `{ "role": "kind", "id": "test" | "judgment",
-  "digest": "" }`: how its result was produced. It takes no part in the fingerprint, and older
-  builds read it. An entry without it is of unknown kind. Up to 0.3.2 it is read as one more
-  input, so on a stale result such a build's `validate --why` also says `removed kind test` or
-  `removed kind judgment`; the change to look at is the other line.
+
+### Files and bytes
+
+Which files count and how their bytes are read are the same with or without a git repository:
+
+1. Walk the root. Skip `.git`. Do not follow symbolic links; a link to a regular file counts, any other
+   entry does not. A file matched by a `.gitignore` or a `.probataignore` (gitignore syntax) at or
+   below the root does not count. The user's global git ignore, `.git/info/exclude` and ignore files
+   above the root are not read, because they differ between machines. A file that is not on disk
+   does not count, whatever git holds.
+2. Name each file by its path from the root with `/` as separator, whatever the system, and sort the
+   paths by their UTF-8 bytes.
+3. Read each file as bytes. A file is text unless its first 8000 bytes hold a NUL byte, as git decides.
+   In text, every `\r\n` is read as `\n`; a lone `\r` stays. A binary file is read as it is. Spec files
+   are read the same way, and one that is not UTF-8 is `P000`.
+
+```normalization
+"a\r\nb\r\n"  ->  "a\nb\n"
+"a\rb\r\r\n"  ->  "a\rb\r\n"
+"\0a\r\n"      ->  "\0a\r\n"
+```
+
+`git ls-files` is never asked. To validate an old commit, deploy it (`git worktree add <folder> <rev>`)
+and validate that folder.
 
 ### Fingerprints
 
-Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs the entry stores, `kind` apart,
+Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs the entry stores,
 sorted by role and id; a child counts in its parent's composition by its meaning, not its
 reference, so renaming it keeps the parent's. A rule's meaning is hashed over its
 model without source locations, so moving a rule, reformatting the file or editing a `#` comment
@@ -1310,7 +1316,7 @@ keeps it, and so does changing its id, its title or its parent; changing any pro
 it rests on changes it, and so does gaining its first child or losing its last one. The `given`
 steps of its parents and the content of its ADRs and `assets` count beside it. An
 event's meaning is hashed over its transitions (sources, target and guard) and the methods its
-machine lists. A file is hashed over its bytes. Only files git tracks count.
+machine lists. A file is hashed over its bytes as [Files and bytes](#files-and-bytes) reads them.
 
 Every JSON value a fingerprint hashes is written with the keys of each object sorted at every
 depth and arrays in their order, whatever serde_json features the program that links Probata turns
@@ -1328,9 +1334,8 @@ read the same ledger.
   every other versioned file but the specs and `.probata/` (`suite`). Otherwise another component
   counts only through its contract: for each component this one `depends on`, each of its
   boundaries (`boundary`) and the contract file each names (`contract`), never its code. A
-  contract that is not a versioned file, or that git tracks but that cannot be read from disk,
-  stops `validate` (exit 2) and names it. Any other file deleted from the folder is no input of a
-  check, staged or not, as in the commit that records the deletion.
+  contract that is not a versioned file
+  stops `validate` (exit 2) and names it.
 - An **adequate judgement's fingerprint** covers the unit's meaning, the meaning of every ADR it
   rests on (its status, texts and replacement), the selection of runners and every test that cites
   it. Where Probata can delimit the test file's functions (Rust, Swift, Go, JavaScript,
@@ -1476,7 +1481,7 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 
 | Code | Message (abridged) | Meaning |
 |---|---|---|
-| `C001` | `owns p` / `owns not p` of `comp` matches no versioned file | An `owns` or `owns not` path matches nothing git tracks under the root. Error. |
+| `C001` | `owns p` / `owns not p` of `comp` matches no versioned file | An `owns` or `owns not` path matches no file that counts under the root. Error. |
 | `C002` | owned by both `a` and `b` | A file matched by two components. Error. |
 | `C003` | `ref` is not a reference / there is no component / has no rule / has no machine / has no event / event `e` has n transitions with different guards | A broken `spec:` mark. Error. |
 | `C004` | `exempt p` matches no versioned file | An exemption that matches nothing. Error. |
@@ -1563,7 +1568,7 @@ events, the tests that cite them and the runners that run those tests, with ever
 | `state`, `why` | As `probata status --json` gives them (§10, §14). |
 | `tests[]` | Every test file and the units it cites; `methods` lists, for each rule or event and method it serves, the lines of its marks, the method's `runner` (or `null`), its `state` as `validate` sees it (`valid`, `missing`, `stale`, `unmet`, `incomplete`) and, when the runner reported them, its `artifacts`. |
 
-When the root is not inside a git repository, every `state` and `why` is `null` and `tests` lists
+When the files of the root cannot be read, every `state` and `why` is `null` and `tests` lists
 nothing. Every rule and event appears once, in model order; absent lists are `[]`.
 
 ## 17. Change marks (`--against`)

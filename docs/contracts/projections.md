@@ -30,7 +30,7 @@ in their schemas. Coverage and Git comparisons need a repository.
 
 ## Coverage
 
-1. List Git-tracked paths under the root. Count them all in `versioned_files`.
+1. List the files that count under the root (see the runtime contract). Count them all in `versioned_files`.
    Inspect current working bytes, including unstaged edits. Omit spec files,
    unreadable text, NUL-containing files and files over 4 MiB from the line
    inventory. Count a final unterminated line. A cache may reuse marks for

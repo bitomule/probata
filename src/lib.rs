@@ -7,6 +7,7 @@ pub mod canonical;
 pub mod changes;
 pub mod context;
 pub mod coverage;
+pub mod folder;
 pub mod diag;
 pub mod process;
 pub mod fmt;
@@ -21,8 +22,6 @@ pub mod rename;
 pub mod ledger;
 pub mod syntax;
 pub mod timing;
-pub mod tree;
-pub mod snapshot;
 pub mod rules;
 pub mod links;
 pub mod verify;
@@ -35,11 +34,6 @@ pub mod api;
 #[cfg(test)]
 mod library_tests;
 
-#[cfg(test)]
-pub(crate) fn analyze(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
-    analyze_at(sources, Path::new("."))
-}
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -47,7 +41,6 @@ use diag::Diagnostic;
 use model::{Builder, Model};
 
 pub use api::*;
-pub use snapshot::{Snapshot, ledger_at, open_at, validate_at};
 
 /// A folder no reader enters: hidden ones, and build or package output.
 pub(crate) fn skipped_dir(name: &OsStr) -> bool {
@@ -108,7 +101,7 @@ pub fn spec_files(paths: &[PathBuf]) -> Vec<PathBuf> {
     }
     out.sort();
     out.dedup();
-    tree::not_ignored(out)
+    out
 }
 
 pub struct Workspace {
@@ -138,18 +131,20 @@ pub fn sources(source: &Source, paths: &[PathBuf]) -> Result<(Vec<(String, Strin
     let (mut texts, diags) = match source {
         Source::Folder => {
             let (mut texts, mut diags) = (vec![], vec![]);
-            let files = spec_files(paths);
-            let stored = tree::stored(&files);
-            for f in files {
+            for f in spec_files(paths) {
                 let name = f.display().to_string();
-                match stored(&f).and_then(|b| String::from_utf8(b).map_err(std::io::Error::other)) {
+                match std::fs::read(&f).and_then(|b| String::from_utf8(folder::normalized(b)).map_err(std::io::Error::other)) {
                     Ok(s) => texts.push((name, s)),
-                    Err(e) => diags.push(unreadable(name, e)),
+                    Err(e) => {
+                        let mut d = Diagnostic::error(Default::default(), "P000", format!("cannot read: {e}"));
+                        d.file = name;
+                        diags.push(d);
+                    }
                 }
             }
             (texts, diags)
         }
-        Source::Commit(rev) => changes::read_at(rev, paths)?,
+        Source::Commit(rev) => (changes::sources_at(rev, paths)?, vec![]),
         Source::Proposed { base, files } => {
             let (mut texts, mut diags) = sources(base, paths)?;
             for (name, text) in files.iter() {
@@ -172,27 +167,14 @@ pub fn sources(source: &Source, paths: &[PathBuf]) -> Result<(Vec<(String, Strin
     Ok((texts, diags))
 }
 
-pub(crate) fn unreadable(file: String, why: impl std::fmt::Display) -> Diagnostic {
-    let mut d = Diagnostic::error(Default::default(), "P000", format!("cannot read: {why}"));
-    d.file = file;
-    d
-}
-
 /// Reads the specs under `paths` from `source`; runner packages are read from `root`.
 pub fn read(source: &Source, paths: &[PathBuf], root: &Path) -> Result<Workspace, String> {
     let (texts, mut diags) = sources(source, paths)?;
-    // A folder's runner packages are those git would commit, as its other files.
-    let project = matches!(source, Source::Folder) && texts.iter().any(|(_, text)| text.contains("uses"));
-    let project = project.then(|| tree::Git::working(root).ok()).flatten().map_or_else(|| tree::Tree::Folder(root.to_path_buf()), tree::Tree::Git);
-    let (model, more) = analyze_in(&texts, &project);
+    let (model, more) = analyze_at(&texts, root);
     diags.extend(more);
     diags.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
     let files = texts.iter().map(|(n, _)| PathBuf::from(n)).collect();
-    // What `ensure_current` compares with later: the bytes on disk when the folder was read.
-    let source_hashes = texts.iter().map(|(name, text)| match source {
-        Source::Folder => std::fs::read(name).map_or_else(|_| blake3::hash(text.as_bytes()), |b| blake3::hash(&b)),
-        _ => blake3::hash(text.as_bytes()),
-    }).collect();
+    let source_hashes = texts.iter().map(|(_, text)| blake3::hash(text.as_bytes())).collect();
     Ok(Workspace { model, diags, files, spec_roots: paths.to_vec(), source_hashes })
 }
 
@@ -206,7 +188,7 @@ pub fn load(paths: &[PathBuf], root: &Path) -> Workspace {
 impl Workspace {
     pub fn ensure_current(&self) -> Result<(), String> {
         if spec_files(&self.spec_roots) != self.files || self.files.iter().zip(&self.source_hashes).any(|(file, expected)| {
-            std::fs::read(file).map_or(true, |s| blake3::hash(&s) != *expected)
+            std::fs::read(file).map_or(true, |s| blake3::hash(&folder::normalized(s)) != *expected)
         }) {
             return Err("specs changed during verification, run probata validate again".into());
         }
@@ -214,13 +196,14 @@ impl Workspace {
     }
 }
 
+/// Parses and checks a set of (name, source) pairs as one workspace.
+pub fn analyze(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
+    analyze_at(sources, Path::new("."))
+}
+
 /// Parses and checks a set of (name, source) pairs as one workspace; the runner packages it
 /// names are read from `root`.
 pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diagnostic>) {
-    analyze_in(sources, &tree::Tree::Folder(root.to_path_buf()))
-}
-
-pub(crate) fn analyze_in(sources: &[(String, String)], project: &tree::Tree) -> (Model, Vec<Diagnostic>) {
     let mut model = Model::default();
     let mut diags = vec![];
     for (name, src) in sources {
@@ -236,7 +219,7 @@ pub(crate) fn analyze_in(sources: &[(String, String)], project: &tree::Tree) -> 
     diags.extend(links::resolve_adrs(&mut model));
     diags.extend(model::check_components(&model));
     diags.extend(links::check(&model));
-    diags.extend(methods::package::load(&mut model, project));
+    diags.extend(methods::package::load(&mut model, root));
     diags.extend(rules::check(&model));
     diags.extend(boundaries::check(&model));
     timing::mark("parse and check specs");

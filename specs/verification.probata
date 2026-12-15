@@ -77,7 +77,7 @@ rule "People and agents judge what tests cannot" {
 rule "Results say what they rest on" {
   rule "Entries keep their inputs" {
     when: "Probata records a pass, a judgment or a review"
-    then: "Its fingerprint is the digest of a list of inputs, each a role (meaning, method, test, test-function, owned, contract, evidence…), an id (a path, a name or `rule`) and a digest, never content. The newest entry of each ledger file keeps that list; older entries keep only their fingerprints and, for a method's result, how it was produced. A child counts in its parent's review by its meaning, so renaming it keeps the review."
+    then: "Its fingerprint is the digest of a list of inputs, each a role (meaning, method, test, test-function, owned, contract, evidence…), an id (a path, a name or `rule`) and a digest, never content. The newest entry of each ledger file keeps that list; older entries keep only their fingerprints. A child counts in its parent's review by its meaning, so renaming it keeps the review."
     verify: [unit, cli]
   }
 

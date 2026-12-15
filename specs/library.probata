@@ -3,8 +3,6 @@ component library {
   owns "src/api.rs"
   owns "src/lint.rs"
   owns "src/library_tests.rs"
-  owns "src/tree.rs"
-  owns "src/snapshot.rs"
 }
 
 rule "Programs can use Probata as a library" {
@@ -36,66 +34,6 @@ rule "Programs can use Probata as a library" {
     when: "A program depends on the library without the `cli` feature"
     then: "It checks, lists what is left to validate, runs and records checks, judges, reads states, the graph, the views, the difference against a baseline and the context of some code, renames and joins two ledger versions, with no language server built in. The command line and the language server are the `cli` feature."
     verify: [unit]
-  }
-
-  rule "Validate a commit without a working folder" {
-    when: "A program validates a revision of a repository, bare or checked out, whatever its working folder holds"
-    then: "It lists the items that validating the folder of that commit lists, reading specs, files, marks, runner packages and the ledger from git's objects and following links, and writes no file of the project. Specs with errors and a folder the commit does not have are refused."
-    verify: [unit]
-  }
-
-  rule "Name each result by its fingerprint" {
-    when: "A program lists what is left to validate or asks for the fingerprint of a result of a subject, of a folder or of a commit"
-    then: "Each test, judgment, adequate and composition item carries the fingerprint its result is recorded at, the same one asking for it gives; an item with nothing to record carries none, and asking for it says why. A judgment with no code to read or whose evidence matches no file has nothing to record: judging it is refused for the same reason."
-    verify: [unit]
-  }
-
-  rule "Read a folder as git stores it" {
-    when: "A program verifies a folder, or a commit of it"
-    then: "Both read specs, files, contracts and runner packages only from what git holds: the index or the commit, following links inside it, a submodule as the commit it points at. A spec git ignores is not read, one git does not track yet refuses verification, and only results just recorded and not ignored are read from disk"
-    verify: [unit]
-  }
-
-  rule "Say why a package does not count" {
-    when: "A folder holds a bound runner package, or one of its commands, that git does not"
-    then: "The check it would run, or the error, names the file and says to add it to git; a commit, which has no such file, says what it says of a package that is not there"
-    verify: [unit]
-  }
-
-  rule "Nothing to verify is refused" {
-    when: "A program verifies a project with no spec files"
-    then: "It gets an error, never an empty list that reads as verified"
-    verify: [unit]
-  }
-
-  rule "List the ledger of a commit" {
-    when: "A program lists the ledger of a revision"
-    then: "Each recorded entry gives its subject, kind, method, fingerprint, verdict and file, newest first within a file. The kind of a method's result is the one recorded with it, or unknown, whatever the specs now declare"
-    verify: [unit]
-  }
-
-  rule "Say who judges" {
-    when: "A judgment is pending"
-    then: "Its item says whether an agent or a person judges it"
-    verify: [unit]
-  }
-
-  rule "Runner packages come from the root named" {
-    when: "A program analyses specs or reads a baseline while its current folder is another one"
-    then: "Runner packages are read from the root it names, never from the current folder"
-    verify: [unit]
-  }
-
-  rule "Line endings and filters change no fingerprint" {
-    when: "Git converts files between the repository and the working folder: line endings, `eol`, `autocrlf` or a clean and smudge filter such as Git LFS"
-    then: "A folder and the commit it makes give the same items and fingerprints, uncommitted changes included: the folder is read as `git add` would store it, and reading writes nothing to the index or the objects of the repository"
-    verify: [unit]
-  }
-
-  rule "Specs with errors list and record nothing" {
-    when: "A spec read has errors and a program or the command line lists what is pending, asks for a state or a fingerprint, or records a result, of a folder or of a commit"
-    then: "Each refuses and says the errors, and nothing is written"
-    verify: [unit, cli]
   }
 
   rule "Leaves the JSON of the program alone" {

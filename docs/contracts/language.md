@@ -129,9 +129,9 @@ A rule may contain child rules, written as nested `rule "Title" { … }` blocks 
 own properties. A child's id is its parent's id, `/`, and the slug of its own title, and it
 records its parent. Two rules with one id are P070, across files; children with one title
 under different parents have different ids. A parent with no properties only groups its children; a composition review covers it and its direct children.
-A `scope "path"` entry names a tracked file, folder or glob the rule depends on without
+A `scope "path"` entry names a file, folder or glob the rule depends on without
 owning it. It must come before the properties and child rules. A child inherits the
-scopes of its parents and of its component. A scope that matches no tracked file is an
+scopes of its parents and of its component. A scope that matches no file is an
 operational error when the rule is evaluated.
 
 An unquoted name matches `[A-Za-z][A-Za-z0-9_-]*` after recognizing booleans and signed

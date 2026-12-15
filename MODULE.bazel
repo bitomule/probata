@@ -30,6 +30,11 @@ crate.spec(
     version = "=1.8.9",
 )
 crate.spec(
+    package = "ignore",
+    repositories = ["crates_preserve_order"],
+    version = "=0.4.25",
+)
+crate.spec(
     package = "serde",
     features = ["derive"],
     repositories = ["crates_preserve_order"],

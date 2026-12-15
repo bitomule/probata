@@ -6,7 +6,6 @@
 //! it or editing a comment changes nothing. Removed items are kept, with their old content, so a
 //! client draws a change to the specs as marked sheets.
 
-use crate::diag::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,7 +14,6 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::model::{Component, Decision, Machine, Model, Rule};
-use crate::tree::Git;
 use crate::verify::Context;
 
 pub type Fields = Map<String, Value>;
@@ -67,45 +65,49 @@ fn resolved(p: &Path) -> Result<PathBuf, String> {
 /// skips. Three `git` calls whatever the number of files: the revision, the file list, and every
 /// file's text in one batch. Nothing is checked out.
 pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<Vec<(String, String)>, String> {
-    let (texts, diags) = read_at(rev, paths)?;
-    match diags.first() {
-        Some(d) => Err(format!("{}: {}", d.file, d.message)),
-        None => Ok(texts),
-    }
-}
-
-/// `sources_at`, with a `P000` for each file that is not UTF-8 instead of its text.
-pub(crate) fn read_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>, Vec<Diagnostic>), String> {
-    let Some(first) = paths.first() else { return Ok((vec![], vec![])) };
+    let Some(first) = paths.first() else { return Ok(vec![]) };
     let first = resolved(first)?;
     let dir = if first.is_dir() { first.clone() } else { first.parent().map(Path::to_path_buf).unwrap_or(first.clone()) };
     let top = PathBuf::from(String::from_utf8_lossy(&git(&dir, &["rev-parse", "--show-toplevel"], None)?).trim());
     let top = top.canonicalize().unwrap_or(top);
-    let commit = Git::commit(&top, rev)?;
+    let commit = git(&top, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")], None).map_err(|_| format!("`{rev}` is not a revision git knows"))?;
+    let commit = String::from_utf8_lossy(&commit).trim().to_string();
     // Each given path: as given, and where it sits in the repository.
     let mut given = vec![];
     for p in paths {
         let inside = resolved(p)?.strip_prefix(&top).map(Path::to_path_buf).map_err(|_| format!("`{}` is outside the repository at {}", p.display(), top.display()))?;
         given.push((p.clone(), inside));
     }
+    let mut args: Vec<String> = ["ls-tree", "-r", "-z", "--full-name", "--name-only", &commit, "--"].map(String::from).to_vec();
+    args.extend(given.iter().map(|(_, inside)| if inside.as_os_str().is_empty() { ".".to_string() } else { inside.display().to_string() }));
+    let listed = git(&top, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
     let mut names: BTreeMap<PathBuf, String> = BTreeMap::new();
-    for full in commit.files().into_iter().filter(|n| n.ends_with(".probata")) {
-        let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(&full).strip_prefix(inside).ok().map(|below| (p, below.to_path_buf()))) else { continue };
+    for full in String::from_utf8_lossy(&listed).split('\0').filter(|n| n.ends_with(".probata")) {
+        let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, below))) else { continue };
         let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
         if !skipped {
             let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
-            names.insert(name, full);
+            names.insert(name, full.to_string());
         }
     }
-    let (mut texts, mut diags) = (vec![], vec![]);
-    for (name, full) in names {
-        let bytes = commit.read(&full)?.ok_or_else(|| format!("{full} leads to no file at {rev}"))?;
-        match String::from_utf8(bytes) {
-            Ok(text) => texts.push((name.display().to_string(), text)),
-            Err(e) => diags.push(crate::unreadable(name.display().to_string(), e)),
-        }
+    let request: String = names.values().map(|n| format!("{commit}:{n}\n")).collect();
+    let out = git(&top, &["cat-file", "--batch"], Some(request.as_bytes()))?;
+    let texts = split_batch(&out)?;
+    Ok(names.into_keys().map(|n| n.display().to_string()).zip(texts).collect())
+}
+
+/// The objects of `git cat-file --batch`: `<sha> <type> <size>\n<bytes>\n` each.
+fn split_batch(mut out: &[u8]) -> Result<Vec<String>, String> {
+    let mut texts = vec![];
+    while !out.is_empty() {
+        let nl = out.iter().position(|b| *b == b'\n').ok_or("git cat-file: a header without its end")?;
+        let header = String::from_utf8_lossy(&out[..nl]).to_string();
+        let size: usize = header.rsplit(' ').next().and_then(|x| x.parse().ok()).ok_or_else(|| format!("git cat-file: `{header}`"))?;
+        let body = out.get(nl + 1..nl + 1 + size).ok_or("git cat-file: a short object")?;
+        texts.push(String::from_utf8_lossy(body).into_owned());
+        out = out.get(nl + 2 + size..).unwrap_or(&[]);
     }
-    Ok((texts, diags))
+    Ok(texts)
 }
 
 /// The model at the baseline, with the revision it was read at.
@@ -117,21 +119,17 @@ pub struct Baseline {
 }
 
 impl Baseline {
-    /// A baseline from spec files a caller already holds (a library, an editor): no git; only the
-    /// runner packages are read from `root`.
-    pub fn from_sources(rev: &str, sources: &[(String, String)], root: &Path) -> Baseline {
-        let (model, diags) = crate::analyze_at(sources, root);
+    /// A baseline from spec files a caller already holds (a library, an editor): no git, no disk.
+    pub fn from_sources(rev: &str, sources: &[(String, String)]) -> Baseline {
+        let (model, diags) = crate::analyze(sources);
         let errors = diags.iter().filter(|d| d.severity == crate::diag::Severity::Error).count();
         Baseline { rev: rev.to_string(), model, errors }
     }
 }
 
 /// The baseline at a git revision: the CLI's edge, where git is read.
-pub fn baseline(rev: &str, paths: &[PathBuf], root: &Path) -> Result<Baseline, String> {
-    let (texts, unread) = read_at(rev, paths)?;
-    let mut baseline = Baseline::from_sources(rev, &texts, root);
-    baseline.errors += unread.len();
-    Ok(baseline)
+pub fn baseline(rev: &str, paths: &[PathBuf]) -> Result<Baseline, String> {
+    Ok(Baseline::from_sources(rev, &sources_at(rev, paths)?))
 }
 
 // ---------- meanings ----------
@@ -462,6 +460,12 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_batch_of_objects_is_split_by_size() {
+        let out = b"abc blob 5\nhe\nlo\ndef blob 0\n\nghi blob 2\nok\n";
+        assert_eq!(split_batch(out).unwrap(), ["he\nlo", "", "ok"]);
+    }
 
     fn model(src: &str) -> Model {
         let (m, diags) = crate::analyze(&[("x.probata".into(), src.into())]);

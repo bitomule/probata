@@ -286,7 +286,7 @@ pub mod tests {
         let before = fingerprints(&root, &specs, "shop/price/heavy");
         let composed = composition(&root, &specs, "shop/price");
         let ws = crate::load(&specs, &root);
-        let files = crate::coverage::git_files(&root).unwrap();
+        let files = crate::folder::files(&root).unwrap();
         let report = rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Shipping cost".into())).unwrap();
         assert_eq!(report.to, "shop/shipping-cost");
         assert_eq!(std::fs::read_to_string(root.join("tests/heavy.rs")).unwrap(), "// spe\x63: shop/shipping-cost/heavy [unit]\n#[test] fn heavy() {}\n");
@@ -314,7 +314,7 @@ pub mod tests {
         ]);
         let specs = vec![root.join("specs")];
         let ws = crate::load(&specs, &root);
-        let files = crate::coverage::git_files(&root).unwrap();
+        let files = crate::folder::files(&root).unwrap();
         let err = rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Reference("shop/heavy".into())).err();
         assert_eq!(err.as_deref(), Some("`shop/price` is still a rule: give the new title with --title"));
         rename(&ws.model, &ws.files, &root, &files, "shop/price/heavy", Target::Reference("shop/heavy".into())).unwrap();
@@ -361,7 +361,7 @@ pub mod tests {
         let root = guard("rename-component", &[]);
         let specs = vec![root.join("specs")];
         let ws = crate::load(&specs, &root);
-        let files = crate::coverage::git_files(&root).unwrap();
+        let files = crate::folder::files(&root).unwrap();
         let report = rename(&ws.model, &ws.files, &root, &files, "old/safe", Target::Reference("new/safe".into())).unwrap();
         assert_eq!(report.moved, ["old/methods/safe -> new/methods/safe", "old/adequate/safe.json -> new/adequate/safe.json"]);
         assert_eq!(std::fs::read_to_string(root.join("tests/safe.rs")).unwrap(), "// spe\x63: new/safe [unit]\n");
@@ -378,7 +378,7 @@ pub mod tests {
         let root = guard("rename-collision", &[(".probata/ledger/new/adequate/safe.json", "{\"format\":1,\"entries\":[{\"fingerprint\":\"f\",\"verdict\":\"met\",\"evidence\":[]}]}")]);
         let specs = vec![root.join("specs")];
         let ws = crate::load(&specs, &root);
-        let files = crate::coverage::git_files(&root).unwrap();
+        let files = crate::folder::files(&root).unwrap();
         let before = tree(&root);
         let err = rename(&ws.model, &ws.files, &root, &files, "old/safe", Target::Reference("new/safe".into())).unwrap_err();
         assert!(err.ends_with("new/adequate/safe.json already exists"), "{err}");
@@ -393,7 +393,7 @@ pub mod tests {
         ]);
         let specs = vec![root.join("specs")];
         let ws = crate::load(&specs, &root);
-        let files = crate::coverage::git_files(&root).unwrap();
+        let files = crate::folder::files(&root).unwrap();
         let before = tree(&root);
         let err = rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Cost".into())).unwrap_err();
         assert!(err.ends_with("shop/adequate/cost already exists"), "{err}");
