@@ -62,10 +62,9 @@ fn resolved(p: &Path) -> Result<PathBuf, String> {
 
 /// The `.probata` files under `paths` at `rev`, with their text, named as reading the folder names
 /// them (each given path joined with the file's place under it), and the diagnostics of the ones
-/// the folder reader would refuse (`P000`). The files are the ones reading the folder reads: the
-/// folders `check` skips and the files the `.gitignore` and `.probataignore` files of the commit ignore
-/// are left out. Four `git` calls whatever the number of files: the revision, the file list, and every
-/// text in one batch. Nothing is checked out.
+/// the folder reader would refuse (`P000`). The folders `check` skips are left out; ignore files
+/// decide only what the walk of a folder on disk counts. Four `git` calls whatever the number of
+/// files: the revision, the file list, and every text in one batch. Nothing is checked out.
 pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>, Vec<crate::diag::Diagnostic>), String> {
     let Some(first) = paths.first() else { return Ok((vec![], vec![])) };
     let first = resolved(first)?;
@@ -84,17 +83,16 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>
     args.extend(given.iter().map(|(_, inside)| if inside.as_os_str().is_empty() { ".".to_string() } else { inside.display().to_string() }));
     let listed = git(&top, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
     let listed = String::from_utf8_lossy(&listed);
-    let is_ignore_file = |full: &str| Path::new(full).file_name().is_some_and(|n| n == crate::folder::IGNORE_FILE || n == ".gitignore");
     let mut wanted: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
-    let mut specs: Vec<(PathBuf, String, PathBuf, PathBuf)> = vec![];
-    for full in listed.split('\0').filter(|n| n.ends_with(".probata") || is_ignore_file(n)) {
-        let Some((as_given, inside, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, inside, below))) else { continue };
+    let mut specs: Vec<(PathBuf, String)> = vec![];
+    for full in listed.split('\0').filter(|n| n.ends_with(".probata")) {
+        let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, below))) else { continue };
         wanted.insert(full.to_string(), None);
         if full.ends_with(".probata") {
             let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
             if !skipped {
                 let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
-                specs.push((name, full.to_string(), inside.clone(), below.to_path_buf()));
+                specs.push((name, full.to_string()));
             }
         }
     }
@@ -102,11 +100,7 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>
     let out = git(&top, &["cat-file", "--batch"], Some(request.as_bytes()))?;
     let bytes: BTreeMap<String, Vec<u8>> = wanted.into_keys().zip(split_batch(&out)?).collect();
     let (mut texts, mut diags) = (BTreeMap::new(), vec![]);
-    for (name, full, inside, below) in specs {
-        let ignores = crate::folder::Ignores::new(|folder, file| bytes.get(&inside.join(folder).join(file).display().to_string()).map(|b| String::from_utf8_lossy(b).into_owned()));
-        if ignores.skips(&below) {
-            continue;
-        }
+    for (name, full) in specs {
         let shown = name.display().to_string();
         match crate::folder::spec_text(bytes[&full].clone()) {
             Ok(text) => {

@@ -13,9 +13,9 @@ ignore files, the default exclusions and the `.probata` state folders apply) and
 regular .probata files, skipping dot directories, target and node_modules. A path that is a file is
 itself. Sort and deduplicate paths, read each as "Files and bytes" says (a file that is not UTF-8 is
 `P000`) and retain the complete source snapshots. A spec read from a git revision (`--against`) or
-proposed by a library caller is read by the same rules: the files of the revision are the ones
-the walk would find, the ignore files of that revision decide, and the texts are normalized and
-checked for UTF-8 as above. Collect diagnostics in file and position
+proposed by a library caller is read by the same rules: the files of the revision are the `.probata`
+files outside the folders named above, ignore files decide nothing for them (only the walk of a
+folder on disk reads them), and the texts are normalized and checked for UTF-8 as above. Collect diagnostics in file and position
 order. Keep JSON stdout parseable. With PROBATA_TIMING set to a nonempty value
 other than 0, emit phase durations and cumulative milliseconds on stderr.
 
@@ -125,10 +125,10 @@ Renaming a child so keeps its parent's review. The ledger stores the same list i
 
 The conformance corpus (`docs/contracts/conformance/`) is part of this contract. It holds inputs
 and the results every client must compute: canonical JSON, the files of a folder, the marks of a text
-and the file as its digest takes it, the text of test functions and, for whole projects, the fingerprint
+and the file as its digest takes it, and, for whole projects, the fingerprint
 and the inputs of each ledger entry for each role below. Where this chapter does not fix a detail, the
 corpus does; a client that disagrees with a case is wrong. Probata passes it in its own tests, and a
-test fails when the code tells apart a role, a language, a form of mark or a source of ignores that no
+test fails when the code tells apart a role, a form of mark or a source of ignores that no
 case of the corpus holds.
 
 ### The meaning of a unit
@@ -205,62 +205,14 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
 * An **adequate** review (`adequate/<unit>.json`): `meaning` `rule`; `selection` `<method>` for each
   automated method, H(J([path, config, digest of the executable])) with `inputs`, `selectors`, `timeout` and
   `hang` left out of the config, or H(J([uses, run])) for a package; and its tests. For each automated
-  method, take the files that mark the unit for that method, and the files that match the runner's `selectors`
-  (and a package's own files and selectors). For a marked file, each mark of the unit for that method in it
-  counts as `test-function` `file#function`: H(J(text)), `text` being the string "The text of a test
-  function" gives. When any of its marks cannot be sliced the file counts as `test`, the digest of the file;
-  so does a file that is not UTF-8. A selected file that marks nothing is `selection-file`, its digest.
+  method, take the files that mark the unit for that method, and the files that match the runner's
+  `selectors` (and a package's own files and selectors). A file that marks the unit counts as `test`, the
+  digest of the file; a selected file that marks nothing is `selection-file`, its digest.
   So a change of production code or of a timeout reopens the check and not the review.
 * A **composition** review (`composition/<rule>.json`) of a parent: `parent` `rule` and one `child`
   `<component>/<rule>` per direct child. Each digest is the whole 64 digits of BLAKE3 over
   J([meaning, adrs]): meaning is `{"props": {name: value}}`, without title or parent, and adrs is, for each ADR the
   rule rests on, `{"ref", "digest"}`. Code and tests never reopen it.
-
-### The text of a test function
-
-A mark of a test file says which function proves the unit. A client that wants the `test-function`
-digests must cut that function out the way Probata does; this is the whole procedure. The cases of
-`conformance/functions.json` give files, marks and the resulting text for each language.
-
-Start from the file's text as it is hashed (normalized, with the reference of every mark removed, as
-"The digest of a file" says; a file that is not UTF-8 has no function: it counts whole) and the 1-based
-number `L` of the mark's line. Split the text at `\n`; a final newline makes no further line.
-
-1. **The language** is the last extension of the path. `rs`, `swift`, `go`, `js`, `mjs`, `ts`, `tsx`,
-   `jsx`, `kt`, `java`, `c`, `cc`, `cpp`, `h` and `m` are *braced*; `py` is *indented*. Any other file
-   counts whole.
-2. **A declaration** is a line that, split at whitespace into words, holds one of the words `fn`, `func`,
-   `def`, `function` or `macro_rules!` (the first one found) after only these words: `pub`, `pub(crate)`,
-   `async`, `static`, `private`, `public`, `export`, `unsafe`, `const`, `override`, `@objc`, `fileprivate`,
-   `internal`, `suspend`. Its *name* is the longest run of letters, digits (any script) and `_` the next word
-   starts with; a line with no next word, or whose next word does not start with such a character,
-   declares nothing. (`fun`, a Java method and a C function have no such keyword: a file written in
-   them counts whole, and so does an arrow function or a method of a class that follows none of the
-   forms above.) Its *parameters* are the text between the first `(` of the line and the next `)`, or the
-   rest of the line.
-3. **Where a function starts**: at its declaration, moved up over each directly preceding line whose
-   first character after the indentation is `#` or `@`, unless that line starts with `# ` (hash and space).
-4. **Where a braced function ends**: scan the lines from the declaration. On each line read the
-   characters left to right with a fresh quote state: outside a quote, `"` or a backtick opens a quote, `//`
-   ends the line, `{` adds 1 to the depth and notes that a body opened, and `}` subtracts 1; inside a quote,
-   the same character closes it unless the character before was `\` (single quotes open nothing). After a line,
-   if the depth is below 0 the file cannot be delimited and counts whole; if a body opened and the depth is
-   0, the function ends on that line; if the file ends first, it counts whole.
-   **Where an indented function ends**: on the last non-blank line before the first non-blank line that
-   is not indented deeper than the declaration (indentation is the bytes of leading white space; blank
-   lines are skipped); a function with no deeper line ends on its declaration.
-5. **The functions of the file**, in order: scan the lines from the first; a declaration starts a function,
-   and the scan goes on after the end of a braced function (functions inside it are not found) or on the next
-   line after an indented function's declaration (the functions inside it are found, and overlap it).
-6. **The marked function** is the first function whose first line, counted from 0, is `L` or more and less
-   than `L + 8`. With none, the file counts whole. In an indented file, a marked function whose parameters hold
-   anything but nothing and `self` (a pytest fixture) makes the file count whole.
-7. **The kept functions**: the marked one, and each function whose name appears in the text of a kept
-   function (its lines joined with `\n`) as a whole word: an occurrence with no letter, digit or `_`
-   before or after it. Every function of that name counts, and the helpers of a kept function go on in the
-   same way. A kept `macro_rules!` makes the file count whole.
-8. **The text** is the lines of the kept functions, each once, in file order, then an empty line, then the lines
-   of the file that belong to no function (kept or not), in file order, all joined with `\n`.
 
 ### Worked example
 
@@ -288,8 +240,7 @@ meaning of shop/buy/refund = 82415f4176f4f8b3385781eaf3f5daeb ["5f65aa2da8d114ed
 check shop/buy[unit]: method unit = f6aa521a7ee0910acf5eef1f06f6f187 ["probata.methods/1","run.sh",{"filter":"fast","timeout":"10min"}]
 check shop/buy[unit] = 398541882ce1bb070a1e336778524c78 [["meaning","rule","f1086840f65344517df5d9bdf899719d"],["method","unit","f6aa521a7ee0910acf5eef1f06f6f187"],["owned","src/buy.rs","0b46f316e1f1bbc10c543447f845ffd1"],["runner","run.sh","bc1f407a11c9377c8b9b13f956b279c8"],["test","tests/buy.rs","7285bd05ecf94b7dbeb1ffaa86ef7491"]]
 adequate shop/buy: selection unit = 0eb43a01636fdba46050bdde1ddf9532 ["run.sh",{"filter":"fast"},"bc1f407a11c9377c8b9b13f956b279c8"]
-adequate shop/buy: test-function tests/buy.rs#buys = 73997fb9cdb12a75dfd691d9534e57e0 "fn assert_bought(n: u32) {\n    assert_eq!(n, 1);\n}\n#[test]\nfn buys() {\n    assert_bought(buy());\n}\n\nuse shop::buy;\n\n\n// spec:  [unit]\n\n\n// spec:  [unit]"
-adequate shop/buy = 80314d568566792b7db8dbc2672f51a8 [["meaning","rule","f1086840f65344517df5d9bdf899719d"],["selection","unit","0eb43a01636fdba46050bdde1ddf9532"],["test-function","tests/buy.rs#buys","73997fb9cdb12a75dfd691d9534e57e0"]]
+adequate shop/buy = 2bbda32fb2f2cec0d1730b3977a72384 [["meaning","rule","f1086840f65344517df5d9bdf899719d"],["selection","unit","0eb43a01636fdba46050bdde1ddf9532"],["test","tests/buy.rs","7285bd05ecf94b7dbeb1ffaa86ef7491"]]
 judgment shop/buy/refund[review]: method review = acac82d068cfb51b3e6329a315acdc1d ["judgment/1","agent","agent"]
 judgment shop/buy/refund[review]: criteria rule = 02c3e5ea08a6c4a3df23cc63943e81a1 ["Once"]
 judgment shop/buy/refund[review] = 7258727723e09629819b3c4948d87199 [["code","src/buy.rs","0b46f316e1f1bbc10c543447f845ffd1"],["criteria","rule","02c3e5ea08a6c4a3df23cc63943e81a1"],["meaning","rule","82415f4176f4f8b3385781eaf3f5daeb"],["method","review","acac82d068cfb51b3e6329a315acdc1d"]]

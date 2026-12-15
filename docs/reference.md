@@ -830,7 +830,7 @@ With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "sub
 
 A `stale` item carries `changed`: what was added, removed or changed since its newest entry
 (§14), each `added|removed|changed <role> <id>`, such as `changed owned src/shop/total.rs` or
-`changed test-function tests/shop_test.rs#total`. `--why` prints the same lines under each item as
+`changed test tests/shop_test.rs`. `--why` prints the same lines under each item as
 `why: …`. An entry recorded before Probata kept its inputs says `recorded before Probata kept its
 inputs`.
 
@@ -1374,14 +1374,8 @@ read the same ledger.
   stops `validate` (exit 2) and names it.
 - An **adequate judgement's fingerprint** covers the unit's meaning, the meaning of every ADR it
   rests on (its status, texts and replacement), the selection of runners and every test that cites
-  it. Where Probata can delimit the test file's functions (Rust, Swift, Go, JavaScript,
-  TypeScript, Kotlin, Java, C, Objective-C and Python), a test counts as its marked function, the
-  helpers of the same file it names, called or passed as a value (every definition of each name,
-  and the helpers they name) and the file's lines outside every function (`test-function`,
-  `file#function`): editing another test of the file keeps the judgement, and editing a helper it
-  names reopens it. A file whose functions cannot all be delimited, a mark with no function in the
-  eight lines after it, a Python test that takes fixtures by name, or a test that uses a macro the
-  file defines counts whole (`test`).
+  it. A test counts as the whole file that marks it (`test`): editing any line of that file reopens
+  the judgement.
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
   its direct children: their properties and the ADRs they rest on, never their titles.
 

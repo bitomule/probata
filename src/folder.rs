@@ -47,66 +47,6 @@ pub fn proposed_text(text: &str) -> String {
     String::from_utf8(normalized(text.as_bytes().to_vec())).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
-/// Decides from the text of ignore files which files the walk of a root skips, for a file that is
-/// not on disk (a proposed one, one of a commit). Same order as [`files`]: every `.probataignore`
-/// first, the deeper folder first, and only then the `.gitignore` files in the same order.
-pub struct Ignores<'a> {
-    text: Box<dyn Fn(&Path, &str) -> Option<String> + 'a>,
-    folders: std::cell::RefCell<HashMap<(PathBuf, String), Option<Gitignore>>>,
-}
-
-impl<'a> Ignores<'a> {
-    /// `text(folder, name)` is the text of the ignore file `name` of `folder`, a path relative to the root.
-    pub fn new(text: impl Fn(&Path, &str) -> Option<String> + 'a) -> Self {
-        Ignores { text: Box::new(text), folders: Default::default() }
-    }
-
-    fn matcher(&self, folder: &Path, name: &str) -> Option<Gitignore> {
-        let mut folders = self.folders.borrow_mut();
-        folders
-            .entry((folder.to_path_buf(), name.to_string()))
-            .or_insert_with(|| {
-                let text = (self.text)(folder, name)?;
-                let mut builder = GitignoreBuilder::new(if folder.as_os_str().is_empty() { Path::new(".") } else { folder });
-                text.lines().for_each(|line| {
-                    let _ = builder.add_line(None, line);
-                });
-                builder.build().ok()
-            })
-            .clone()
-    }
-
-    /// Whether the walk skips the file `rel`, a path relative to the root. As in git, nothing below
-    /// an ignored folder comes back, whatever a later line says.
-    pub fn skips(&self, rel: &Path) -> bool {
-        let mut at = PathBuf::new();
-        let parts: Vec<_> = rel.components().collect();
-        for (i, part) in parts.iter().enumerate() {
-            at.push(part);
-            if self.ignored(&at, i + 1 < parts.len()) {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn ignored(&self, entry: &Path, is_dir: bool) -> bool {
-        for name in [IGNORE_FILE, ".gitignore"] {
-            for folder in entry.ancestors().skip(1) {
-                let Some(matcher) = self.matcher(folder, name) else { continue };
-                let verdict = matcher.matched(entry, is_dir);
-                if verdict.is_whitelist() {
-                    return false;
-                }
-                if verdict.is_ignore() {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-}
-
 /// The normalized bytes of the file `f` of `root`.
 pub fn read(root: &Path, f: &str) -> std::io::Result<Vec<u8>> {
     std::fs::read(root.join(f)).map(normalized)
@@ -368,30 +308,6 @@ pub(crate) mod tests {
         std::fs::write(tree.0.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")), "x").unwrap();
         let error = files(&tree.0).unwrap_err();
         assert!(error.contains("is not valid UTF-8"), "{error}");
-    }
-
-    #[test]
-    fn the_ignore_decision_for_a_file_not_on_disk_is_the_walks() {
-        let tree = Tree::new("ignores", &[
-            (".gitignore", "*.log\nbuild/\n"),
-            (".probataignore", "!keep.log\n"),
-            ("sub/.gitignore", "!drop.log\n"),
-            ("deep/.probataignore", "*.rs\n"),
-            ("deep/.gitignore", "!a.rs\n"),
-            ("up/.probataignore", "!x.log\n"),
-            ("up/low/.gitignore", "*.log\n"),
-            ("down/.gitignore", "*.log\n"),
-            ("down/low/.probataignore", "y.log\n"),
-        ]);
-        let names = ["up/low/x.log", "up/low/z.log", "down/low/y.log", "down/low/z.log", "keep.log", "drop.log", "build/out.txt", "sub/drop.log", "sub/other.log", "deep/a.rs", "deep/b.txt", "plain.txt"];
-        for name in names {
-            tree.put(name, b"");
-        }
-        let walked = counted(&tree);
-        let ignores = Ignores::new(|folder, file| std::fs::read_to_string(tree.0.join(folder).join(file)).ok());
-        for name in names {
-            assert_eq!(ignores.skips(Path::new(name)), !walked.contains(&name.to_string()), "{name}");
-        }
     }
 
     #[test]

@@ -277,7 +277,7 @@ fn a_spec_of_a_commit_that_is_not_utf8_is_p000_as_in_a_folder() {
 
 // spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
 #[test]
-fn a_spec_in_an_ignored_folder_is_read_by_none_of_the_three_sources() {
+fn only_the_walk_of_a_folder_applies_ignore_files() {
     let root = repo("ignored-specs", &[
         ("specs/keep.probata", "component keep;\n"),
         ("specs/draft/skip.probata", "component skip;\n"),
@@ -294,11 +294,12 @@ fn a_spec_in_an_ignored_folder_is_read_by_none_of_the_three_sources() {
         (root.join("specs/draft/new.probata").display().to_string(), Some("component new;\n".to_string())),
         (root.join("specs/plain.probata").display().to_string(), Some("component plain;\n".to_string())),
     ];
-    let expected = [root.join("specs/keep.probata").display().to_string()];
-    assert_eq!(names(&Source::Folder), expected);
-    assert_eq!(names(&Source::Commit("HEAD")), expected);
-    let proposed = Source::Proposed { base: &Source::Folder, files: &proposal };
-    assert_eq!(names(&proposed), expected);
+    let path = |name: &str| root.join(name).display().to_string();
+    assert_eq!(names(&Source::Folder), [path("specs/keep.probata")]);
     assert_eq!(crate::spec_files(&specs), [root.join("specs/keep.probata")]);
+    let tracked = ["specs/draft/back.probata", "specs/draft/skip.probata", "specs/keep.probata", "specs/plain.probata"].map(path);
+    assert_eq!(names(&Source::Commit("HEAD")), tracked);
+    let proposed = Source::Proposed { base: &Source::Folder, files: &proposal };
+    assert_eq!(names(&proposed), ["specs/draft/new.probata", "specs/keep.probata", "specs/plain.probata"].map(path));
     let _ = std::fs::remove_dir_all(&root);
 }

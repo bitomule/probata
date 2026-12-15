@@ -54,7 +54,7 @@ pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 /// Every role an input of a fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
     "meaning", "method", "test", "owned", "implementation", "scope", "runner-input", "runner", "package", "shared", "suite", "boundary", "contract",
-    "selection", "test-function", "selection-file", "criteria", "evidence", "code", "parent", "child",
+    "selection", "selection-file", "criteria", "evidence", "code", "parent", "child",
 ];
 
 impl Inputs {
@@ -283,7 +283,7 @@ mod tests {
             ("composition shop/buy", composed.fingerprint, composed.inputs),
         ];
         for (name, fingerprint, inputs) in entries {
-            let values = inputs.into_iter().filter(|i| matches!(i.role.as_str(), "method" | "selection" | "test-function" | "criteria" | "parent" | "child"));
+            let values = inputs.into_iter().filter(|i| matches!(i.role.as_str(), "method" | "selection" | "criteria" | "parent" | "child"));
             computed.extend(values.map(|i| (format!("{name}: {} {}", i.role, i.id), i.digest)));
             computed.push((name.into(), fingerprint));
         }

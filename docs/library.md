@@ -22,7 +22,7 @@ the files read. The source is one of:
 The three give the same model, diagnostics and file names for the same texts: a file is named as
 reading the folder names it, the spec path as given joined with the file's place under it.
 A proposed file is read only if reading the folder would read it once written: under a spec path,
-outside hidden, `target` and `node_modules` folders, not ignored by a `.gitignore` or `.probataignore` (the ones of the folder, or the ones proposed over them), with the `.probata` extension. Any other added
+outside hidden, `target` and `node_modules` folders, with the `.probata` extension. Ignore files do not apply to a proposed file or to a revision: only reading a folder on disk applies them. Any other added
 or replaced file is left out of the model and the files read, with a `W114` warning naming it.
 Reading never starts a runner or an extension and never writes a file.
 

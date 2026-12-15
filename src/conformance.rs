@@ -20,7 +20,6 @@ fn load(name: &str) -> Vec<Value> {
     let text = match name {
         "marks.json" => include_str!("../docs/contracts/conformance/marks.json"),
         "projects.json" => include_str!("../docs/contracts/conformance/projects.json"),
-        "functions.json" => include_str!("../docs/contracts/conformance/functions.json"),
         "canonical-json.json" => include_str!("../docs/contracts/conformance/canonical-json.json"),
         "folders.json" => include_str!("../docs/contracts/conformance/folders.json"),
         other => panic!("{other} is not a corpus file"),
@@ -85,18 +84,6 @@ fn entries(case: &Value) -> Vec<Value> {
     out.into_values().collect()
 }
 
-fn slices(case: &Value) -> Vec<Value> {
-    let path = case["path"].as_str().unwrap();
-    let text = crate::verify::hashed_text_of(crate::folder::normalized(case["text"].as_str().unwrap().as_bytes().to_vec())).unwrap();
-    case["marks"].as_array().unwrap().iter().map(|line| {
-        let line = line.as_u64().unwrap() as u32;
-        match crate::functions::slice(path, &text, line) {
-            Some((function, part)) => json!({ "mark": line, "function": function, "part": part, "digest": crate::methods::digest(json!(part)) }),
-            None => json!({ "mark": line, "function": null }),
-        }
-    }).collect()
-}
-
 /// What a client reads from a file of marks: the marks of `spec:`, those of `implements:` and the file
 /// as its digest takes it. A reference no reference can be is left out, as C008 and C011 report it.
 fn marks_read(case: &Value) -> Vec<(&'static str, Value)> {
@@ -142,19 +129,6 @@ fn every_project_of_the_corpus_gives_its_entries() {
 
 // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
 #[test]
-fn every_test_file_of_the_corpus_gives_its_slices() {
-    let cases = load("functions.json");
-    let languages: std::collections::BTreeSet<&str> = cases.iter().filter_map(|c| c["path"].as_str()?.rsplit_once('.').map(|x| x.1)).collect();
-    for language in crate::functions::BRACED.iter().chain(crate::functions::INDENTED) {
-        assert!(languages.contains(language), "the corpus has no {language} file");
-    }
-    for case in &cases {
-        assert_eq!(Value::Array(slices(case)), case["slices"], "{}", case["name"]);
-    }
-}
-
-// spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
-#[test]
 fn every_value_of_the_corpus_has_its_canonical_text_and_digest() {
     let cases = load("canonical-json.json");
     assert!(cases.len() >= 8);
@@ -176,10 +150,6 @@ fn every_folder_of_the_corpus_counts_the_files_it_lists() {
             tree.put(path, text.as_bytes());
         }
         assert_eq!(json!(crate::folder::files(&tree.0).unwrap()), case["counted"], "{}", case["name"]);
-        let ignores = crate::folder::Ignores::new(|folder, name| files.get(&format!("{}/{name}", folder.display()).trim_start_matches('/').to_string()).cloned());
-        for path in case["counted"].as_array().unwrap() {
-            assert!(!ignores.skips(Path::new(path.as_str().unwrap())), "{}: a file of a commit or a proposal that counts on disk is skipped: {path}", case["name"]);
-        }
     }
 }
 
@@ -201,17 +171,11 @@ fn opener_of(openers: &[&str], before: &str, ends: bool) -> Option<String> {
 #[test]
 fn the_corpus_holds_a_case_of_everything_the_code_tells_apart() {
     use std::collections::BTreeSet;
-    let (projects, functions, marks, folders) = (load("projects.json"), load("functions.json"), load("marks.json"), load("folders.json"));
+    let (projects, marks, folders) = (load("projects.json"), load("marks.json"), load("folders.json"));
     let mut missing: Vec<String> = vec![];
 
     let roles = strings(projects.iter().flat_map(|c| c["entries"].as_array().unwrap()).flat_map(|e| e["inputs"].as_array().unwrap()).map(|i| &i["role"]));
     missing.extend(lacking("input role", ledger::ROLES.iter().map(|r| r.to_string()), &roles));
-
-    let extensions: BTreeSet<String> = functions.iter().filter_map(|c| c["path"].as_str()?.rsplit_once('.').map(|x| x.1.to_string())).collect();
-    let supported = crate::functions::BRACED.iter().chain(crate::functions::INDENTED).map(|e| e.to_string());
-    missing.extend(lacking("test file extension", supported, &extensions));
-    let unknown_whole = functions.iter().any(|c| c["path"].as_str().is_some_and(|p| !extensions.iter().any(|e| e != "txt" && p.ends_with(&format!(".{e}"))) || p.ends_with(".txt")) || c["slices"].as_array().is_some_and(|s| s.iter().any(|x| x["function"].is_null())));
-    assert!(unknown_whole, "no case of a test file whose function cannot be sliced");
 
     let spec_lines: Vec<(String, Value)> = marks.iter().flat_map(|c| {
         let text = c["text"].as_str().unwrap().to_string();
@@ -287,7 +251,6 @@ fn regenerate_the_corpus() {
         save(name, &cases);
     };
     fill("projects.json", &|case| vec![("entries", Value::Array(entries(case)))]);
-    fill("functions.json", &|case| vec![("slices", Value::Array(slices(case)))]);
     fill("marks.json", &|case| marks_read(case));
     fill("canonical-json.json", &|case| vec![("h", json!(crate::methods::digest(case["value"].clone())))]);
 }

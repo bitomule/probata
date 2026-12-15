@@ -158,15 +158,6 @@ fn contracts<'a>(cx: &Context<'a>, c: &Component) -> Vec<(&'a str, &'a crate::mo
         .flat_map(|(id, dep)| dep.boundaries.iter().map(move |b| (id.as_str(), b))).collect()
 }
 
-/// The marked functions of a test file this unit's marks name, with their same-file helpers and
-/// the file's common lines, as `file#function` → digest; `None` when any of them cannot be sliced.
-fn test_functions(cx: &Context, file: &str, links: &[Link]) -> Option<Vec<(String, String)>> {
-    let text = crate::verify::hashed_text(&cx.root, file)?;
-    links.iter().filter(|l| l.file == file).map(|l| {
-        crate::functions::slice(file, &text, l.line).map(|(name, part)| (format!("{file}#{name}"), digest(json!(part))))
-    }).collect()
-}
-
 pub struct Evaluation {
     pub items: Vec<Item>,
     pub status: RuleStatus,
@@ -550,10 +541,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             review_files.extend(inputs.iter().filter(|f| path_matches(&pattern, f)).cloned());
         }
         for f in &review_files {
-            match files.contains(f).then(|| test_functions(cx, f, &links)).flatten() {
-                Some(parts) => parts.into_iter().for_each(|(id, d)| review_inputs.add("test-function", id, d)),
-                None => review_inputs.add(if files.contains(f) { "test" } else { "selection-file" }, f.clone(), cx.file_hash(f)),
-            }
+            review_inputs.add(if files.contains(f) { "test" } else { "selection-file" }, f.clone(), cx.file_hash(f));
         }
         read.extend(locations.iter().map(|l| format!("[{method}] {l}")));
         checks.push((

@@ -139,7 +139,7 @@ class Fingerprints(unittest.TestCase):
                          ("contract", "docs/pay.json"), ("runner", "runner")} <= roles, roles)
         self.assertTrue(all(set(i) == {"role", "id", "digest"} for i in entry[0]["inputs"]))
         review = json.loads((self.root / ".probata/ledger/shop/adequate/checkout/total.json").read_text())["entries"][0]
-        self.assertIn(("test-function", "tests/shop_test.rs#total"), {(i["role"], i["id"]) for i in review["inputs"]})
+        self.assertIn(("test", "tests/shop_test.rs"), {(i["role"], i["id"]) for i in review["inputs"]})
         self.write("src/shop/total.rs", "3", "4")
         self.cli(0, "validate")
         entries = json.loads((self.root / ".probata/ledger/shop/methods/checkout/total/unit.json").read_text())["entries"]
@@ -173,13 +173,12 @@ class Fingerprints(unittest.TestCase):
         self.assertIn("contract `docs/pay.json` of boundary `pay/charging` is not a file that counts", self.cli(2, "validate"))
         self.assertEqual(ledger.read_text(), before)
 
-    # spec: verification/results-say-what-they-rest-on/adequacy-follows-the-marked-test-function [cli]
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
-    def test_an_assertion_helper_reopens_only_its_callers(self):
+    def test_an_edit_to_a_test_file_reopens_every_review_that_rests_on_it(self):
         self.write("tests/shop_test.rs", "assert_eq!(t, 3);", "assert!(t > 0);")
-        self.assertEqual(self.reverified(), [("adequate", TOTAL)])
+        self.assertEqual(self.reverified(), [("adequate", SHIPPING), ("adequate", TOTAL)])
         out = self.cli(1, "validate", "--list", "--why")
-        self.assertIn("why: changed test-function tests/shop_test.rs#total", out)
+        self.assertIn("why: changed test tests/shop_test.rs", out)
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
     def test_a_controlled_change_reopens_only_what_it_touches(self):

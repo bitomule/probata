@@ -10,7 +10,6 @@ the code computes from it.
 | File | Input of a case | Output a client must give |
 |---|---|---|
 | `projects.json` | `project`: the files of a small project, by path. | `entries`: for each ledger file the project's units write, its `ledger` path, its `fingerprint` and the `inputs` (`role`, `id`, `digest`) it was computed from, in the order of the ledger path. Every role of an input has a case. |
-| `functions.json` | `path` and `text` of a test file, and the line of each mark in `marks`. | `slices`: for each mark, the `function` the mark belongs to (`null` when the whole file counts), its `part` (the text of the test function) and the `digest` of it. Every extension of a language the slicer reads has a case. |
 | `marks.json` | `text` of a file. | `marks` (`spec:`: line, reference, method), `implements` (line, reference) and `stripped`, the text as the digest of a file takes it, with the references of the marks left out. Every comment opener, closer and trailing character of a mark has a case. |
 | `canonical-json.json` | a `value`. | `j`, its canonical text, and `h`, the digest of it. |
 | `folders.json` | `files`: a folder, by path, with its ignore files. | `counted`: the files that count, in byte order. Every source of ignores (both ignore files, at the root and below it, each default exclusion, the state folder and `.git`) has a case. |
@@ -22,7 +21,7 @@ the `meaning` role.
 read as marks of the project that holds it: unescape the JSON strings before reading them.
 
 The CLI passes the corpus in `src/conformance.rs`, and one test there lists what the code tells apart
-(roles, extensions, forms of mark, sources of ignores, runner settings) and fails for each one the corpus
+(roles, forms of mark, sources of ignores, runner settings) and fails for each one the corpus
 does not hold. After a change of the contract, regenerate the computed parts and read the diff:
 
 ```sh

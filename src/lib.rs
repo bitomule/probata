@@ -17,7 +17,6 @@ pub mod model;
 pub mod methods;
 pub mod render;
 pub mod boundaries;
-pub mod functions;
 pub mod rename;
 pub mod ledger;
 pub mod syntax;
@@ -56,8 +55,8 @@ fn lexical(path: &Path) -> PathBuf {
 }
 
 /// Whether reading the folder under `paths` reads the file named `name`, were it on disk: a spec
-/// outside the folders `skipped_dir` names, and that no `.gitignore` or `.probataignore` of the
-/// walk ignores.
+/// outside the folders `skipped_dir` names. Ignore files decide only what the walk of a folder on
+/// disk counts.
 pub fn selects(paths: &[PathBuf], name: &Path) -> bool {
     let name = lexical(name);
     name.extension().is_some_and(|e| e == "probata")
@@ -65,7 +64,6 @@ pub fn selects(paths: &[PathBuf], name: &Path) -> bool {
             let p = lexical(p);
             name.strip_prefix(&p).is_ok_and(|below| {
                 below.parent().into_iter().flat_map(Path::components).all(|c| !skipped_dir(c.as_os_str()))
-                    && !folder::Ignores::new(|dir, file| std::fs::read_to_string(p.join(dir).join(file)).ok()).skips(below)
             })
         })
 }
