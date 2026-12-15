@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{src,specs,tools}
 cp specs/formatting.probata "$work/specs/"
 printf "\nmethod unit;\nmethod cli;\n" >> "$work/specs/formatting.probata"
+printf "component protocol;\n" > "$work/specs/protocol.probata"
 cp src/fmt.rs "$work/src/"
 cp tools/fmt_contract.sh "$work/tools/"
 cd "$work"
@@ -25,15 +26,15 @@ def run(code, *args):
     return out.stdout + out.stderr
 
 def items():
-    result = json.loads(run(1, "validate", "--json"))
+    result = json.loads(run(1, "validate", "--list", "--json"))
     assert result["status"] == "pending"
     assert len([i for i in result["items"] if i["kind"]=="composition"])==1
     return {(i["subject"], i["method"]): i for i in result["items"] if i["kind"]!="composition"}
 
 Path("demo.probata").write_text("invalid demo;\n")
 run(0, "check")
-run(2, "validate", "demo.probata")
-run(1, "verify")
+run(2, "validate", "--list", "demo.probata")
+run(1, "validate")
 run(0, "fmt", "--check")
 run(1, "status", "--strict")
 stable = "formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable"
@@ -64,7 +65,7 @@ spec = Path("specs/formatting.probata")
 source = spec.read_text()
 for value in ["[]", "[unit, unit]", "[unti]", '["unit"]', "unit"]:
     spec.write_text(source.replace("[unit, cli]", value))
-    assert "P119" in run(2, "validate"), value
+    assert "P119" in run(2, "validate", "--list"), value
 spec.write_text(source + "\nmethod unit;\n")
 assert "P119" in run(1, "check")
 # Methods are available across files, even when declarations load last.

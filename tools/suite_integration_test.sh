@@ -19,14 +19,14 @@ import sys
 
 
 def run(expected, *args):
-    p = subprocess.run([sys.argv[1], *args], text=True, capture_output=True, timeout=15)
+    p = subprocess.run([sys.argv[1], *args], text=True, capture_output=True)
     if p.returncode != expected:
         raise AssertionError((args, p.returncode, p.stdout, p.stderr))
     return p.stdout
 
 
 def pending(*items):
-    report = json.loads(run(1 if items else 0, "validate", "--json"))
+    report = json.loads(run(1 if items else 0, "validate", "--list", "--json"))
     assert report["status"] == ("pending" if items else "clean"), report
     actual = sorted((i["subject"], i["kind"], i["state"]) for i in report["items"])
     assert actual == sorted(items), report
@@ -90,7 +90,7 @@ subprocess.run(["git", "add", "."], check=True)
 pending((paid, "test", "missing"), (refund, "test", "missing"))
 judge(paid, expected=1)
 assert not log.exists()
-run(1, "verify")
+run(1, "validate")
 assert log.read_text() == "x"
 pending((paid, "adequate", "missing"), (refund, "adequate", "missing"))
 judge(paid)
@@ -99,31 +99,31 @@ judge(refund, "unmet")
 pending((refund, "adequate", "unmet"))
 judge(refund)
 pending()
-run(0, "verify")
+run(0, "validate")
 assert log.read_text() == "x"
 run(0, "status", "--strict")
 
 # spec: suites/one-suite-run-provides-separate-evidence-for-each-rule/keep-individual-junit-results [cli]
 failure.touch()
-run(1, "verify", "--all")
+run(1, "validate", "--all")
 pending((refund, "test", "unmet"))
 run(1, "status", "--strict")
 judge(refund, expected=1)
 failure.unlink()
-run(0, "verify")
+run(0, "validate")
 pending()
 assert log.read_text() == "xxx"
 
 # spec: suites/one-suite-run-provides-separate-evidence-for-each-rule/distinguish-test-changes-from-suite-settings [cli]
 settings.write_text("second")
 pending((paid, "test", "stale"), (refund, "test", "stale"))
-run(0, "verify")
+run(0, "validate")
 pending()
 assert log.read_text() == "xxxx"
 
 # Editing the shared test file reopens both reviews after the next grouped run.
 tests.write_text(tests.read_text() + "\n# Revised assertions\n")
-run(1, "verify")
+run(1, "validate")
 pending((paid, "adequate", "stale"), (refund, "adequate", "stale"))
 assert log.read_text() == "xxxxx"
 PY

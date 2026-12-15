@@ -4,16 +4,18 @@ A boundary describes what one party can rely on when another is replaced.
 A consumer can be a person, another component, an external client or a tool.
 Start by asking what must still work if the provider is rewritten tomorrow.
 
-This is the design definition. The current parser has no dedicated
-`boundary` declaration. Existing rules and referenced contracts carry the
-obligations. A new keyword needs a concrete validation or query it enables.
+A component declares one with `boundary` (reference §4): its consumers,
+what crosses it, who may write its data, its contract and the compatibility
+it promises. Each rule that promises a crossing names it with `crosses`, and
+a crossing without a rule is a warning, so every promise has a rule that
+says what it does.
 
 ## Four different questions
 
 | Question | Representation | What can check it |
 |---|---|---|
 | May a spec in A refer to a decision declared by B? | `depends on B` in A | Name resolution in Probata |
-| Which files implement A today? | `owns`, exclusions and rule scopes | Repository discovery and change tracking |
+| Which files implement A today? | `implements:` marks in the files and `exempt` | Repository discovery and change tracking |
 | What can a consumer of B rely on? | A public boundary, its contract and linked rules | Contract checks and review |
 | May code in A import B? | An architecture rule with a verification method | A dependency checker or a reviewer |
 
@@ -93,3 +95,5 @@ Resolve references and validate available schemas mechanically. Human or agent
 review covers missing consumers, ambiguous language and semantic compatibility.
 A passing schema check alone cannot establish that the operation still behaves
 the same way.
+
+<!-- implements: repository -->

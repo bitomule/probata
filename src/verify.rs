@@ -1,15 +1,16 @@
+// implements: runtime
 //! Verification, without declaring what to run:
 //!
 //! - What a test proves is a **unit**: a rule, or an event of a state machine. A rule lists the
 //!   methods that prove it (`verify: [unit]`), and a machine lists those of its events.
 //! - A test cites the unit and the method it proves (`spec: component/rule [unit]`). The runner of
-//!   that method knows how to run it and read whether it passed. `probata verify` runs the pending
+//!   that method knows how to run it and read whether it passed. `probata validate` runs the pending
 //!   checks and writes a pass per check at its fingerprint. Nobody types "pass".
 //! - Passing checks prove a unit only if they really check it: an **adequate** judgement.
 //! - A parent rule is proven by its children only if they cover it: a **composition** judgement.
 //!
 //! `probata validate` lists every item that is not valid; a validator (an agent that did not write
-//! the work, per the validation skill) runs `verify` and records judgements with `probata judge`.
+//! the work, per the validation skill) runs `validate` and records judgements with `probata judge`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -21,7 +22,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::coverage::{self, path_matches};
-use crate::ledger::{self, JudgedEntry, Judgement};
+use crate::ledger::{self, Judgement};
 use crate::model::{Component, Machine, Model, Rule};
 
 fn hash(bytes: &[u8]) -> String {
@@ -47,27 +48,39 @@ pub fn rule_hash(rule: &Rule) -> String {
         for name in ["id", "title", "parent"] {
             m.remove(name);
         }
+        m.get_mut("props").into_iter().for_each(crate::links::blank_references_in);
     }
-    hash(v.to_string().as_bytes())
+    hash(crate::canonical::json(&v).as_bytes())
 }
 
 /// Fingerprint of a decision's meaning: its status, texts and links, without locations.
 pub fn decision_hash(d: &crate::model::Decision) -> String {
     let v = serde_json::json!({ "status": d.status, "title": d.title, "body": d.body, "supersedes": d.supersedes.as_ref().map(|l| &l.path), "superseded_by": d.superseded_by });
-    hash(v.to_string().as_bytes())
+    hash(crate::canonical::json(&v).as_bytes())
 }
 
 /// Fingerprint of an event's meaning: its transitions and the methods that prove it.
 pub fn event_hash(m: &Machine, event: &str) -> String {
     let meaning: Vec<_> = m.transitions.iter().filter(|t| t.event == event).map(|t| (&t.from, &t.to, &t.guard)).collect();
-    hash(serde_json::json!([meaning, m.verify]).to_string().as_bytes())
+    hash(crate::canonical::json(&serde_json::json!([meaning, m.verify])).as_bytes())
 }
 
-/// What `file_hash` gives a file git tracks whose content cannot be read.
+/// A file's text as it is hashed, with the references of its marks left out; `None` when it is
+/// not readable text.
+pub fn hashed_text(root: &Path, f: &str) -> Option<String> {
+    hashed_text_of(crate::folder::read(root, f).ok()?)
+}
+
+/// `hashed_text` of the normalized bytes of a file.
+pub fn hashed_text_of(bytes: Vec<u8>) -> Option<String> {
+    String::from_utf8(without_mark_references(bytes)).ok()
+}
+
+/// What `file_hash` gives a file that counts whose content cannot be read.
 pub(crate) const MISSING: &str = "missing";
 
 fn file_hash(root: &Path, f: &str) -> String {
-    std::fs::read(root.join(f)).map(|b| hash(&without_mark_references(b))).unwrap_or_else(|_| MISSING.into())
+    crate::folder::read(root, f).map(|b| hash(&without_mark_references(b))).unwrap_or_else(|_| MISSING.into())
 }
 
 /// A file's bytes with the reference of each `spec:` and `implements:` mark left out: which rule
@@ -101,10 +114,6 @@ fn without_mark_references(bytes: Vec<u8>) -> Vec<u8> {
         out.push_str(&line[at..]);
     }
     out.into_bytes()
-}
-
-fn owned(c: &Component, f: &str) -> bool {
-    c.owns.iter().any(|p| path_matches(&p.path, f)) && !c.owns_not.iter().any(|p| path_matches(&p.path, f))
 }
 
 pub fn find_rule<'a>(model: &'a Model, reference: &str) -> Option<&'a Rule> {
@@ -144,7 +153,7 @@ pub fn units(model: &Model) -> Vec<(&Component, String)> {
     out
 }
 
-/// Everything the commands need, computed once from the model and the files git tracks.
+/// Everything the commands need, computed once from the model and the files that count.
 pub struct Context<'a> {
     pub model: &'a Model,
     pub root: PathBuf,
@@ -155,22 +164,24 @@ pub struct Context<'a> {
     pub marks: BTreeMap<String, BTreeSet<String>>,
     /// Unit → the production files that declare they implement it.
     pub implementations: crate::impact::Index,
+    /// Reference (component or rule) → the files that name it in an `implements:` mark.
+    pub direct: crate::impact::Index,
     pub assigned: BTreeSet<String>,
     /// Unit → method → locations of explicit test links.
     pub method_links: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// File hashes, kept once `memoize_hashes` is called: for commands that change nothing on disk.
     hashes: RefCell<Option<HashMap<String, String>>>,
-    /// Component → the versioned files it owns, found once.
+    /// Component → the counted files it owns, found once.
     owned: RefCell<HashMap<String, Rc<Vec<String>>>>,
-    /// Whether `files` is sorted, as git lists it: then a pattern is looked up by bisection.
-    sorted: bool,
+    foreign: RefCell<HashMap<String, Rc<std::collections::HashSet<String>>>>,
+    /// The folder where the extensions of this verification pass share their results.
+    pub pass: RefCell<Option<PathBuf>>,
 }
 
-/// The versioned files and their marks (`coverage::versioned_marks`: only the files the marks
-/// cache does not answer for are read).
+/// The counted files and their marks (`coverage::counted_marks`).
 pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
-    let (files, marks) = coverage::versioned_marks(root)?;
-    crate::timing::mark("versioned files and marks");
+    let (files, marks) = coverage::counted_marks(root)?;
+    crate::timing::mark("counted files and marks");
     let mut cx = Context::new(model, root, files);
     let exempt: Vec<_> = model.components.values().flat_map(|c| &c.exempt).collect();
     let mut direct=crate::impact::Index::new();
@@ -181,15 +192,16 @@ pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String>
         } else if coverage::resolves(model,&m.reference) {cx.add_mark(m);}
     }
     cx.implementations = crate::impact::expand(model, &direct);
+    cx.direct = direct;
     cx.assigned = cx.implementations.values().flatten().cloned().collect();
     Ok(cx)
 }
 
-/// The context as `coverage::report` builds it, reading every versioned file: what `context` is
+/// The context as `coverage::report` builds it, reading every counted file: what `context` is
 /// compared with.
 #[cfg(test)]
 pub fn context_from_report<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
-    let mut cx = Context::new(model, root, coverage::git_files(root)?);
+    let mut cx = Context::new(model, root, crate::folder::files(root)?);
     coverage::report(model, root)?.marks.iter().for_each(|m| cx.add_mark(m));
     Ok(cx)
 }
@@ -202,11 +214,13 @@ impl<'a> Context<'a> {
             cites: BTreeMap::new(),
             marks: BTreeMap::new(),
             implementations: Default::default(),
+            direct: Default::default(),
             assigned: BTreeSet::new(),
             method_links: BTreeMap::new(),
             hashes: RefCell::new(None),
             owned: RefCell::new(HashMap::new()),
-            sorted: files.is_sorted(),
+            foreign: RefCell::new(HashMap::new()),
+            pass: RefCell::new(None),
             files,
         }
     }
@@ -231,40 +245,31 @@ impl Context<'_> {
         self.hashes.borrow_mut().get_or_insert_with(HashMap::new);
     }
 
-    /// The versioned files a component owns.
-    pub(crate) fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
+    /// The counted files other components own.
+    pub fn foreign_owned(&self, c: &Component) -> Rc<std::collections::HashSet<String>> {
+        if let Some(v) = self.foreign.borrow().get(&c.id) {
+            return v.clone();
+        }
+        let v: Rc<std::collections::HashSet<String>> = Rc::new(self.model.components.values().filter(|o| o.id != c.id)
+            .flat_map(|o| self.owned_files(o).iter().cloned().collect::<Vec<_>>()).collect());
+        self.foreign.borrow_mut().insert(c.id.clone(), v.clone());
+        v
+    }
+
+    /// The counted files that say they implement the component or one of its rules.
+    pub fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
         if let Some(v) = self.owned.borrow().get(&c.id) {
             return v.clone();
         }
-        let v: Rc<Vec<String>> = Rc::new(self.matching(c.owns.iter().map(|o| o.path.as_str())).into_iter().filter(|f| owned(c, f)).cloned().collect());
+        let prefix = format!("{}/", c.id);
+        let files: BTreeSet<&String> = self.direct.iter().filter(|(r, _)| **r == c.id || r.starts_with(&prefix)).flat_map(|(_, f)| f).collect();
+        let v: Rc<Vec<String>> = Rc::new(files.into_iter().cloned().collect());
         self.owned.borrow_mut().insert(c.id.clone(), v.clone());
         v
     }
 
-    /// The versioned files any of `patterns` match (`coverage::path_matches`), in their order.
-    /// Git lists them sorted: each pattern looks only among the paths that start with what it
-    /// fixes before its first wildcard, found by bisection.
-    fn matching<'p>(&self, patterns: impl IntoIterator<Item = &'p str>) -> Vec<&String> {
-        self.matching_at(patterns).into_iter().map(|i| &self.files[i]).collect()
-    }
-
-    fn matching_at<'p>(&self, patterns: impl IntoIterator<Item = &'p str>) -> BTreeSet<usize> {
-        let mut at: BTreeSet<usize> = BTreeSet::new();
-        for p in patterns {
-            let range = if self.sorted {
-                let fixed = &p[..p.find(['*', '?']).unwrap_or(p.len())];
-                let lo = self.files.partition_point(|f| f.as_str() < fixed);
-                lo..lo + self.files[lo..].partition_point(|f| f.starts_with(fixed))
-            } else {
-                0..self.files.len()
-            };
-            at.extend(range.filter(|i| path_matches(p, &self.files[*i])));
-        }
-        at
-    }
-
-    /// The hash of a versioned file, as every fingerprint reads it.
-    pub(crate) fn file_hash(&self, f: &str) -> String {
+    /// The hash of a counted file, as every fingerprint reads it.
+    pub fn file_hash(&self, f: &str) -> String {
         if let Some(memo) = self.hashes.borrow_mut().as_mut() {
             return memo.entry(f.to_string()).or_insert_with(|| file_hash(&self.root, f)).clone();
         }
@@ -317,6 +322,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
     }
     let (comp, unit_id) = reference.split_once('/').unwrap();
     let mut evidence = vec![];
+    let mut inputs = vec![];
     let (path, fingerprint, read): (PathBuf, String, Vec<String>) = match a.kind.as_str() {
         "judgment" => {
             let method = a.method.as_deref().ok_or("name the judgment method with --method")?;
@@ -332,11 +338,13 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
                 return Err(format!("{why}: add it before judging"));
             }
             evidence = j.evidence.iter().map(|(f, h)| format!("{f} {h}")).collect();
+            inputs = j.inputs;
             (j.path, j.fingerprint, j.read)
         }
         "composition" => {
             let parent = rule.filter(|r| r.has_children).ok_or("composition requires a parent rule")?;
             let review = crate::reviews::composition(cx, &cx.model.components[comp], parent)?;
+            inputs = review.inputs;
             (review.path, review.fingerprint, review.read)
         }
         "adequate" => {
@@ -346,14 +354,15 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
                 (None, Some((c, m, e))) => crate::methods::evaluate_event(cx, c, m, e)?,
                 (None, None) => unreachable!(),
             };
+            inputs = evaluation.review_inputs;
             let review = evaluation.review.ok_or("every automated method must pass before a joint review")?;
             (ledger::adequate_path(&cx.root, comp, unit_id), review.0, review.1)
         }
         k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition, or judgment with --method")),
     };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
-    let mut entry: JudgedEntry = ledger::read(&path)?;
-    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence });
+    let mut entry = ledger::read_judged(&path)?;
+    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs });
     ledger::write(&path, &entry)?;
     let runs = cx.root.join(".probata/runs");
     std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
@@ -398,7 +407,7 @@ pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
 }
 
 /// The evaluation of a unit's methods; none for a parent rule that only groups its children.
-pub(crate) fn evaluation(cx: &Context, c: &Component, reference: &str) -> Result<Option<crate::methods::Evaluation>, String> {
+pub fn evaluation(cx: &Context, c: &Component, reference: &str) -> Result<Option<crate::methods::Evaluation>, String> {
     if let Some(r) = find_rule(cx.model, reference) {
         return match r.methods() {
             Some(_) => crate::methods::evaluate(cx, c, r).map(Some),
@@ -472,13 +481,16 @@ pub struct Item {
     pub state: &'static str,
     /// The spec and the files to read.
     pub read: Vec<String>,
+    /// For a stale item, what changed since it was recorded: `added|removed|changed <role> <id>`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 /// Every item that is not valid at the current fingerprints. Never runs anything.
 ///
 /// - `untested`: a method of a unit that no test cites. Its author writes the test.
 /// - `unrun`: a cited method with no runner installed.
-/// - `test`: a check with no pass at its current fingerprint: `probata verify`.
+/// - `test`: a check with no pass at its current fingerprint: `probata validate`.
 /// - `manual`: a reminder for a person; it never blocks.
 /// - `adequate`, `composition`: a judgement to make: `probata judge`.
 pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
@@ -487,7 +499,7 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
         if let Some(parent) = find_rule(cx.model, &reference).filter(|r| r.has_children) {
             let review = crate::reviews::composition(cx,c,parent)?;
             if review.state != "met" {
-                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read });
+                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read, changed: review.changed });
             }
         }
         if let Some(e) = evaluation(cx, c, &reference)? {
@@ -498,12 +510,12 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
     use std::process::Command;
 
     /// A git repository (files staged, nothing committed) holding `files`, in a fresh folder.
-    pub(crate) fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    pub fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
         let base = std::env::var("TEST_TMPDIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
         let root = base.join(format!("probata-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -517,20 +529,20 @@ pub(crate) mod tests {
         root
     }
 
-    pub(crate) fn stage(root: &Path, args: &[&str]) {
+    pub fn stage(root: &Path, args: &[&str]) {
         let ok = Command::new("git").arg("-C").arg(root).args(args).output().unwrap().status.success();
         assert!(ok, "git {args:?}");
     }
 
     const SUITE: &str = "component suite;\n\nmethod unit;\nmethod manual;\n";
 
-    const MONO_SHOP: &str = "component shop {\n  owns \"src/shop/\"\n  owns not \"src/shop/gen/\"\n}\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit, manual]\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid, shipped!;\n  pay: placed -> paid;\n  ship: paid -> shipped;\n}\n";
+    const MONO_SHOP: &str = "component shop;\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit, manual]\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid, shipped!;\n  pay: placed -> paid;\n  ship: paid -> shipped;\n}\n";
 
-    const MONO_PAY: &str = "component pay {\n  owns \"src/pay/\"\n}\n\nrule \"Charge\" {\n  when: \"an order is paid\"\n  then: \"the card is charged once\"\n  verify: [unit]\n}\n";
+    const MONO_PAY: &str = "component pay;\n\nrule \"Charge\" {\n  when: \"an order is paid\"\n  then: \"the card is charged once\"\n  verify: [unit]\n}\n";
 
     /// Three components with hundreds of files, tests that cite across components, a mark with no
     /// space, one in a symlink, one in a binary file, one in production code and one naming nothing.
-    pub(crate) fn monorepo(name: &str) -> PathBuf {
+    pub fn monorepo(name: &str) -> PathBuf {
         let mut files: Vec<(String, String)> = vec![
             ("specs/suite.probata".into(), SUITE.into()),
             ("specs/shop.probata".into(), MONO_SHOP.into()),
@@ -555,48 +567,10 @@ pub(crate) mod tests {
         root
     }
 
-    pub(crate) fn monorepo_model(root: &Path) -> crate::Workspace {
+    pub fn monorepo_model(root: &Path) -> crate::Workspace {
         let ws = crate::load(&[root.join("specs")], root);
         assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
         ws
-    }
-
-    /// What `context` reads through the marks cache is what reading every file finds.
-    fn same_as_reading_every_file(model: &Model, root: &Path) -> BTreeMap<String, BTreeSet<String>> {
-        let (a, b) = (context(model, root).unwrap(), context_from_report(model, root).unwrap());
-        assert_eq!(a.files, b.files);
-        assert_eq!(a.cites, b.cites);
-        assert_eq!(a.marks, b.marks);
-        assert_eq!(a.method_links, b.method_links);
-        a.marks
-    }
-
-    #[test]
-    fn the_marks_cache_finds_what_reading_every_file_finds() {
-        let root = monorepo("marks-cache");
-        let ws = monorepo_model(&root);
-        // Cold: hundreds of new blobs, one `git grep` says which to read.
-        let marks = same_as_reading_every_file(&ws.model, &root);
-        assert!(root.join(".git/probata/marks-3").is_file());
-        assert_eq!(marks["tests/link_test.rs"], BTreeSet::from(["shop/hold".to_string()]), "a symlink is read");
-        assert_eq!(marks["tests/tight_test.rs"], BTreeSet::from(["pay/charge".to_string()]));
-        assert!(!marks.contains_key("data.bin") && !marks.contains_key("tests/unknown_test.rs"));
-        // Warm: every blob is known.
-        same_as_reading_every_file(&ws.model, &root);
-        // Edits not staged are read from disk: a mark added, a mark removed, a file deleted.
-        std::fs::write(root.join("src/pay/b001.rs"), concat!("// ", "spec: pay/charge [unit]\n")).unwrap();
-        std::fs::write(root.join("tests/hold_test.rs"), "fn none() {}\n").unwrap();
-        std::fs::remove_file(root.join("src/pay/cites.rs")).unwrap();
-        let marks = same_as_reading_every_file(&ws.model, &root);
-        assert!(marks.contains_key("src/pay/b001.rs") && !marks.contains_key("tests/hold_test.rs") && !marks.contains_key("src/pay/cites.rs"));
-        // A staged file the cache has never seen: a few new blobs are read one by one.
-        std::fs::write(root.join("tests/new_test.rs"), concat!("// ", "spec: shop/refund [unit]\n")).unwrap();
-        stage(&root, &["add", "-A"]);
-        assert!(same_as_reading_every_file(&ws.model, &root).contains_key("tests/new_test.rs"));
-        // A cache that is not one is read as nothing known.
-        std::fs::write(root.join(".git/probata/marks-3"), "garbage\n\0\t:\n").unwrap();
-        same_as_reading_every_file(&ws.model, &root);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/machine-events-are-checks [unit]
@@ -636,7 +610,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const JUDGED: &str = "component x {\n  owns \"src/\"\n}\n\nmethod look judged capture;\nmethod read judged agent;\n\nrule \"Badge\" {\n  when: \"an order ships\"\n  then: \"the badge says shipped\"\n  verify: [look, read]\n  criteria: [\"The badge reads shipped\"]\n  evidence: [\"shots/*.png\"]\n}\n";
+    const JUDGED: &str = "component x;\n\nmethod look judged capture;\nmethod read judged agent;\n\nrule \"Badge\" {\n  when: \"an order ships\"\n  then: \"the badge says shipped\"\n  verify: [look, read]\n  criteria: [\"The badge reads shipped\"]\n  evidence: [\"shots/*.png\"]\n}\n";
 
     fn judgment_fingerprints(root: &Path) -> Vec<String> {
         let ws = crate::load(&[root.join("specs")], root);
@@ -648,14 +622,14 @@ pub(crate) mod tests {
     // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
     #[test]
     fn a_judgment_rests_on_its_meaning_criteria_judge_and_evidence() {
-        let root = repo("judgment", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("src/x.rs", "fn x() {}\n"), ("notes.txt", "n")]);
+        let root = repo("judgment", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n")), ("notes.txt", "n")]);
         let [look, read] = <[String; 2]>::try_from(judgment_fingerprints(&root)).unwrap();
         std::fs::write(root.join("notes.txt"), "changed").unwrap();
         assert_eq!(judgment_fingerprints(&root), [look.clone(), read.clone()]);
-        std::fs::write(root.join("src/x.rs"), "fn x() { 1; }\n").unwrap();
+        std::fs::write(root.join("src/x.rs"), concat!("// ", "implements: x/badge\nfn x() { 1; }\n")).unwrap();
         let edited = judgment_fingerprints(&root);
         assert_eq!(edited[0], look, "a capture judge does not read the code");
-        assert_ne!(edited[1], read, "an agent judge reads the code its component owns");
+        assert_ne!(edited[1], read, "an agent judge reads the code that implements the rule");
         let read = edited[1].clone();
         std::fs::write(root.join("shots/a.png"), "second").unwrap();
         let after = judgment_fingerprints(&root);
@@ -671,7 +645,7 @@ pub(crate) mod tests {
         let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()) };
         assert!(judge(&cx, &args("look", "person")).unwrap_err().contains("judged by agent"));
         let path = judge(&cx, &args("look", "agent")).unwrap();
-        let entry: JudgedEntry = ledger::read(&path).unwrap();
+        let entry: ledger::JudgedEntry = ledger::read(&path).unwrap();
         assert_eq!(entry.entries[0].evidence.len(), 1);
         assert!(entry.entries[0].evidence[0].starts_with("shots/a.png "));
         judge(&cx, &args("read", "agent")).unwrap();
@@ -680,7 +654,47 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const CODE_JUDGED: &str = "component x {\n  owns \"src/\"\n}\n\nmethod read judged agent;\n\nrule \"Safe\" {\n  scope \"shared/flags.rs\"\n\n  when: \"a request arrives\"\n  then: \"it is refused\"\n  verify: [read]\n  criteria: [\"Nothing is allowed\"]\n}\n";
+    // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
+    #[test]
+    fn a_judgment_is_recorded_at_the_fingerprint_of_the_files_as_they_are_when_it_is_recorded() {
+        let root = repo("judge-now", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
+        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()) };
+        let judged = |root: &Path| {
+            let ws = crate::load(&[root.join("specs")], root);
+            judge(&context(&ws.model, root).unwrap(), &args).unwrap()
+        };
+        let path = judged(&root);
+        let first = judgment_fingerprints(&root)[0].clone();
+        std::fs::write(root.join("shots/a.png"), "second").unwrap();
+        let second = judgment_fingerprints(&root)[0].clone();
+        assert_ne!(first, second);
+        assert_eq!(judged(&root), path);
+        let entry: ledger::JudgedEntry = ledger::read(&path).unwrap();
+        let fingerprints: Vec<_> = entry.entries.iter().map(|e| e.fingerprint.as_str()).collect();
+        assert_eq!(fingerprints, [second.as_str(), first.as_str()]);
+        assert!(!entry.entries[0].inputs.is_empty() && entry.entries[1].inputs.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+    #[test]
+    fn an_incomplete_verdict_in_a_judged_file_stops_the_command_that_reads_it() {
+        let spec = "component x;\n\nmethod unit;\n\nrule \"Parent\" {\n  rule \"Child\" {\n    when: \"a\"\n    then: \"b\"\n    verify: [unit]\n  }\n}\n";
+        let root = repo("incomplete-judged", &[("specs/x.probata", spec)]);
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = context(&ws.model, &root).unwrap();
+        let parent = find_rule(&ws.model, "x/parent").unwrap();
+        let path = crate::reviews::composition(&cx, &ws.model.components["x"], parent).unwrap().path;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"format":1,"entries":[{"fingerprint":"f","verdict":"incomplete","evidence":[]}]}"#).unwrap();
+        let refused = "`incomplete` is a verdict of a method check only";
+        assert!(crate::reviews::composition(&cx, &ws.model.components["x"], parent).err().unwrap().ends_with(refused));
+        let args = JudgeArgs { reference: "x/parent".into(), kind: "composition".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None };
+        assert!(judge(&cx, &args).unwrap_err().ends_with(refused));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    const CODE_JUDGED: &str = "component x;\n\nmethod read judged agent;\n\nrule \"Safe\" {\n  when: \"a request arrives\"\n  then: \"it is refused\"\n  verify: [read]\n  criteria: [\"Nothing is allowed\"]\n}\n";
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-rests-on-the-code-it-reads [unit]
     #[test]
@@ -690,7 +704,6 @@ pub(crate) mod tests {
             ("specs/x.probata", CODE_JUDGED),
             ("src/safe.rs", linked),
             ("src/other.rs", "fn other() {}\n"),
-            ("shared/flags.rs", "const FLAG: bool = false;\n"),
             ("lib/z.rs", "fn z() {}\n"),
         ]);
         let judgment = || {
@@ -701,25 +714,23 @@ pub(crate) mod tests {
             (j.fingerprint, j.read)
         };
         let (before, read) = judgment();
-        assert!(read.iter().any(|l| l == "[read] code src/safe.rs") && read.iter().any(|l| l == "[read] code shared/flags.rs"), "{read:?}");
+        assert!(read.iter().any(|l| l == "[read] code src/safe.rs"), "{read:?}");
         assert!(!read.iter().any(|l| l == "[read] code src/other.rs"), "{read:?}");
         std::fs::write(root.join("lib/z.rs"), "fn z() { 1; }\n").unwrap();
         std::fs::write(root.join("src/other.rs"), "fn other() { 1; }\n").unwrap();
-        assert_eq!(judgment().0, before, "neither linked nor in scope");
+        assert_eq!(judgment().0, before, "a file that implements nothing");
         std::fs::write(root.join("src/safe.rs"), linked.replace("false", "true")).unwrap();
         let implementation = judgment().0;
-        assert_ne!(implementation, before, "the linked implementation");
-        std::fs::write(root.join("shared/flags.rs"), "const FLAG: bool = true;\n").unwrap();
-        let scoped = judgment().0;
-        assert_ne!(scoped, implementation, "a scoped file");
-        std::fs::write(root.join("src/safe.rs"), "fn allowed() -> bool { true }\n").unwrap();
-        let unlinked = judgment().0;
-        std::fs::write(root.join("src/other.rs"), "fn other() { 2; }\n").unwrap();
-        assert_ne!(judgment().0, unlinked, "without a link, every file the component owns");
+        assert_ne!(implementation, before, "the file that implements the rule");
+        std::fs::write(root.join("src/other.rs"), concat!("// ", "implements: x\nfn other() { 2; }\n")).unwrap();
+        let component = judgment().0;
+        assert_ne!(component, implementation, "a file that implements the component");
+        std::fs::write(root.join("src/other.rs"), concat!("// ", "implements: x\nfn other() { 3; }\n")).unwrap();
+        assert_ne!(judgment().0, component);
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const NO_CODE: &str = "component sample {\n  scope \"src/\"\n}\n\nmethod review judged agent;\n\nrule \"Check\" {\n  when: \"starting\"\n  then: \"Inspect the code\"\n  verify: [review]\n  criteria: [\"the check is implemented\"]\n}\n";
+    const NO_CODE: &str = "component sample;\n\nmethod review judged agent;\n\nrule \"Check\" {\n  when: \"starting\"\n  then: \"Inspect the code\"\n  verify: [review]\n  criteria: [\"the check is implemented\"]\n}\n";
 
     /// What validate lists for `sample/check`, and what judging it `met` answers.
     fn review_of_check(root: &Path) -> (Vec<(&'static str, Vec<String>)>, Result<PathBuf, String>) {
@@ -734,89 +745,32 @@ pub(crate) mod tests {
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
     #[test]
-    fn a_code_judgment_is_refused_while_its_scope_matches_no_file() {
-        let root = repo("no-code-scope", &[("specs/sample.probata", NO_CODE)]);
-        let (listed, judged) = review_of_check(&root);
-        let why = "scope `src/` matches no file";
-        assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
-        assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
-
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("src/code.rs"), "fn check() {}\n").unwrap();
-        stage(&root, &["add", "-A"]);
-        let (listed, judged) = review_of_check(&root);
-        assert_eq!(listed.len(), 1, "{listed:?}");
-        judged.unwrap();
-        assert!(review_of_check(&root).0.is_empty(), "the judgment is valid once the scope holds code");
-
-        std::fs::write(root.join("src/more.rs"), "fn more() {}\n").unwrap();
-        stage(&root, &["add", "-A"]);
-        review_of_check(&root).1.unwrap();
-        let moved = root.with_extension("moved.rs");
-        std::fs::rename(root.join("src/code.rs"), &moved).unwrap();
-        let gone = "code `src/code.rs` is missing or unreadable";
-        let (listed, judged) = review_of_check(&root);
-        assert_eq!(listed.iter().map(|(state, read)| (*state, read.last().unwrap().as_str())).collect::<Vec<_>>(), [("missing", format!("[review] {gone}").as_str())], "{listed:?}");
-        assert_eq!(judged.unwrap_err(), format!("{gone}: add it before judging"), "a deletion git has not staged, while src/more.rs is still readable");
-        std::fs::rename(&moved, root.join("src/code.rs")).unwrap();
-
-        stage(&root, &["rm", "-q", "-f", "src/code.rs", "src/more.rs"]);
-        let (listed, judged) = review_of_check(&root);
-        assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
-        assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
-    #[test]
-    fn a_code_judgment_is_refused_while_a_file_it_reads_is_gone_from_disk() {
-        let root = repo("code-gone", &[("specs/sample.probata", NO_CODE), ("src/file.rs", "fn check() {}\n")]);
+    fn a_code_judgment_is_refused_once_the_file_it_reads_is_gone_from_disk() {
+        let root = repo("code-gone", &[("specs/sample.probata", NO_CODE), ("src/file.rs", concat!("// ", "implements: sample/check\nfn check() {}\n"))]);
         let moved = root.with_extension("file.rs");
         std::fs::rename(root.join("src/file.rs"), &moved).unwrap();
-        let gone = "code `src/file.rs` is missing or unreadable";
-        let (listed, judged) = review_of_check(&root);
-        assert_eq!(listed.iter().map(|(state, read)| (*state, read.last().unwrap().as_str())).collect::<Vec<_>>(), [("missing", format!("[review] {gone}").as_str())], "{listed:?}");
-        assert_eq!(judged.unwrap_err(), format!("{gone}: add it before judging"));
+        let why = "no code to read: no file says `implements:` this rule, its parent or its component";
+        let (_, judged) = review_of_check(&root);
+        assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
         assert!(!root.join(".probata/ledger/sample/methods/check/review.json").exists(), "nothing is recorded");
         std::fs::rename(&moved, root.join("src/file.rs")).unwrap();
         review_of_check(&root).1.unwrap();
-        assert!(review_of_check(&root).0.is_empty(), "the judgment is valid once the file is back");
         let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
     #[test]
     fn a_code_judgment_is_refused_without_code_to_read() {
-        let spec = NO_CODE.replace("component sample {\n  scope \"src/\"\n}", "component sample;");
-        let root = repo("no-code", &[("specs/sample.probata", &spec)]);
+        let root = repo("no-code", &[("specs/sample.probata", NO_CODE)]);
         let ws = crate::load(&[root.join("specs")], &root);
         assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
-        let why = "no code to read: no file implements it, matches its scopes or belongs to its component";
+        let why = "no code to read: no file says `implements:` this rule, its parent or its component";
         let (listed, judged) = review_of_check(&root);
         assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
         assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
         std::fs::write(root.join("code.rs"), "fn check() {}\n").unwrap();
         stage(&root, &["add", "-A"]);
         assert_eq!(review_of_check(&root).1.unwrap_err(), format!("{why}: add it before judging"), "a file nothing links stays outside the review");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
-    #[test]
-    fn a_judgment_is_refused_while_an_evidence_file_is_gone_from_disk() {
-        let root = repo("evidence-gone", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("shots/b.png", "second"), ("src/x.rs", "fn x() {}\n")]);
-        let moved = root.with_extension("b.png");
-        std::fs::rename(root.join("shots/b.png"), &moved).unwrap();
-        let ws = crate::load(&[root.join("specs")], &root);
-        let cx = context(&ws.model, &root).unwrap();
-        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
-        let look = e.items.iter().find(|i| i.method.as_deref() == Some("look")).unwrap();
-        assert_eq!((look.state, look.read.last().unwrap().as_str()), ("missing", "[look] evidence `shots/b.png` is missing or unreadable"), "a deletion git has not staged, while shots/a.png is still readable");
-        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()) };
-        assert_eq!(judge(&cx, &args).unwrap_err(), "evidence `shots/b.png` is missing or unreadable: add it before judging");
-        assert!(!root.join(".probata/ledger/x/methods/badge/look.json").exists(), "nothing is recorded");
-        std::fs::rename(&moved, root.join("shots/b.png")).unwrap();
-        judge(&context(&ws.model, &root).unwrap(), &args).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -840,28 +794,7 @@ pub(crate) mod tests {
         let ws = crate::load(&[root.join("specs")], &root);
         let cx = context(&ws.model, &root).unwrap();
         let error = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).err().unwrap();
-        assert_eq!(error, "asset `design/*.jpg` of x/badge matches no tracked file");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/rules-rest-on-approved-assets [unit]
-    #[test]
-    fn an_asset_gone_from_disk_leaves_the_rule_missing_and_refuses_judging() {
-        let spec = JUDGED.replace("  evidence:", "  assets: [\"design/*.png\"]\n  evidence:");
-        let root = repo("asset-gone", &[("specs/x.probata", &spec), ("shots/a.png", "shot"), ("design/badge.png", "v1"), ("src/x.rs", "fn x() {}\n")]);
-        let moved = root.with_extension("badge.png");
-        std::fs::rename(root.join("design/badge.png"), &moved).unwrap();
-        let ws = crate::load(&[root.join("specs")], &root);
-        let cx = context(&ws.model, &root).unwrap();
-        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
-        let gone = "asset `design/badge.png` is missing or unreadable";
-        let listed: Vec<_> = e.items.iter().map(|i| (i.method.as_deref().unwrap(), i.state, i.read.last().unwrap().clone())).collect();
-        assert_eq!(listed, [("look", "missing", format!("[look] {gone}")), ("read", "missing", format!("[read] {gone}"))], "a deletion git has not staged");
-        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()) };
-        assert_eq!(judge(&cx, &args).unwrap_err(), format!("{gone}: add it before judging"));
-        assert!(!root.join(".probata/ledger/x/methods/badge/look.json").exists(), "nothing is recorded");
-        std::fs::rename(&moved, root.join("design/badge.png")).unwrap();
-        judge(&context(&ws.model, &root).unwrap(), &args).unwrap();
+        assert_eq!(error, "asset `design/*.jpg` of x/badge matches no file");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

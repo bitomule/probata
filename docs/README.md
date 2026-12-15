@@ -21,7 +21,7 @@ hands views out as JSON; it never draws.
 - [Reference](reference.md): the complete reference: lexical rules, `[[references]]` in texts,
   every declaration and fact (including `depends on`, `extension` with its runners, and `uses`),
   types, literal units and inferred example types, namespaces, the formatter, every command with
-  its flags and exit codes (`check`, `fmt`, `view`, `coverage`, `validate`, `verify`, `judge`,
+  its flags and exit codes (`check`, `fmt`, `view`, `coverage`, `validate`, `judge`,
   `status`, `merge-ledger`, `register-merge-driver`, `lsp`), `spec:` marks, coverage, the views
   JSON (`probata.views/0`), the ledger, its fingerprints and how branches join it, and every
   diagnostic code.
@@ -33,3 +33,5 @@ hands views out as JSON; it never draws.
 
 The example in `examples/shop/` passes `probata check` and is used throughout both documents;
 `extensions/` holds generic extensions to copy into a project.
+
+<!-- implements: repository -->

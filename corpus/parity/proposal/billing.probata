@@ -1,0 +1,50 @@
+component billing;
+
+method unit uses bazel/test;
+method integration uses bazel/test;
+
+runner unit "extensions/bazel/probata-bazel" {
+  command: ["python3", "tools/bazel"]
+  targets: [["tests/billing_test.py", "//tests:billing_test"], ["tests/refunds_test.py", "//tests:refunds_test"]]
+}
+
+runner integration "extensions/bazel/probata-bazel" {
+  command: ["python3", "tools/bazel"]
+  targets: [["tests/refunds_test.py", "//tests:refunds_test"], ["tests/shipping_test.py", "//tests:shipping_test"]]
+}
+
+adr refund-to-card {
+  title: "Refund to the card that paid"
+  body: """
+A refund goes back to the card that paid the order, so the buyer sees it where the money left.
+"""
+}
+
+adr refund-to-balance {
+  title: "Refund to the shop balance"
+  body: """
+A refund goes to the buyer's shop balance: card refunds took days and cost a fee on each one.
+"""
+  supersedes: "refund-to-card"
+}
+
+rule "Refunds are recorded" {
+  when: "a refund is paid"
+  then: "the refund is recorded against the order with its amount"
+  verify: [unit]
+  rests on: ["refund-to-card"]
+}
+
+rule "Refund what is left" {
+  when: "the buyer asks for a refund after a partial refund"
+  then: "only the amount not refunded yet is paid, to the shop balance"
+  verify: [unit]
+  rests on: ["refund-to-balance"]
+}
+
+rule "Refunds name their reason" {
+  when: "a refund is recorded"
+  then: "it names why the buyer was refunded"
+  verify: [unit]
+  rests on: ["refund-to-balance"]
+}

@@ -1,3 +1,4 @@
+// implements: language
 //! The precise model: what a set of `.probata` files says, merged per component.
 //! Built from the generic syntax tree; every misuse becomes a diagnostic.
 
@@ -61,15 +62,10 @@ pub struct RunnerDecl {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Component {
-    #[serde(skip)] pub scopes: Vec<String>,
     pub id: String,
     pub files: Vec<String>,
     /// Where the component is first declared (`component <id>;` of its first file).
     pub loc: Option<Loc>,
-    /// Paths and globs whose code this component answers for.
-    pub owns: Vec<Owns>,
-    /// Exclusions from `owns`.
-    pub owns_not: Vec<Owns>,
     /// Paths left out of the deletion test.
     pub exempt: Vec<Exempt>,
     /// Components whose rules and decisions this one may cite.
@@ -78,6 +74,18 @@ pub struct Component {
     pub rules: Vec<Rule>,
     pub machines: Vec<Machine>,
     pub decisions: Vec<Decision>,
+    /// What crosses between this component, their provider, and their consumers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub boundaries: Vec<Boundary>,
+}
+
+/// `boundary <id> { … }`: a contract the component provides; `crate::boundaries` reads its
+/// properties.
+#[derive(Debug, Serialize)]
+pub struct Boundary {
+    pub id: String,
+    pub props: Vec<crate::rules::Prop>,
+    pub loc: Loc,
 }
 
 /// An architecture decision record a rule rests on. Its status and the record that replaces it
@@ -114,12 +122,6 @@ pub struct Dependency {
     pub loc: Loc,
 }
 
-/// One `owns` or `owns not` path, with where it is declared.
-#[derive(Debug, Serialize)]
-pub struct Owns {
-    pub path: String,
-    pub loc: Loc,
-}
 
 /// A path left out of the deletion test.
 #[derive(Debug, Serialize)]
@@ -148,7 +150,6 @@ pub struct Link {
 
 #[derive(Debug, Serialize)]
 pub struct Rule {
-    #[serde(skip)] pub scopes: Vec<String>,
     pub parent: Option<String>,
     pub has_children: bool,
     pub id: String,
@@ -304,11 +305,11 @@ impl<'a> Builder<'a> {
         }
         comp.id = comp_id;
         comp.files.push(file_name);
-        // `component id { owns "…" … }`: the block holds ownership, exemptions and dependencies.
+        // `component id { … }`: the block holds exemptions and dependencies.
         for s in first.body.iter().flatten() {
             match s.keyword() {
-                Some("owns" | "exempt" | "depends" | "scope") => self.top(&mut comp, s),
-                _ => self.err(s.pos, "P110", "a component block holds `owns \"path\"`, `owns not \"path\"`, `exempt \"path\"`, `scope \"path\"` and `depends on <component>`"),
+                Some("exempt" | "depends" | "owns" | "scope" | "regenerates") => self.top(&mut comp, s),
+                _ => self.err(s.pos, "P110", "a component block holds `exempt \"path\"` and `depends on <component>`"),
             }
         }
         for s in stmts {
@@ -317,38 +318,19 @@ impl<'a> Builder<'a> {
         self.model.components.insert(comp.id.clone(), comp);
     }
 
-    fn scope(&mut self, paths:&mut Vec<String>, s:&Stmt) {
-        if let [_,Token{tok:Tok::Str(p),..}]=s.head.as_slice(){
-            if !p.trim().is_empty() && !p.starts_with('/') && !p.split('/').any(|x| x==".." || x==".") && !paths.contains(p) {
-                paths.push(p.clone());
-                return;
-            }
-        }
-        self.err(s.pos,"P010","scope needs a distinct nonempty quoted relative path or pattern");
-    }
-
     fn top(&mut self, comp: &mut Component, s: &Stmt) {
         match s.keyword() {
             Some("component") => self.err(s.pos, "P021", "one `component` per file, on its first line"),
-            Some("scope") => self.scope(&mut comp.scopes,s),
-            Some("owns") => {
-                let negated = word(s.head.get(1)) == Some("not");
-                let at = if negated { 2 } else { 1 };
-                let p = match (s.body.is_some(), s.head.len() == at + 1, s.head.get(at).map(|t| &t.tok)) {
-                    (false, true, Some(Tok::Word(w) | Tok::Str(w))) => w.clone(),
-                    _ => {
-                        return self.err(
-                            s.pos,
-                            "P010",
-                            "`owns` takes one path: a file, a folder ending in `/`, or a glob (`owns crates/disk/src/;`, `owns not crates/disk/src/tests/;`)",
-                        );
-                    }
+            Some(k @ ("owns" | "scope" | "regenerates")) => self.err(s.pos, "P016", format!("`{k}` is gone: write `implements: <component>` in the files that implement it")),
+            Some("boundary") => {
+                let (Some(id), Some(items)) = (word(s.head.get(1)), &s.props) else {
+                    return self.err(s.pos, "P140", "a boundary is `boundary <id> { title: … consumers: [...] … }`");
                 };
-                if p.starts_with('/') || p.split('/').any(|seg| seg == ".." || seg == ".") {
-                    return self.err(s.pos, "P010", format!("`{p}`: paths are relative to the repository root, without `.` or `..`"));
+                if !is_kebab(id) || s.head.len() != 2 {
+                    self.err(s.pos, "P140", "a boundary has one kebab-case identifier");
                 }
-                let o = Owns { path: p, loc: self.loc(s) };
-                if negated { comp.owns_not.push(o) } else { comp.owns.push(o) }
+                let props = self.props(items, &format!("boundary `{id}`"));
+                comp.boundaries.push(Boundary { id: id.into(), props, loc: self.loc(s) });
             }
             Some("method") => {
                 let name = word(s.head.get(1)).unwrap_or_default();
@@ -443,7 +425,7 @@ impl<'a> Builder<'a> {
             Some(k) => self.err(
                 s.pos,
                 "P016",
-                format!("unknown declaration `{k}`: expected term, rule, machine, adr, method, runner, owns, exempt, scope or depends on"),
+                format!("unknown declaration `{k}`: expected term, rule, machine, adr, boundary, method, runner, exempt or depends on"),
             ),
             None => self.err(s.pos, "P016", "a declaration starts with a keyword"),
         }
@@ -504,10 +486,7 @@ impl<'a> Builder<'a> {
                 _ => self.err(pos, "P096", "rests on expects a nonempty list of quoted decision identifiers"),
             }
         }
-        let mut scopes=vec![];
-        for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("scope")) {self.scope(&mut scopes,child);}
         Some(Rule {
-            scopes,
             parent: None,
             has_children: s.body.iter().flatten().any(|x|x.keyword()==Some("rule")),
             id,
@@ -742,6 +721,7 @@ pub fn check_components(model: &Model) -> Vec<Diagnostic> {
             .chain(comp.rules.iter().map(|x| (x.id.as_str(), &x.loc)))
             .chain(comp.machines.iter().map(|x| (x.id.as_str(), &x.loc)))
             .chain(comp.decisions.iter().map(|x| (x.id.as_str(), &x.loc)))
+            .chain(comp.boundaries.iter().map(|x| (x.id.as_str(), &x.loc)))
             .collect();
         // The later declaration, by file and line, is the duplicate of the earlier one.
         let file_order = |f: &str| comp.files.iter().position(|x| x == f).unwrap_or(usize::MAX);
@@ -802,11 +782,10 @@ mod tests {
     }
 
     #[test]
-    fn owns_keeps_where_it_is_declared() {
-        let src = "component x;\n\nowns src/;\nowns not src/tests/;\n";
-        let (model, _) = crate::analyze(&[("x.probata".into(), src.into())]);
-        let x = &model.components["x"];
-        assert_eq!((x.owns[0].path.as_str(), x.owns[0].loc.line), ("src/", 3));
-        assert_eq!((x.owns_not[0].path.as_str(), x.owns_not[0].loc.line), ("src/tests/", 4));
+    fn a_declaration_that_is_gone_points_to_implements() {
+        for gone in ["owns src/;", "owns not src/tests/;", "owns rest;", "scope \"src/\";", "regenerates \"src/gen/\";"] {
+            let (_, diags) = crate::analyze(&[("x.probata".into(), format!("component x;\n\n{gone}\n"))]);
+            assert!(diags.iter().any(|d| d.code == "P016" && d.message.contains("implements:")), "{gone}: {diags:?}");
+        }
     }
 }

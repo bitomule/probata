@@ -1,0 +1,61 @@
+component library;
+
+rule "Programs can use Probata as a library" {
+  rule "Read from a folder, a commit or proposed files" {
+    when: "A program reads the same spec texts from the folder on disk, from a git commit, or as proposed files laid over either"
+    then: "The model, the diagnostics and the file names are the same from all three. A proposed file replaces, adds or removes the file of its name, and a commit is read through git without checking anything out."
+    verify: [unit]
+  }
+
+  rule "A proposal reads only what the folder would" {
+    when: "A proposal adds or replaces a file that reading the folder would not read once it is written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, or without the `.probata` extension"
+    then: "That file is not part of the model nor of the files read, and a W114 warning names it. Reading the proposal gives the same model and files as writing it to disk and reading the folder, so a spec moved out of the spec paths leaves the model."
+    verify: [unit]
+  }
+
+  rule "Reading runs and writes nothing" {
+    when: "A program reads specs whose methods name a runner, from any of the three sources"
+    then: "No runner, extension or test starts, and no file of the project changes: running and recording are separate calls."
+    verify: [unit]
+  }
+
+  rule "Write what it read" {
+    when: "A program writes a spec it read in the canonical layout and reads it again"
+    then: "Comments, Unicode and every meaning are kept, the canonical text is a fixed point, and a text that does not parse is refused rather than rewritten."
+    verify: [unit]
+  }
+
+  rule "Every operation without the command line" {
+    when: "A program depends on the library without the `cli` feature"
+    then: "It checks, lists what is left to validate, runs and records checks, judges, reads states, the graph, the views, the difference against a baseline and the context of some code, renames and joins two ledger versions, with no language server built in. The command line and the language server are the `cli` feature."
+    verify: [unit]
+  }
+
+  rule "Leaves the JSON of the program alone" {
+    when: "A program that writes JSON objects with serde_json depends on the library"
+    then: "Its objects keep the key order they had without Probata: the library turns on no serde_json feature, such as `preserve_order`, that would change how every object of the program is ordered and hashed"
+    verify: [unit]
+  }
+}
+
+rule "Check warns about validations that rest on too much" {
+  rule "Two methods that run the same" {
+    when: "Two methods run the same runner with the same settings, and those settings say what the runner runs"
+    then: "Check warns W113 at the second one: each pass would run the same tests twice. Methods whose runner has no settings but `inputs` and `selectors` run only the tests marked with each, and are not reported."
+    verify: [unit]
+  }
+}
+
+rule "A synthetic corpus holds the hard cases of a migration" {
+  rule "Each hard case gives what the README says" {
+    when: "A project moves its specs to Probata and its hard cases are read, run and judged: titles that collide across files, a superseded ADR still cited, a valid and a stale judgment, an open proposal, and a test target that two components share"
+    then: "Each gives what the corpus's README says: two rules for two equal titles, a warning naming the successor ADR, only the judgment whose inputs changed reopened, the proposal's changes marked against the approved specs with the tests they reopen, and the shared target run once per pass"
+    verify: [cli]
+  }
+
+  rule "Walk a change end to end" {
+    when: "A proposal changes a validated corpus: it is read against the approved specs, approved, implemented, run and reviewed, and the changed rule now says where a refund goes"
+    then: "Its difference names each changed and new rule; once approved, validation lists the new rule's missing test and the changed rule's stale one and refuses delivery; a review that finds the changed rule's test blind to where the refund goes is recorded unmet and delivery stays refused; a test that expects the shop balance fails an implementation that pays the card and passes one that pays the balance; once the review is met naming the card case, validation finds nothing left and allows delivery, and a plain `probata validate` and `probata validate --all` agree"
+    verify: [cli]
+  }
+}

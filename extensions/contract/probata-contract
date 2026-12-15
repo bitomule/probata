@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Check a structured contract: what a command prints must equal, line for line, the contract file
+a rule's mark sits in. It compares structure and never interprets the text."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+PROTOCOL = "probata.methods/1"
+LIMIT = 16 * 1024 * 1024
+# A line that only holds a spec mark: the rule citing the contract, not part of it.
+MARK = re.compile(r"^\s*(?://!?|#|--|/\*!?|\*|<!--|;)\s*spec:\s")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def contracts(config):
+    require(isinstance(config, dict) and set(config) == {"contracts"},
+            "contract settings are `contracts`: rows [contract file, [command…]]")
+    rows = {}
+    for row in config["contracts"]:
+        require(isinstance(row, list) and len(row) == 2 and isinstance(row[0], str) and row[0],
+                "each contract row is [file, [program, arguments…]]")
+        path, command = row
+        require(isinstance(command, list) and command and all(isinstance(a, str) and a for a in command),
+                f"{path}: the command is a non-empty argument list")
+        require(not Path(path).is_absolute() and ".." not in Path(path).parts, f"{path}: expected a project path")
+        require(path not in rows, f"{path}: listed twice")
+        rows[path] = command
+    return rows
+
+
+def resolve(req):
+    rows = contracts(req["config"])
+    method, ids, used = req["method"], [], {}
+    require(isinstance(req["checks"], list) and req["checks"], "no checks")
+    for check in req["checks"]:
+        require(check["id"] == f'{check["rule"]}[{method}]', "check id does not match rule and method")
+        for path in check["files"]:
+            require(path in rows, f'{check["id"]}: {path} is not a contract file of this method')
+            require(Path(path).is_file(), f"{path}: expected a project file")
+            used[path] = rows[path]
+        ids.append(check["id"])
+    require(len(set(ids)) == len(ids), "duplicate check id")
+    return {"id": "contracts", "satisfies": sorted(ids), "inputs": [], "payload": {"contracts": dict(sorted(used.items()))}}
+
+
+def lines(data):
+    text = data.decode("utf-8")
+    return [l.rstrip() for l in text.splitlines() if not MARK.match(l)]
+
+
+def observe(task):
+    seen = {}
+    for path, command in task["payload"]["contracts"].items():
+        p = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True)
+        require(len(p.stdout) <= LIMIT, f"{path}: the command printed more than 16 MiB")
+        produced, expected = lines(p.stdout), lines(Path(path).read_bytes())
+        first = next((i for i, (a, b) in enumerate(zip(expected, produced)) if a != b), min(len(expected), len(produced)))
+        seen[path] = {
+            "exit": p.returncode,
+            "expected": hashlib.sha256("\n".join(expected).encode()).hexdigest(),
+            "produced": hashlib.sha256("\n".join(produced).encode()).hexdigest(),
+            "line": None if expected == produced else first + 1,
+            "contract": expected[first] if first < len(expected) else None,
+            "printed": produced[first] if first < len(produced) else None,
+        }
+        if p.returncode:
+            print(p.stderr[-1536:].decode("utf-8", "replace"), file=sys.stderr)
+    return seen
+
+
+def assess(req, task, seen):
+    require(isinstance(seen, dict) and set(seen) == set(task["payload"]["contracts"]), "invalid contract evidence")
+    results = []
+    for check in req["checks"]:
+        problems = []
+        for path in check["files"]:
+            s = seen[path]
+            require(isinstance(s, dict) and type(s.get("exit")) is int, "invalid contract evidence")
+            if s["exit"]:
+                problems.append(f"{path}: the command exited {s['exit']}")
+            elif s["expected"] != s["produced"]:
+                problems.append(f"{path}:{s['line']}: the contract says {s['contract']!r}, the code gives {s['printed']!r}")
+        results.append({"id": check["id"], "passed": not problems, "artifacts": [],
+                        "detail": "; ".join(problems) or "matches " + ", ".join(check["files"])})
+    return results
+
+
+def main():
+    try:
+        req = json.load(sys.stdin)
+        require(isinstance(req, dict) and req.get("protocol") == PROTOCOL, f"expected {PROTOCOL}")
+        task = resolve(req)
+        if req["request"] == "resolve":
+            reply = {"tasks": [task]}
+        elif req["request"] == "run":
+            require(req.get("task") == task, "task differs from the current resolution")
+            seen = observe(task)
+            reply = {"evidence": seen} if req.get("uses") else {"results": assess(req, task, seen)}
+        elif req["request"] == "evidence":
+            require(req.get("task") == task, "evidence does not belong to this task")
+            reply = {"results": assess(req, task, req["evidence"])}
+        else:
+            raise ValueError("expected resolve, run or evidence")
+    except (ValueError, KeyError, TypeError, OSError, UnicodeDecodeError) as error:
+        print(json.dumps({"protocol": PROTOCOL, "error": str(error)}))
+        return 1
+    print(json.dumps({"protocol": PROTOCOL, **reply}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,11 +1,9 @@
-component suites {
-  owns "extensions/suite/probata-suite"
-}
+component suites;
 
 rule "One suite run provides separate evidence for each rule" {
   rule "Run the suite once" {
     when: "Several pending rules share one suite command"
-    then: "Validation lists the pending tests without running them. Verification runs the suite once and reuses the result while the inputs are unchanged."
+    then: "`validate --list` lists the pending tests without running them. Verification runs the suite once and reuses the result while the inputs are unchanged."
     verify: [cli]
   }
 

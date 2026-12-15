@@ -1,3 +1,4 @@
+// implements: projections
 //! `probata graph`: the specs as one graph of data (components, rules, decisions, machine events,
 //! tests and their methods, with their states) so a client can draw them at several
 //! zoom levels instead of as a wall of text. Probata never draws; renderers do. With a baseline
@@ -8,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 
 use crate::changes::{self, Baseline};
-use crate::coverage::path_matches;
 use crate::model::{Component, Decision, Loc, Model, Rule};
 use crate::verify::{self, Context};
 
@@ -48,10 +48,13 @@ pub fn decision_json(comp: &Component, d: &Decision, rested_on_by: Vec<String>) 
     })
 }
 
-fn component_json(c: &Component) -> Value {
+fn component_json(model: &Model, c: &Component) -> Value {
     let mut v = json!({ "id": c.id });
     for (k, x) in changes::component_meaning(c) {
         v[k] = x;
+    }
+    if !c.boundaries.is_empty() {
+        v["boundaries"] = json!(c.boundaries.iter().map(|b| crate::boundaries::json(model, c, b)).collect::<Vec<_>>());
     }
     v["source"] = json!(c.loc.as_ref().map(source));
     v
@@ -70,15 +73,13 @@ pub fn rested_on_by(model: &Model) -> BTreeMap<String, Vec<String>> {
     out
 }
 
-/// A file that tests: one linked to a method, or one no component owns. Production code that
+/// A file that tests: one linked to a method, or one that implements nothing. Production code that
 /// marks a rule is not a test.
 fn is_test(cx: &Context, file: &str) -> bool {
-    !cx.model.components.values().any(|c| {
-        c.owns.iter().any(|o| path_matches(&o.path, file)) && !c.owns_not.iter().any(|o| path_matches(&o.path, file))
-    })
+    !cx.direct.values().any(|files| files.contains(file))
 }
 
-/// The whole graph. With a verification context (the specs live in a git repository), every rule,
+/// The whole graph. With a verification context (the files under the root were read), every rule,
 /// event and test carries its state, computed by the same code as `probata status`; without one,
 /// states are `null` and no test is known. With a baseline, every item carries its change mark.
 pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Result<Value, String> {
@@ -134,7 +135,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
     let old = base.map(|b| &b.model);
     let (mut rules, mut events, mut decisions, mut components, mut machines) = (vec![], vec![], vec![], vec![], vec![]);
     for c in model.components.values() {
-        let mut v = component_json(c);
+        let mut v = component_json(model, c);
         if let Some(o) = old {
             changes::put(&mut v, changes::component_mark(o, model, &c.id));
         }
@@ -144,15 +145,6 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
             let mut v = rule_json(c, r);
             if let Some(files)=cx.and_then(|cx|cx.implementations.get(&reference)){
                 v["implementation_files"]=json!(files);
-            }
-            let patterns=crate::methods::scope(c,r);
-            if !patterns.is_empty(){
-                v["scope"]=json!(patterns);
-                v["scope_local"]=json!(r.scopes);
-                if let Some(cx)=cx {
-                    let files:Vec<_>=cx.files.iter().filter(|f|patterns.iter().any(|p|path_matches(p,f))).collect();
-                    v["scope_files"]=json!(files);
-                }
             }
             let (s, why) = state(&reference);
             v["tests"] = json!(tests_of(&reference));
@@ -215,11 +207,11 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
         let now_events = changes::event_refs(model);
         for c in o.components.values() {
             if !model.components.contains_key(&c.id) {
-                let mut v = component_json(c);
+                let mut v = component_json(o, c);
                 changes::put(&mut v, ("removed", None));
                 components.push(v);
             }
-            for r in c.rules.iter().filter(|r| changes::find_rule(model, &format!("{}/{}", c.id, r.id)).is_none()) {
+            for r in c.rules.iter().filter(|r| changes::rule_gone(o, model, &format!("{}/{}", c.id, r.id))) {
                 let mut v = rule_json(c, r);
                 v["tests"] = json!([]);
                 v["state"] = Value::Null;
@@ -321,7 +313,7 @@ mod tests {
         assert_eq!(g["decisions"][0]["change"], json!("changed"));
         assert_eq!(g["decisions"][0]["was"], json!({ "body": "Buyers pay strangers." }));
         assert_eq!(g["components"][0]["change"], json!("unchanged"));
-        assert_eq!(g["against"]["counts"]["rules"], json!({ "new": 1, "changed": 1, "removed": 0, "unchanged": 1 }));
+        assert_eq!(g["against"]["counts"]["rules"], json!({ "new": 1, "changed": 1, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 1 }));
         assert_eq!(g["against"]["counts"]["decisions"], json!({ "new": 0, "changed": 1, "removed": 0, "unchanged": 0 }));
         // A removed rule stays in the graph with its old content.
         let gone = graph(&base.model, None, Some(&Baseline { rev: "HEAD".into(), model: after, errors: 0 })).unwrap();

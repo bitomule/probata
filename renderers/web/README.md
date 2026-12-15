@@ -29,3 +29,5 @@ open -a "Google Chrome" renderers/web/review.html
 
 `sample/graph.json` is the shop's graph marked against the commit before its last spec change.
 `views.js` and `graph.js` are generated and ignored by git.
+
+<!-- implements: clients -->

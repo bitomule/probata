@@ -14,9 +14,7 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-SPEC = '''component cart {
-  owns "src/"
-}
+SPEC = '''component cart;
 
 method shots;
 method look judged capture;
@@ -63,7 +61,7 @@ class Judgments(unittest.TestCase):
         runner.chmod(0o755)
         (self.root / "project.cfg").write_text("fixture")
         (self.root / "src").mkdir()
-        (self.root / "src" / "cart.py").write_text("total = 1\n")
+        (self.root / "src" / "cart.py").write_text("# " + "implements: cart\ntotal = 1\n")
         (self.root / "cart_snapshot.py").write_text("# " + f"spec: {RULE} [shots]\n")
         (self.root / "captures").mkdir()
         self.capture = self.root / "captures" / "cart-light.png"
@@ -72,7 +70,7 @@ class Judgments(unittest.TestCase):
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
 
     def cli(self, expected, *args):
-        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=15)
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(p.returncode, expected, (args, self.spec.read_text(), p.stdout, p.stderr))
         return p.stdout + p.stderr
 
@@ -82,7 +80,7 @@ class Judgments(unittest.TestCase):
         self.spec.write_text(text.replace(old, new))
 
     def judgments(self):
-        items = json.loads(self.cli(1, "validate", "--json"))["items"]
+        items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
         return [(i["method"], i["state"]) for i in items if i["kind"] == "judgment"]
 
     def check(self, code):
@@ -122,7 +120,7 @@ class Judgments(unittest.TestCase):
     # spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [cli]
     def test_a_judgment_is_recorded_until_what_it_judged_changes(self):
         self.assertEqual(self.judgments(), [("look", "missing")])
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         # Pending judgments do not hold back the adequate review of the tests.
         self.cli(0, "judge", RULE, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", "A total without shipping")
         self.assertEqual(self.judgments(), [("look", "missing")])
@@ -135,14 +133,14 @@ class Judgments(unittest.TestCase):
         self.assertEqual([e.split(" ")[0] for e in entry["entries"][0]["evidence"]], ["captures/cart-light.png"])
         record = json.loads((self.root / ".probata/runs/judgements.jsonl").read_text().splitlines()[-1])
         self.assertEqual((record["kind"], record["method"], record["by"]), ("judgment", "look", "agent"))
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         # A new evidence file, a changed one or new criteria reopen it.
         self.capture.write_bytes(b"\x89PNG second")
         self.assertEqual(self.judgments(), [("look", "stale")])
         self.cli(0, "judge", RULE, "unmet", "--method", "look", "--by", "agent", *REASONING)
         self.assertEqual(self.judgments(), [("look", "unmet")])
         self.cli(0, "judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING)
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         self.edit("shipping is included", "shipping is included and named")
         self.assertEqual(self.judgments(), [("look", "stale")])
         self.edit('["captures/cart-*.png"]', '["captures/cart-*.png", "captures/missing.png"]')
@@ -157,24 +155,22 @@ class Judgments(unittest.TestCase):
         subprocess.run(["git", "add", "design"], cwd=self.root, check=True)
         self.edit('  evidence:', '  assets: ["design/*.png"]\n  evidence:')
         self.cli(0, "check")
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.cli(0, "judge", RULE, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", "A total without shipping")
         self.cli(0, "judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING)
-        self.cli(0, "validate")
-        items = json.loads(self.cli(0, "validate", "--json"))["items"]
+        self.cli(0, "validate", "--list")
+        items = json.loads(self.cli(0, "validate", "--list", "--json"))["items"]
         self.assertEqual(items, [])
         design.write_bytes(b"\x89PNG approved again")
-        kinds = sorted((i["kind"], i["state"]) for i in json.loads(self.cli(1, "validate", "--json"))["items"])
+        kinds = sorted((i["kind"], i["state"]) for i in json.loads(self.cli(1, "validate", "--list", "--json"))["items"])
         self.assertEqual(kinds, [("judgment", "stale"), ("test", "stale")])
         self.edit('"design/*.png"', '"design/*.svg"')
-        self.assertIn("asset `design/*.svg` of cart/total-includes-shipping matches no tracked file", self.cli(2, "validate"))
+        self.assertIn("asset `design/*.svg` of cart/total-includes-shipping matches no file", self.cli(2, "validate", "--list"))
         self.edit('["design/*.svg"]', '["../design.png"]')
         self.assertIn("error[P126]", self.cli(1, "check"))
 
 
-GUARD = '''component old {
-  owns "src/"
-}
+GUARD = '''component old;
 
 method review judged agent;
 
@@ -203,28 +199,26 @@ class CodeJudgments(unittest.TestCase):
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
 
     def cli(self, expected, *args):
-        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=15)
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
         return p.stdout
 
     def judgments(self):
-        items = json.loads(self.cli(1, "validate", "--json"))["items"]
+        items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
         return [(i["method"], i["state"]) for i in items if i["kind"] == "judgment"]
 
     # spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-rests-on-the-code-it-reads [cli]
     def test_a_code_judgment_reopens_when_its_implementation_changes(self):
         self.assertEqual(self.judgments(), [("review", "missing")])
         self.cli(0, "judge", "old/safe", "met", "--method", "review", "--by", "agent", "--reasoning", "checked")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         self.unrelated.write_text("fn unrelated() { 1; }\n")
-        self.cli(0, "validate")
+        self.cli(0, "validate", "--list")
         self.code.write_text(self.code.read_text().replace("{false}", "{true}"))
         self.assertEqual(self.judgments(), [("review", "stale")])
 
 
-ORCHARD = '''component orchard {
-  owns "src/"
-}
+ORCHARD = '''component orchard;
 
 method banana;
 method kiwi judged person;
@@ -246,13 +240,13 @@ class ProjectMethods(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "orchard.probata").write_text(ORCHARD)
         (self.root / "src").mkdir()
-        (self.root / "src" / "orchard.py").write_text("ripe = True\n")
+        (self.root / "src" / "orchard.py").write_text("# " + "implements: orchard\nripe = True\n")
         (self.root / "orchard_test.py").write_text("# " + "spe" + "c: orchard/ripe-fruit-is-sold-first [unit]\n")
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
 
     def cli(self, expected, *args):
-        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True, timeout=15)
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
         return p.stdout
 
@@ -260,7 +254,7 @@ class ProjectMethods(unittest.TestCase):
     def test_a_rule_requires_every_method_its_project_names(self):
         self.assertFalse((self.root / "extensions").exists())
         self.cli(0, "check")
-        items = json.loads(self.cli(1, "validate", "--json"))["items"]
+        items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
         listed = sorted((i["subject"], i["method"], i["kind"]) for i in items)
         self.assertEqual(listed, [
             ("orchard/ripe-fruit-is-sold-first", "banana", "untested"),

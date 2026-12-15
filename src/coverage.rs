@@ -1,20 +1,26 @@
+// implements: discovery
 //! `probata coverage`: which artifacts cite which rules, and the deletion test —
-//! how much versioned code no spec answers for.
+//! how much code no spec answers for.
 //!
-//! Deterministic by construction: only files git tracks under the root count,
-//! paths are relative to that root, and ownership comes only from `owns`/`owns not`.
+//! Deterministic by construction: only the files that count under the root (`folder::files`) are read,
+//! paths are relative to that root, and a file belongs to the component its `implements:` marks name.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
-use crate::model::{Component, Model};
+use crate::model::Model;
 
 /// `spec:` must follow one of these comment openers on its line. `//!` and `/*!` are Rust's
 /// inner doc comments (`///` and `/**` already end in an opener); `#!` is a shebang, not one.
-const COMMENT_OPENERS: &[&str] = &["//", "//!", "#", "--", "/*", "/*!", "*", "<!--", ";"];
+pub const COMMENT_OPENERS: &[&str] = &["//", "//!", "#", "--", "/*", "/*!", "*", "<!--", ";"];
+
+/// What may close the comment of a mark, right after its reference.
+pub const MARK_CLOSERS: &[&str] = &["*/", "-->"];
+
+/// What a sentence may put after the reference of a mark, besides a closing `/`.
+pub const MARK_PUNCTUATION: &[char] = &['.', ',', ';', ':', ')'];
 
 // ---------- globs ----------
 
@@ -38,16 +44,16 @@ fn segments(p: &[&str], s: &[&str]) -> bool {
     match (p.first(), s.first()) {
         (None, None) => true,
         (Some(&"**"), _) => (0..=s.len()).any(|k| segments(&p[1..], &s[k..])),
-        (Some(pp), Some(ss)) => wildcard(pp.as_bytes(), ss.as_bytes()) && segments(&p[1..], &s[1..]),
+        (Some(pp), Some(ss)) => wildcard(&pp.chars().collect::<Vec<_>>(), &ss.chars().collect::<Vec<_>>()) && segments(&p[1..], &s[1..]),
         _ => false,
     }
 }
 
-fn wildcard(p: &[u8], s: &[u8]) -> bool {
+fn wildcard(p: &[char], s: &[char]) -> bool {
     match (p.first(), s.first()) {
         (None, None) => true,
-        (Some(b'*'), _) => wildcard(&p[1..], s) || (!s.is_empty() && wildcard(p, &s[1..])),
-        (Some(b'?'), Some(_)) => wildcard(&p[1..], &s[1..]),
+        (Some('*'), _) => wildcard(&p[1..], s) || (!s.is_empty() && wildcard(p, &s[1..])),
+        (Some('?'), Some(_)) => wildcard(&p[1..], &s[1..]),
         (Some(a), Some(b)) if a == b => wildcard(&p[1..], &s[1..]),
         _ => false,
     }
@@ -91,8 +97,8 @@ fn spec_words(line: &str) -> Vec<(usize, &str, &str)> {
         let start = line.len() - rest.len();
         // The mark is the next word, without a comment closer or sentence punctuation after it.
         let word = rest.split_whitespace().next().unwrap_or_default();
-        let word = word.strip_suffix("*/").or_else(|| word.strip_suffix("-->")).unwrap_or(word);
-        let word = word.trim_end_matches(['.', ',', ';', ':', ')']).trim_end_matches('/');
+        let word = MARK_CLOSERS.iter().find_map(|closer| word.strip_suffix(closer)).unwrap_or(word);
+        let word = word.trim_end_matches(MARK_PUNCTUATION).trim_end_matches('/');
         if !word.is_empty() {
             out.push((start, word, rest));
         }
@@ -117,15 +123,31 @@ pub fn scan_marks(file: &str, text: &str) -> (Vec<Mark>, Vec<(u32, String)>) {
                 ));
                 continue;
             }
-            let method = rest.split_whitespace().nth(1)
-                .and_then(|s| s.trim_end_matches("*/").trim_end_matches("-->").strip_prefix('['))
-                .and_then(|s| s.strip_suffix(']'))
-                .filter(|s| crate::model::is_kebab(s))
-                .map(str::to_owned);
-            out.push(Mark { method, file: file.to_string(), line: i as u32 + 1, reference: word.to_string() });
+            let methods = listed_methods(rest);
+            let reference = word.to_string();
+            let mark = |method: Option<String>| Mark { method, file: file.to_string(), line: i as u32 + 1, reference: reference.clone() };
+            if methods.is_empty() {
+                out.push(mark(None));
+            }
+            out.extend(methods.into_iter().map(|m| mark(Some(m))));
         }
     }
     (out, bad)
+}
+
+/// The methods a mark names after its reference: `[unit]` or `[unit, cli]`, with a comment closer
+/// allowed after the bracket. Nothing when the bracket is missing, unclosed or holds a name that
+/// is not a method.
+fn listed_methods(rest: &str) -> Vec<String> {
+    let after_reference = rest.find(char::is_whitespace).map_or("", |at| &rest[at..]);
+    let Some(inside) = after_reference.trim_start().strip_prefix('[').and_then(|s| s.split_once(']')).map(|x| x.0) else { return vec![] };
+    let names: Vec<&str> = inside.split(',').map(str::trim).collect();
+    if names.iter().all(|n| crate::model::is_kebab(n)) {
+        let mut seen = BTreeSet::new();
+        names.into_iter().filter(|n| seen.insert(*n)).map(str::to_owned).collect()
+    } else {
+        vec![]
+    }
 }
 
 /// Keeps the first occurrence of each item, in order.
@@ -156,7 +178,7 @@ pub struct MachineCoverage {
 pub struct FileCoverage {
     pub file: String,
     pub lines: usize,
-    /// The component that owns it, if any.
+    /// The component its `implements:` marks name, if any.
     pub component: Option<String>,
     /// Rules and events the file cites.
     pub cites: Vec<String>,
@@ -188,7 +210,7 @@ impl Problem {
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub root: String,
-    pub versioned_files: usize,
+    pub counted_files: usize,
     pub rules: Vec<RuleCoverage>,
     pub machines: Vec<MachineCoverage>,
     pub files: Vec<FileCoverage>,
@@ -201,11 +223,11 @@ pub struct Report {
 }
 
 impl Report {
-    /// (rule-linked, owned only, no spec) as (files, lines).
+    /// (rule-linked, implements a component only, no spec) as (files, lines).
     pub fn tiers(&self) -> [(usize, usize); 3] {
         let mut t = [(0, 0); 3];
         for f in self.files.iter().filter(|f| !f.exempt) {
-            let i = if !f.cites.is_empty() || !f.implements.is_empty() { 0 } else if f.component.is_some() { 1 } else { 2 };
+            let i = if !f.cites.is_empty() || f.implements.iter().any(|r| r.contains('/')) { 0 } else if !f.implements.is_empty() { 1 } else { 2 };
             t[i].0 += 1;
             t[i].1 += f.lines;
         }
@@ -213,48 +235,13 @@ impl Report {
     }
 }
 
-pub fn git_files(root: &Path) -> Result<Vec<String>, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["ls-files", "-z", "--full-name"])
-        .output()
-        .map_err(|e| format!("cannot run git: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("{} is not inside a git repository", root.display()));
-    }
-    // --full-name gives paths from the repository root; keep those under `root`.
-    let prefix = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "--show-prefix"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .filter_map(|s| s.strip_prefix(&prefix).map(str::to_string))
-        .collect())
-}
-
-fn owner_matches(c: &Component, path: &str) -> bool {
-    c.owns.iter().any(|o| path_matches(&o.path, path)) && !c.owns_not.iter().any(|o| path_matches(&o.path, path))
-}
-
-/// C001: every `owns` and `owns not` must match a versioned file; reported where it is declared.
-fn unmatched_owns(model: &Model, files: &[String]) -> Vec<Problem> {
+/// C014: a boundary contract that is not a file that counts.
+fn unmatched_paths(model: &Model, files: &[String]) -> Vec<Problem> {
     let mut out = vec![];
     for c in model.components.values() {
-        let all = c.owns.iter().map(|o| (o, "owns")).chain(c.owns_not.iter().map(|o| (o, "owns not")));
-        for (o, kw) in all {
-            if !files.iter().any(|f| path_matches(&o.path, f)) {
-                out.push(Problem::error(
-                    o.loc.file.clone(),
-                    o.loc.line,
-                    "C001",
-                    format!("`{kw} {}` of `{}` matches no versioned file", o.path, c.id),
-                ));
+        for b in &c.boundaries {
+            if let Some(contract) = crate::boundaries::contract(b).filter(|p| !files.contains(p)) {
+                out.push(Problem::error(b.loc.file.clone(), b.loc.line, "C014", format!("contract `{contract}` of boundary `{}` is not a file that counts", b.id)));
             }
         }
     }
@@ -301,26 +288,26 @@ fn resolve(model: &Model, r: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A versioned file's text, where marks are looked for: not a spec, not binary, not over 4 MiB
+/// A counted file's text, where marks are looked for: not a spec, not binary, not over 4 MiB
 /// (not code a spec answers for), and readable.
 fn markable_text(root: &Path, f: &str) -> Option<String> {
     if f.ends_with(".probata") {
         return None;
     }
-    let bytes = std::fs::read(root.join(f)).ok()?;
+    let bytes = crate::folder::read(root, f).ok()?;
     if bytes.len() > 4 << 20 || bytes.contains(&0) {
         return None;
     }
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The marks of one versioned file, unresolved, as `report` scans them; `None` when it cannot be
+/// The marks of one counted file, unresolved, as `report` scans them; `None` when it cannot be
 /// read.
 fn scan_file(root: &Path, f: &str) -> Option<Vec<Mark>> {
     if f.ends_with(".probata") {
         return Some(vec![]);
     }
-    let bytes = std::fs::read(root.join(f)).ok()?;
+    let bytes = crate::folder::read(root, f).ok()?;
     if bytes.len() > 4 << 20 || bytes.contains(&0) {
         return Some(vec![]);
     }
@@ -335,148 +322,30 @@ pub fn resolves(model: &Model, r: &str) -> bool {
     resolve(model, r).is_ok()
 }
 
-pub fn versioned_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
-    // The three questions to git run at once.
-    let spawn = |args: &[&str]| {
-        Command::new("git").arg("-C").arg(root).args(args).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("cannot run git: {e}"))
-    };
-    let answer = |child: std::process::Child| -> Result<String, String> {
-        let out = child.wait_with_output().map_err(|e| format!("cannot run git: {e}"))?;
-        if !out.status.success() {
-            return Err(format!("{} is not inside a git repository", root.display()));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    };
-    let (staged, modified, common) = (spawn(&["ls-files", "-s", "-z"])?, spawn(&["diff-files", "--name-only", "-z", "--relative"])?, spawn(&["rev-parse", "--git-common-dir"])?);
-    let (staged, modified, common) = (answer(staged)?, answer(modified)?, answer(common).ok());
-    let mut files = vec![];
-    // Path → its blob, when the cache may answer for it.
-    let mut blob: HashMap<&str, Option<&str>> = HashMap::new();
-    for entry in staged.split('\0').filter(|e| !e.is_empty()) {
-        let Some((meta, path)) = entry.split_once('\t') else { continue };
-        let fields: Vec<&str> = meta.split(' ').collect();
-        if fields.get(2)!=Some(&"0"){return Err(format!("unresolved git conflict in {path}"))}
-        let cacheable = matches!(fields.as_slice(), [mode, _, "0"] if mode.starts_with("100"));
-        files.push(path.to_string());
-
-        blob.entry(path).and_modify(|b| *b = None).or_insert(cacheable.then(|| fields[1]));
-    }
-    let modified: HashSet<&str> = modified.split('\0').filter(|s| !s.is_empty()).collect();
-    let cache_path = common.map(|d| root.join(d.trim()).join("probata/marks-3"));
-    let mut cache = cache_path.as_deref().map(read_marks_cache).unwrap_or_default();
-    let (mut marks, mut unknown) = (vec![], vec![]);
-    let mut seen = HashSet::new();
-    for f in files.iter().filter(|f| seen.insert(f.as_str())) {
-        if f.ends_with(".probata") { continue; }
-        match blob[f.as_str()] {
-            Some(sha) if !modified.contains(f.as_str()) => match cache.get(sha) {
-                Some(ms) => marks.extend(ms.iter().map(|(line, r, method)| Mark { method: method.clone(), file: f.clone(), line: *line, reference: r.clone() })),
-                None => unknown.push((f, sha.to_string())),
-            },
-            _ => marks.extend(scan_file(root, f).unwrap_or_default()),
-        }
-    }
-    if unknown.is_empty() {
-        return Ok((files, marks));
-    }
-    // Many new blobs: one `git grep` (git reads them in parallel) says which can hold a mark.
-    let with_spec: Option<HashSet<String>> = if unknown.len() > 256 {
-        let out = Command::new("git").arg("-C").arg(root).args(["grep", "-l", "-z", "-F", "-e", "spec:", "-e", "implements:"]).output().ok();
-        // Exit 1: no file holds it. Anything else: read every new blob.
-        out.filter(|o| matches!(o.status.code(), Some(0 | 1))).map(|o| String::from_utf8_lossy(&o.stdout).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect())
-    } else {
-        None
-    };
-    for (f, sha) in unknown {
-        let found = if with_spec.as_ref().is_some_and(|w| !w.contains(f)) { Some(vec![]) } else { scan_file(root, f) };
-        // A file that cannot be read now is not remembered as holding nothing.
-        let Some(found) = found else { continue };
-        cache.insert(sha, found.iter().map(|m| (m.line, m.reference.clone(), m.method.clone())).collect());
-        marks.extend(found);
-    }
-    if let Some(p) = &cache_path {
-        write_marks_cache(p, &cache);
-    }
+/// The files that count under `root` and the marks they hold.
+pub fn counted_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
+    let files = crate::folder::files(root)?;
+    let marks = files.iter().flat_map(|f| scan_file(root, f).unwrap_or_default()).collect();
     Ok((files, marks))
 }
 
-type MarksCache = HashMap<String, Vec<(u32, String, Option<String>)>>;
-
-/// `<blob>\t<line>:<reference>[:<method>]…` per line; a blob alone holds no mark. Missing or unreadable: empty.
-fn read_marks_cache(path: &Path) -> MarksCache {
-    let Ok(text) = std::fs::read_to_string(path) else { return HashMap::new() };
-    let Some((sum,text))=text.split_once('\n') else{return HashMap::new()};
-    if blake3::hash(text.as_bytes()).to_hex().as_str()!=sum{return HashMap::new()}
-    text.lines()
-        .filter_map(|l| {
-            let mut it = l.split('\t');
-            let sha = it.next().filter(|s| !s.is_empty())?.to_string();
-            let ms = it.filter_map(|m| m.split_once(':')).filter_map(|(n, r)| {
-                let (reference, method) = match r.split_once(':') {
-                    Some((reference, method)) => (reference, Some(method.to_string())),
-                    None => (r, None),
-                };
-                Some((n.parse().ok()?, reference.to_string(), method))
-            }).collect();
-            Some((sha, ms))
-        })
-        .collect()
-}
-
-/// Written whole, through a temporary file, so a reader never sees half of it. Best effort: a
-/// cache that cannot be written is read from the files again next time.
-fn write_marks_cache(path: &Path, cache: &MarksCache) {
-    let mut text = String::with_capacity(cache.len() * 48);
-    for (sha, ms) in cache {
-        text.push_str(sha);
-        for (line, r, method) in ms {
-            text.push_str(&format!("\t{line}:{r}"));
-            if let Some(name) = method {
-                text.push(':');
-                text.push_str(name);
-            }
-        }
-        text.push('\n');
-    }
-    let text=format!("{}\n{text}",blake3::hash(text.as_bytes()).to_hex());
-    let Some(dir) = path.parent() else { return };
-    let tmp = dir.join(format!("marks-3.{}.tmp", std::process::id()));
-    if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-}
-
 pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
-    let files = git_files(root)?;
+    let files = crate::folder::files(root)?;
     let mut problems = vec![];
 
-    // Ownership: every `owns` must match something; a file has at most one owner.
-    problems.extend(unmatched_owns(model, &files));
-    let mut owner: BTreeMap<&str, &str> = BTreeMap::new();
-    for c in model.components.values() {
-        for f in files.iter().filter(|f| owner_matches(c, f)) {
-            if let Some(prev) = owner.insert(f, &c.id) {
-                problems.push(Problem::error(
-                    f.clone(),
-                    0,
-                    "C002",
-                    format!("owned by both `{prev}` and `{}`: a file belongs to one component", c.id),
-                ));
-            }
-        }
-    }
+    problems.extend(unmatched_paths(model, &files));
 
-    // Exemptions: each must match something, and an owned file cannot be exempt.
+    // Exemptions: each must match something.
     let exempts: Vec<(&crate::model::Exempt, &str)> =
         model.components.values().flat_map(|c| c.exempt.iter().map(move |e| (e, c.id.as_str()))).collect();
     for (e, _) in &exempts {
         if !files.iter().any(|f| path_matches(&e.path, f)) {
-            problems.push(Problem::error(e.loc.file.clone(), e.loc.line, "C004", format!("`exempt {}` matches no versioned file", e.path)));
+            problems.push(Problem::error(e.loc.file.clone(), e.loc.line, "C004", format!("`exempt {}` matches no file that counts", e.path)));
         }
     }
     let is_exempt = |f: &str| exempts.iter().any(|(e, _)| path_matches(&e.path, f));
 
-    // Marks in every versioned text file except the specs themselves.
+    // Marks in every text file that counts except the specs themselves.
     let mut marks = vec![];
     let mut file_rows = vec![];
     for f in &files {
@@ -494,16 +363,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         }
         dedupe(&mut cites);
         marks.extend(found);
-        let component = owner.get(f.as_str()).map(|s| s.to_string());
         let exempt = is_exempt(f);
-        if let (Some(c), true) = (&component, exempt) {
-            problems.push(Problem::error(
-                f.clone(),
-                0,
-                "C005",
-                format!("owned by `{c}` and exempt at once: use `owns not` or drop the exemption"),
-            ));
-        }
         let mut implements=vec![];
         if !exempt {
             for m in crate::impact::scan(f,&text){
@@ -514,6 +374,13 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
             }
         }
         dedupe(&mut implements);
+        let mut components: Vec<&str> = implements.iter().filter_map(|r| r.split('/').next()).collect();
+        let mut seen = BTreeSet::new();
+        components.retain(|c| seen.insert(*c));
+        if components.len() > 1 {
+            problems.push(Problem::error(f.clone(), 0, "C002", format!("implements `{}` and `{}`: a file belongs to one component", components[0], components[1])));
+        }
+        let component = components.first().map(|c| c.to_string());
         file_rows.push(FileCoverage { implements, file: f.clone(), lines: text.lines().count(), component, cites, exempt });
     }
 
@@ -548,11 +415,11 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         }
     }
     marks.retain(|m| resolve(model, &m.reference).is_ok());
-    Ok(Report { root: root.display().to_string(), versioned_files: files.len(), rules, machines, files: file_rows, problems, marks })
+    Ok(Report { root: root.display().to_string(), counted_files: files.len(), rules, machines, files: file_rows, problems, marks })
 }
 
 pub fn print(rep: &Report) {
-    println!("Coverage of {} ({} versioned files)\n", rep.root, rep.versioned_files);
+    println!("Coverage of {} ({} counted files)\n", rep.root, rep.counted_files);
     println!("Rules");
     let w = rep.rules.iter().map(|r| r.reference.len()).max().unwrap_or(0);
     for r in &rep.rules {
@@ -572,7 +439,7 @@ pub fn print(rep: &Report) {
     }
     let t = rep.tiers();
     let total: usize = t.iter().map(|x| x.1).sum();
-    println!("\nDeletion test (versioned files, without specs)");
+    println!("\nDeletion test (counted files, without specs)");
     let names = ["cites a rule", "owned, no rule cited", "no spec at all"];
     for (i, name) in names.iter().enumerate() {
         let list: Vec<&str> = rep
@@ -612,6 +479,13 @@ pub fn print(rep: &Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_mark_matches_one_character_not_one_byte() {
+        assert!(path_matches("src/caf?.rs", "src/café.rs"));
+        assert!(path_matches("src/?.rs", "src/é.rs"));
+        assert!(!path_matches("src/??.rs", "src/é.rs"));
+    }
 
     #[test]
     fn globs() {
@@ -655,25 +529,24 @@ mod tests {
     }
 
     #[test]
-    fn unmatched_owns_is_reported_where_declared_and_as_written() {
-        let src = "component x;\n\nowns src/;\nowns not src/gone/;\nowns lib/;\n";
-        let (model, _) = crate::analyze(&[("x.probata".into(), src.into())]);
-        let files = vec!["src/a.rs".to_string()];
-        let got: Vec<(String, u32, String)> = unmatched_owns(&model, &files).into_iter().map(|p| (p.file, p.line, p.message)).collect();
-        assert_eq!(
-            got,
-            [
-                ("x.probata".to_string(), 5, "`owns lib/` of `x` matches no versioned file".to_string()),
-                ("x.probata".to_string(), 4, "`owns not src/gone/` of `x` matches no versioned file".to_string()),
-            ]
-        );
-    }
-
-    #[test]
     fn marks_only_in_comments() {
         // Build sample marks at runtime so this source file cannot cite its own fixtures.
         let text = concat!("// ", "spec: a/b\nlet spec: Spec = x;\n    # ", "spec: a/b/c-d\n/* ", "spec: x/y */\nprint(\"spec: no/no\")\n");
         let refs: Vec<String> = marks_in("f", text).into_iter().map(|m| m.reference).collect();
         assert_eq!(refs, ["a/b", "a/b/c-d", "x/y"]);
+    }
+
+    #[test]
+    fn a_mark_names_one_method_or_a_list_of_them() {
+        let spec = concat!("spe", "c:");
+        let methods = |line: String| marks_in("f", &line).into_iter().map(|m| m.method).collect::<Vec<_>>();
+        let some = |names: &[&str]| names.iter().map(|n| Some(n.to_string())).collect::<Vec<_>>();
+        assert_eq!(methods(format!("// {spec} a/b [unit]")), some(&["unit"]));
+        assert_eq!(methods(format!("# {spec} a/b [unit, cli]")), some(&["unit", "cli"]));
+        assert_eq!(methods(format!("# {spec} a/b [unit,cli,unit]")), some(&["unit", "cli"]));
+        assert_eq!(methods(format!("/* {spec} a/b [unit , cli] */")), some(&["unit", "cli"]));
+        for none in ["a/b", "a/b [unit", "a/b [unit, Cli]", "a/b [unit,]", "a/b []", "a/b unit"] {
+            assert_eq!(methods(format!("// {spec} {none}")), [None], "{none}");
+        }
     }
 }

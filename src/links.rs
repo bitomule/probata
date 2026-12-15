@@ -1,3 +1,4 @@
+// implements: language
 //! Second pass, once every file is read: `[[references]]` in texts, dependencies between
 //! components, and the history of ADRs.
 
@@ -18,6 +19,32 @@ pub fn text_refs(s: &str) -> Vec<String> {
         rest = &after[close + 2..];
     }
     out
+}
+
+/// `text` with the inside of each `[[…]]` left out: a reference is read by what it points to, not by
+/// how it is spelled, so renaming the target does not change the meaning of the rule that cites it.
+pub fn blank_references(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("[[") {
+        let after = &rest[open + 2..];
+        let Some(close) = after.find("]]") else { break };
+        out.push_str(&rest[..open + 2]);
+        out.push_str("]]");
+        rest = &after[close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Every string of `value` through [`blank_references`].
+pub fn blank_references_in(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(text) => *text = blank_references(text),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(blank_references_in),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(blank_references_in),
+        _ => {}
+    }
 }
 
 /// Every explanation text of a component, with the line to report it at: what its terms say and
@@ -104,6 +131,12 @@ fn check_dependencies(model: &Model, comp: &Component, out: &mut Vec<Diagnostic>
     for r in &comp.rules {
         for l in r.rests_on.iter().filter(known) {
             refs.push((l.path.clone(), r.loc.file.clone(), l.line));
+        }
+        let line = r.props.iter().find(|p| p.name == "crosses").map_or(r.loc.line, |p| p.line);
+        for entry in crate::boundaries::crosses(r).into_iter().filter(|e| e.split('/').count() == 3) {
+            if entry.split('/').next().is_some_and(|c| model.components.contains_key(c)) {
+                refs.push((entry, r.loc.file.clone(), line));
+            }
         }
     }
     for d in &comp.decisions {

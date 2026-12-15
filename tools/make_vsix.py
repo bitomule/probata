@@ -1,3 +1,4 @@
+# implements: distribution
 """Package a VS Code extension folder as a .vsix (a zip with a manifest), without vsce."""
 import json
 import os

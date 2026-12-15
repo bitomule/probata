@@ -1,29 +1,72 @@
-load("@crates//:defs.bzl", "all_crate_deps")
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+# implements: distribution
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_visibility = ["//visibility:public"])
 
-# The reference tool: `bazel run //:probata -- check examples`.
-rust_binary(
-    name = "probata",
-    srcs = glob(["src/**/*.rs"]),
-    crate_root = "src/main.rs",
+# The library: reading, checking, validating, running and writing specs, without the command
+# line or the language server.
+rust_library(
+    name = "lib",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = [
+            "src/main.rs",
+            "src/lsp.rs",
+        ],
+    ),
+    crate_name = "probata",
+    crate_root = "src/lib.rs",
     edition = "2024",
-    version = "0.2.0",
-    deps = all_crate_deps(normal = True),
+    version = "0.3.2",
+    deps = [
+        "@crates//:blake3",
+        "@crates//:ignore",
+        "@crates//:serde",
+        "@crates//:serde_json",
+    ],
 )
 
-# Unit tests, plus the examples the formatter must leave canonical and meaning-preserving.
+# The reference tool, the `cli` feature: `bazel run //:probata -- check examples`.
+rust_binary(
+    name = "probata",
+    srcs = [
+        "src/lsp.rs",
+        "src/main.rs",
+    ],
+    crate_features = ["cli"],
+    crate_root = "src/main.rs",
+    edition = "2024",
+    version = "0.3.2",
+    deps = [
+        ":lib",
+        "@crates//:lsp-server",
+        "@crates//:serde",
+        "@crates//:serde_json",
+    ],
+)
+
+# Unit tests of the library, plus the examples the formatter must leave canonical and
+# meaning-preserving.
 rust_test(
     name = "probata_test",
     size = "small",
-    crate = ":probata",
-    data = glob(["examples/**/*.probata", "src/**/*.rs"], allow_empty = True) + [
+    compile_data = ["docs/reference.md"] + glob(["docs/contracts/conformance/*.json"]),
+    crate = ":lib",
+    data = glob(["examples/**/*.probata", "src/**/*.rs", "docs/contracts/conformance/*.json"], allow_empty = True) + [
+        "docs/contracts/runtime.md",
         "docs/reference.md",
         "//examples/shop:specs",
         ":extensions",
     ],
+    edition = "2024",
+)
+
+# Unit tests of the command line and the language server.
+rust_test(
+    name = "cli_test",
+    size = "small",
+    crate = ":probata",
     edition = "2024",
 )
 
@@ -64,6 +107,18 @@ sh_test(
     ] + glob(["examples/**/*.probata"], allow_empty = True),
 )
 
+# The parity corpus: every hard case of a migration gives what corpus/parity/README.md says.
+sh_test(
+    name = "corpus_test",
+    size = "medium",
+    srcs = ["tools/corpus_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [
+        ":extensions",
+        ":probata",
+    ] + glob(["corpus/**"]),
+)
+
 # Probata's own specs pass `probata check` without warnings and are canonical.
 sh_test(
     name = "specs_test",
@@ -74,9 +129,25 @@ sh_test(
 )
 
 sh_test(
+    name = "help_test",
+    size = "small",
+    srcs = ["tools/help_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
     name = "fmt_contract_test",
     size = "small",
     srcs = ["tools/fmt_contract.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "rename_cli_test",
+    size = "small",
+    srcs = ["tools/rename_cli_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
 )
@@ -104,7 +175,7 @@ sh_test(
 
 sh_test(
     name = "suite_integration_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/suite_integration_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata", "extensions/suite/probata-suite"],
@@ -112,15 +183,44 @@ sh_test(
 
 sh_test(
     name = "method_safety_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/method_safety_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
 )
 
 sh_test(
-    name = "judgments_test",
+    name = "boundaries_test",
+    size = "medium",
+    srcs = ["tools/boundaries_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "fingerprints_test",
+    size = "medium",
+    srcs = ["tools/fingerprints_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+# Installing, listing and configuring extensions; validate running what it can; the contract and
+# command extensions, through the CLI.
+sh_test(
+    name = "extensions_cli_test",
     size = "small",
+    srcs = ["tools/extensions_cli_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [
+        ":extensions",
+        ":probata",
+    ],
+)
+
+sh_test(
+    name = "judgments_test",
+    size = "medium",
     srcs = ["tools/judgments_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
@@ -128,7 +228,7 @@ sh_test(
 
 sh_test(
     name = "language_contract_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/language_contract_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
@@ -144,7 +244,7 @@ sh_test(
 
 sh_test(
     name = "clients_contract_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/clients_contract_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"] + glob(["editors/**", "renderers/**", "skills/**"]),
@@ -152,7 +252,7 @@ sh_test(
 
 sh_test(
     name = "projections_contract_test",
-    size = "small",
+    size = "medium",
     srcs = ["tools/projections_contract_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
@@ -162,7 +262,13 @@ sh_test(
     name = "packaging_test",
     size = "small",
     srcs = ["tools/packaging_test.sh"],
-    data = ["install.sh", "tools/make_vsix.py", "editors/vscode/package.json"],
+    data = [
+        "Cargo.toml",
+        "docs/library.md",
+        "editors/vscode/package.json",
+        "install.sh",
+        "tools/make_vsix.py",
+    ],
 )
 
 sh_test(

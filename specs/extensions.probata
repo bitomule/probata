@@ -1,0 +1,47 @@
+component extensions;
+
+rule "Projects install extensions and see what each offers" {
+  rule "Install an extension" {
+    when: "A developer runs `probata install` with the folder of an extension"
+    then: "Check its descriptor and copy it to `extensions/<name>`, keeping each command executable, without running any of them. An installed extension is replaced only with `--replace`; a descriptor without a name, a version, the protocol, a capability or one of its commands, or with an unknown limit, installs nothing."
+    verify: [cli]
+  }
+
+  rule "Install only a complete copy" {
+    when: "The folder given to `probata install` holds a link, or a command the copy leaves out, such as a hidden file"
+    then: "Install copies the folder to a staging folder beside `extensions/<name>`, refuses any link in it, and checks the staged descriptor and that each command it declares is there and executable before putting it in place; with `--replace` the previous installation is set aside and put back if the swap fails. When anything fails, install ends with 1 naming what is missing, the installed extension stays byte for byte as it was and no staging folder remains."
+    verify: [cli]
+  }
+
+  rule "List what is installed" {
+    when: "A developer runs `probata extensions`"
+    then: "List each installed extension with its version and description, each capability as a method's `uses` names it with what it says it does and the methods that use it. A folder whose descriptor cannot be read or names another extension is listed with its problem, and the command ends with 1."
+    verify: [cli]
+  }
+
+  rule "Configure an installed capability" {
+    when: "A method uses a capability and a `runner` for that method names the capability's run command"
+    then: "Its settings go to that capability, as a runner's do. A runner naming another program for a method that uses a capability is P119."
+    verify: [cli]
+  }
+}
+
+rule "Validation runs what a runner can and lists the rest" {
+  when: "A developer runs `probata validate` with checks a runner can do pending"
+  then: "Run them through their runners, then list what is still not valid, with each check run under `ran` in the JSON. `validate --list` runs nothing and only lists."
+  verify: [cli]
+}
+
+rule "Extensions check more than Bazel tests" {
+  rule "Check a structured contract" {
+    when: "A rule's mark sits in a contract file and its method uses `contract/snapshot` with a command that prints the current form"
+    then: "The check passes when what the command prints equals the contract line for line, mark lines and trailing spaces aside, and fails naming the first line that differs. It compares structure and never reads the rule's text. A command that fails records no pass."
+    verify: [cli]
+  }
+
+  rule "Run any command" {
+    when: "A method uses `suite/command` with the project's own test command"
+    then: "The command runs once for the batch through the same protocol as every extension: its exit, or the JUnit report it writes, is the evidence the extension then assesses."
+    verify: [cli]
+  }
+}

@@ -56,13 +56,13 @@ Read the prefix through the cursor. Disregard hash comments and quoted contents 
 
 | Context | Suggestions |
 | --- | --- |
-| File | component, depends, term, rule, machine, adr, method, runner, owns, exempt, scope |
-| Component block | owns, exempt, scope, depends |
+| File | component, depends, term, rule, machine, adr, method, runner, exempt |
+| Component block | exempt, depends |
 | Machine | verify, states, then machine state names in transition slots after a colon |
 | Term | says |
 | After depends / depends on | on / other component ids |
 
-For `rule "Title" { … }` offer `scope`, then `when:`, `then:` and `verify:` once each. Offer `rests on:` when a local component or a declared dependency has a proposed or accepted decision. Within this list suggest quoted ids, qualifying external decisions and excluding superseded or rejected ones. For `adr id { … }` use `title:`, `body:` and `supersedes:`. Detect preceding fields without relying on semicolons. Ignore delimiters in triple-quoted bodies across lines. Inside the verification list, including immediately after `[` or a comma, offer project method names excluding earlier selections. Do not invent built-in names from runners.
+For `rule "Title" { … }` offer `when:`, `then:` and `verify:` once each. Offer `rests on:` when a local component or a declared dependency has a proposed or accepted decision. Within this list suggest quoted ids, qualifying external decisions and excluding superseded or rejected ones. For `adr id { … }` use `title:`, `body:` and `supersedes:`. Detect preceding fields without relying on semicolons. Ignore delimiters in triple-quoted bodies across lines. Inside the verification list, including immediately after `[` or a comma, offer project method names excluding earlier selections. Do not invent built-in names from runners.
 
 ## VS Code walkthrough
 
@@ -134,7 +134,7 @@ Ship `skills/probata-validation/SKILL.md` with YAML front matter containing `nam
 Use a sample project with a single rule requiring unit and end-to-end checks, plus a manual reminder. Both automated methods pass, but exercise only a basket over €50 for a rule limiting free delivery to totals above €50. A validator who wrote the work must disclose this and hand it off. A different validator should proceed as follows.
 
 1. Read `probata validate`. Exit 2 means unreadable, 1 means pending and 0 permits manual reminders. Report `untested` citations and `unrun` methods to the author. Never edit specs, tests, implementation or ledger files manually while reviewing.
-2. Run pending `test` items together with `probata verify`. Read individual outcomes. A method review can keep exit 1 after successful tests. Revalidate, even after success, because older runners can leave judgements pending.
+2. Run pending `test` items together with `probata validate`. Read individual outcomes. A method review can keep exit 1 after successful tests. Revalidate, even after success, because older runners can leave judgements pending.
 3. For `adequate` inspect all cited assertions and runner selection together. Record one verdict for the rule after all automated methods pass. In this example record `unmet` because free shipping for every order would pass. Use `probata judge <reference> <verdict> --kind adequate --reasoning <findings> --nearest-wrong <counterexample>`. Reassess after the author adds checks at and below the boundary. For events inspect all transitions and guards. A parent rule also gets a `composition` judgement of its direct children's contracts, recorded with `--kind composition`.
 4. A `manual` item is advice to relay without a judgement or ledger pass.
 5. Revalidate. Report unresolved work, manual reminders and evidence limitations separately. Keep the generated ledger with reviewed work and local reasoning under `.probata/runs/`.
@@ -144,3 +144,5 @@ Use a sample project with a single rule requiring unit and end-to-end checks, pl
 Run `tools/clients_contract_test.sh <probata-binary>` from the project root. It needs Python 3 and a JavaScript engine (Node.js or the built-in macOS `osascript` JavaScript runtime). It exercises stdio with real buffers and runs both inline page programs against a small simulated DOM. The walkthroughs also require a browser and VS Code to inspect layout and editor integration.
 
 Only the first workspace folder sets the base, and relative runner paths depend on the process working directory. Review groups by component, rule list and rule detail. It does not derive a separate hierarchy of refinements. Offline artifact metadata describes the export and cannot confirm the current contents of external files.
+
+<!-- implements: clients -->

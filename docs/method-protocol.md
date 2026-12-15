@@ -52,7 +52,7 @@ host can show the last five stderr lines. Resolve and run each have one hour by 
 
 ## Resolve
 
-`validate` discovers links locally. Only `verify` calls method runners. Group
+`validate --list` discovers links locally and calls no runner; `validate` calls method runners. Group
 pending linked checks by method, or include valid ones with `--all`. Pass a
 nonempty array to each resolver. Within a method a check id uniquely identifies
 one rule. The file set is distinct and sorted. Lines are one-based. The runner
@@ -101,6 +101,20 @@ validate that the task still follows from its inputs before starting tools.
   "detail":"auth suite passed","artifacts":["reports/auth.xml"]}]}
 ```
 
+A run request also carries `limits.execution`, the method's `timeout` in
+seconds, and, during `probata validate`, `pass`: a folder that lasts the whole
+verification, where an extension can keep what it already ran so a target that
+two tasks share runs once. The host empties it before the pass and removes it
+after.
+
+By default the host stops a run that takes longer than `timeout`. A capability
+that declares `"limits": ["execution"]` in its descriptor applies the timeout
+itself, to the execution alone: a tool waiting in a queue does not use it up.
+The host then bounds the whole call, queue included, by the runner's `hang`
+setting, four hours by default. When the host stops a run it sends `SIGTERM`
+to the executable's process group and `SIGKILL` 15 seconds later: an extension
+that starts tools in their own sessions stops them on `SIGTERM`.
+
 `passed` is a boolean and `detail` a required string. Failure of an assertion
 is a normal result with `passed: false`. Infrastructure failure is an error.
 An omitted result leaves its check pending. A duplicate or foreign id invalidates
@@ -135,16 +149,16 @@ Use the suite runner's JUnit mode when test-level identities are available.
 Both `inputs` and `selectors` accept arrays of project-relative patterns.
 A matched selector affects both the test result and the review, since a
 file such as BUILD.bazel can change which tests run. Ordinary shared inputs
-only affect execution. The host checks both lists against tracked files.
+only affect execution. The host checks both lists against the files that count.
 The runner receives neither list. Executable name, bytes, remaining settings,
 linked files and any linked decisions also participate in the review.
 
 ## Trusted CI exchange · probata.results/1
 
-In a trusted checkout export to a **new** file outside versioned inputs.
+In a trusted checkout export to a **new** file outside the files that count.
 
 ```sh
-probata verify --all --report /tmp/probata-ci.json
+probata validate --all --report /tmp/probata-ci.json
 ```
 
 The report is written for a completed set of configured method checks, even
@@ -163,7 +177,7 @@ A retry interrupted before a complete result prevents a new complete export.
 ```
 
 The fingerprint here is illustrative. Import using
-`probata verify --import /tmp/probata-ci.json` in the matching project.
+`probata validate --import /tmp/probata-ci.json` in the matching project.
 Do not combine import with --all or --report. The host rejects unknown fields,
 reports over 16 MiB, incompatible versions, unknown, repeated or omitted checks,
 invalid artifact paths or digests and stale inputs before updating any result.
@@ -177,7 +191,7 @@ inside the CI job to produce a bound report instead.
 
 ## Automatic delivery
 
-A plain `probata verify` publishes completed method results under
+A plain `probata validate` publishes completed method results under
 `.probata/runs/results.json`, including failures and cases awaiting review.
 The location is ignored by Git. Read this file to collect a CI result or
 display a run in a client. The optional --report flag writes an additional
@@ -211,6 +225,28 @@ files and current fingerprints remains with the host. A package's version,
 descriptor and commands are part of the fingerprint. Discovery uses a conservative
 scope of tracked project files outside .probata/ and excludes .probata specs,
 whose rule meanings are tracked separately. The optional selectors in the
-descriptor name build inputs that also affect adequacy review. Explicit runner
-declarations remain available for the earlier two-operation protocol. A method
-cannot declare both forms.
+descriptor name build inputs that also affect adequacy review. A descriptor and
+each capability may carry a `description`, which `probata extensions` shows.
+
+A `runner` for a method that uses a capability gives that capability its
+settings; it must name the capability's run command (`P119` otherwise):
+
+```probata
+method unit uses bazel/test;
+runner unit "extensions/bazel/probata-bazel" {
+  timeout: "20min"
+}
+```
+
+A `runner` for a method without `uses` names any executable that speaks the
+same protocol and answers `run` with its results directly, with no evidence
+operation.
+
+`probata install <folder>` checks a descriptor (name, version, protocol, every
+capability's commands and limits) and copies the folder to `extensions/<name>`;
+it refuses to replace an installed one without `--replace` and runs none of its
+commands. It checks the copy, staged beside its place, before swapping it in, so
+a link it refuses or a hidden command it leaves out installs nothing. `probata extensions` lists what is installed, each capability's
+`uses` name, what it says it does and the methods that use it.
+
+<!-- implements: repository -->

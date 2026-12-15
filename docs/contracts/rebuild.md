@@ -61,13 +61,13 @@ Keep a public //:probata binary target, //:probata_test for the Rust tests and
 the shell test targets discoverable through their srcs and declared wrappers. CLI scripts accept the
 binary as their first argument. The packaging and extensions scripts use only
 the working tree. Expose data fixtures as runfiles. Do not make any acceptance
-test call verify on the outer checkout from inside a Bazel test.
+test call validate on the outer checkout from inside a Bazel test.
 
-The layout in owns is part of this repository's own verification inputs. Under
+The layout under src/ is part of this repository's own verification inputs. Under
 src/ provide the CLI and timing, lexer, syntax, diagnostics, model, rules,
 formatter, rendering, discovery, verification, ledger, methods, reviews, views,
 graph, context, changes and LSP. Keep each domain independently
-testable. A new implementation may move boundaries if it updates ownership and
+testable. A new implementation may move boundaries if it updates the `implements:` marks and
 test mapping explicitly. Recreate unit tests for every [unit] obligation, linked
 in the relevant source files. Avoid duplicating expectations by generating tests
 from current output. Check the nearest wrong implementations separately.
@@ -95,8 +95,8 @@ The LSP, editor, two offline HTML clients and validation skill are deliverables.
    package the editor, and run all targets. Compare graph and view JSON by data
    and ordered arrays. Test failure and invalidation as well as clean startup.
 4. Initialize a fresh Git index. Run check, fmt --check specs, coverage --json,
-   validate --json and verify. No implicit ledger import. Review each combined
-   set of tests against the wording and record a justified verdict. Verify again
+   validate --list --json and validate. No implicit ledger import. Review each combined
+   set of tests against the wording and record a justified verdict. Validate again
    to observe reuse. Change a rule, linked test and production dependency in turn.
    Confirm that the expected obligations reopen and unrelated ones stay valid.
 5. Exercise the manual steps with a person. Keep issues for missing or ambiguous
@@ -114,4 +114,6 @@ manual method. The client chooses the reviewer. Test the trusted CI exchange and
 separation of local artifacts and portable results in the method protocol.
 No built-in AI service, hosted artifact storage or upload credentials are required.
 
-Recreate the installed capability from extensions/bazel/extension.json and the method protocol. A plain verify publishes .probata/runs/results.json locally.
+Recreate the installed capability from extensions/bazel/extension.json and the method protocol. A plain validate that runs checks publishes .probata/runs/results.json locally.
+
+<!-- implements: repository -->

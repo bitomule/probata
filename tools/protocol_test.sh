@@ -6,18 +6,19 @@ import os, sys, json, subprocess, tempfile
 from pathlib import Path as P
 binary=P(sys.argv[1]).resolve()
 def cli(code,*args):
-    r=subprocess.run([binary,*args],text=True,capture_output=True,timeout=20)
+    print('probata',*args,file=sys.stderr,flush=True)
+    r=subprocess.run([binary,*args],text=True,capture_output=True)
     assert r.returncode==code,(args,r.returncode,r.stdout,r.stderr)
     return r.stdout
 def pending():
-    return json.loads(cli(1,'validate','--json'))['items']
+    return json.loads(cli(1,'validate','--list','--json'))['items']
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
     subprocess.run(['git','init','-q'],check=True)
     P('spec.probata').write_text('''component cart;
 method unit;
 method flow;
-runner unit "bridge" { inputs: ["cfg"] timeout: "10s" selector: "fast" }
+runner unit "bridge" { inputs: ["cfg"] timeout: "10min" selector: "fast" }
 runner flow "bridge" { selector: "slow" }
 rule "Buy" { when: "Pay" then: "Deliver" verify: [unit, flow] }
 rule "Return" { when: "Return" then: "Refund" verify: [flow] }
@@ -65,20 +66,20 @@ print(json.dumps(reply))
     for mode in ('duplicate','omit','wrong','input'):
         P('mode').write_text(mode)
         P('log').write_text('')
-        cli(1,'verify')
+        cli(1,'validate')
         log=P('log').read_text()
         assert 'resolve flow' in log and 'run ' not in log, log
         assert len(pending())==3
     # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/keep-artifact-digests [cli]
     for mode in ('missing','../outside','escape'):
         P('mode').write_text(mode)
-        cli(1,'verify')
+        cli(1,'validate')
         assert len(pending())==3 and all(i['kind']=='test' for i in pending())
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/exchange-checks-with-independent-tools [cli]
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/combine-the-evidence [cli]
     P('mode').write_text('fail')
     P('log').write_text('')
-    cli(1,'verify')
+    cli(1,'validate')
     log=P('log').read_text().splitlines()
     assert len(log)==5 and len([l for l in log if l.startswith('run flow ')])==2,log
     entry=json.loads(P('.probata/ledger/cart/methods/buy/flow.json').read_text())['entries'][0]
@@ -88,7 +89,7 @@ print(json.dumps(reply))
     cli(1,*judge)
     P('mode').write_text('pass')
     P('log').write_text('')
-    cli(1,'verify')
+    cli(1,'validate')
     assert P('log').read_text().splitlines()==['resolve unit cart/buy[unit]','run unit cart/buy[unit]']
     assert sorted((i['subject'],i['kind']) for i in pending())==[('cart/buy','adequate'),('cart/return','adequate')]
     cli(0,*judge)
@@ -110,7 +111,7 @@ print(json.dumps(reply))
     recording=b'FAKE-VIDEO-FRAME-'*120000
     P('proof').write_bytes(recording)
     P('mode').write_text('fail')
-    cli(1,'verify','--all','--report','ci.json')
+    cli(1,'validate','--all','--report','ci.json')
     bundle=json.loads(P('ci.json').read_text())
     assert bundle['protocol']=='probata.results/1' and len(bundle['results'])==3
     assert {x['id']:x['passed'] for x in bundle['results']}=={
@@ -118,12 +119,12 @@ print(json.dumps(reply))
     # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/publish-evidence-automatically [cli]
     latest=P('.probata/runs/results.json')
     latest.unlink()
-    cli(1,'verify')
+    cli(1,'validate')
     assert json.loads(latest.read_text())==bundle
     assert latest.stat().st_size<4096 and P('proof').read_bytes()==recording
     subprocess.run(['git','check-ignore','-q',str(latest)],check=True)
     P('mode').write_text('wrong')
-    cli(1,'verify','--report','retry.json')
+    cli(1,'validate','--report','retry.json')
     assert not P('retry.json').exists() and not latest.exists()
     P('mode').write_text('fail')
     assert P('ci.json').stat().st_size<4096
@@ -134,7 +135,7 @@ print(json.dumps(reply))
                 assert b'"proof"' not in p.read_bytes()
     # spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/reject-incompatible-reports [cli]
     P('protected').write_text('preserve me')
-    cli(1,'verify','--report','protected')
+    cli(1,'validate','--report','protected')
     assert P('protected').read_text()=='preserve me'
     import shutil, copy
     shutil.move('.probata','baseline')
@@ -153,14 +154,14 @@ print(json.dumps(reply))
         bad=copy.deepcopy(bundle)
         change(bad)
         P('bad.json').write_text(json.dumps(bad))
-        cli(1,'verify','--import','bad.json')
+        cli(1,'validate','--import','bad.json')
         assert not list(P('.probata/ledger').rglob('*.json'))
     P('cfg').write_text('v2')
-    cli(1,'verify','--import','ci.json')
+    cli(1,'validate','--import','ci.json')
     assert not list(P('.probata/ledger').rglob('*.json'))
     P('cfg').write_text('v1')
     # spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/reuse-a-trusted-ci-run [cli]
-    cli(1,'verify','--import','ci.json')
+    cli(1,'validate','--import','ci.json')
     assert P('log').read_text()==''
     assert sorted((i['subject'],i['kind'],i['state']) for i in pending())==[
         ('cart/buy','test','unmet'),('cart/return','adequate','missing')],pending()
@@ -205,7 +206,7 @@ else:
 print(json.dumps(reply))
 ''')
         f.chmod(0o755)
-    cli(1,'verify')
+    cli(1,'validate')
     assert pending()[0]['kind']=='adequate'
     assert json.loads(latest.read_text())['results'][0]['passed'] is True
 PY

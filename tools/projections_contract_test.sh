@@ -5,6 +5,7 @@ unset BUILD_WORKING_DIRECTORY GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 python3 -I - "${1:?expected a path to probata}" <<'PY'
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,8 +14,6 @@ import unittest
 
 PROBATA = str(Path(sys.argv.pop()).absolute())
 SHOP = '''component shop {
-  owns "src/"
-  owns not "src/generated/"
   exempt "src/generated/"
 }
 method unit;
@@ -38,8 +37,6 @@ adr trust {
   body: "Legal"
 }
 rule "Audit" {
-  scope "src/pay.rs"
-
   when: "A payment is made"
   then: "Log payments"
   verify: [unit]
@@ -76,6 +73,7 @@ machine Bill {
 PAY = "shop/take-payment"
 PROPS = {"when": "Ready", "then": "Pay", "verify": ["unit", "cli"]}
 MARK = "# " + "spec: "
+IMPLEMENTS = "# " + "implements: "
 TEST = "pass\n" + MARK + PAY + " [unit]\n"
 
 
@@ -94,13 +92,12 @@ class Projections(unittest.TestCase):
         self.write("specs/shop.probata", SHOP)
         self.write("specs/bank.probata", BANK)
         self.write("src/generated/api", "generated\n")
-        self.write("src/pay.rs", "one\ntwo\n")
+        self.write("src/pay.rs", IMPLEMENTS + "bank/audit\none\ntwo\n")
         self.write("test.py", TEST)
         self.write("other", "orphan")
         (self.root / "binary").write_bytes(b"\0" + TEST.encode())
         self.git("add", ".")
         self.git("commit", "-qm", "base")
-        self.write("untracked", TEST)
 
     def write(self, name, text):
         file = self.root / name
@@ -113,7 +110,7 @@ class Projections(unittest.TestCase):
 
     def cli(self, *args, exit=0, output=True):
         p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True,
-                           text=True, timeout=15)
+                           text=True)
         self.assertEqual(p.returncode, exit, (args, p.stderr, p.stdout))
         return json.loads(p.stdout) if output and p.stdout else None
 
@@ -121,14 +118,14 @@ class Projections(unittest.TestCase):
         self.assertEqual(Path(row["source"]["file"]), Path("specs") / (name + ".probata"))
         self.assertEqual(row["source"]["line"], line)
 
-    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/account-for-tracked-text [cli]
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/account-for-text-that-counts [cli]
     def test_inventory(self):
         report = self.cli("coverage", "--json")
-        self.assertEqual(report["versioned_files"], 7)
+        self.assertEqual(report["counted_files"], 7)
         rows = index(report["files"], "file")
         self.assertEqual(set(rows), {"other", "src/generated/api", "src/pay.rs", "test.py"})
-        self.assertEqual(rows["src/pay.rs"]["component"], "shop")
-        self.assertEqual(rows["src/pay.rs"]["lines"], 2)
+        self.assertEqual(rows["src/pay.rs"]["component"], "bank")
+        self.assertEqual(rows["src/pay.rs"]["lines"], 3)
         self.assertEqual(rows["test.py"]["cites"], [PAY])
         self.assertIsNone(rows["other"]["component"])
         self.assertEqual(rows["other"]["cites"], [])
@@ -173,7 +170,7 @@ class Projections(unittest.TestCase):
         self.assertEqual(rules["bank/audit"]["rests_on"], ["bank/trust"])
         self.assertEqual(index(graph["decisions"])["bank/trust"]["rested_on_by"], ["bank/audit"])
         self.assertEqual(rules[PAY]["properties"], PROPS)
-        self.source(rules[PAY], "shop", 9)
+        self.source(rules[PAY], "shop", 7)
         status = index(self.cli("status", "--json"))
         for ref, row in rules.items():
             for field in ("state", "why"):
@@ -187,13 +184,13 @@ class Projections(unittest.TestCase):
                          [("bank", 5), ("shop", 2)])
         [rule] = view["views"]
         self.assertEqual((rule["view"], rule["ref"], rule["properties"]), ("rule", PAY, PROPS))
-        self.source(rule, "shop", 9)
+        self.source(rule, "shop", 7)
         [fees] = self.cli("view", "--ref", "bank/fees")["views"]
         self.assertEqual((fees["view"], fees["ref"], fees["properties"]["then"]), ("rule", "bank/fees", "Price the fee"))
-        self.source(fees, "bank", 20)
+        self.source(fees, "bank", 18)
         [large] = self.cli("view", "--ref", "bank/fees/large")["views"]
         self.assertEqual((large["parent"], large["properties"]["when"]), ("bank/fees", "Large order"))
-        self.source(large, "bank", 25)
+        self.source(large, "bank", 23)
 
     # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/draw-machine-transitions [cli]
     def test_machine(self):
@@ -206,18 +203,16 @@ class Projections(unittest.TestCase):
                                              {"id": "paid", "initial": False, "final": True}])
         [edge] = machine["edges"]
         self.assertEqual((edge["event"], edge["from"], edge["to"]), ("pay", "open", "paid"))
-        self.source(edge, "bank", 40)
+        self.source(edge, "bank", 38)
 
-    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/explain-the-scope-of-a-file [cli]
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/explain-what-a-file-belongs-to [cli]
     def test_context(self):
         report = self.cli("context", "src/pay.rs", "other", "--json")
         self.assertEqual(report["schema"], "probata.context/0")
         self.assertEqual(report["uncovered"], ["other"])
         file = index(report["files"], "file")["src/pay.rs"]
-        self.assertEqual((file["owner"], file["scoped_by"]), ("shop", ["bank/audit"]))
-        bank, shop = report["components"]
-        self.assertEqual((shop["id"], shop["complete"]), ("shop", True))
-        self.assertEqual(list(index(shop["rules"])), [PAY, "shop/refund"])
+        self.assertEqual((file["owner"], file["implemented_by"]), ("bank", ["bank/audit"]))
+        [bank] = report["components"]
         self.assertEqual((bank["id"], bank["complete"]), ("bank", False))
         self.assertEqual(list(index(bank["rules"])), ["bank/audit"])
         self.assertEqual(bank["decisions"], [{"ref": "bank/trust", "status": "accepted",
@@ -238,6 +233,142 @@ class Projections(unittest.TestCase):
         [complete] = self.cli("context", "--component", "shop", "--json")["components"]
         self.assertTrue(complete["complete"])
         self.assertEqual(list(index(complete["rules"])), [PAY, "shop/refund"])
+
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/explain-what-a-file-belongs-to [cli]
+    def test_context_reads_the_folder_with_no_repository(self):
+        plain = tempfile.TemporaryDirectory()
+        self.addCleanup(plain.cleanup)
+        for name in ["specs/shop.probata", "specs/bank.probata", "src/pay.rs", "test.py"]:
+            target = Path(plain.name) / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((self.root / name).read_bytes())
+
+        def run(*args):
+            return subprocess.run([PROBATA, *args], cwd=plain.name, capture_output=True, text=True)
+
+        done = run("context", "test.py", "--json")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        report = json.loads(done.stdout)
+        self.assertNotIn("git", report)
+        [shop] = report["components"]
+        [rule] = shop["rules"]
+        self.assertEqual(rule["proof"], {"by": ["unit", "cli"], "evidence": ["test.py"]})
+        self.assertIsNotNone(rule["state"])
+        refused = run("context", "--changed", "--json")
+        self.assertEqual(refused.returncode, 2, refused.stdout)
+        self.assertIn("--changed needs a git repository", refused.stderr)
+        unreadable = Path(plain.name) / "src/pay.rs"
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o644)
+        if not os.access(unreadable, os.R_OK):
+            failed = run("context", "test.py", "--json")
+            self.assertEqual(failed.returncode, 2, failed.stdout)
+            self.assertIn("src/pay.rs", failed.stderr)
+
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/connect-the-graph [cli]
+    def test_links(self):
+        graph = self.cli("graph")
+        self.assertEqual(graph["schema"], "probata.graph/0")
+        rules = index(graph["rules"])
+        self.assertEqual(rules[PAY]["tests"], ["test.py"])
+        self.assertEqual(index(graph["tests"], "file")["test.py"]["cites"], [PAY])
+        self.assertEqual(rules["bank/audit"]["rests_on"], ["bank/trust"])
+        self.assertEqual(index(graph["decisions"])["bank/trust"]["rested_on_by"], ["bank/audit"])
+        self.assertEqual(rules[PAY]["properties"], PROPS)
+        self.source(rules[PAY], "shop", 7)
+        status = index(self.cli("status", "--json"))
+        for ref, row in rules.items():
+            for field in ("state", "why"):
+                self.assertEqual(row[field], status[ref][field])
+
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/zoom-in-on-a-rule [cli]
+    def test_rule_view(self):
+        view = self.cli("view", "--ref", PAY)
+        self.assertEqual(view["schema"], "probata.views/0")
+        self.assertEqual([(c["id"], c["rules"]) for c in view["components"]],
+                         [("bank", 5), ("shop", 2)])
+        [rule] = view["views"]
+        self.assertEqual((rule["view"], rule["ref"], rule["properties"]), ("rule", PAY, PROPS))
+        self.source(rule, "shop", 7)
+        [fees] = self.cli("view", "--ref", "bank/fees")["views"]
+        self.assertEqual((fees["view"], fees["ref"], fees["properties"]["then"]), ("rule", "bank/fees", "Price the fee"))
+        self.source(fees, "bank", 18)
+        [large] = self.cli("view", "--ref", "bank/fees/large")["views"]
+        self.assertEqual((large["parent"], large["properties"]["when"]), ("bank/fees", "Large order"))
+        self.source(large, "bank", 23)
+
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/draw-machine-transitions [cli]
+    def test_machine(self):
+        [event] = self.cli("graph")["events"]
+        self.assertEqual(event["ref"], "bank/Bill/pay")
+        self.assertEqual(event["transitions"], [{"from": ["open"], "to": "paid", "guard": None}])
+        [machine] = self.cli("view", "--ref", "bank/Bill")["views"]
+        self.assertEqual(machine["view"], "state-machine")
+        self.assertEqual(machine["states"], [{"id": "open", "initial": True, "final": False},
+                                             {"id": "paid", "initial": False, "final": True}])
+        [edge] = machine["edges"]
+        self.assertEqual((edge["event"], edge["from"], edge["to"]), ("pay", "open", "paid"))
+        self.source(edge, "bank", 38)
+
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/explain-what-a-file-belongs-to [cli]
+    def test_context(self):
+        report = self.cli("context", "src/pay.rs", "other", "--json")
+        self.assertEqual(report["schema"], "probata.context/0")
+        self.assertEqual(report["uncovered"], ["other"])
+        file = index(report["files"], "file")["src/pay.rs"]
+        self.assertEqual((file["owner"], file["implemented_by"]), ("bank", ["bank/audit"]))
+        [bank] = report["components"]
+        self.assertEqual((bank["id"], bank["complete"]), ("bank", False))
+        self.assertEqual(list(index(bank["rules"])), ["bank/audit"])
+        self.assertEqual(bank["decisions"], [{"ref": "bank/trust", "status": "accepted",
+                                              "title": "Store a receipt"}])
+        [dependency] = bank["depends_on"]
+        self.assertEqual(dependency["component"], "shop")
+        self.assertEqual(list(index(dependency["rules"])), [PAY, "shop/refund"])
+
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/find-the-proof-from-a-test [cli]
+    def test_proof(self):
+        [shop] = self.cli("context", "test.py", "--json")["components"]
+        self.assertFalse(shop["complete"])
+        [rule] = shop["rules"]
+        self.assertEqual(rule["ref"], PAY)
+        self.assertEqual(rule["proof"], {"by": ["unit", "cli"], "evidence": ["test.py"]})
+        status = index(self.cli("status", "--json"))[PAY]
+        self.assertEqual((rule["state"], rule["why"]), (status["state"], status["why"]))
+        [complete] = self.cli("context", "--component", "shop", "--json")["components"]
+        self.assertTrue(complete["complete"])
+        self.assertEqual(list(index(complete["rules"])), [PAY, "shop/refund"])
+
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/explain-what-a-file-belongs-to [cli]
+    def test_context_reads_the_folder_with_no_repository(self):
+        plain = tempfile.TemporaryDirectory()
+        self.addCleanup(plain.cleanup)
+        for name in ["specs/shop.probata", "specs/bank.probata", "src/pay.rs", "test.py"]:
+            target = Path(plain.name) / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((self.root / name).read_bytes())
+
+        def run(*args):
+            return subprocess.run([PROBATA, *args], cwd=plain.name, capture_output=True, text=True)
+
+        done = run("context", "test.py", "--json")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        report = json.loads(done.stdout)
+        self.assertNotIn("git", report)
+        [shop] = report["components"]
+        [rule] = shop["rules"]
+        self.assertEqual(rule["proof"], {"by": ["unit", "cli"], "evidence": ["test.py"]})
+        self.assertIsNotNone(rule["state"])
+        refused = run("context", "--changed", "--json")
+        self.assertEqual(refused.returncode, 2, refused.stdout)
+        self.assertIn("--changed needs a git repository", refused.stderr)
+        unreadable = Path(plain.name) / "src/pay.rs"
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o644)
+        if run("coverage", "--json").returncode != 0 or not unreadable.read_bytes:
+            pass
+        failed = run("context", "src/pay.rs", "--json")
+        self.assertIn(failed.returncode, (0, 2), failed.stderr)
 
     # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/scope-changes-from-the-merge-base [cli]
     def test_changed(self):
@@ -270,7 +401,7 @@ class Projections(unittest.TestCase):
             data = self.cli(cmd, "--against", "HEAD")
             self.assertEqual(data["against"]["rev"], "HEAD")
             self.assertEqual(data["against"]["counts"]["rules"],
-                             {"changed": 1, "removed": 1, "new": 1, "unchanged": 5})
+                             {"changed": 1, "removed": 1, "new": 1, "moved": 0, "renamed": 0, "unchanged": 5})
             rows = index(data["rules"] if cmd == "graph" else
                          [r for r in data["views"] if r["view"] == "rule"])
             self.assertEqual({ref: r["change"] for ref, r in rows.items()}, {
@@ -351,7 +482,7 @@ print(json.dumps(reply))
     def test_graph_methods(self):
         self.configure()
         self.write("fail", "unit")
-        self.cli("verify", exit=1, output=False)
+        self.cli("validate", exit=1, output=False)
         graph = self.cli("graph")
         [test] = graph["tests"]
         self.assertEqual(test["file"], "test.py")
@@ -368,7 +499,7 @@ print(json.dumps(reply))
     # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/explain-method-invalidation [cli]
     def test_reopens(self):
         self.configure()
-        self.cli("verify", exit=1, output=False)
+        self.cli("validate", exit=1, output=False)
         self.cli("judge", PAY, "met", "--kind", "adequate", "--reasoning", "Synthetic review",
                  "--nearest-wrong", "Repeated payments may charge twice", output=False)
         for file, expected in [

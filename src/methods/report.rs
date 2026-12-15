@@ -1,3 +1,4 @@
+// implements: protocol
 //! Portable results contain no blobs or judgements. Trust is established by the caller.
 use super::*;
 
@@ -90,7 +91,7 @@ fn lookup(root: &Path, c: &Check, j: &Judgement) -> Vec<Artifact> {
 }
 
 impl Evaluation {
-    pub(crate) fn artifacts(
+    pub fn artifacts(
         &self,
         root: &Path,
         method: &str,
@@ -151,7 +152,7 @@ fn current(cx: &Context) -> Result<BTreeMap<String, Check>, String> {
     Ok(checks)
 }
 
-pub(crate) fn publish(cx: &Context, export: Option<&Path>) -> Result<(), String> {
+pub fn publish(cx: &Context, export: Option<&Path>) -> Result<(), String> {
     let path = cx.root.join(".probata/runs/results.json");
     let checks = match current(cx) {
         Ok(c) => c,
@@ -200,7 +201,7 @@ pub(crate) fn publish(cx: &Context, export: Option<&Path>) -> Result<(), String>
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-pub(crate) fn import(
+pub fn import(
     cx: &Context,
     path: &Path,
     ws: &crate::Workspace,

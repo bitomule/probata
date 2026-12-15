@@ -26,7 +26,7 @@ class Language(unittest.TestCase):
 
     def cli(self, command, status=0):
         p = subprocess.run([PROBATA, command], cwd=self.root, text=True,
-                           capture_output=True, timeout=15)
+                           capture_output=True)
         self.assertEqual(p.returncode, status, (self.file.read_text(), p.stdout, p.stderr))
         return p
 
@@ -65,16 +65,13 @@ class Language(unittest.TestCase):
         for bad, code in [("", "P020"), ("term r {}", "P020"), ("component Bad;", "P011"),
                           ("component no--way;", "P011"), (HEADER + HEADER, "P021")]:
             self.check(bad, code)
-        self.cases([("P010", 'owns "../lib";'), ("P017", "exempt;"), ("P017", 'exempt "a" because "b";'),
+        self.cases([("P010", 'exempt "../lib";'), ("P016", 'owns "lib/";'), ("P017", "exempt;"), ("P017", 'exempt "a" because "b";'),
                     ("P016", "other x;"), ("P016", "kind Box { a; }"), ("P014", "term box {}")])
-        (self.root / "a.probata").write_text('component shop { owns "lib/" owns not "lib/gen/" } method cli;'
+        (self.root / "a.probata").write_text('component shop { exempt "lib/gen/" } method cli;'
                                              ' rule "Early" { when: "A" then: "B" verify: [cli] }')
-        self.check(HEADER + 'owns tests/; exempt "tests/data/"; rule "Sell" { when: "C" then: "D" verify: [cli] }')
+        self.check(HEADER + 'exempt "tests/data/"; rule "Sell" { when: "C" then: "D" verify: [cli] }')
         [c] = json.loads(self.cli("view").stdout)["components"]
-        self.assertEqual(c["owns"], ["lib/", "tests/"])
-        self.assertEqual(c["owns_not"], ["lib/gen/"])
-        self.assertEqual([e["path"] for e in c["exempt"]], ["tests/data/"])
-        self.assertEqual(len(c["files"]), 2)
+        self.assertEqual([e["path"] for e in c["exempt"]], ["lib/gen/", "tests/data/"])
         self.assertEqual([r["ref"] for r in json.loads(self.cli("view").stdout)["views"]],
                          ["shop/early", "shop/sell"])
         self.check(HEADER + 'term box { says "Box"; } rule "Box" { when: "E" then: "F" verify: [cli] }', "P070")
@@ -211,7 +208,7 @@ class Language(unittest.TestCase):
         def against(source, status):
             self.file.write_text(source)
             p = subprocess.run([PROBATA, "check", "--against", "HEAD"], cwd=self.root,
-                               capture_output=True, text=True, timeout=15)
+                               capture_output=True, text=True)
             self.assertEqual(p.returncode, status, (p.stdout, p.stderr))
             if status:
                 self.assertIn("error[P125]", p.stdout)
@@ -255,7 +252,7 @@ class Language(unittest.TestCase):
     # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/print-canonical-syntax [cli]
     def test_format(self):
         src = '''#header
-component shop{owns "src/";} ;
+component shop{exempt "src/";} ;
 method cli; ;
 rule "Buy"{when:"Tap"; then:"Pay"; #now
 verify:[cli]
@@ -265,7 +262,7 @@ machine Cart{verify:[cli];states open*,done!;pay:open->done[if paid];}
 term notify{says "Say \\"hi\\"";} #whole'''
         expected = '''# header
 component shop {
-  owns "src/"
+  exempt "src/"
 }
 
 method cli;

@@ -29,3 +29,5 @@ install the `.vsix` instead, and package and install it again after changing the
 |---|---|
 | `probata.path` | The `probata` binary. Empty: the open workspace's `.bazel-links/bazel-bin/probata`, then `~/.local/bin/probata`, then `probata` on `PATH`. To use the extension in another repository, point it at the built binary. |
 | `probata.roots` | Folders, relative to the workspace, that are independent spec workspaces, each checked on its own. Empty: the whole workspace is one. In this repository: `["examples/shop", "extensions"]`. |
+
+<!-- implements: clients -->

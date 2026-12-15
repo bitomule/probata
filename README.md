@@ -24,9 +24,9 @@ The project chooses how to run each method. The rule stays readable before any c
 Read the [design principles](docs/principles.md), [boundaries](docs/boundaries.md)
 and [reconstruction procedure](docs/contracts/rebuild.md).
 
-## Try 0.2.0 in a Git project
+## Try 0.3.2 in a Git project
 
-Download the [release](https://github.com/bitomule/probata/releases/tag/v0.2.0)
+Download the [release](https://github.com/bitomule/probata/releases/tag/v0.3.2)
 for Apple Silicon, or build from source with `cargo build --release --locked`.
 Run the executable at the root of your Git project. Keep the spec files under
 `specs/`. Start with `probata check` and `probata validate`. Check the
@@ -36,13 +36,12 @@ A production file can carry a standalone comment such as
 `// implements: formatting/formatting-is-stable`. A separate test uses
 `// spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]`. The first identifies
 what should be rechecked. Only the second can supply test evidence.
-The reference index lives in Git's local metadata and can be rebuilt.
 Use `probata context --json path/to/file` to inspect impact.
 
 ## Validate Probata's own specs
 
 At the repository root run `probata validate`. It discovers [the specs](specs/),
-links from Git-tracked tests and pending work. `probata verify` runs batches
+links from the tests in the folder and pending work. `probata validate` runs batches
 through [installed capabilities](specs/methods.probata) and publishes the local report in `.probata/runs/results.json`. Media stay with the tool that produced them. When all methods for
 a rule pass, a reviewer checks their combined adequacy. Manual reminders stay visible.
 See [how to reconstruct the project](docs/contracts/rebuild.md) and
@@ -65,7 +64,7 @@ Probata reports):
 ```sh
 probata check examples/shop                 # parse and lint every spec
 probata coverage --root examples/shop       # which tests cite which rule, and the deletion test
-probata validate --root examples/shop       # what is not valid yet; never runs anything
+probata validate --root examples/shop       # runs what a runner can, lists what is left (--list runs nothing)
 ```
 
 ```text
@@ -94,7 +93,7 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 What a test proves is a rule or a machine event, with the method it exercises. The `untested`
@@ -111,10 +110,10 @@ cites them.
 
 There is no list of tests in the spec: `tests/shipping_test.rs` cites `checkout/shipping-price/heavy-parcels
 [unit]`, and the shop's `method unit uses bazel/test;` knows how to run it. Fix the typo, then
-`verify` asks the Bazel runner for each test's targets and runs them:
+`validate` asks the Bazel runner for each test's targets and runs them:
 
 ```sh
-probata verify --root examples/shop
+probata validate --root examples/shop
 ```
 
 ```text
@@ -168,11 +167,11 @@ untested missing checkout/Order/ship [unit]
 
 Now break something and watch:
 
-- change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs` and run `validate`: only the
-  checks are open again, because the code they passed on changed. The adequate judgements still
-  hold (neither the rules nor their tests changed): validation is incremental. Run `verify`:
-  the shipping checks fail and no pass is written for them. Put `12.0` back and `validate` lists
-  only the untested items again, without running anything;
+- change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs` and run `validate --list`:
+  only the checks are open again, because the code they passed on changed. The adequate judgements
+  still hold (neither the rules nor their tests changed): validation is incremental. Run
+  `validate`: the shipping checks fail and no pass is written for them. Put `12.0` back and
+  `validate` lists only the untested items again, without running anything;
 - in VS Code, open `examples/shop/specs/checkout.probata` and type `verfy` instead of `verify`:
   it is underlined, and completion offers the properties of a rule;
 - hover a rule, Cmd+click a `[[reference]]`, save a messy file and see it formatted.
@@ -180,8 +179,7 @@ Now break something and watch:
 Specs are not a wall of text. `buyer-completes-purchase` and `refund-window` `rest on` the decision
 `hold-payments`, an architecture decision record that keeps its reasoning and the alternative that
 was turned down; a later record can supersede it without editing it. `shipping-price` has two child
-rules that prove it together. A rule can name files it depends on without owning them with
-`scope "path"`, so editing one re-opens its checks. Draw the specs at three zoom levels (an
+rules that prove it together. A file that starts with `// implements: checkout` ties its code to the component, so editing it re-opens the checks. Draw the specs at three zoom levels (an
 overview per component, short explanations per rule, full detail on demand), and review a spec
 change as marked sheets rather than a diff of text. The sample graph is generated with the shop as
 its own git repository, in a copy of `examples/shop`:
@@ -206,11 +204,11 @@ not enforce it.
 
 | | |
 |---|---|
-| **The language** | Rules (`when`, `then`, `verify`, nested child rules, `scope` for files a rule depends on without owning them), methods and runners, architecture decision records (`adr`) that rules `rest on`, terms, state machines whose events are checks, `[[references]]` in prose, `depends on`. Every construct earns its place: a test cites it, a check analyses it or a reviewer reads it; terms nothing uses are warnings. |
+| **The language** | Rules (`when`, `then`, `verify`, nested child rules), methods and runners, architecture decision records (`adr`) that rules `rest on`, terms, state machines whose events are checks, `[[references]]` in prose, `depends on`. Every construct earns its place: a test cites it, a check analyses it or a reviewer reads it; terms nothing uses are warnings. |
 | **`check`** | Errors and warnings with stable codes and positions, across files and components. |
 | **`fmt`** | One canonical layout, no options; `--check` for CI. |
-| **`coverage`** | Links from `spec:` marks in any comment and `implements:` links in production code; the deletion test over the files git tracks; `owns`, `owns not` and `exempt`. |
-| **`validate` / `verify` / `judge` / `status`** | One round of validation over rules and machine events: `validate` lists what is not valid (tests nobody wrote, checks to run, units to judge adequate, parents to judge against their children); `verify` runs the checks through the runner of each method (Bazel, a suite command, any executable) and writes a pass per check; `judge` records that a unit's tests really check it (`adequate`) or that a parent and its children say what it promises (`composition`). A ledger of fingerprints in `.probata/ledger/`, per check and judgement, so a change re-opens only what rests on it; joined across branches by a git merge driver. Passed ✓, failed ✗, stale ⟳, not verified ·, manual reminder !. |
+| **`coverage`** | Links from `spec:` marks in any comment and `implements:` links in production code, which also say which component a file belongs to; the deletion test over the files that count; `exempt` for files that cannot carry a comment. |
+| **`validate` / `judge` / `status`** | One round of validation over rules and machine events: `validate` runs the pending checks through the runner of each method (Bazel, a suite command, any executable), writes a pass per check, and lists what is still not valid (tests nobody wrote, checks that failed, units to judge adequate, parents to judge against their children); `judge` records that a unit's tests really check it (`adequate`) or that a parent and its children say what it promises (`composition`). A ledger of fingerprints in `.probata/ledger/`, per check and judgement, so a change re-opens only what rests on it; joined across branches by a git merge driver. Passed ✓, failed ✗, stale ⟳, not verified ·, manual reminder !. |
 | **Methods** | A project declares how its rules are proven (`method unit uses bazel/test;`, `runner e2e "tools/e2e.sh"`) and which executables run them: see `extensions/` and the [method protocol](docs/method-protocol.md). |
 | **`view`** | The model's views as JSON (`probata.views/0`); a demo web renderer in `renderers/web/`. |
 | **`graph`** | The specs as one graph: components, rules and their parents, the decisions rules rest on, machine events, tests and runners, with every state (`probata.graph/0`). With `--against <git-rev>` (also on `view`), every item is marked against that revision, by meaning, with what the change re-opens. `renderers/web/review.html` draws it at three zoom levels, and a change review as marked sheets. |
@@ -221,6 +219,7 @@ not enforce it.
 
 - [Guide](docs/guide.md): write your first specs.
 - [Reference](docs/reference.md): the whole language, every command and every diagnostic code.
+- [Library](docs/library.md): read specs from a folder, a commit or proposed files, and run every command from a program.
 - [Method protocol](docs/method-protocol.md): how an executable runs the checks of a method.
 - [Context](docs/context.md): `probata context` and its JSON (`probata.context/0`), for integrators.
 - [Extensions](extensions/README.md) and the [VS Code extension](editors/vscode/README.md).

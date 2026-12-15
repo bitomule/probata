@@ -1,3 +1,4 @@
+// implements: runtime
 //! Runs an executable that speaks a JSON protocol: one request on its stdin, one response on
 //! its stdout, within a time limit. Runners use it to run a method's checks.
 
@@ -15,6 +16,10 @@ use crate::model::RunnerDecl;
 pub const MAX_RESPONSE: usize = 4 << 20;
 /// How long a run may take unless the runner's `timeout` setting says otherwise.
 pub const RUN: Duration = Duration::from_secs(3600);
+/// How long a run whose extension measures execution may take, queue included, unless `hang` says.
+pub const HANG: Duration = Duration::from_secs(4 * 3600);
+/// How long an executable has to stop after it is asked to, before it is killed.
+pub const STOP: Duration = Duration::from_secs(15);
 
 /// Calls an executable: one request on stdin, one response on stdout, within `timeout`.
 pub fn call(exe: &Path, root: &Path, request: &Value, timeout: Duration) -> Result<Value, String> {
@@ -51,9 +56,16 @@ pub fn call(exe: &Path, root: &Path, request: &Value, timeout: Duration) -> Resu
         match child.try_wait() {
             Ok(Some(st)) => break st,
             Ok(None) if started.elapsed() > timeout => {
-                let _ = Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).status();
+                // Asked first, so an extension can stop the tools it started in their own sessions.
+                let group = format!("-{}", child.id());
+                let _ = Command::new("kill").args(["-TERM", &group]).status();
+                let asked = Instant::now();
+                while asked.elapsed() < STOP && matches!(child.try_wait(), Ok(None)) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let _ = Command::new("kill").args(["-KILL", &group]).status();
                 let _ = child.wait();
-                return Err(format!("no answer within {}s: killed", timeout.as_secs()));
+                return Err(format!("no answer within {}s: stopped", timeout.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => return Err(e.to_string()),

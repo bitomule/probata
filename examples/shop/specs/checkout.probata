@@ -1,6 +1,4 @@
 component checkout {
-  owns "src/checkout/"
-  owns not "src/checkout/generated/"
   exempt "BUILD.bazel"
 }
 

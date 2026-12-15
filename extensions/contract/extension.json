@@ -1,0 +1,14 @@
+{
+  "name": "contract",
+  "version": "1.0.0",
+  "description": "Checks that the code matches a structured contract file a rule cites.",
+  "protocol": "probata.methods/1",
+  "capabilities": {
+    "snapshot": {
+      "description": "A command prints the current form (a public surface, a schema); it must equal the contract file line for line.",
+      "resolve": "probata-contract",
+      "run": "probata-contract",
+      "evidence": "probata-contract"
+    }
+  }
+}

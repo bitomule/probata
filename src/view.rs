@@ -1,3 +1,4 @@
+// implements: projections
 //! `probata view`: the views of the model as data. Probata never draws; clients do.
 //!
 //! Every item carries its full reference (`component/rule`) and its `source`
@@ -134,7 +135,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
         for comp in o.components.values() {
             for r in comp.rules.iter() {
                 let reference = format!("{}/{}", comp.id, r.id);
-                if changes::find_rule(model, &reference).is_some() || !wanted(&reference, &[]) {
+                if !changes::rule_gone(o, model, &reference) || !wanted(&reference, &[]) {
                     continue;
                 }
                 let mut v = rule_view(comp, r);
@@ -153,7 +154,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
         }
     }
     let mut components: Vec<Value> = model.components.values().map(|c| {
-        let mut v = component_view(c);
+        let mut v = component_view(model, c);
         if let Some(o) = old {
             changes::put(&mut v, changes::component_mark(o, model, &c.id));
         }
@@ -161,7 +162,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
     }).collect();
     if let Some(o) = old {
         for c in o.components.values().filter(|c| !model.components.contains_key(&c.id)) {
-            let mut v = component_view(c);
+            let mut v = component_view(o, c);
             changes::put(&mut v, ("removed", None));
             components.push(v);
         }
@@ -173,11 +174,10 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
     result
 }
 
-fn component_view(c: &Component) -> Value {
+fn component_view(model: &Model, c: &Component) -> Value {
     json!({
+            "boundaries": c.boundaries.iter().map(|b| crate::boundaries::json(model, c, b)).collect::<Vec<_>>(),
             "id": c.id, "files": c.files,
-            "owns": c.owns.iter().map(|o| &o.path).collect::<Vec<_>>(),
-            "owns_not": c.owns_not.iter().map(|o| &o.path).collect::<Vec<_>>(),
             "exempt": c.exempt.iter().map(|e| json!({ "path": e.path, "source": source(&e.loc) })).collect::<Vec<_>>(),
             "depends": c.depends.iter().map(|d| &d.component).collect::<Vec<_>>(),
             "rules": c.rules.len(), "machines": c.machines.len(), "decisions": c.decisions.len(),
@@ -188,7 +188,7 @@ fn component_view(c: &Component) -> Value {
 mod tests {
     use super::*;
 
-    const SRC: &str = "component x;\n\nowns src/;\nowns not src/gen/;\nexempt \"docs/\";\n\nmethod unit;\n\nrule \"Decide\" {\n  when: \"bad\"\n  then: \"refuse\"\n  verify: [unit]\n}\n\nmachine M {\n  verify: [unit];\n  states a*, b!;\n  go: a -> b;\n}\n";
+    const SRC: &str = "component x;\n\nexempt \"docs/\";\n\nmethod unit;\n\nrule \"Decide\" {\n  when: \"bad\"\n  then: \"refuse\"\n  verify: [unit]\n}\n\nmachine M {\n  verify: [unit];\n  states a*, b!;\n  go: a -> b;\n}\n";
 
     fn names(only: &str) -> Vec<String> {
         let (model, diags) = crate::analyze(&[("x.probata".into(), SRC.into())]);
@@ -206,11 +206,9 @@ mod tests {
     }
 
     #[test]
-    fn components_list_ownership_and_dependencies() {
+    fn components_list_exemptions_and_dependencies() {
         let (model, _) = crate::analyze(&[("x.probata".into(), SRC.into())]);
         let c = &views(&model, None)["components"][0];
-        assert_eq!(c["owns"], json!(["src/"]));
-        assert_eq!(c["owns_not"], json!(["src/gen/"]));
         assert_eq!(c["exempt"][0]["path"], json!("docs/"));
         assert_eq!(c["depends"], json!([]));
     }

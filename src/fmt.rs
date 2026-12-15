@@ -1,3 +1,4 @@
+// implements: formatting
 //! `probata fmt`: one canonical layout, no options.
 //!
 //! - 2-space indent, one fact per line, `;` always, except in the forms written without it: a
@@ -17,7 +18,7 @@ pub fn format(file: &File) -> String {
     let mut out = String::new();
     let mut prev_was_block = false;
     for (i, s) in file.stmts.iter().enumerate() {
-        let is_block = s.body.is_some() || s.props.as_ref().is_some_and(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr")));
+        let is_block = s.body.is_some() || s.props.as_ref().is_some_and(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr" | "boundary")));
         if i > 0 && (s.blank_before || is_block || prev_was_block) {
             out.push('\n');
         }
@@ -60,17 +61,11 @@ fn stmt(file: &File, s: &Stmt, depth: usize, out: &mut String) {
     let head = render::join(&s.head);
     let inner_dangling = file.dangling.iter().find(|(l, _)| *l == s.end_line && *l != 0).map(|(_, c)| c);
     // A rule, an ADR, or a runner with settings: `head {`, one `name: value` per line, `}`.
-    if let Some(items) = s.props.as_ref().filter(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr"))) {
+    if let Some(items) = s.props.as_ref().filter(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr" | "boundary"))) {
         out.push_str(&format!("{ind}{head} {{\n"));
-        let mut scopes = false;
-        for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("scope")) {
-            scopes=true;
-            stmt(file,child,depth+1,out);
-        }
-        if scopes && !items.is_empty() {out.push('\n');}
         props(items, depth + 1, out);
-        for (i, child) in s.body.iter().flatten().filter(|x|x.keyword()!=Some("scope")).enumerate() {
-            if i > 0 || scopes || !items.is_empty() { out.push('\n'); }
+        for (i, child) in s.body.iter().flatten().enumerate() {
+            if i > 0 || !items.is_empty() { out.push('\n'); }
             stmt(file, child, depth + 1, out);
         }
         if let Some(cs) = inner_dangling {
@@ -164,8 +159,8 @@ mod tests {
 
     #[test]
     fn keeps_comments_and_one_blank_line() {
-        let src = "# header\ncomponent x;\n\n\n\nowns a/;  # the code\nowns b/;\n\n# a machine\nmachine M {\n  states a*, b!;  # * initial\n\n\n  go: a -> b [when ready];\n  # nothing else\n}\n";
-        let want = "# header\ncomponent x;\n\nowns a/;  # the code\nowns b/;\n\n# a machine\nmachine M {\n  states a*, b!;  # * initial\n\n  go: a -> b [when ready];\n  # nothing else\n}\n";
+        let src = "# header\ncomponent x;\n\n\n\nexempt a/;  # the code\nexempt b/;\n\n# a machine\nmachine M {\n  states a*, b!;  # * initial\n\n\n  go: a -> b [when ready];\n  # nothing else\n}\n";
+        let want = "# header\ncomponent x;\n\nexempt a/;  # the code\nexempt b/;\n\n# a machine\nmachine M {\n  states a*, b!;  # * initial\n\n  go: a -> b [when ready];\n  # nothing else\n}\n";
         assert_eq!(fmt(src), want);
     }
 
@@ -187,8 +182,8 @@ mod tests {
 
     #[test]
     fn forms_without_semicolons_become_canonical() {
-        let src = "component  x {owns \"App/\"   owns not \"App/Gen/\"}\nmethod e2e;\nmethod unit;\nrunner e2e \"tools/e2e\"\nrunner unit \"tools/unit\" { test: [\"--config=testing\"] }\nrule \"Opens\"{when:\"app://x\" then:\"it opens\";\n\n\n verify:  [e2e,unit]  # both\n}\n";
-        let want = "component x {\n  owns \"App/\"\n  owns not \"App/Gen/\"\n}\n\nmethod e2e;\nmethod unit;\nrunner e2e \"tools/e2e\"\n\nrunner unit \"tools/unit\" {\n  test: [\"--config=testing\"]\n}\n\nrule \"Opens\" {\n  when: \"app://x\"\n  then: \"it opens\"\n\n  verify: [e2e, unit]  # both\n}\n";
+        let src = "component  x;\n\nmethod e2e;\nmethod unit;\nrunner e2e \"tools/e2e\"\nrunner unit \"tools/unit\" { test: [\"--config=testing\"] }\nrule \"Opens\"{when:\"app://x\" then:\"it opens\";\n\n\n verify:  [e2e,unit]  # both\n}\n";
+        let want = "component x;\n\nmethod e2e;\nmethod unit;\nrunner e2e \"tools/e2e\"\n\nrunner unit \"tools/unit\" {\n  test: [\"--config=testing\"]\n}\n\nrule \"Opens\" {\n  when: \"app://x\"\n  then: \"it opens\"\n\n  verify: [e2e, unit]  # both\n}\n";
         assert_eq!(fmt(src), want);
         assert_eq!(fmt(want), want);
         assert_eq!(meaning(src), meaning(want));
