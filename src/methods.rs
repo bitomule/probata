@@ -469,7 +469,14 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         for (dep, b) in contracts(cx, c) {
             fpi.add("boundary", format!("{dep}/{}", b.id), digest(crate::rules::props_json(&b.props)));
             if let Some(path) = crate::boundaries::contract(b) {
-                fpi.add("contract", path.clone(), cx.file_hash(&path));
+                if !cx.files.contains(&path) {
+                    return Err(format!("runner {method}: contract `{path}` of boundary `{dep}/{}` is not a versioned file", b.id));
+                }
+                let h = cx.file_hash(&path);
+                if h == MISSING {
+                    return Err(format!("runner {method}: missing or unreadable input {path}"));
+                }
+                fpi.add("contract", path.clone(), h);
             }
         }
         let id = format!("{reference}[{method}]");

@@ -1278,7 +1278,9 @@ machine lists. A file is hashed over its bytes. Only files git tracks count.
   runner executable (`runner`). For an extension method, also the files no component owns
   (`shared`) and the files that select its tests, whoever owns them. Another component counts only
   through its contract: for each component this one `depends on`, each of its boundaries
-  (`boundary`) and the contract file each names (`contract`), never its code.
+  (`boundary`) and the contract file each names (`contract`), never its code. A contract that is
+  not a versioned file, or that git tracks but that cannot be read from disk, stops `validate`
+  (exit 2) and names it.
 - An **adequate judgement's fingerprint** covers the unit's meaning, the meaning of every ADR it
   rests on (its status, texts and replacement), the selection of runners and every test that cites
   it. Where Probata can delimit the test file's functions (Rust, Swift, Go, JavaScript,
