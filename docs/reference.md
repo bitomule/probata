@@ -1293,7 +1293,9 @@ git.
   the stored list with the current one.
 - Every entry of a method also keeps the input `{ "role": "kind", "id": "test" | "judgment",
   "digest": "" }`: how its result was produced. It takes no part in the fingerprint, and older
-  builds read it. An entry without it is of unknown kind.
+  builds read it. An entry without it is of unknown kind. Up to 0.3.2 it is read as one more
+  input, so on a stale result such a build's `validate --why` also says `removed kind test` or
+  `removed kind judgment`; the change to look at is the other line.
 
 ### Fingerprints
 

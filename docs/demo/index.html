@@ -219,7 +219,16 @@ rule "Refund what is left" {
   <li>Sobre ese <code>Workspace</code>: <code>check</code>, <code>validate</code> (según se le pida: solo lista, ejecuta lo pendiente o todo, o importa un informe de la integración continua), <code>judge</code>, <code>status</code>, <code>graph</code>, <code>views</code>, <code>diff</code> (qué cambió por significado respecto a una base), <code>context</code> y <code>rename</code>.</li>
   <li>Funciones sueltas: <code>probata::format(text)</code> (el formato único), <code>probata::merge_ledger(ours, theirs)</code> (la unión de dos registros) y <code>probata::baseline(…)</code> (una versión de referencia para comparar).</li>
   <li>Solo <code>validate</code> (cuando ejecuta o importa), <code>judge</code> y <code>rename</code> escriben en el proyecto; el resto solo lee.</li>
+  <li><code>probata::validate_at(&amp;root, "HEAD")</code> y <code>probata::ledger_at(&amp;root, "HEAD")</code> responden por un commit, sin carpeta de trabajo: qué le falta por validar y qué dice su registro.</li>
 </ul>
+
+<p>Un caso real, leído de un repositorio sin carpeta de trabajo. En <code>HEAD~1</code> un agente juzgó la regla; en <code>HEAD</code> las specs dejaron de pedir un juicio para pedir un test que nadie ha escrito. El registro sigue diciendo <code>judgment</code>, porque cada entrada guarda cómo se produjo (una entrada antigua que no lo dice sale como <code>unknown</code>):</p>
+
+<pre class="term">HEAD~1
+  ledger:  billing/receipts-name-the-balance [review] judgment met af28843372010d48ccb580bd0296962c
+HEAD
+  pending: billing/receipts-name-the-balance [review] untested missing
+  ledger:  billing/receipts-name-the-balance [review] judgment met af28843372010d48ccb580bd0296962c</pre>
 
 <!-- ============================================================ -->
 <h2 id="como-funciona">3. Cómo funciona</h2>

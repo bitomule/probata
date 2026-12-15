@@ -50,6 +50,18 @@ rule "Programs can use Probata as a library" {
     verify: [unit]
   }
 
+  rule "Read a folder as git stores it" {
+    when: "A program verifies a folder, or a commit of it"
+    then: "Both read specs, files, contracts and runner packages only from what git holds: the index or the commit, following links inside it, a submodule as the commit it points at. A spec git ignores is not read, one git does not track yet refuses verification, and only results just recorded and not ignored are read from disk"
+    verify: [unit]
+  }
+
+  rule "Nothing to verify is refused" {
+    when: "A program verifies a project with no spec files"
+    then: "It gets an error, never an empty list that reads as verified"
+    verify: [unit]
+  }
+
   rule "List the ledger of a commit" {
     when: "A program lists the ledger of a revision"
     then: "Each recorded entry gives its subject, kind, method, fingerprint, verdict and file, newest first within a file. The kind of a method's result is the one recorded with it, or unknown, whatever the specs now declare"

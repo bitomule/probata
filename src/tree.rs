@@ -44,6 +44,7 @@ struct Work {
     /// The versioned files under the root, a deleted one included.
     listed: Vec<String>,
     scratch: OnceLock<Result<Scratch, String>>,
+    ignored_results: OnceLock<Result<HashSet<String>, String>>,
 }
 
 /// A copy of the index and a folder for new objects, so that cleaning files as `git add` does
@@ -223,7 +224,7 @@ impl Git {
             }
             listed.push(below.to_string());
         }
-        let work = Work { top: top.clone(), listed, scratch: OnceLock::new() };
+        let work = Work { top: top.clone(), listed, scratch: OnceLock::new(), ignored_results: OnceLock::new() };
         // Files that differ from the index are cleaned by adding them to a copy of it.
         let (added, env) = if !changed?.is_empty() {
             let env = &work.scratch()?.env;
@@ -315,18 +316,27 @@ impl Git {
         self.entries.get(&self.resolve(rel)?)
     }
 
-    /// The bytes git would store for the file `rel`.
-    fn read(&self, rel: &str) -> Result<Option<Vec<u8>>, String> {
+    /// The bytes git would store for the file `rel`: only what the index or the commit holds,
+    /// but for the results just recorded. A submodule is the commit it points at.
+    pub(crate) fn read(&self, rel: &str) -> Result<Option<Vec<u8>>, String> {
         let Some(path) = self.resolve(rel) else { return Ok(None) };
         match self.entries.get(&path) {
-            // A submodule is a folder on disk: nothing to read.
-            Some((mode, _)) if mode == "160000" => Err(format!("{rel}: is a submodule")),
+            Some((mode, object)) if mode == "160000" => Ok(Some(format!("Subproject commit {object}\n").into_bytes())),
             Some((_, object)) => self.object(object).map(Some),
             None => match &self.work {
-                Some(work) => work.unversioned(&path),
-                None => Ok(None),
+                Some(work) if path.starts_with(&format!("{}.probata/ledger/", self.prefix)) => work.new_result(&path),
+                _ => Ok(None),
             },
         }
+    }
+
+    /// Those of `files`, in this working folder's repository, that git does not track.
+    pub(crate) fn untracked<'a>(&self, files: &'a [PathBuf]) -> Vec<&'a PathBuf> {
+        let Some(top) = self.work.as_ref().and_then(|w| w.top.canonicalize().ok()) else { return vec![] };
+        files.iter().filter(|f| {
+            let path = from(&top, f);
+            path.is_some_and(|p| !self.entries.contains_key(&p))
+        }).collect()
     }
 
     /// The files of the folder `rel`, named under it; `None` when it is not a folder.
@@ -347,22 +357,21 @@ impl Work {
         self.scratch.get_or_init(|| Scratch::new(&self.top)).as_ref().map_err(Clone::clone)
     }
 
-    /// A file git does not track yet (a new spec, a result just recorded), by its path from the
-    /// top: cleaned as adding it would, but for the ledger, which is parsed and not fingerprinted.
-    fn unversioned(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+    /// A result recorded and not added yet, by its path from the top: parsed, never
+    /// fingerprinted. One git ignores would never be committed, so it is not there.
+    fn new_result(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        let ignored = self.ignored_results.get_or_init(|| {
+            let listed = git(&self.top, &[], &["ls-files", "-o", "-i", "--exclude-standard", "-z"])?;
+            Ok(listed.split('\0').filter(|p| p.contains(".probata/ledger/")).map(str::to_string).collect())
+        });
+        if ignored.as_ref().map_err(Clone::clone)?.contains(path) {
+            return Ok(None);
+        }
         let file = self.top.join(path);
-        let failed = |e: std::io::Error| format!("{}: {e}", file.display());
-        match std::fs::metadata(&file) {
+        match std::fs::read(&file) {
+            Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(failed(e)),
-            Ok(_) if path.split('/').any(|p| p == ".probata") => std::fs::read(&file).map(Some).map_err(failed),
-            Ok(_) => {
-                let env = &self.scratch()?.env;
-                let object = git(&self.top, env, &["hash-object", "-w", "--", path])?;
-                let out = Command::new("git").arg("-C").arg(&self.top).args(["cat-file", "blob", object.trim()])
-                    .envs(env.iter().map(|(k, v)| (k, v))).output().map_err(failed)?;
-                Ok(Some(out.stdout))
-            }
+            Err(e) => Err(format!("{}: {e}", file.display())),
         }
     }
 }
@@ -399,23 +408,56 @@ impl Tree {
     }
 }
 
+/// `file`'s path from `top`, its folder's links followed; `None` outside it.
+fn from(top: &Path, file: &Path) -> Option<String> {
+    let real = folder_of(file).canonicalize().ok()?.join(file.file_name()?);
+    Some(real.strip_prefix(top).ok()?.to_str()?.to_string())
+}
+
+fn folder_of(file: &Path) -> &Path {
+    file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+/// `files` without those git ignores, which no commit of theirs holds.
+pub(crate) fn not_ignored(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
+    let Some(first) = files.first() else { return files };
+    let at = folder_of(first).to_path_buf();
+    let real: Vec<Option<String>> = files.iter().map(|f| {
+        Some(folder_of(f).canonicalize().ok()?.join(f.file_name()?).to_str()?.to_string())
+    }).collect();
+    let asked: String = real.iter().flatten().map(|p| format!("{p}\0")).collect();
+    let ignored = command(&at, &[], &["check-ignore", "-z", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+        .and_then(|mut child| {
+            let mut ask = child.stdin.take().expect("piped");
+            let writing = std::thread::spawn(move || ask.write_all(asked.as_bytes()));
+            let out = child.wait_with_output();
+            let _ = writing.join();
+            out
+        });
+    // Outside a repository git cannot say, and every file is read.
+    let Ok(out) = ignored else { return files };
+    if out.status.code() != Some(0) {
+        return files;
+    }
+    let ignored: HashSet<&str> = std::str::from_utf8(&out.stdout).unwrap_or_default().split('\0').collect();
+    let mut real = real.into_iter();
+    files.retain(|_| !real.next().flatten().is_some_and(|p| ignored.contains(p.as_str())));
+    files
+}
+
 /// Reads spec files on disk as git would store them, those of one repository; the bytes on disk
-/// outside a repository.
+/// of a file git does not track (verification refuses it) and outside a repository.
 pub fn stored(files: &[PathBuf]) -> impl Fn(&Path) -> std::io::Result<Vec<u8>> + use<> {
-    let folder = |f: &Path| f.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
     let repository = files.first().and_then(|f| {
-        let top = git(&folder(f), &[], &["rev-parse", "--show-toplevel"]).ok()?;
+        let top = git(folder_of(f), &[], &["rev-parse", "--show-toplevel"]).ok()?;
         let git = Git::working(Path::new(top.trim_end_matches('\n'))).ok()?;
         Some((git.root.canonicalize().ok()?, git))
     });
     move |file| {
-        let inside = repository.as_ref().and_then(|(top, git)| {
-            let real = folder(file).canonicalize().ok()?.join(file.file_name()?);
-            Some((git, real.strip_prefix(top).ok()?.to_str()?.to_string()))
-        });
+        let inside = repository.as_ref().and_then(|(top, git)| Some((git, from(top, file)?)));
         match inside {
-            Some((git, rel)) => git.read(&rel).map_err(std::io::Error::other)?.ok_or_else(|| std::io::ErrorKind::NotFound.into()),
-            None => std::fs::read(file),
+            Some((git, rel)) if git.entries.contains_key(&rel) => git.read(&rel).map_err(std::io::Error::other)?.ok_or_else(|| std::io::ErrorKind::NotFound.into()),
+            _ => std::fs::read(file),
         }
     }
 }

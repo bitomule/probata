@@ -14,6 +14,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::model::{Component, Decision, Machine, Model, Rule};
+use crate::tree::Git;
 use crate::verify::Context;
 
 pub type Fields = Map<String, Value>;
@@ -70,44 +71,26 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<Vec<(String, String)>,
     let dir = if first.is_dir() { first.clone() } else { first.parent().map(Path::to_path_buf).unwrap_or(first.clone()) };
     let top = PathBuf::from(String::from_utf8_lossy(&git(&dir, &["rev-parse", "--show-toplevel"], None)?).trim());
     let top = top.canonicalize().unwrap_or(top);
-    let commit = git(&top, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")], None).map_err(|_| format!("`{rev}` is not a revision git knows"))?;
-    let commit = String::from_utf8_lossy(&commit).trim().to_string();
+    let commit = Git::commit(&top, rev)?;
     // Each given path: as given, and where it sits in the repository.
     let mut given = vec![];
     for p in paths {
         let inside = resolved(p)?.strip_prefix(&top).map(Path::to_path_buf).map_err(|_| format!("`{}` is outside the repository at {}", p.display(), top.display()))?;
         given.push((p.clone(), inside));
     }
-    let mut args: Vec<String> = ["ls-tree", "-r", "-z", "--full-name", "--name-only", &commit, "--"].map(String::from).to_vec();
-    args.extend(given.iter().map(|(_, inside)| if inside.as_os_str().is_empty() { ".".to_string() } else { inside.display().to_string() }));
-    let listed = git(&top, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
     let mut names: BTreeMap<PathBuf, String> = BTreeMap::new();
-    for full in String::from_utf8_lossy(&listed).split('\0').filter(|n| n.ends_with(".probata")) {
-        let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, below))) else { continue };
+    for full in commit.files().into_iter().filter(|n| n.ends_with(".probata")) {
+        let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(&full).strip_prefix(inside).ok().map(|below| (p, below.to_path_buf()))) else { continue };
         let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
         if !skipped {
             let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
-            names.insert(name, full.to_string());
+            names.insert(name, full);
         }
     }
-    let request: String = names.values().map(|n| format!("{commit}:{n}\n")).collect();
-    let out = git(&top, &["cat-file", "--batch"], Some(request.as_bytes()))?;
-    let texts = split_batch(&out)?;
-    Ok(names.into_keys().map(|n| n.display().to_string()).zip(texts).collect())
-}
-
-/// The objects of `git cat-file --batch`: `<sha> <type> <size>\n<bytes>\n` each.
-fn split_batch(mut out: &[u8]) -> Result<Vec<String>, String> {
-    let mut texts = vec![];
-    while !out.is_empty() {
-        let nl = out.iter().position(|b| *b == b'\n').ok_or("git cat-file: a header without its end")?;
-        let header = String::from_utf8_lossy(&out[..nl]).to_string();
-        let size: usize = header.rsplit(' ').next().and_then(|x| x.parse().ok()).ok_or_else(|| format!("git cat-file: `{header}`"))?;
-        let body = out.get(nl + 1..nl + 1 + size).ok_or("git cat-file: a short object")?;
-        texts.push(String::from_utf8_lossy(body).into_owned());
-        out = out.get(nl + 2 + size..).unwrap_or(&[]);
-    }
-    Ok(texts)
+    names.into_iter().map(|(name, full)| {
+        let bytes = commit.read(&full)?.ok_or_else(|| format!("{full} leads to no file at {rev}"))?;
+        Ok((name.display().to_string(), String::from_utf8_lossy(&bytes).into_owned()))
+    }).collect()
 }
 
 /// The model at the baseline, with the revision it was read at.
@@ -461,12 +444,6 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_batch_of_objects_is_split_by_size() {
-        let out = b"abc blob 5\nhe\nlo\ndef blob 0\n\nghi blob 2\nok\n";
-        assert_eq!(split_batch(out).unwrap(), ["he\nlo", "", "ok"]);
-    }
 
     fn model(src: &str) -> Model {
         let (m, diags) = crate::analyze(&[("x.probata".into(), src.into())]);

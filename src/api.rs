@@ -36,13 +36,22 @@ impl Workspace {
     /// Specs with errors give a partial model, whose results would pass for complete: nothing is
     /// listed or recorded from it.
     pub(crate) fn refuse_errors(&self) -> Result<(), String> {
+        // Nothing to verify is not "everything verified".
+        if self.files.is_empty() {
+            return Err("no .probata files found".into());
+        }
         let errors: Vec<_> = self.errors().map(|d| d.to_string()).collect();
         if errors.is_empty() { Ok(()) } else { Err(format!("the specs have errors:\n{}", errors.join("\n"))) }
     }
 
     fn verification(&self, root: &Path) -> Result<verify::Context<'_>, String> {
         self.refuse_errors()?;
-        verify::context(&self.model, root)
+        let cx = verify::context(&self.model, root)?;
+        let new: Vec<_> = cx.untracked(&self.files).into_iter().map(|f| f.display().to_string()).collect();
+        if !new.is_empty() {
+            return Err(format!("git does not track {}: `git add` it first, a commit would not hold it", new.join(", ")));
+        }
+        Ok(cx)
     }
 
     /// What `check` reports: the diagnostics of the specs, and, given the versioned files, the

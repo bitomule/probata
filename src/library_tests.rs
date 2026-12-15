@@ -587,12 +587,9 @@ fn a_folder_has_the_fingerprints_of_its_commit_whatever_git_converts() {
         stage(&repository, &["add", "-N", "specs/extra.probata"]);
         let items = assert_folder_is_commit(&repository, &root, case);
         assert!(states(&items).contains(&"shop/checkout/charge-once test stale".to_string()), "{case}: {:?}", states(&items));
-        // A file git does not track yet reads as adding it would store it.
-        if case == "crlf" {
-            std::fs::write(root.join("contract.txt"), "one\r\ntwo\r\n").unwrap();
-            let folder = Tree::Git(Git::working(&root).unwrap());
-            assert_eq!(folder.read("contract.txt").unwrap().unwrap(), b"one\ntwo\n");
-        }
+        // A file git does not track is not there: no commit would hold it.
+        std::fs::write(root.join("contract.txt"), "one\n").unwrap();
+        assert!(Tree::Git(Git::working(&root).unwrap()).read("contract.txt").unwrap().is_none(), "{case}");
         let _ = std::fs::remove_dir_all(&repository);
     }
 }
@@ -626,4 +623,135 @@ fn specs_with_errors_list_and_record_nothing_from_a_folder_or_a_commit() {
     }
     assert_eq!(tree(&root), before, "something was recorded");
     let _ = std::fs::remove_dir_all(&repository);
+}
+
+const DESK: &str = "component desk {\n  owns \"src/\"\n}\n\nboundary api {\n  title: \"Api\"\n  consumers: [\"any client\"]\n  operations: [pay]\n  contract: \"docs/pay.json\"\n  compatibility: \"Fields are only added\"\n}\n\nmethod unit;\nmethod review judged agent;\n\nrunner unit \"tools/run.sh\";\n\nrule \"Pay\" {\n  when: \"w\"\n  then: \"t\"\n  verify: [unit]\n  crosses: [\"api/pay\"]\n}\n\nrule \"Reply\" {\n  when: \"w\"\n  then: \"t\"\n  verify: [review]\n  criteria: [\"c\"]\n}\n";
+
+fn desk(name: &str, more: &[(&str, &str)]) -> PathBuf {
+    let marked = concat!("// ", "spec: desk/pay [unit]\n#[test]\nfn pays() {}\n");
+    let mut files = vec![("specs/desk.probata", DESK), ("tools/run.sh", "#!/bin/sh\n"), ("tests/pay_test.rs", marked), ("src/pay.rs", "fn pay() {}\n")];
+    files.extend_from_slice(more);
+    let root = repo(name, &files);
+    commit(&root, "desk");
+    root
+}
+
+fn judge_reply(root: &Path) -> Result<(), String> {
+    let args = JudgeArgs { reference: "desk/reply".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "read".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()) };
+    crate::load(&[root.join("specs")], root).judge(root, &args).map(drop)
+}
+
+/// The fingerprint of the test of `desk/pay`, from the folder and from its commit, `git status`
+/// clean.
+fn paid(root: &Path) -> (String, String) {
+    stage(root, &["add", "-A"]);
+    stage(root, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "--allow-empty", "-m", "as it is"]);
+    let folder = crate::load(&[root.join("specs")], root).fingerprint(root, "desk/pay", "test", Some("unit")).unwrap();
+    (folder, open_at(root, "HEAD").unwrap().fingerprint("desk/pay", "test", Some("unit")).unwrap())
+}
+
+// spec: library/programs-can-use-probata-as-a-library/read-a-folder-as-git-stores-it [unit]
+#[test]
+fn a_folder_never_reads_what_git_ignores() {
+    let root = desk("ignored", &[(".gitignore", "docs/\nspecs/local.probata\n")]);
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/pay.json"), "{}\n").unwrap();
+    std::fs::write(root.join("specs/local.probata"), "component local {\n").unwrap();
+    let (folder, committed) = paid(&root);
+    assert_eq!(folder, committed, "an ignored contract or spec counts in neither");
+    let _ = std::fs::remove_dir_all(&root);
+
+    let linked = HISTORY.replace("src/reply.rs", "src/");
+    let root = repo("ignored-link", &[("specs/desk.probata", &linked), ("src/.keep", ""), (".gitignore", "vendor/\n")]);
+    std::fs::create_dir_all(root.join("vendor")).unwrap();
+    std::fs::write(root.join("vendor/gen.rs"), "fn generated() {}\n").unwrap();
+    std::fs::remove_file(root.join("src/.keep")).unwrap();
+    std::os::unix::fs::symlink("../vendor/gen.rs", root.join("src/gen.rs")).unwrap();
+    stage(&root, &["add", "-A"]);
+    assert_eq!(judge_reply(&root).unwrap_err(), "code `src/gen.rs` is missing or unreadable: add it before judging");
+    commit(&root, "linked");
+    let items = assert_folder_is_commit(&root, &root, "link to an ignored file");
+    assert_eq!(states(&items), ["desk/reply judgment missing"]);
+
+    // An ignored result is in no commit, so the folder does not have it either.
+    std::fs::remove_file(root.join("src/gen.rs")).unwrap();
+    std::fs::write(root.join("src/reply.rs"), "fn reply() {}\n").unwrap();
+    std::fs::write(root.join(".gitignore"), ".probata/ledger/\n").unwrap();
+    stage(&root, &["add", "-A"]);
+    judge_reply(&root).unwrap();
+    let items = assert_folder_is_commit(&root, &root, "ignored result");
+    assert_eq!(states(&items), ["desk/reply judgment missing"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/read-a-folder-as-git-stores-it [unit]
+#[test]
+fn a_spec_git_does_not_track_refuses_verification_and_an_untracked_package_is_not_installed() {
+    let root = desk("untracked", &[]);
+    std::fs::write(root.join("specs/new.probata"), "component new;\n").unwrap();
+    let ws = crate::load(&[root.join("specs")], &root);
+    assert!(ws.errors().next().is_none(), "check still reads it: {:?}", ws.diags);
+    let error = ws.validate(&root, crate::Validation::List).map(drop).unwrap_err();
+    assert!(error.contains("git does not track") && error.contains("new.probata"), "{error}");
+    assert!(judge_reply(&root).unwrap_err().contains("git does not track"));
+    std::fs::remove_file(root.join("specs/new.probata")).unwrap();
+
+    std::fs::create_dir_all(root.join("extensions/tool")).unwrap();
+    std::fs::write(root.join("extensions/tool/extension.json"), PACKAGE).unwrap();
+    std::fs::write(root.join("extensions/tool/run"), "#!/bin/sh\n").unwrap();
+    std::fs::write(root.join("specs/desk.probata"), DESK.replace("method unit;", "method unit uses tool/test;").replace("runner unit \"tools/run.sh\";\n", "")).unwrap();
+    stage(&root, &["add", "specs"]);
+    assert!(crate::load(&[root.join("specs")], &root).model.packages.is_empty());
+    stage(&root, &["add", "extensions"]);
+    assert!(crate::load(&[root.join("specs")], &root).model.packages.contains_key("unit"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/read-a-folder-as-git-stores-it [unit]
+#[test]
+fn a_submodule_counts_as_the_commit_it_points_at() {
+    let root = desk("submodule", &[]);
+    let inside = root.join("src/vendored");
+    std::fs::create_dir_all(&inside).unwrap();
+    stage(&inside, &["init", "-q"]);
+    std::fs::write(inside.join("lib.rs"), "one\n").unwrap();
+    commit(&inside, "one");
+    let (folder, first) = paid(&root);
+    assert_eq!(folder, first);
+    judge_reply(&root).unwrap();
+    let items = assert_folder_is_commit(&root, &root, "judged over a submodule");
+    assert!(!states(&items).iter().any(|s| s.starts_with("desk/reply")), "{:?}", states(&items));
+
+    std::fs::write(inside.join("lib.rs"), "two\n").unwrap();
+    commit(&inside, "two");
+    let items = assert_folder_is_commit(&root, &root, "moved submodule");
+    assert!(states(&items).contains(&"desk/reply judgment stale".to_string()), "{:?}", states(&items));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/nothing-to-verify-is-refused [unit]
+#[test]
+fn a_project_without_specs_lists_nothing_as_verified() {
+    let root = repo("no-specs", &[("specs/README.md", "# Specs\n")]);
+    commit(&root, "empty");
+    let folder = crate::load(&[root.join("specs")], &root).validate(&root, crate::Validation::List).map(drop);
+    for result in [folder, validate_at(&root, "HEAD").map(drop)] {
+        assert_eq!(result.unwrap_err(), "no .probata files found");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/read-a-folder-as-git-stores-it [unit]
+#[test]
+fn a_linked_spec_reads_the_same_from_a_commit() {
+    let root = repo("linked-spec", &[("shared/billing.probata", "component billing;\n\nmethod manual;\n\nrule \"Pay\" {\n  when: \"w\"\n  then: \"t\"\n  verify: [manual]\n}\n")]);
+    std::fs::create_dir_all(root.join("specs")).unwrap();
+    std::os::unix::fs::symlink("../shared/billing.probata", root.join("specs/billing.probata")).unwrap();
+    commit(&root, "linked");
+    let paths = [root.join("specs")];
+    let committed = read(&Source::Commit("HEAD"), &paths, &root).unwrap();
+    assert!(committed.errors().next().is_none(), "{:?}", committed.diags);
+    assert_eq!(serde_json::to_value(&committed.model).unwrap(), serde_json::to_value(&crate::load(&paths, &root).model).unwrap());
+    assert_eq!(baseline(&Source::Commit("HEAD"), &paths, "HEAD", &root).unwrap().errors, 0);
+    let _ = std::fs::remove_dir_all(&root);
 }

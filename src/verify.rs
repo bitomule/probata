@@ -237,6 +237,14 @@ impl<'a> Context<'a> {
         }
     }
 
+    /// Those of `files` git does not track.
+    pub(crate) fn untracked<'f>(&self, files: &'f [PathBuf]) -> Vec<&'f PathBuf> {
+        match &*self.tree {
+            Tree::Git(g) => g.untracked(files),
+            Tree::Folder(_) => vec![],
+        }
+    }
+
     fn add_mark(&mut self, m: &coverage::Mark) {
         if let Some(methods) = unit_methods(self.model, &m.reference) {
             let Some(method) = m.method.as_ref().filter(|name| methods.contains(&name.as_str())) else { return };

@@ -42,7 +42,15 @@ A folder and the commit it makes give the same items and fingerprints: both read
 a folder what `git add` would store of each versioned file, so `core.autocrlf`, `eol` and clean
 filters such as Git LFS change nothing. Uncommitted changes are cleaned on a copy of the index with
 a temporary object folder; this runs the clean filters git is configured with, as `git status`
-does. A link that leaves the repository reads as nothing in both.
+does.
+
+Nothing else on disk enters the model or a fingerprint. A link reads what it points at only when
+git holds that, else nothing; a submodule is the commit it points at; a spec git ignores is not
+read, and one git does not track yet refuses verification until it is added (`check` still reads
+it); a runner package counts once added. The one exception is a result just recorded and not added
+yet, unless git ignores it.
+
+A project with no spec files is refused, never listed as clean.
 
 With errors in the specs, `validate`, `status`, `fingerprint`, `judge`, `verify`, `import`,
 `graph` and `context` refuse, of a folder or a commit.

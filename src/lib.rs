@@ -108,7 +108,7 @@ pub fn spec_files(paths: &[PathBuf]) -> Vec<PathBuf> {
     }
     out.sort();
     out.dedup();
-    out
+    tree::not_ignored(out)
 }
 
 pub struct Workspace {
@@ -179,7 +179,10 @@ pub fn sources(source: &Source, paths: &[PathBuf]) -> Result<(Vec<(String, Strin
 /// Reads the specs under `paths` from `source`; runner packages are read from `root`.
 pub fn read(source: &Source, paths: &[PathBuf], root: &Path) -> Result<Workspace, String> {
     let (texts, mut diags) = sources(source, paths)?;
-    let (model, more) = analyze_at(&texts, root);
+    // A folder's runner packages are those git would commit, as its other files.
+    let project = matches!(source, Source::Folder) && texts.iter().any(|(_, text)| text.contains("uses"));
+    let project = project.then(|| tree::Git::working(root).ok()).flatten().map_or_else(|| tree::Tree::Folder(root.to_path_buf()), tree::Tree::Git);
+    let (model, more) = analyze_in(&texts, &project);
     diags.extend(more);
     diags.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
     let files = texts.iter().map(|(n, _)| PathBuf::from(n)).collect();
