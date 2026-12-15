@@ -27,7 +27,7 @@ fn contract(cx: &Context, c: &Component, r: &Rule) -> Value {
     })).collect();
     let mut meaning = crate::changes::meaning(r);
     meaning.insert("props".into(), crate::rules::props_json(&r.props));
-    for field in ["parent", "has_children", "rests_on"] {
+    for field in ["title", "parent", "has_children", "rests_on"] {
         meaning.shift_remove(field);
     }
     json!({"kind":"rule","ref":format!("{}/{}",c.id,r.id),"digest":blake3::hash(json!([meaning,decisions]).to_string().as_bytes()).to_hex().to_string()})

@@ -9,7 +9,7 @@
 //!
 //! Each file keeps the last `KEEP` fingerprints, newest first, so branches that verify in parallel
 //! add to each other instead of overwriting. `probata merge-ledger` joins two versions for git:
-//! newest of each side in turn, duplicates once, and on the same fingerprint `unmet` wins.
+//! newest of each side in turn, duplicates once, and on the same fingerprint `unmet` wins over `incomplete`, which wins over `met`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,7 +24,7 @@ pub const ATTRIBUTE: &str = ".probata/ledger/** merge=probata-ledger";
 #[serde(deny_unknown_fields)]
 pub struct Judgement {
     pub fingerprint: String,
-    /// met or unmet.
+    /// met, unmet or, for a method check that was cut short, incomplete.
     pub verdict: String,
     /// A method check: `blake3:<hash>` of each artifact its runner reported. A capture or video
     /// judgment: `<path> <digest>` of each evidence file. Empty for other judgements.
