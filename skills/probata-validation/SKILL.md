@@ -15,7 +15,7 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 
 | Kind | Action |
 | --- | --- |
-| `untested` | Return the missing citation to the author with its spec location and method if present. For method rules each automated method needs its own mark in a Git-tracked file. |
+| `untested` | Return the missing citation to the author with its spec location and method if present. For method rules each automated method needs its own mark in a file that counts. |
 | `unrun` | A test cites the method but the project has no runner for it. Report the method and test location to the author. |
 | `test` | Run pending work as described below. |
 | `judgment` | A check that a person or an agent makes instead of a test. Judge it as described below once its `read` list names no missing file. |
@@ -25,7 +25,7 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 
 ## Run pending tests
 
-Run `probata verify` once for the selected scope and wait for completion. Runners may batch checks. Use `--all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Method rules can cause exit 1 even when all tests passed because an adequacy review is still pending. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
+`probata validate` runs the pending checks itself; when some are left, run it once more for the selected scope and wait for completion. Runners may batch checks. Use `probata validate --all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Method rules can cause exit 1 even when all tests passed because an adequacy review is still pending. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
 
 ## Record judgments
 
@@ -64,3 +64,5 @@ probata judge <component/rule|component/Machine/event> <met|unmet> --kind adequa
 ## Close the round
 
 Run `probata validate` again. Report unresolved items by reference with findings and next steps for the author. List manual reminders separately. A clean result says nothing about whether someone has performed them. Keep the generated `.probata/ledger/` with the reviewed change according to the project's workflow. Keep local reasoning in `.probata/runs/judgements.jsonl` out of version control.
+
+<!-- implements: clients -->

@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""A stand-in for `bazel test` over tests/targets.json: runs each test file with Python, writes the
+build event summaries Probata's Bazel extension reads and appends each label it runs to
+bazel-runs.log. A test listed in FAIL (comma separated) fails."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+args = sys.argv[1:]
+if not args or args[0] != "test":
+    sys.exit(f"tools/bazel only runs tests, got {args}")
+report = Path(next(a.split("=", 1)[1] for a in args if a.startswith("--build_event_json_file=")))
+tests = json.loads(Path("tests/targets.json").read_text())
+patterns = args[args.index("--") + 1:] if "--" in args else [a for a in args[1:] if not a.startswith("--")]
+left_out = {a[1:] for a in patterns if a.startswith("-")}
+wanted = []
+for pattern in (a for a in patterns if not a.startswith("-")):
+    for label in sorted(tests) if pattern == "//..." else [pattern]:
+        if label not in wanted and label not in left_out:
+            wanted.append(label)
+failing = set(filter(None, os.environ.get("FAIL", "").split(",")))
+code = 0
+with report.open("w") as events, open("bazel-runs.log", "a") as runs:
+    for label in wanted:
+        runs.write(label + "\n")
+        probe = (f"import runpy, sys; m = runpy.run_path({tests[label]!r}); "
+                 "[f() for n, f in m.items() if n.startswith('test_')]")
+        ok = label not in failing and subprocess.run([sys.executable, "-B", "-c", probe]).returncode == 0
+        code = code or (0 if ok else 3)
+        event = {"id": {"testSummary": {"label": label}},
+                 "testSummary": {"overallStatus": "PASSED" if ok else "FAILED"}}
+        events.write(json.dumps(event) + "\n")
+    events.write(json.dumps({"id": {"buildFinished": {}},
+                             "finished": {"exitCode": {"code": code} if code else {}}}) + "\n")
+sys.exit(code)

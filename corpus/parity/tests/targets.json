@@ -1,0 +1,5 @@
+{
+  "//tests:billing_test": "tests/billing_test.py",
+  "//tests:refunds_test": "tests/refunds_test.py",
+  "//tests:shipping_test": "tests/shipping_test.py"
+}

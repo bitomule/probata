@@ -1,3 +1,4 @@
+// implements: ledger
 //! The ledger: what verified each check and judged each unit, as fingerprints only (no dates, no
 //! names, no free text), in small files committed with the code:
 //!
@@ -36,7 +37,7 @@ pub struct Judgement {
     pub inputs: Vec<Input>,
 }
 
-/// One thing a fingerprint rests on: its role (`meaning`, `test`, `owned`, `contract`…), what it
+/// One thing a fingerprint rests on: its role (`meaning`, `test`, `implementation`, `contract`…), what it
 /// is (a path, a reference or a name) and its digest. No content.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
@@ -51,8 +52,15 @@ pub struct Input {
 #[derive(Debug, Clone, Default)]
 pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 
+/// Every role an input of a fingerprint can have: the conformance corpus holds a case of each.
+pub const ROLES: &[&str] = &[
+    "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "shared", "boundary", "contract",
+    "selection", "selection-file", "criteria", "evidence", "code", "parent", "child",
+];
+
 impl Inputs {
     pub fn add(&mut self, role: &str, id: impl Into<String>, digest: impl Into<String>) {
+        debug_assert!(ROLES.contains(&role), "`{role}` is not in ledger::ROLES: add it, and a case of it to the corpus");
         self.0.insert((role.into(), id.into()), digest.into());
     }
 
@@ -121,13 +129,19 @@ pub fn check(entry: &JudgedEntry) -> Result<(), String> {
     }
 }
 
-/// A judged entry, refused when its format or a verdict is not one Probata knows.
+/// A judged entry (adequate, composition or judgment), refused when its format or a verdict is not
+/// one Probata knows, or when it is `incomplete`, which only a method check can be.
 pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
     if !path.try_exists().map_err(|e| format!("{}: {e}", path.display()))? {
         return Ok(JudgedEntry { format: FORMAT, entries: vec![] });
     }
     let entry: JudgedEntry = read(path)?;
-    check(&entry).map_err(|why| format!("{}: not a ledger entry Probata can read: {why}", path.display()))?;
+    check(&entry)
+        .and_then(|()| match entry.entries.iter().any(|j| j.verdict == "incomplete") {
+            true => Err("`incomplete` is a verdict of a method check only".into()),
+            false => Ok(()),
+        })
+        .map_err(|why| format!("{}: not a ledger entry Probata can read: {why}", path.display()))?;
     Ok(entry)
 }
 
@@ -169,6 +183,10 @@ pub fn join_judged(ours: &JudgedEntry, theirs: &JudgedEntry) -> JudgedEntry {
                 }
             }
         }
+    }
+    entries.iter_mut().skip(1).for_each(|e| e.inputs.clear());
+    if let Some(first) = entries.first_mut().filter(|e| e.inputs.is_empty()) {
+        first.inputs = ours.entries.iter().chain(&theirs.entries).find(|o| o.fingerprint == first.fingerprint && !o.inputs.is_empty()).map(|o| o.inputs.clone()).unwrap_or_default();
     }
     JudgedEntry { format: FORMAT, entries }
 }
@@ -233,6 +251,61 @@ pub fn register(root: &Path, program: &str) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+    #[test]
+    fn the_published_recipe_gives_the_fingerprints_probata_computes() {
+        let page = std::fs::read_to_string("docs/contracts/runtime.md").unwrap();
+        let block = |name: &str| page.split_once(&format!("```{name}\n")).unwrap().1.split_once("\n```").unwrap().0.to_string();
+        let files: std::collections::BTreeMap<String, String> = serde_json::from_str(&block("project")).unwrap();
+        let corpus: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string("docs/contracts/conformance/projects.json").unwrap()).unwrap();
+        let shop = corpus.iter().find(|c| c["name"] == "shop").expect("the corpus holds the worked example");
+        assert_eq!(serde_json::to_value(&files).unwrap(), shop["project"], "the worked example is the corpus project `shop`");
+        let files: Vec<_> = files.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
+        let root = crate::verify::tests::repo("published-recipe", &files);
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = crate::verify::context(&ws.model, &root).unwrap();
+        let shop = &ws.model.components["shop"];
+        let rule = |reference: &str| crate::verify::find_rule(&ws.model, reference).unwrap();
+        let (buy, refund) = (rule("shop/buy"), rule("shop/buy/refund"));
+        let evaluate = |r| crate::methods::evaluate(&cx, shop, r).unwrap();
+        let (file, passed) = evaluate(buy).fingerprints().map(|(p, fp)| (p.to_path_buf(), fp.to_string())).next().unwrap();
+        write(&file, &JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: passed, verdict: "met".into(), evidence: vec![], inputs: vec![] }] }).unwrap();
+        let (bought, refunded) = (evaluate(buy), evaluate(refund));
+        let composed = crate::reviews::composition(&cx, shop, buy).unwrap();
+        let mut computed = vec![
+            ("rule shop/buy".to_string(), crate::verify::rule_hash(buy)),
+            ("rule shop/buy/refund".into(), crate::verify::rule_hash(refund)),
+            ("adr shop/trust".into(), crate::verify::decision_hash(crate::links::find_decision(&ws.model, "shop/trust").unwrap())),
+            ("event shop/Order/pay".into(), crate::verify::event_hash(&shop.machines[0], "pay")),
+            ("meaning of shop/buy".into(), bought.review_inputs.iter().find(|i| i.role == "meaning").unwrap().digest.clone()),
+            ("meaning of shop/buy/refund".into(), refunded.judgments[0].inputs.iter().find(|i| i.role == "meaning").unwrap().digest.clone()),
+        ];
+        let entries = [
+            ("check shop/buy[unit]", bought.fingerprints().next().unwrap().1.to_string(), bought.inputs()[0].to_vec()),
+            ("adequate shop/buy", bought.review.as_ref().unwrap().0.clone(), bought.review_inputs.clone()),
+            ("judgment shop/buy/refund[review]", refunded.judgments[0].fingerprint.clone(), refunded.judgments[0].inputs.clone()),
+            ("composition shop/buy", composed.fingerprint, composed.inputs),
+        ];
+        for (name, fingerprint, inputs) in entries {
+            let values = inputs.into_iter().filter(|i| matches!(i.role.as_str(), "method" | "selection" | "criteria" | "parent" | "child"));
+            computed.extend(values.map(|i| (format!("{name}: {} {}", i.role, i.id), i.digest)));
+            computed.push((name.into(), fingerprint));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+
+        let mut published = vec![];
+        for line in block("fingerprints").lines() {
+            let (name, rest) = line.split_once(" = ").unwrap();
+            let (digest, value) = rest.split_once(' ').unwrap();
+            let hashed = crate::canonical::json(&serde_json::from_str(value).unwrap());
+            assert_eq!(blake3::hash(hashed.as_bytes()).to_hex()[..digest.len()], *digest, "{name}");
+            published.push((name.to_string(), digest.to_string()));
+        }
+        published.sort();
+        computed.sort();
+        assert_eq!(published, computed);
+    }
+
     // spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs [unit]
     #[test]
     fn inputs_explain_the_fingerprint_and_only_the_newest_entry_keeps_them() {
@@ -247,11 +320,11 @@ mod tests {
         assert_eq!(a.fingerprint(), renamed.fingerprint());
         let mut b = a.clone();
         b.add("test", "tests/a.rs", "t2");
-        b.add("owned", "src/a.rs", "o1");
+        b.add("implementation", "src/a.rs", "o1");
         assert_ne!(a.fingerprint(), b.fingerprint());
         let mut gone = a.list();
         gone.retain(|i| i.role != "child");
-        assert_eq!(changes(&a.list(), &b.list()), ["added owned src/a.rs", "changed test tests/a.rs"]);
+        assert_eq!(changes(&a.list(), &b.list()), ["added implementation src/a.rs", "changed test tests/a.rs"]);
         assert_eq!(changes(&a.list(), &gone), ["removed child shop/a"]);
         let mut entry = JudgedEntry::default();
         for (fp, inputs) in [("f1", a.list()), ("f2", b.list())] {
@@ -323,9 +396,37 @@ mod tests {
         assert!(read_judged(&path).unwrap_err().ends_with("not a ledger entry Probata can read: format 2 is not 1"));
         std::fs::write(&path, entry(1, "weird")).unwrap();
         assert!(read_judged(&path).unwrap_err().ends_with("`weird` is not a verdict"));
+        std::fs::write(&path, entry(1, "incomplete")).unwrap();
+        assert!(read_judged(&path).unwrap_err().ends_with("`incomplete` is a verdict of a method check only"));
         std::fs::write(&path, entry(1, "met")).unwrap();
         assert_eq!(read_judged(&path).unwrap().entries.len(), 1);
         assert_eq!(read_judged(&dir.join("none.json")).unwrap(), JudgedEntry { format: FORMAT, entries: vec![] });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    #[test]
+    fn a_merge_reads_the_inputs_of_the_first_entry_from_ours_and_else_from_theirs() {
+        let input = |id: &str| Input { role: "implementation".into(), id: id.into(), digest: "d".into() };
+        let entry = |fingerprint: &str, inputs: Vec<Input>| JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs }] };
+        let both = join_judged(&entry("f", vec![input("ours.rs")]), &entry("f", vec![input("theirs.rs")]));
+        assert_eq!(both.entries[0].inputs, vec![input("ours.rs")]);
+        let only_theirs = join_judged(&entry("f", vec![]), &entry("f", vec![input("theirs.rs")]));
+        assert_eq!(only_theirs.entries[0].inputs, vec![input("theirs.rs")]);
+        let other = join_judged(&entry("g", vec![]), &entry("f", vec![input("theirs.rs")]));
+        assert!(other.entries.iter().all(|e| e.inputs.is_empty()));
+    }
+
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    #[test]
+    fn a_merge_keeps_the_inputs_of_the_newest_entry_only() {
+        let input = |id: &str| Input { role: "implementation".into(), id: id.into(), digest: "d".into() };
+        let entry = |fingerprint: &str, id: &str| Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![input(id)] };
+        let ours = JudgedEntry { format: FORMAT, entries: vec![entry("a", "a.rs")] };
+        let theirs = JudgedEntry { format: FORMAT, entries: vec![entry("b", "b.rs")] };
+        let joined = join_judged(&ours, &theirs);
+        assert_eq!(joined.entries.iter().map(|e| e.fingerprint.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(joined.entries[0].inputs, vec![input("a.rs")]);
+        assert!(joined.entries[1].inputs.is_empty());
     }
 }

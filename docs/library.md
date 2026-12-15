@@ -4,7 +4,7 @@ The `probata` crate is a library first. The command line and the language server
 feature, on by default; a program that only needs the library leaves them out:
 
 ```toml
-probata = { git = "https://github.com/bitomule/probata", tag = "v0.3.0", default-features = false }
+probata = { git = "https://github.com/bitomule/probata", tag = "v0.3.2", default-features = false }
 ```
 
 ## Reading
@@ -18,20 +18,28 @@ the files read. The source is one of:
 | `Source::Commit("main")` | The same files at a git revision, through git; nothing is checked out. |
 | `Source::Proposed { base, files }` | `base` with each `(name, Some(text))` replacing or adding that file and each `(name, None)` removing it. |
 
+`Source::Commit` is for comparing specs with an earlier revision; a project is validated only from a folder.
 The three give the same model, diagnostics and file names for the same texts: a file is named as
 reading the folder names it, the spec path as given joined with the file's place under it.
 A proposed file is read only if reading the folder would read it once written: under a spec path,
-outside hidden, `target` and `node_modules` folders, with the `.probata` extension. Any other added
+outside hidden, `target` and `node_modules` folders, with the `.probata` extension. Ignore files do not apply to a proposed file or to a revision: only reading a folder on disk applies them. Any other added
 or replaced file is left out of the model and the files read, with a `W114` warning naming it.
 Reading never starts a runner or an extension and never writes a file.
+
+## Files
+
+`probata::folder::files(&root)` lists the files that count under a folder and `probata::folder::normalized(bytes)`
+gives the bytes a file is read as: see [Files and bytes](reference.md#files-and-bytes). Every operation
+below reads the folder this way, with or without a git repository. To validate an old commit, check it
+out with `git worktree add` and validate that folder.
 
 ## Operations
 
 | Call | What it does |
 |---|---|
-| `ws.check(Some(&versioned_files), &lint::Limits::default())` | The diagnostics `probata check` prints, with the warnings about validations that rest on too much (`W112`, `W113`). |
-| `ws.validate(&root)` | Every item not valid, as `probata validate` lists them. Runs nothing. |
-| `ws.verify(&root, all, report)` / `ws.import(&root, report)` | Runs the pending checks through their runners (or records a trusted CI report) and writes each pass to the ledger. |
+| `ws.check()` | The diagnostics `probata check` prints, with the warning about methods that run the same (`W113`). |
+| `ws.validate(&root, Validation::List)` | Every item not valid, as `probata validate --list` lists them. Runs nothing. |
+| `ws.validate(&root, Validation::Run { all, report })` / `ws.validate(&root, Validation::Import(report))` | Runs the pending checks through their runners, every check with `all` (or records a trusted CI report), writes each pass to the ledger, then lists what is left, as `probata validate` does. |
 | `ws.judge(&root, &JudgeArgs { … })` | Records a validator's judgement. |
 | `ws.status(&root)` | Every rule as passed, failed, stale or not verified. |
 | `ws.graph(&root, base)` / `ws.views(&root, only, base)` | `probata.graph/0` and `probata.views/0`, marked against a baseline when given. |
@@ -41,4 +49,6 @@ Reading never starts a runner or an extension and never writes a file.
 | `probata::format(text)` | The canonical text: comments, Unicode and meaning kept. |
 | `probata::merge_ledger(ours, theirs)` | The join of two versions of one ledger file. |
 
-`verify`, `judge` and `rename` write to the project; the others only read.
+`validate` (unless `Validation::List`), `judge` and `rename` write to the project; the others only read.
+
+<!-- implements: repository -->

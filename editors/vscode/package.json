@@ -2,7 +2,7 @@
   "name": "probata",
   "displayName": "Probata",
   "description": "Probata spec language: highlighting, diagnostics, completion, hover, go to definition and formatting through `probata lsp`.",
-  "version": "0.2.0",
+  "version": "0.3.2",
   "publisher": "probata",
   "license": "(MIT OR Apache-2.0)",
   "engines": { "vscode": "^1.90.0" },

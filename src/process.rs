@@ -1,3 +1,4 @@
+// implements: runtime
 //! Runs an executable that speaks a JSON protocol: one request on its stdin, one response on
 //! its stdout, within a time limit. Runners use it to run a method's checks.
 

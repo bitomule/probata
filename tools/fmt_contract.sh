@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# implements: protocol
 # Run with bash fmt_contract.sh /path/to/probata
 set -euo pipefail
 p="${1:-probata}"

@@ -101,22 +101,17 @@ class Methods(unittest.TestCase):
             return {r['ref']:r.get('implementation_files',[]) for r in json.loads(self.cli(0,'graph'))['rules']}
         prod=self.root/'order.py'
         prod.write_text('# implements: shop/charge\nprice = 1\n')
-        # Cold index uses git grep, then a different process reads the cache.
         for n in range(260):
             (self.root/f'fixture{n}').write_text(str(n))
         git('add','.')
         want={RULES[0]:['order.py'],RULES[1]:[]}
         self.assertEqual(files(),want)
         self.assertEqual(files(),want)
-        cache=self.root/'.git/probata/marks-3'
-        self.assertTrue(cache.exists())
-        cache.write_bytes(b'bad cache')
-        self.assertEqual(files(),want)
         self.approved_baseline()
         prod.write_text('# implements: shop/charge\nprice = 2\n')
         self.assertEqual(self.pending(),{RULES[0]:'test'})
         view=json.loads(self.cli(0,'context','--json','order.py'))
-        self.assertEqual(view['files'][0]['scoped_by'],[RULES[0]])
+        self.assertEqual(view['files'][0]['implemented_by'],[RULES[0]])
         prod.write_text('# implements: shop/charge shop/refund\n')
         self.assertEqual(self.pending(),dict.fromkeys(RULES,'test'))
         self.assertEqual(files(),dict.fromkeys(RULES,['order.py']))
@@ -132,30 +127,21 @@ class Methods(unittest.TestCase):
         (self.root/'checks.py').write_text('# implements: shop/charge\n')
         self.assertEqual(self.pending(),dict.fromkeys(RULES,'untested'))
 
-    def test_conflicted_index_cannot_authorize_reuse(self):
-        blob=subprocess.check_output(['git','hash-object','-w','checks.py'],cwd=self.root,text=True).strip()
-        subprocess.run(['git','update-index','--index-info'],cwd=self.root,check=True,text=True,
-            input=f'100644 {blob} 2\tconflict.py\n100644 {blob} 3\tconflict.py\n')
-        self.cli(2,'validate','--list')
-
     # spec: discovery/inherit-implementation-inputs [cli]
     def test_inheritance(self):
-        self.spec.write_text(SPEC.replace('rule "Charge"', 'rule "Parent" {\n  scope "shared/"\nrule "Charge"')+'}\n')
-        (self.root/'shared').mkdir()
-        (self.root/'shared/a').write_text('one')
+        self.spec.write_text(SPEC.replace('rule "Charge"', 'rule "Parent" {\nrule "Charge"')+'}\n')
         (self.root/'p.py').write_text('# implements: shop/parent\n')
         checks=self.root/'checks.py'
         checks.write_text(checks.read_text().replace('shop/','shop/parent/'))
         nested=tuple(r.replace('shop/','shop/parent/') for r in RULES)
         subprocess.run(['git','add','.'],cwd=self.root,check=True)
-        self.cli(1,'verify')
+        self.cli(1,'validate')
         self.assertEqual(self.pending()['shop/parent'],'composition')
         self.cli(0,'judge','shop/parent','met','--kind','composition','--reasoning','Both actions are present','--nearest-wrong','Missing refund')
         rows=json.loads(self.cli(0,'graph'))['rules']
         self.assertTrue(rows[0]['reviews']['composition']['current'])
         for r in rows:
             self.assertEqual(r['implementation_files'],['p.py'])
-            self.assertEqual(r['scope_files'],['shared/a'])
         (self.root/'p.py').write_text('# implements: shop/parent\nv=2\n')
         self.assertEqual(self.pending(),dict.fromkeys(nested,'test'))
         self.spec.write_text(self.spec.read_text().replace('Payment clears','Payment fails'))
@@ -164,7 +150,7 @@ class Methods(unittest.TestCase):
         self.assertEqual(rows[0]['composition'],'stale')
 
     def approved_baseline(self):
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
         for rule in RULES:
             self.cli(0, "judge", rule, "met", "--kind", "adequate",
@@ -177,7 +163,7 @@ class Methods(unittest.TestCase):
         for mode in ("foreign", "duplicate"):
             with self.subTest(mode=mode):
                 self.mode.write_text(mode)
-                self.cli(1, "verify")
+                self.cli(1, "validate")
                 self.assertEqual((self.root / "last-target").read_text(), "suite-a")
                 self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
 
@@ -185,7 +171,7 @@ class Methods(unittest.TestCase):
     def test_omitted_result_cannot_reuse_previous_pass(self):
         self.approved_baseline()
         self.mode.write_text("omit")
-        self.cli(1, "verify", "--all")
+        self.cli(1, "validate", "--all")
         self.assertEqual(self.pending().get("shop/refund"), "test")
         self.cli(1, "status", "--strict")
 
@@ -193,7 +179,7 @@ class Methods(unittest.TestCase):
     def test_changed_rule_does_not_get_credit(self):
         self.approved_baseline()
         self.mode.write_text("rewrite")
-        self.cli(1, "verify", "--all")
+        self.cli(1, "validate", "--all")
         self.assertIn("Cancel the order", self.spec.read_text())
         self.assertEqual(self.pending().get("shop/charge"), "test")
         # Reverting the edit must not revive the interrupted rerun either.
@@ -211,7 +197,7 @@ class Methods(unittest.TestCase):
         self.approved_baseline()
         self.spec.write_text(SPEC.replace("suite-a", "suite-b"))
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.assertEqual((self.root / "last-target").read_text(), "suite-b")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
 
@@ -221,7 +207,7 @@ class Methods(unittest.TestCase):
         self.approved_baseline()
         (self.root / "project.cfg").write_text("different targets")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
-        self.cli(1, "verify")
+        self.cli(1, "validate")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/manual-checks-are-reminders [cli]
@@ -234,7 +220,7 @@ rule "Haptic feedback" {
   verify: [manual]
 }
 ''')
-        self.cli(0, "verify")
+        self.cli(0, "validate")
         report = json.loads(self.cli(0, "validate", "--list", "--json"))
         self.assertEqual(report["status"], "clean")
         [reminder] = report["items"]

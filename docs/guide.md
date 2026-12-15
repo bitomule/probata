@@ -358,8 +358,8 @@ runner e2e "tools/e2e.sh" {
 
 A runner speaks the [method protocol](method-protocol.md). The settings block is optional: `inputs`
 lists files whose changes re-open the checks, and `timeout` limits a run (`"90s"`, `"10min"`,
-`"2h"`). A runner is trusted code and runs with your permissions: only run `verify` in a checkout
-you trust.
+`"2h"`). A runner is trusted code and runs with your permissions: only run `validate` in a checkout
+you trust, or `validate --list`, which runs nothing.
 
 ## Linking code and tests with `spec:` marks
 
@@ -401,54 +401,52 @@ An implementation link names a component (all its rules) or a rule (it and its c
 supplies no result: it tells `context` and `graph` which code a rule rests on. See
 [implementation links](impact.md).
 
-## What a rule depends on: `scope`
+## Which code a rule rests on: `implements:`
 
-A rule's checks rest on the code its component owns and on the tests that cite it. A file that
-is neither, such as a pricing table, can be named with `scope`, written first in the rule:
+Code is tied to a spec by a comment in the file itself, on its own line:
 
-```probata
-rule "Shipping price" {
-  scope "config/shipping.toml"
-
-  when: "a basket is checked out"
-  then: "shipping is charged by the parcel's weight and the basket's total"
-  verify: [unit]
-}
+```rust
+// implements: checkout
 ```
 
-A change to a file in scope re-opens the checks of the rule and of its child rules. A scope is not
-ownership: the deletion test is unchanged. A component can declare `scope` too, for every rule.
+```rust
+// implements: checkout/shipping-price
+```
 
-## Ownership and the deletion test
+- `implements: <component>` covers all the rules of the component.
+- `implements: <component>/<rule>` covers that rule and its child rules.
+- A file belongs to the component named by its marks. Two components in one file is error `C002`.
 
-A component says which code it answers for with `owns`:
+A check rests on the tests that cite the rule, the files that `implements:` the rule, its parent or
+its component, the runner's `inputs` and `selectors`, and the boundary and contract of the
+components it `depends on`. A change to one of those files re-opens the check. A judgment of the
+code with no implementing file is refused: "no code to read".
+
+A file that cannot carry a comment (JSON, a lock file, a licence) cannot be tied to a rule. List it
+with `exempt` in its component:
 
 ```probata
 component checkout {
-  owns "src/checkout/"
-  owns not "src/checkout/generated/"
   exempt "BUILD.bazel"
 }
 ```
 
-- `owns` takes an exact file, a folder ending in `/` (everything under it), or a glob where `*`
-  stays inside one folder and `**` crosses folders.
-- `owns not` carves an exception out of the component's own `owns`.
-- `exempt "path"` takes files out of the deletion test entirely (generated or vendored code, docs,
-  configuration). The report lists exempt files, so nothing is hidden silently.
-- Paths are relative to the root that `coverage` measures, with `/`, and without `.` or `..`.
+`exempt "path"` takes a file, a folder ending in `/`, or a glob (`*` stays inside one folder, `**`
+crosses folders) out of the deletion test. The report lists exempt files, so nothing is hidden
+silently. Paths are relative to the root that `coverage` measures, with `/`, and without `.` or `..`.
+
+## The deletion test
 
 The **deletion test** asks: if this code were deleted, which spec would say something is missing?
-`probata coverage` sorts every file git tracks under the root into three groups: files that cite a
-rule (with a mark or an implementation link), files a component owns but that cite no rule, and
-files no spec answers for at all.
+`probata coverage` sorts every file that counts under the root into three groups: files that cite a
+rule, files that only `implements:` a component, and files no spec answers for at all.
 
 ```sh
 probata coverage --root examples/shop
 ```
 
 ```text
-Coverage of examples/shop (8 versioned files)
+Coverage of examples/shop (8 counted files)
 
 Rules
   checkout/shipping-price            — no artifact cites it
@@ -460,9 +458,9 @@ Rules
 Machines (transitions cited by event)
   checkout/Order   [pay ✓, ship ·, deliver ·, cancel ·]
 
-Deletion test (versioned files, without specs)
+Deletion test (counted files, without specs)
   cites a rule             3 files     41 lines
-  owned, no rule cited      1 file     27 lines   src/checkout/order.rs
+  implements only           1 file     27 lines   src/checkout/order.rs
   no spec at all           2 files     15 lines   src/checkout/generated/api.rs, src/legacy/coupons.rs
   → 18% of the lines have no spec (15 of 83)
 
@@ -479,9 +477,8 @@ a test. `order.rs` belongs to `checkout` but cites no rule. `coupons.rs` is code
 for: either it needs a spec or it can go. The errors make the command fail; a `C008` warning alone
 would not.
 
-Only files git tracks count, so the result is the same on every machine. A file can belong to one
-component only; an `owns` that matches nothing, a file owned by two components, or a file both
-owned and exempt are errors.
+Only the files that count are read (see [Files and bytes](reference.md#files-and-bytes)), so the result is the same on every machine. A file can belong to one
+component only: two components in one file (`C002`), or a file both marked and exempt, are errors.
 
 ## Verifying rules
 
@@ -536,7 +533,7 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata verify), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
 ```
 
 Each item has a kind, a state and what to read:
@@ -544,7 +541,7 @@ Each item has a kind, a state and what to read:
 - `untested`: a check no test cites with its method. Only its author can resolve it, by writing
   the test; a validator reports it and moves on.
 - `unrun`: a test cites the check, but its method has no runner. Declare one.
-- `test`: a check with a test but no pass at its current fingerprint. `probata verify` runs it.
+- `test`: a check with a test but no pass at its current fingerprint. `probata validate` runs it.
 - `manual`: a reminder for a person. It blocks nothing and is never recorded as passed.
 - `judgment`: a check of a judgment method waiting for its judge (see "Judging what tests
   cannot" below).
@@ -566,7 +563,7 @@ test, but its mark misspells the rule (`fre-over-50`), so nothing valid cites it
 Fix the mark in `examples/shop/tests/shipping_test.rs` (`fre-over-50` → `free-over-50`), then:
 
 ```sh
-probata verify --root examples/shop
+probata validate --root examples/shop
 ```
 
 ```text
@@ -576,13 +573,13 @@ probata verify --root examples/shop
 ✓ checkout/shipping-price/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
 ```
 
-`verify` asks the runner to group the pending checks into tasks, runs each task, and writes a pass
+`validate` asks the runner to group the pending checks into tasks, runs each task, and writes a pass
 to the ledger for each check that passes. The fingerprint of a check covers the test files that
-cite it, the code its component owns, the rule's scope, the runner and the meaning of the rule.
+cite it, the files that `implements:` the rule, its parent or its component, the runner and the meaning of the rule.
 Run it again with nothing changed and nothing runs. `--all` runs every check, even those that
-already passed. The complete results of each run go to `.probata/runs/results.json`, which `verify`
-keeps out of git. A check that fails or runs out of time writes nothing and makes `verify` exit
-`1`. If its files change while it runs, a check that passed writes nothing either: the pass would
+already passed. The complete results of each run go to `.probata/runs/results.json`, which `validate`
+keeps out of git. A check that fails or runs out of time is recorded `unmet` at its fingerprint, so `validate` lists
+it as unmet, does not run it again until something it rests on changes, and exits `1`. If its files change while it runs, a check that passed writes nothing either: the pass would
 claim code it never saw.
 
 ### Judging
@@ -650,9 +647,8 @@ probata judge checkout/the-receipt-reads-well met --method look --by agent \
 The judgment rests on the rule, its criteria, the method and its judge, and the content of each
 evidence file: a new capture asks for it again. An `agent` or a `person` judgment also rests on the
 code it reads: the files marked `implements:` the rule (or its component or a parent rule) and the
-files its scopes match, or every file the component owns when nothing is marked as implementing
-the rule. A change to that code asks for it again; a change elsewhere does not. The rule can be
-written before its code: until a scope matches a file and there is code to read, validate lists the
+the files its runner selects. A change to that code asks for it again; a change elsewhere does not. The rule can be
+written before its code: until a file `implements:` the rule and there is code to read, validate lists the
 judgment as missing and `probata judge` refuses it. When the rule must match an approved design, name
 it with `assets: ["design/receipt.png"]`: its content becomes part of what the rule means, so a
 new version of the design reopens the rule's tests and judgments, and the judge reads it beside
@@ -705,15 +701,15 @@ A unit takes the worst state of its parts. `status` exits `1` when a unit failed
 
 ### Staleness
 
-Change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs`, the code `checkout` owns:
+Change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs`, which `implements: checkout`:
 
 ```sh
-probata validate --root examples/shop
+probata validate --list --root examples/shop
 ```
 
 The checks of `heavy-parcels`, `free-over-50` and `Order/pay` are `test stale` again and need
-`verify`, because every pass belongs to the old fingerprint and no longer counts. Their adequate
-judgements still hold: neither the rules nor the tests changed. `probata verify` runs the checks
+a run, because every pass belongs to the old fingerprint and no longer counts. Their adequate
+judgements still hold: neither the rules nor the tests changed. `probata validate` runs the checks
 again; the order test passes, the shipping tests fail, and nothing is written for them:
 
 ```text
@@ -729,7 +725,7 @@ holds the pass of that fingerprint.
 Validation is **incremental**. Fingerprints are per check and per unit, and each covers only what
 that item rests on:
 
-- a check's pass: the tests that cite it, the code its component owns, the rule's scope, the
+- a check's pass: the tests that cite it, the files that `implements:` the rule, its parent or its component, the
   runner and the meaning of the rule or event;
 - an adequate judgement: the meaning of the rule or event, the decisions it rests on, the runners
   and every test file that cites it;
@@ -737,8 +733,8 @@ that item rests on:
 
 So a change re-opens only the items that rest on it. Above, the code changed but neither the rule
 nor the tests did: the checks must run again, and the adequate judgements still hold. Changing one
-component re-opens only that component's items; everything else stays valid. A change to an ADR
-re-opens the judgements of the rules that rest on it, not their checks. Moving a rule or
+component re-opens only that component's items; everything else stays valid. An ADR is part of the
+meaning of the rules that rest on it, so a change to it re-opens their checks and judgements. Moving a rule or
 reformatting its file changes nothing, because a rule's meaning is its model without positions.
 Nothing stays green by inertia.
 
@@ -798,7 +794,7 @@ probata fmt --check specs           # in CI: exits 1 if a file is not canonical
 probata view specs --ref checkout   # the views as JSON, for a client to draw
 probata coverage --root .           # who cites which rule, and the deletion test
 probata validate --root .           # runs pending checks, then lists tests to write and units to judge
-probata verify --root .             # run the checks whose pass is missing or stale
+probata validate --list --root .    # only lists, runs nothing
 probata judge c/rule met --kind adequate --reasoning "…" --nearest-wrong "…"
 probata status --root .             # what passed, failed, went stale or is not verified
 probata context src/checkout/       # what applies to some code before working on it
@@ -810,9 +806,9 @@ probata context src/checkout/       # what applies to some code before working o
 - Run `fmt` before committing. The layout has no options: two-space indent, one fact per line,
   every block unfolded even when it holds one fact, no aligned columns. Comments are kept.
 - Before a pull request whose specs or code changed, have someone who did not write it run a
-  round (`validate`, `verify`, `judge`; the skill `skills/probata-validation/SKILL.md` guides an
+  round (`validate`, `judge`; the skill `skills/probata-validation/SKILL.md` guides an
   agent through it), and commit `.probata/ledger/` with the code it verified.
-- `view`, `coverage`, `validate`, `verify`, `judge` and `status` refuse to run while `check` finds
+- `view`, `coverage`, `validate`, `judge` and `status` refuse to run while `check` finds
   errors.
 - In this repository, `bazelisk test //...` runs the unit tests and checks that the example
   passes `check` and `fmt --check`.

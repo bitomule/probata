@@ -5,6 +5,8 @@ set -euo pipefail
 python3 -I - <<'PY'
 import os, subprocess, tempfile, shutil, zipfile, json, xml.etree.ElementTree as ET
 from pathlib import Path
+version=next(l for l in Path('Cargo.toml').read_text().splitlines() if l.startswith('version = ')).split('"')[1]
+assert f'tag = "v{version}"' in Path('docs/library.md').read_text(), f'docs/library.md does not pin v{version}'
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
     src=root/'editor'

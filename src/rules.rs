@@ -1,3 +1,4 @@
+// implements: language
 //! Rules: `rule "Title" { when: "…" then: "…" verify: [method] }`. A rule's title is the rule;
 //! its methods say what proves it. Property values are text, numbers, true/false, names or lists.
 
@@ -6,7 +7,8 @@ use serde_json::{Value, json};
 
 use crate::diag::{Diagnostic, Pos};
 use crate::lexer::{Tok, Token};
-use crate::model::{Model, Rule};
+use crate::model::{Component, Loc, Model, Rule};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A value written in a property: text, a whole number, true/false, a bare name, or a list.
 #[derive(Debug, Clone, PartialEq)]
@@ -305,6 +307,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         }
     }
     for comp in model.components.values() {
+        ledger_collisions(comp, &mut out);
         for r in &comp.rules {
             check_methods(model, r, &mut out);
         }
@@ -321,6 +324,29 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         }
     }
     out
+}
+
+/// P127: two units of a component whose ledger paths differ only by letter case, one rule `order/pay`
+/// and one event `Order/pay`: on a file system that ignores case they would share a ledger file.
+fn ledger_collisions(comp: &Component, out: &mut Vec<Diagnostic>) {
+    let rules = comp.rules.iter().map(|r| (r.id.clone(), r.loc.clone()));
+    let events = comp.machines.iter().flat_map(|m| {
+        let mut seen = BTreeSet::new();
+        m.transitions.iter().filter(move |t| seen.insert(t.event.clone())).map(|t| (format!("{}/{}", m.id, t.event), m.loc.clone())).collect::<Vec<_>>()
+    });
+    let mut by_lowercase: BTreeMap<String, (String, Loc)> = BTreeMap::new();
+    for (id, loc) in rules.chain(events) {
+        match by_lowercase.get(&id.to_lowercase()) {
+            Some((earlier, _)) if *earlier != id => {
+                let message = format!("`{}/{id}` and `{}/{earlier}` differ only by letter case: their ledger files would be one file on a file system that ignores case", comp.id, comp.id);
+                err(out, &loc.file, loc.line, "P127", message);
+            }
+            Some(_) => {}
+            None => {
+                by_lowercase.insert(id.to_lowercase(), (id, loc));
+            }
+        }
+    }
 }
 
 fn err(out: &mut Vec<Diagnostic>, file: &str, line: u32, code: &'static str, msg: String) {
@@ -562,5 +588,13 @@ rule "Shipping" {
         for wrong in ["[]", "[\"\"]", "[\"../r.png\"]", "[\"/r.png\"]", "\"design/r.png\"", "[design]"] {
             assert_eq!(codes(&rule(wrong)), ["P126@11"], "{wrong}");
         }
+    }
+
+    #[test]
+    fn units_whose_ledger_paths_differ_only_by_case_are_refused() {
+        let spec = |machine: &str| format!("component x;\n\nmethod unit;\n\nrule \"Order\" {{\n  when: \"w\"\n  then: \"t\"\n  verify: [unit]\n\n  rule \"Pay\" {{\n    when: \"w\"\n    then: \"t\"\n    verify: [unit]\n  }}\n}}\n\nmachine {machine} {{\n  verify: [unit];\n  states a*, b;\n  pay: a -> b;\n}}\n");
+        let found = |machine: &str| crate::analyze(&[("x.probata".into(), spec(machine))]).1.iter().filter(|d| d.code == "P127").map(|d| format!("{}@{}", d.code, d.pos.line)).collect::<Vec<_>>();
+        assert_eq!(found("Order"), ["P127@17"]);
+        assert!(found("Basket").is_empty());
     }
 }

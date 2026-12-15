@@ -125,26 +125,9 @@ runner unit "extensions/bazel/probata-bazel" {
 }
 ```
 
-## The whole suite next to the marks
-
-`suite` lists Bazel target patterns that run in the same invocation as the
-marked targets, such as `//...`. Every check of the method then needs its own
-targets and every test of the suite to pass, and a suite that ran no test
-credits nothing. Tests tagged `manual` stay out of `//...`, as in Bazel.
-Probata cannot tell which files a suite reads, so with `suite` set every check
-of the method rests on every tracked file but the specs, another component's
-included: a change only a suite test reads reopens them, and a plain
-`probata verify` runs the suite again.
-
-```probata
-runner unit "extensions/bazel/probata-bazel" {
-  suite: ["//..."]
-}
-```
-
 ## Shared targets
 
-Within one `probata verify`, a target that two tasks share runs once when both
+Within one `probata validate`, a target that two tasks share runs once when both
 use the same command and flags: the later task reuses its summary. The next
 verification runs it again.
 

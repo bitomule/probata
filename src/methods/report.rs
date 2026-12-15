@@ -1,3 +1,4 @@
+// implements: protocol
 //! Portable results contain no blobs or judgements. Trust is established by the caller.
 use super::*;
 

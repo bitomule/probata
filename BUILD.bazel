@@ -1,3 +1,4 @@
+# implements: distribution
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
@@ -17,9 +18,10 @@ rust_library(
     crate_name = "probata",
     crate_root = "src/lib.rs",
     edition = "2024",
-    version = "0.2.0",
+    version = "0.3.2",
     deps = [
         "@crates//:blake3",
+        "@crates//:ignore",
         "@crates//:serde",
         "@crates//:serde_json",
     ],
@@ -35,7 +37,7 @@ rust_binary(
     crate_features = ["cli"],
     crate_root = "src/main.rs",
     edition = "2024",
-    version = "0.2.0",
+    version = "0.3.2",
     deps = [
         ":lib",
         "@crates//:lsp-server",
@@ -49,8 +51,10 @@ rust_binary(
 rust_test(
     name = "probata_test",
     size = "small",
+    compile_data = ["docs/reference.md"] + glob(["docs/contracts/conformance/*.json"]),
     crate = ":lib",
-    data = glob(["examples/**/*.probata", "src/**/*.rs"], allow_empty = True) + [
+    data = glob(["examples/**/*.probata", "src/**/*.rs", "docs/contracts/conformance/*.json"], allow_empty = True) + [
+        "docs/contracts/runtime.md",
         "docs/reference.md",
         "//examples/shop:specs",
         ":extensions",
@@ -103,6 +107,18 @@ sh_test(
     ] + glob(["examples/**/*.probata"], allow_empty = True),
 )
 
+# The parity corpus: every hard case of a migration gives what corpus/parity/README.md says.
+sh_test(
+    name = "corpus_test",
+    size = "medium",
+    srcs = ["tools/corpus_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [
+        ":extensions",
+        ":probata",
+    ] + glob(["corpus/**"]),
+)
+
 # Probata's own specs pass `probata check` without warnings and are canonical.
 sh_test(
     name = "specs_test",
@@ -113,9 +129,25 @@ sh_test(
 )
 
 sh_test(
+    name = "help_test",
+    size = "small",
+    srcs = ["tools/help_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
     name = "fmt_contract_test",
     size = "small",
     srcs = ["tools/fmt_contract.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+sh_test(
+    name = "rename_cli_test",
+    size = "small",
+    srcs = ["tools/rename_cli_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
 )
@@ -147,14 +179,6 @@ sh_test(
     srcs = ["tools/suite_integration_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata", "extensions/suite/probata-suite"],
-)
-
-sh_test(
-    name = "suite_reverify_test",
-    size = "small",
-    srcs = ["tools/suite_reverify_test.sh"],
-    args = ["$(rootpath :probata)"],
-    data = [":probata", ":extensions"],
 )
 
 sh_test(
@@ -238,7 +262,13 @@ sh_test(
     name = "packaging_test",
     size = "small",
     srcs = ["tools/packaging_test.sh"],
-    data = ["install.sh", "tools/make_vsix.py", "editors/vscode/package.json"],
+    data = [
+        "Cargo.toml",
+        "docs/library.md",
+        "editors/vscode/package.json",
+        "install.sh",
+        "tools/make_vsix.py",
+    ],
 )
 
 sh_test(

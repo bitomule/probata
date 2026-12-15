@@ -1,3 +1,4 @@
+// implements: projections
 //! Change marks: the specs read over a baseline. With `--against <git-rev>`, `view` and `graph`
 //! read the specs at that revision (with `git ls-tree` and `git show`, never checking anything
 //! out) and mark every component, rule, event and decision as `new`, `changed`, `removed`
@@ -61,11 +62,12 @@ fn resolved(p: &Path) -> Result<PathBuf, String> {
 }
 
 /// The `.probata` files under `paths` at `rev`, with their text, named as reading the folder names
-/// them (each given path joined with the file's place under it), skipping the folders `check`
-/// skips. Three `git` calls whatever the number of files: the revision, the file list, and every
-/// file's text in one batch. Nothing is checked out.
-pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<Vec<(String, String)>, String> {
-    let Some(first) = paths.first() else { return Ok(vec![]) };
+/// them (each given path joined with the file's place under it), and the diagnostics of the ones
+/// the folder reader would refuse (`P000`). The folders `check` skips are left out; ignore files
+/// decide only what the walk of a folder on disk counts. Four `git` calls whatever the number of
+/// files: the revision, the file list, and every text in one batch. Nothing is checked out.
+pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>, Vec<crate::diag::Diagnostic>), String> {
+    let Some(first) = paths.first() else { return Ok((vec![], vec![])) };
     let first = resolved(first)?;
     let dir = if first.is_dir() { first.clone() } else { first.parent().map(Path::to_path_buf).unwrap_or(first.clone()) };
     let top = PathBuf::from(String::from_utf8_lossy(&git(&dir, &["rev-parse", "--show-toplevel"], None)?).trim());
@@ -81,30 +83,49 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<Vec<(String, String)>,
     let mut args: Vec<String> = ["ls-tree", "-r", "-z", "--full-name", "--name-only", &commit, "--"].map(String::from).to_vec();
     args.extend(given.iter().map(|(_, inside)| if inside.as_os_str().is_empty() { ".".to_string() } else { inside.display().to_string() }));
     let listed = git(&top, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
-    let mut names: BTreeMap<PathBuf, String> = BTreeMap::new();
-    for full in String::from_utf8_lossy(&listed).split('\0').filter(|n| n.ends_with(".probata")) {
+    let listed = String::from_utf8_lossy(&listed);
+    let mut wanted: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
+    let mut specs: Vec<(PathBuf, String)> = vec![];
+    for full in listed.split('\0').filter(|n| n.ends_with(".probata")) {
         let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, below))) else { continue };
-        let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
-        if !skipped {
-            let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
-            names.insert(name, full.to_string());
+        wanted.insert(full.to_string(), None);
+        if full.ends_with(".probata") {
+            let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
+            if !skipped {
+                let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
+                specs.push((name, full.to_string()));
+            }
         }
     }
-    let request: String = names.values().map(|n| format!("{commit}:{n}\n")).collect();
+    let request: String = wanted.keys().map(|n| format!("{commit}:{n}\n")).collect();
     let out = git(&top, &["cat-file", "--batch"], Some(request.as_bytes()))?;
-    let texts = split_batch(&out)?;
-    Ok(names.into_keys().map(|n| n.display().to_string()).zip(texts).collect())
+    let bytes: BTreeMap<String, Vec<u8>> = wanted.into_keys().zip(split_batch(&out)?).collect();
+    let (mut texts, mut diags) = (BTreeMap::new(), vec![]);
+    for (name, full) in specs {
+        let shown = name.display().to_string();
+        match crate::folder::spec_text(bytes[&full].clone()) {
+            Ok(text) => {
+                texts.insert(name, text);
+            }
+            Err(e) => {
+                let mut d = crate::diag::Diagnostic::error(Default::default(), "P000", format!("cannot read: {e}"));
+                d.file = shown;
+                diags.push(d);
+            }
+        }
+    }
+    Ok((texts.into_iter().map(|(n, t)| (n.display().to_string(), t)).collect(), diags))
 }
 
 /// The objects of `git cat-file --batch`: `<sha> <type> <size>\n<bytes>\n` each.
-fn split_batch(mut out: &[u8]) -> Result<Vec<String>, String> {
+fn split_batch(mut out: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut texts = vec![];
     while !out.is_empty() {
         let nl = out.iter().position(|b| *b == b'\n').ok_or("git cat-file: a header without its end")?;
         let header = String::from_utf8_lossy(&out[..nl]).to_string();
         let size: usize = header.rsplit(' ').next().and_then(|x| x.parse().ok()).ok_or_else(|| format!("git cat-file: `{header}`"))?;
         let body = out.get(nl + 1..nl + 1 + size).ok_or("git cat-file: a short object")?;
-        texts.push(String::from_utf8_lossy(body).into_owned());
+        texts.push(body.to_vec());
         out = out.get(nl + 2 + size..).unwrap_or(&[]);
     }
     Ok(texts)
@@ -121,15 +142,21 @@ pub struct Baseline {
 impl Baseline {
     /// A baseline from spec files a caller already holds (a library, an editor): no git, no disk.
     pub fn from_sources(rev: &str, sources: &[(String, String)]) -> Baseline {
+        Baseline::from_read(rev, sources, &[])
+    }
+
+    /// A baseline from spec files and the diagnostics of the ones that could not be read.
+    pub fn from_read(rev: &str, sources: &[(String, String)], unread: &[crate::diag::Diagnostic]) -> Baseline {
         let (model, diags) = crate::analyze(sources);
-        let errors = diags.iter().filter(|d| d.severity == crate::diag::Severity::Error).count();
+        let errors = diags.iter().chain(unread).filter(|d| d.severity == crate::diag::Severity::Error).count();
         Baseline { rev: rev.to_string(), model, errors }
     }
 }
 
 /// The baseline at a git revision: the CLI's edge, where git is read.
 pub fn baseline(rev: &str, paths: &[PathBuf]) -> Result<Baseline, String> {
-    Ok(Baseline::from_sources(rev, &sources_at(rev, paths)?))
+    let (sources, unread) = sources_at(rev, paths)?;
+    Ok(Baseline::from_read(rev, &sources, &unread))
 }
 
 // ---------- meanings ----------
@@ -139,7 +166,7 @@ pub fn meaning<T: Serialize>(x: &T) -> Fields {
     fn strip(v: &mut Value) {
         match v {
             Value::Object(m) => {
-                m.shift_remove("loc");
+                m.remove("loc");
                 m.values_mut().for_each(strip);
             }
             Value::Array(a) => a.iter_mut().for_each(strip),
@@ -152,16 +179,15 @@ pub fn meaning<T: Serialize>(x: &T) -> Fields {
         Value::Object(m) => m,
         _ => Fields::new(),
     };
-    m.shift_remove("id");
+    m.remove("id");
     m
 }
 
-/// A rule's meaning: its title, properties, scopes, parent and the decisions it rests on.
+/// A rule's meaning: its title, properties, parent and the decisions it rests on.
 pub fn rule_meaning(r: &Rule) -> Fields {
     let mut m = Fields::new();
     m.insert("title".into(), json!(r.title));
     m.insert("properties".into(), crate::rules::props_json(&r.props));
-    m.insert("scopes".into(), json!(r.scopes));
     m.insert("parent".into(), json!(r.parent));
     m.insert("rests_on".into(), json!(r.rests_on.iter().map(|l| &l.path).collect::<Vec<_>>()));
     m
@@ -180,15 +206,7 @@ pub fn decision_meaning(d: &Decision) -> Fields {
 pub fn component_meaning(c: &Component) -> Fields {
     let mut m = Fields::new();
     m.insert("depends".into(), json!(c.depends.iter().map(|d| &d.component).collect::<Vec<_>>()));
-    m.insert("owns".into(), json!(c.owns.iter().map(|o| &o.path).collect::<Vec<_>>()));
-    m.insert("owns_not".into(), json!(c.owns_not.iter().map(|o| &o.path).collect::<Vec<_>>()));
     m.insert("exempt".into(), json!(c.exempt.iter().map(|e| &e.path).collect::<Vec<_>>()));
-    if c.owns_rest.is_some() {
-        m.insert("owns_rest".into(), json!(true));
-    }
-    if !c.regenerates.is_empty() {
-        m.insert("regenerates".into(), json!(c.regenerates.iter().map(|o| &o.path).collect::<Vec<_>>()));
-    }
     if !c.boundaries.is_empty() {
         m.insert("boundaries".into(), json!(c.boundaries.iter().map(|b| json!({ "id": b.id, "properties": crate::rules::props_json(&b.props) })).collect::<Vec<_>>()));
     }
@@ -308,8 +326,8 @@ pub fn rule_pairs(before: &Model, after: &Model) -> BTreeMap<String, (String, &'
     added.sort_by_key(|r| r.matches('/').count());
     let rest = |r: &Rule| {
         let mut m = rule_meaning(r);
-        m.shift_remove("title");
-        m.shift_remove("parent");
+        m.remove("title");
+        m.remove("parent");
         m
     };
     let (mut pairs, mut taken) = (BTreeMap::new(), BTreeMap::<String, String>::new());
@@ -464,7 +482,7 @@ mod tests {
     #[test]
     fn a_batch_of_objects_is_split_by_size() {
         let out = b"abc blob 5\nhe\nlo\ndef blob 0\n\nghi blob 2\nok\n";
-        assert_eq!(split_batch(out).unwrap(), ["he\nlo", "", "ok"]);
+        assert_eq!(split_batch(out).unwrap(), [b"he\nlo".to_vec(), vec![], b"ok".to_vec()]);
     }
 
     fn model(src: &str) -> Model {
