@@ -22,10 +22,15 @@ pub const DEFAULT_EXCLUSIONS: [&str; 9] = [".DS_Store", "Thumbs.db", "desktop.in
 /// The folder of Probata's own state, at any depth: ledger, runs and locks are not project files.
 pub const STATE_DIR: &str = ".probata";
 
+/// Whether a file is binary: a NUL byte in its first 8000 bytes.
+pub fn is_binary(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(SNIFF)].contains(&0)
+}
+
 /// A file's bytes as fingerprints read them: a text file with each `\r\n` as `\n`, a binary
 /// file as it is.
 pub fn normalized(bytes: Vec<u8>) -> Vec<u8> {
-    if bytes[..bytes.len().min(SNIFF)].contains(&0) || !bytes.windows(2).any(|w| w == b"\r\n") {
+    if is_binary(&bytes) || !bytes.windows(2).any(|w| w == b"\r\n") {
         return bytes;
     }
     let mut out = Vec::with_capacity(bytes.len());

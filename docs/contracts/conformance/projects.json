@@ -655,10 +655,10 @@
     }
   },
   {
-    "about": "A method of an installed package: its files are the roles `package`, the files its selectors match are `shared` (but not what an `implement\u0073:` mark assigns to a unit); the selection of the adequate review is H(J([uses, run])) and the config of the method is {\"uses\": ...}.",
+    "about": "A method of an installed package: its files are the roles `package`, the files its selectors match are `shared` (but not what an `implement\u0073:` mark assigns to a unit); the selection of the adequate review is H(J([uses, run, config])) and the config of the method is {\"uses\": ..., \"config\": the runner's settings sent to the extension}.",
     "entries": [
       {
-        "fingerprint": "349b5fb62a78ee6d874e8c154f5b564b",
+        "fingerprint": "5ef53c965aba29a0a4cef95708d071ef",
         "inputs": [
           {
             "digest": "1a8c8cb6f0a4ec910fabf2543a2a8ae0",
@@ -666,7 +666,7 @@
             "role": "meaning"
           },
           {
-            "digest": "cd9ce9edd1df4695e341d5c302bca84d",
+            "digest": "4489cf06401adb2b9801c396502a5423",
             "id": "unit",
             "role": "selection"
           },
@@ -704,7 +704,7 @@
         "ledger": "app/adequate/second.json"
       },
       {
-        "fingerprint": "930449e94c11816bde44000bfdd385c7",
+        "fingerprint": "064282a333663b5fb49d9f8619a5eda9",
         "inputs": [
           {
             "digest": "612260a3310097199c544e6a6b92fcaa",
@@ -712,7 +712,7 @@
             "role": "meaning"
           },
           {
-            "digest": "cd9ce9edd1df4695e341d5c302bca84d",
+            "digest": "4489cf06401adb2b9801c396502a5423",
             "id": "unit",
             "role": "selection"
           },
@@ -750,7 +750,7 @@
         "ledger": "app/adequate/works.json"
       },
       {
-        "fingerprint": "1130a282e2517b72cd2d8293ea853e6b",
+        "fingerprint": "b1e064acbc872690660932bbe3eaafcb",
         "inputs": [
           {
             "digest": "e9aa2dfa20d2a7622354ec89715f85db",
@@ -768,7 +768,7 @@
             "role": "meaning"
           },
           {
-            "digest": "8030a54b3664fb57ac112a528ba71691",
+            "digest": "a7a1cff9f3de236664662aabe67a600f",
             "id": "unit",
             "role": "method"
           },
@@ -846,7 +846,7 @@
         "ledger": "app/methods/second/unit.json"
       },
       {
-        "fingerprint": "f946babe0fadff4e5e32721074b7eccf",
+        "fingerprint": "e8533b102e87c33876b0a8797c95c48d",
         "inputs": [
           {
             "digest": "9d236d2b892ababae57721e485deb79f",
@@ -864,7 +864,7 @@
             "role": "meaning"
           },
           {
-            "digest": "8030a54b3664fb57ac112a528ba71691",
+            "digest": "a7a1cff9f3de236664662aabe67a600f",
             "id": "unit",
             "role": "method"
           },
@@ -953,7 +953,7 @@
       "lib/free.rs": "fn free() {}\n",
       "lib/second.rs": "// implement\u0073: app/second\nfn second() {}\n",
       "lib/works.rs": "// implement\u0073: app/works\nfn works() {}\n",
-      "specs/app.probata": "component app;\n\nmethod unit uses pk/test;\n\nrule \"Works\" {\n  when: \"The app runs\"\n  then: \"It works\"\n  verify: [unit]\n}\n\nrule \"Second\" {\n  when: \"The app runs again\"\n  then: \"It still works\"\n  verify: [unit]\n}\n",
+      "specs/app.probata": "component app;\n\nmethod unit uses pk/test;\nrunner unit \"extensions/pk/run\" {\n  command: [\"make\", \"test\"]\n}\n\nrule \"Works\" {\n  when: \"The app runs\"\n  then: \"It works\"\n  verify: [unit]\n}\n\nrule \"Second\" {\n  when: \"The app runs again\"\n  then: \"It still works\"\n  verify: [unit]\n}\n",
       "specs/other.probata": "component other;\n",
       "src/app/a.rs": "// implement\u0073: app\nfn a() {}\n",
       "src/other/b.rs": "// implement\u0073: other\nfn b() {}\n",

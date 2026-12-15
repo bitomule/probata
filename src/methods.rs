@@ -474,7 +474,10 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         }
         let id = format!("{reference}[{method}]");
         let config = crate::rules::props_json(&d.settings);
-        let config=package.map_or(config,|p|json!({"uses":p.uses}));
+        let config = match package {
+            Some(p) => json!({"uses": p.uses, "config": settings(d)?.0}),
+            None => config,
+        };
         fpi.add("meaning", "rule", meaning.clone());
         fpi.add("method", method, digest(json!([PROTOCOL, d.path, config])));
         let fp = fpi.fingerprint();
@@ -497,7 +500,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         let mut review_files = files.clone();
         if let Some(pkg)=package {
             review_files.extend(pkg.files().into_iter().cloned());
-            selection.insert(method,json!([pkg.uses,pkg.run]));
+            selection.insert(method,json!([pkg.uses,pkg.run,settings(d)?.0]));
             // No host knowledge of an adapter's build files.
             review_files.extend(inputs.iter().filter(|p|pkg.selectors.iter().any(|pattern|path_matches(pattern,p))).cloned());
         }

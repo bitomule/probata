@@ -204,7 +204,8 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
   * `meaning` `rule`, above.
   * `method` `<method>`: H(J(["probata.methods/1", path, config])), the runner's path and all its
     settings as written, `inputs`, `selectors`, `timeout` and `hang` included. For a method of an
-    installed package the config is `{"uses": "<package>/<capability>"}`.
+    installed package the config is `{"uses": "<package>/<capability>", "config": <the settings sent to the runner>}`,
+    where those settings are the runner's without `inputs`, `selectors`, `timeout` and `hang`.
   * The digest of each file, by role: `test` (marks the unit for this method; a mark in a file the
     component exempts is a sample and marks nothing), `implementation` (a file that says `implements:` the unit, one of its parents or its component),
     `runner-input` (matches `inputs` or `selectors`) and `runner` (the executable). For a package also
@@ -220,7 +221,7 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
   `implements:` the unit, one of its parents or its component.
 * An **adequate** review (`adequate/<unit>.json`): `meaning` `rule`; `selection` `<method>` for each
   automated method, H(J([path, config, digest of the executable])) with `inputs`, `selectors`, `timeout` and
-  `hang` left out of the config, or H(J([uses, run])) for a package; and its tests. For each automated
+  `hang` left out of the config, or H(J([uses, run, config])) for a package, `config` as above; and its tests. For each automated
   method, take the files that mark the unit for that method, and the files that match the runner's
   `selectors` (and a package's own files and selectors). A file that marks the unit counts as `test`, the
   digest of the file; a selected file that marks nothing is `selection-file`, its digest.

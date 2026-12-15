@@ -82,6 +82,9 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
         for f in files.iter().filter(|f| !f.ends_with(".probata") && !exempt.iter().any(|e| crate::coverage::path_matches(&e.path, f))) {
             let path = root.join(f);
             let Ok(bytes) = std::fs::read(&path) else { continue };
+            if crate::folder::is_binary(&bytes) {
+                continue;
+            }
             let text = match String::from_utf8(bytes) {
                 Ok(text) => text,
                 Err(e) if e.as_bytes().windows(from.len()).any(|w| w == from.as_bytes()) => {
@@ -389,6 +392,19 @@ pub mod tests {
         assert!(root.join(".probata/ledger/new/methods/safe/unit.json").is_file());
         assert!(root.join(".probata/ledger/new/adequate/safe.json").is_file());
         assert!(!root.join(".probata/ledger/old/methods/safe").exists() && !root.join(".probata/ledger/old/adequate/safe.json").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_binary_file_is_left_as_it_is() {
+        let binary = "\0BINARY\n// implements: old/safe\n\0";
+        let root = guard("rename-binary", &[("fixture.bin", binary)]);
+        let specs = vec![root.join("specs")];
+        let ws = crate::load(&specs, &root);
+        let files = crate::folder::files(&root).unwrap();
+        rename(&ws.model, &ws.files, &root, &files, "old/safe", Target::Reference("new/safe".into())).unwrap();
+        assert_eq!(std::fs::read(root.join("fixture.bin")).unwrap(), binary.as_bytes());
+        assert_eq!(std::fs::read_to_string(root.join("src/safe.rs")).unwrap(), "// implements: new/safe\nfn allowed() -> bool { false }\n");
         std::fs::remove_dir_all(root).unwrap();
     }
 
