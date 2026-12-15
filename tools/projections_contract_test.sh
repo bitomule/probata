@@ -121,7 +121,7 @@ class Projections(unittest.TestCase):
         self.assertEqual(Path(row["source"]["file"]), Path("specs") / (name + ".probata"))
         self.assertEqual(row["source"]["line"], line)
 
-    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/account-for-tracked-text [cli]
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/account-for-text-that-counts [cli]
     def test_inventory(self):
         report = self.cli("coverage", "--json")
         self.assertEqual(report["counted_files"], 7)

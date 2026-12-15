@@ -183,6 +183,35 @@ fn every_operation_runs_from_the_library() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// spec: library/programs-can-use-probata-as-a-library/every-operation-without-the-command-line [unit]
+#[test]
+fn a_verdict_is_not_recorded_over_specs_that_are_not_the_ones_on_disk() {
+    let root = project("judge-old-specs");
+    let specs = [root.join("specs")];
+    let billing = root.join("specs/billing.probata").display().to_string();
+    let retitled = BILLING.replace("Reembolso rápido", "Reembolso en dos días");
+    let proposal = [(billing, Some(retitled))];
+    let args = crate::verify::JudgeArgs {
+        reference: "billing/reembolso-rapido".into(),
+        kind: "adequate".into(),
+        verdict: "met".into(),
+        reasoning: "the tests check it".into(),
+        nearest_wrong: Some("a test that checks nothing".into()),
+        method: None,
+        by: None,
+    };
+    let proposed = read(&Source::Proposed { base: &Source::Folder, files: &proposal }, &specs, &root).unwrap();
+    std::fs::write(root.join("specs/billing.probata"), BILLING.replace("sin excepciones", "con excepciones")).unwrap();
+    let committed = read(&Source::Commit("HEAD"), &specs, &root).unwrap();
+    for ws in [proposed, committed] {
+        let before = tree(&root);
+        let error = ws.judge(&root, &args).unwrap_err();
+        assert_eq!(error, "specs changed during verification, run probata validate again");
+        assert_eq!(before, tree(&root), "nothing was written");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // spec: library/programs-can-use-probata-as-a-library/leaves-the-json-of-the-program-alone [unit]
 #[test]
 fn objects_of_a_program_keep_their_key_order() {

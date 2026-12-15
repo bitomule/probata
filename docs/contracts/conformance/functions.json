@@ -404,5 +404,117 @@
       }
     ],
     "text": "# spe\u0063: shop/total [unit]\ndef test_total\n  assert_equal 3, total\nend\n"
+  },
+  {
+    "marks": [
+      5
+    ],
+    "name": "javascript-module-reads-a-function-keyword-as-any-braced-language",
+    "path": "tests/cart_test.mjs",
+    "slices": [
+      {
+        "digest": "89769a50f31e814ece99c5164af46fcf",
+        "function": "totalIsThree",
+        "mark": 5,
+        "part": "function helper() {\n  return 3;\n}\nfunction totalIsThree() {\n  helper();\n}\n\n\n// spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "function helper() {\n  return 3;\n}\n\n// spe\u0063: shop/total [unit]\nfunction totalIsThree() {\n  helper();\n}\n\nfunction other() {}\n"
+  },
+  {
+    "marks": [
+      5
+    ],
+    "name": "typescript-jsx-reads-a-function-keyword-as-any-braced-language",
+    "path": "tests/cart_test.tsx",
+    "slices": [
+      {
+        "digest": "89769a50f31e814ece99c5164af46fcf",
+        "function": "totalIsThree",
+        "mark": 5,
+        "part": "function helper() {\n  return 3;\n}\nfunction totalIsThree() {\n  helper();\n}\n\n\n// spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "function helper() {\n  return 3;\n}\n\n// spe\u0063: shop/total [unit]\nfunction totalIsThree() {\n  helper();\n}\n\nfunction other() {}\n"
+  },
+  {
+    "marks": [
+      5
+    ],
+    "name": "javascript-jsx-reads-a-function-keyword-as-any-braced-language",
+    "path": "tests/cart_test.jsx",
+    "slices": [
+      {
+        "digest": "89769a50f31e814ece99c5164af46fcf",
+        "function": "totalIsThree",
+        "mark": 5,
+        "part": "function helper() {\n  return 3;\n}\nfunction totalIsThree() {\n  helper();\n}\n\n\n// spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "function helper() {\n  return 3;\n}\n\n// spe\u0063: shop/total [unit]\nfunction totalIsThree() {\n  helper();\n}\n\nfunction other() {}\n"
+  },
+  {
+    "marks": [
+      5
+    ],
+    "name": "c-plus-plus-cc-reads-a-function-keyword-as-any-braced-language",
+    "path": "tests/cart_test.cc",
+    "slices": [
+      {
+        "digest": "89769a50f31e814ece99c5164af46fcf",
+        "function": "totalIsThree",
+        "mark": 5,
+        "part": "function helper() {\n  return 3;\n}\nfunction totalIsThree() {\n  helper();\n}\n\n\n// spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "function helper() {\n  return 3;\n}\n\n// spe\u0063: shop/total [unit]\nfunction totalIsThree() {\n  helper();\n}\n\nfunction other() {}\n"
+  },
+  {
+    "marks": [
+      5
+    ],
+    "name": "c-plus-plus-cpp-reads-a-function-keyword-as-any-braced-language",
+    "path": "tests/cart_test.cpp",
+    "slices": [
+      {
+        "digest": "89769a50f31e814ece99c5164af46fcf",
+        "function": "totalIsThree",
+        "mark": 5,
+        "part": "function helper() {\n  return 3;\n}\nfunction totalIsThree() {\n  helper();\n}\n\n\n// spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "function helper() {\n  return 3;\n}\n\n// spe\u0063: shop/total [unit]\nfunction totalIsThree() {\n  helper();\n}\n\nfunction other() {}\n"
+  },
+  {
+    "marks": [
+      5
+    ],
+    "name": "c-header-reads-a-function-keyword-as-any-braced-language",
+    "path": "tests/cart_test.h",
+    "slices": [
+      {
+        "digest": "89769a50f31e814ece99c5164af46fcf",
+        "function": "totalIsThree",
+        "mark": 5,
+        "part": "function helper() {\n  return 3;\n}\nfunction totalIsThree() {\n  helper();\n}\n\n\n// spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "function helper() {\n  return 3;\n}\n\n// spe\u0063: shop/total [unit]\nfunction totalIsThree() {\n  helper();\n}\n\nfunction other() {}\n"
+  },
+  {
+    "marks": [
+      5
+    ],
+    "name": "objective-c-reads-a-function-keyword-as-any-braced-language",
+    "path": "tests/cart_test.m",
+    "slices": [
+      {
+        "digest": "89769a50f31e814ece99c5164af46fcf",
+        "function": "totalIsThree",
+        "mark": 5,
+        "part": "function helper() {\n  return 3;\n}\nfunction totalIsThree() {\n  helper();\n}\n\n\n// spe\u0063:  [unit]\n"
+      }
+    ],
+    "text": "function helper() {\n  return 3;\n}\n\n// spe\u0063: shop/total [unit]\nfunction totalIsThree() {\n  helper();\n}\n\nfunction other() {}\n"
   }
 ]

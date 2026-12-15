@@ -59,13 +59,16 @@ for graph, context and revision comparisons.
 Which files count and how their bytes are read are the same with or without a git repository:
 
 1. Walk the root. An entry counts when it is a regular file or a link to one. Do not follow links to
-   folders; a dead link, a socket and the like do not count. Never enter `.git`, nor a folder named
-   `.probata` at any depth (Probata's own state: the ledger, the runs, a nested project's too).
+   folders; a dead link, a socket and the like do not count. Never enter a folder named `.git`, nor one named `.probata` (Probata's own state: the ledger, the runs, a nested project's too), at any depth, and skip a file named `.git` (a worktree or a submodule has one).
 2. An ignore file decides what is left out. Read the `.gitignore` and the `.probataignore` of every
-   folder at or below the root (gitignore syntax), with or without a repository. The deeper
-   folder decides first. In one folder `.probataignore` outranks `.gitignore`, and in one file a later
-   line outranks an earlier one, so `!x` in a `.probataignore` counts again what a `.gitignore`
-   ignores, and a line in a `.probataignore` can ignore what a `!` of a `.gitignore` brings back.
+   folder at or below the root (gitignore syntax), with or without a repository. Decide in two
+   passes: first ask every `.probataignore` that applies to the entry, the deepest folder first;
+   only when none of them has a line that matches, ask the `.gitignore` files, the deepest folder
+   first. The first line that matches decides, a later line of one file outranking an earlier one,
+   and `!` counts the entry. So any `.probataignore`, in whatever folder, outranks every
+   `.gitignore`: `!x.log` in the root `.probataignore` counts `sub/x.log` although `sub/.gitignore`
+   ignores `*.log`, and `y.log` in `down/low/.probataignore` ignores a file that `down/.gitignore`
+   brings back with `!y.log`.
    As in git, nothing below an ignored folder counts, whatever a later line says. The user's global
    git ignore, `.git/info/exclude` and the ignore files above the root are not read, because they differ
    between machines.
@@ -121,10 +124,12 @@ Every ledger entry, whatever its kind, has one fingerprint: H(J(list)), where li
 Renaming a child so keeps its parent's review. The ledger stores the same list in `inputs`, with the real ids.
 
 The conformance corpus (`docs/contracts/conformance/`) is part of this contract. It holds inputs
-and the results every client must compute: canonical JSON, the files of a folder, the text of
-test functions and, for whole projects, the fingerprint and the inputs of each ledger entry for each role below.
-Where this chapter does not fix a detail, the corpus does; a client that disagrees with a case is wrong.
-Probata passes it in its own tests.
+and the results every client must compute: canonical JSON, the files of a folder, the marks of a text
+and the file as its digest takes it, the text of test functions and, for whole projects, the fingerprint
+and the inputs of each ledger entry for each role below. Where this chapter does not fix a detail, the
+corpus does; a client that disagrees with a case is wrong. Probata passes it in its own tests, and a
+test fails when the code tells apart a role, a language, a form of mark or a source of ignores that no
+case of the corpus holds.
 
 ### The meaning of a unit
 
@@ -136,7 +141,8 @@ Probata passes it in its own tests.
   A text is the characters the spec holds: a quoted text with `\"` and `\\` unescaped, a text between
   triple quotes exactly as written, newlines and indentation included. Before hashing, each `[[…]]` in a
   text is written `[[]]`: a reference is read by what it points to, so renaming the rule it names does
-  not reopen the rule that cites it.
+  not reopen the rule that cites it. This holds for the steps of the parents that a rule takes in its
+  meaning as for its own properties.
 * The **steps** of a rule are its `given` list read in order. A text that is not a table makes a step
   `{"text": <the text>}`. A text that is a table is written after the step before it, as the `table` of that
   step: its rows of cells, each a list of strings. A text is a table when, after dropping blank lines and
@@ -157,8 +163,20 @@ Probata passes it in its own tests.
 ### The digest of a file
 
 H of its bytes, after removing from its text the reference each `spec:` and `implements:` mark
-names (not the word before it nor the `[method]` after it): which rule a file marks is a link, not its
-content. A file that is not UTF-8 is hashed as it is.
+names: which rule a file marks is a link, not its content. Remove, line by line:
+
+* of a `spec:` mark (the line rules of reference §11), the reference word: the bytes from the first
+  non-space character after `spec:` up to the end of the word as the mark reads it, without the comment
+  closer or trailing punctuation that the mark leaves out. Not the word `spec:` before it, nor the
+  `[method]` after it. A word with a character no reference has is not a mark and stays. A line with
+  several marks loses each reference.
+* of an `implements:` mark, everything after `implements:` and the spaces that follow it, up to the end
+  of the line without trailing white space, a trailing `*/` or `-->` and the white space before them:
+  all its references and the white space between them go together, so `implements: a b` and
+  `implements: a` leave the same bytes.
+
+The removal is made in every file that is valid UTF-8, also one that coverage does not read marks in
+because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed as it is.
 
 ### What each entry rests on
 
@@ -169,13 +187,14 @@ content. A file that is not UTF-8 is hashed as it is.
     installed package the config is `{"uses": "<package>/<capability>"}`.
   * The digest of each file, by role: `test` (marks the unit for this method; a mark in a file the
     component exempts is a sample and marks nothing), `owned` (the component's: its `owns` paths less its
-    `owns not`; for `owns rest`, every file no other component owns that is not exempt and not a spec),
+    `owns not`; for `owns rest`, every file no other component owns that is not exempt and not a spec, less the component's
+    own `owns not`),
     `implementation` (marked `implements:` the unit, or one of its parents), `scope` (matches a scope of the
     unit, its parents or its component), `runner-input` (matches `inputs` or `selectors`) and `runner` (the
     executable). For a package also `package` (its files) and `shared` (files other than specs that match the
     package's selectors, or that no other component owns; when the unit has `implements:` marks, only those no
-    unit's marks assign). When the runner sets `suite`, `suite`: every file counted under no
-    other role, but the specs. A scope, an input or an asset that matches no file, a contract that is not
+    unit's marks assign). When the runner sets `suite`, `suite`: every file that counts under no
+    other role of this entry, the files of its `contract` roles included, but the specs. A scope, an input or an asset that matches no file, a contract that is not
     a file that counts, and a file that cannot be read are errors that stop the command (exit 2).
   * For each component this one `depends on`: `boundary` `<component>/<boundary>`, H(J) of the boundary's
     properties as an object, and `contract`, the digest of the contract file it names.
@@ -297,8 +316,10 @@ composition shop/buy = 6a6f507f561a81a49adca74f42e304bf [["child","","5b21d604d5
 
   Entries are newest first. Replace a same-fingerprint verdict locally. Write via a sibling temporary
   file and rename. Retain up to eight distinct fingerprints. Merge alternating
-  newest first from ours then theirs. For equal keys union evidence and prefer
-  unmet over incomplete over met. Never resolve an unreadable side by erasing it.
+  newest first from ours then theirs. Keep `inputs` on the newest entry of the result only. For equal
+  keys union evidence and prefer unmet over incomplete over met. A reader of an adequate, composition or
+  judgment file refuses `incomplete` as it refuses any other verdict that is not allowed there; a merge,
+  which does not know what kind of file it joins, accepts all three verdicts. Never resolve an unreadable side by erasing it.
   Two units whose ledger paths differ only by letter case would share a file on some systems:
   `check` refuses them (`P127`).
   See [ledger rules](../../specs/ledger.probata) and the Git integration test.

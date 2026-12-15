@@ -32,7 +32,7 @@ rule "Price" {
   verify: [unit]
 }
 SPEC
-printf '// spec: shop/price [unit]\n' > tests/price.rs
+printf '// %s shop/price [unit]\n' 'spec:' > tests/price.rs
 
 if "$probata" check > check.out 2>&1; then echo "check accepted the dangling reference"; exit 1; fi
 grep -q 'P093' check.out
@@ -40,7 +40,7 @@ grep -q 'P093' check.out
 "$probata" rename shop/price --to pay/price > rename.out
 grep -q 'shop/price -> pay/price' rename.out
 grep -q 'see \[\[pay/price\]\]' specs/shop.probata
-grep -q '^// spec: pay/price \[unit\]$' tests/price.rs
+grep -q '^// [s]pec: pay/price \[unit\]$' tests/price.rs
 "$probata" check
 
 if "$probata" rename shop/price --title Cost > refused.out 2>&1; then echo "retitling a rule that is gone was accepted"; exit 1; fi

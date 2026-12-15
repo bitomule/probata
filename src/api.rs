@@ -74,6 +74,7 @@ impl Workspace {
 
     /// Records a validator's judgement; returns the ledger file written.
     pub fn judge(&self, root: &Path, args: &verify::JudgeArgs) -> Result<PathBuf, String> {
+        self.ensure_current()?;
         verify::judge(&verify::context(&self.model, root)?, args)
     }
 

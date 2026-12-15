@@ -48,11 +48,11 @@ pub fn proposed_text(text: &str) -> String {
 }
 
 /// Decides from the text of ignore files which files the walk of a root skips, for a file that is
-/// not on disk (a proposed one, one of a commit). Same order as [`files`]: the deeper folder first,
-/// `.probataignore` before `.gitignore`.
+/// not on disk (a proposed one, one of a commit). Same order as [`files`]: every `.probataignore`
+/// first, the deeper folder first, and only then the `.gitignore` files in the same order.
 pub struct Ignores<'a> {
     text: Box<dyn Fn(&Path, &str) -> Option<String> + 'a>,
-    folders: std::cell::RefCell<HashMap<PathBuf, Vec<Gitignore>>>,
+    folders: std::cell::RefCell<HashMap<(PathBuf, String), Option<Gitignore>>>,
 }
 
 impl<'a> Ignores<'a> {
@@ -61,22 +61,17 @@ impl<'a> Ignores<'a> {
         Ignores { text: Box::new(text), folders: Default::default() }
     }
 
-    fn matchers(&self, folder: &Path) -> Vec<Gitignore> {
+    fn matcher(&self, folder: &Path, name: &str) -> Option<Gitignore> {
         let mut folders = self.folders.borrow_mut();
         folders
-            .entry(folder.to_path_buf())
+            .entry((folder.to_path_buf(), name.to_string()))
             .or_insert_with(|| {
-                [IGNORE_FILE, ".gitignore"]
-                    .iter()
-                    .filter_map(|name| {
-                        let text = (self.text)(folder, name)?;
-                        let mut builder = GitignoreBuilder::new(if folder.as_os_str().is_empty() { Path::new(".") } else { folder });
-                        text.lines().for_each(|line| {
-                            let _ = builder.add_line(None, line);
-                        });
-                        builder.build().ok()
-                    })
-                    .collect()
+                let text = (self.text)(folder, name)?;
+                let mut builder = GitignoreBuilder::new(if folder.as_os_str().is_empty() { Path::new(".") } else { folder });
+                text.lines().for_each(|line| {
+                    let _ = builder.add_line(None, line);
+                });
+                builder.build().ok()
             })
             .clone()
     }
@@ -96,8 +91,9 @@ impl<'a> Ignores<'a> {
     }
 
     fn ignored(&self, entry: &Path, is_dir: bool) -> bool {
-        for folder in entry.ancestors().skip(1) {
-            for matcher in self.matchers(folder) {
+        for name in [IGNORE_FILE, ".gitignore"] {
+            for folder in entry.ancestors().skip(1) {
+                let Some(matcher) = self.matcher(folder, name) else { continue };
                 let verdict = matcher.matched(entry, is_dir);
                 if verdict.is_whitelist() {
                     return false;
@@ -196,9 +192,10 @@ pub fn walk(root: &Path, enter: impl Fn(&OsStr) -> bool + Send + Sync + 'static)
 /// except:
 ///
 /// - what a `.gitignore` or a `.probataignore` at or below `root` ignores, with a `.gitignore` read
-///   with no repository too. The deeper folder decides first; in one folder `.probataignore`
-///   outranks `.gitignore`, and in one file a later line outranks an earlier one, so a `!` line of
-///   `.probataignore` counts again what a `.gitignore` ignores. The user's global git ignore,
+///   with no repository too. Every `.probataignore` outranks every `.gitignore`, wherever each is;
+///   among files of one name the deeper folder decides first, and in one file a later line
+///   outranks an earlier one, so a `!` line of any `.probataignore` counts again what a
+///   `.gitignore` ignores. The user's global git ignore,
 ///   `.git/info/exclude` and the ignore files above `root` are not read: they differ between
 ///   machines;
 /// - the names of [`DEFAULT_EXCLUSIONS`], unless a `.probataignore` names them with `!`;
@@ -381,8 +378,12 @@ pub(crate) mod tests {
             ("sub/.gitignore", "!drop.log\n"),
             ("deep/.probataignore", "*.rs\n"),
             ("deep/.gitignore", "!a.rs\n"),
+            ("up/.probataignore", "!x.log\n"),
+            ("up/low/.gitignore", "*.log\n"),
+            ("down/.gitignore", "*.log\n"),
+            ("down/low/.probataignore", "y.log\n"),
         ]);
-        let names = ["keep.log", "drop.log", "build/out.txt", "sub/drop.log", "sub/other.log", "deep/a.rs", "deep/b.txt", "plain.txt"];
+        let names = ["up/low/x.log", "up/low/z.log", "down/low/y.log", "down/low/z.log", "keep.log", "drop.log", "build/out.txt", "sub/drop.log", "sub/other.log", "deep/a.rs", "deep/b.txt", "plain.txt"];
         for name in names {
             tree.put(name, b"");
         }
@@ -391,5 +392,22 @@ pub(crate) mod tests {
         for name in names {
             assert_eq!(ignores.skips(Path::new(name)), !walked.contains(&name.to_string()), "{name}");
         }
+    }
+
+    #[test]
+    fn any_probataignore_outranks_any_gitignore_whichever_folder_holds_each() {
+        let tree = Tree::new("cross", &[
+            ("up/.probataignore", "!x.log\n"),
+            ("up/low/.gitignore", "*.log\n"),
+            ("up/low/x.log", ""),
+            ("up/low/z.log", ""),
+            ("down/.gitignore", "!y.log\n"),
+            ("down/low/.probataignore", "y.log\n"),
+            ("down/low/y.log", ""),
+        ]);
+        let counted = counted(&tree);
+        assert!(counted.contains(&"up/low/x.log".to_string()));
+        assert!(!counted.contains(&"up/low/z.log".to_string()));
+        assert!(!counted.contains(&"down/low/y.log".to_string()));
     }
 }

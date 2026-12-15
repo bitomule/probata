@@ -49,6 +49,9 @@ pub struct Limits {
     pub hang: Duration,
 }
 
+/// The settings of a runner that mean something to Probata; any other is part of its config as written.
+pub const RUNNER_SETTINGS: &[&str] = &["inputs", "selectors", "suite", "timeout", "hang"];
+
 fn limits(d: &RunnerDecl) -> Result<Limits, String> {
     let config = crate::rules::props_json(&d.settings);
     Ok(Limits {
@@ -270,7 +273,8 @@ pub struct Judgment {
 
 pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, String> {
     let mut meaning = verify::rule_hash(r);
-    let background = crate::rules::background(c, r);
+    let mut background = crate::rules::background(c, r);
+    background.iter_mut().for_each(crate::links::blank_references_in);
     if !background.is_empty() {
         meaning = digest(json!([meaning, background]));
     }
@@ -485,7 +489,8 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         }
         roles.push(("runner", d.path.clone()));
         if runs_suite(d) {
-            let counted: BTreeSet<String> = roles.iter().map(|(_, f)| f.clone()).collect();
+            let mut counted: BTreeSet<String> = roles.iter().map(|(_, f)| f.clone()).collect();
+            counted.extend(contracts(cx, c).into_iter().filter_map(|(_, b)| crate::boundaries::contract(b)));
             roles.extend(cx.files.iter()
                 .filter(|f| !f.starts_with(".probata/") && !f.ends_with(".probata") && !counted.contains(*f))
                 .map(|f| ("suite", f.clone())));

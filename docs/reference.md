@@ -1107,7 +1107,9 @@ An unknown reference is `C011`. An implementation link is not a test: it supplie
 only tells `context` and `graph` which code a rule rests on.
 
 Marks are read from every file that counts under the coverage root, except `.probata` files, files
-larger than 4 MiB, and files containing a NUL byte.
+larger than 4 MiB, and files containing a NUL byte. The fingerprint of a file is another matter:
+it leaves the references of marks out of every file that is valid UTF-8, those too ([ledger](#14-ledger),
+the digest of a file).
 
 ## 12. Coverage
 
@@ -1314,9 +1316,10 @@ Which files count and how their bytes are read are the same with or without a gi
 
 1. Walk the root. Skip `.git`. Do not follow symbolic links; a link to a regular file counts, any other
    entry does not. A file matched by a `.gitignore` or a `.probataignore` (gitignore syntax) at or
-   below the root does not count. A deeper file wins over a shallower one and a later line over an
-   earlier one, in either file, and `.probataignore` wins over `.gitignore` in the same folder: a
-   `!x` line in `.probataignore` counts a file `.gitignore` ignores. A folder that is ignored is
+   below the root does not count. Every `.probataignore` outranks every `.gitignore`, in whatever
+   folder each is: ask the `.probataignore` files first and the `.gitignore` files after, the deepest
+   folder first in each, and the first matching line decides (a later line of one file outranks an
+   earlier one). `!x` in a `.probataignore` counts a file a `.gitignore` ignores. A folder that is ignored is
    never entered, so nothing under it can be brought back. The user's global git ignore, `.git/info/exclude` and ignore files
    above the root are not read, because they differ between machines. A file that is not on disk
    does not count, whatever git holds. Folders named `.probata` (the state of Probata: ledger,

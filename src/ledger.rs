@@ -51,8 +51,15 @@ pub struct Input {
 #[derive(Debug, Clone, Default)]
 pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 
+/// Every role an input of a fingerprint can have: the conformance corpus holds a case of each.
+pub const ROLES: &[&str] = &[
+    "meaning", "method", "test", "owned", "implementation", "scope", "runner-input", "runner", "package", "shared", "suite", "boundary", "contract",
+    "selection", "test-function", "selection-file", "criteria", "evidence", "code", "parent", "child",
+];
+
 impl Inputs {
     pub fn add(&mut self, role: &str, id: impl Into<String>, digest: impl Into<String>) {
+        debug_assert!(ROLES.contains(&role), "`{role}` is not in ledger::ROLES: add it, and a case of it to the corpus");
         self.0.insert((role.into(), id.into()), digest.into());
     }
 
@@ -121,13 +128,19 @@ pub fn check(entry: &JudgedEntry) -> Result<(), String> {
     }
 }
 
-/// A judged entry, refused when its format or a verdict is not one Probata knows.
+/// A judged entry (adequate, composition or judgment), refused when its format or a verdict is not
+/// one Probata knows, or when it is `incomplete`, which only a method check can be.
 pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
     if !path.try_exists().map_err(|e| format!("{}: {e}", path.display()))? {
         return Ok(JudgedEntry { format: FORMAT, entries: vec![] });
     }
     let entry: JudgedEntry = read(path)?;
-    check(&entry).map_err(|why| format!("{}: not a ledger entry Probata can read: {why}", path.display()))?;
+    check(&entry)
+        .and_then(|()| match entry.entries.iter().any(|j| j.verdict == "incomplete") {
+            true => Err("`incomplete` is a verdict of a method check only".into()),
+            false => Ok(()),
+        })
+        .map_err(|why| format!("{}: not a ledger entry Probata can read: {why}", path.display()))?;
     Ok(entry)
 }
 
@@ -170,6 +183,7 @@ pub fn join_judged(ours: &JudgedEntry, theirs: &JudgedEntry) -> JudgedEntry {
             }
         }
     }
+    entries.iter_mut().skip(1).for_each(|e| e.inputs.clear());
     JudgedEntry { format: FORMAT, entries }
 }
 
@@ -378,9 +392,24 @@ mod tests {
         assert!(read_judged(&path).unwrap_err().ends_with("not a ledger entry Probata can read: format 2 is not 1"));
         std::fs::write(&path, entry(1, "weird")).unwrap();
         assert!(read_judged(&path).unwrap_err().ends_with("`weird` is not a verdict"));
+        std::fs::write(&path, entry(1, "incomplete")).unwrap();
+        assert!(read_judged(&path).unwrap_err().ends_with("`incomplete` is a verdict of a method check only"));
         std::fs::write(&path, entry(1, "met")).unwrap();
         assert_eq!(read_judged(&path).unwrap().entries.len(), 1);
         assert_eq!(read_judged(&dir.join("none.json")).unwrap(), JudgedEntry { format: FORMAT, entries: vec![] });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    #[test]
+    fn a_merge_keeps_the_inputs_of_the_newest_entry_only() {
+        let input = |id: &str| Input { role: "owned".into(), id: id.into(), digest: "d".into() };
+        let entry = |fingerprint: &str, id: &str| Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![input(id)] };
+        let ours = JudgedEntry { format: FORMAT, entries: vec![entry("a", "a.rs")] };
+        let theirs = JudgedEntry { format: FORMAT, entries: vec![entry("b", "b.rs")] };
+        let joined = join_judged(&ours, &theirs);
+        assert_eq!(joined.entries.iter().map(|e| e.fingerprint.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(joined.entries[0].inputs, vec![input("a.rs")]);
+        assert!(joined.entries[1].inputs.is_empty());
     }
 }

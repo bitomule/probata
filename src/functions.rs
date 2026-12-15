@@ -19,12 +19,20 @@ struct Function {
 
 const KEYWORDS: [&str; 5] = ["fn", "func", "def", "function", "macro_rules!"];
 
+/// The extensions of the languages whose functions end where their braces balance.
+pub const BRACED: &[&str] = &["rs", "swift", "go", "js", "mjs", "ts", "tsx", "jsx", "kt", "java", "c", "cc", "cpp", "h", "m"];
+
+/// The extensions of the languages whose functions end where their indentation does.
+pub const INDENTED: &[&str] = &["py"];
+
 fn braces(path: &str) -> Option<bool> {
     let ext = path.rsplit_once('.').map(|x| x.1)?;
-    match ext {
-        "rs" | "swift" | "go" | "js" | "mjs" | "ts" | "tsx" | "jsx" | "kt" | "java" | "c" | "cc" | "cpp" | "h" | "m" => Some(true),
-        "py" => Some(false),
-        _ => None,
+    if BRACED.contains(&ext) {
+        Some(true)
+    } else if INDENTED.contains(&ext) {
+        Some(false)
+    } else {
+        None
     }
 }
 

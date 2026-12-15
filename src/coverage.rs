@@ -13,7 +13,13 @@ use crate::model::Model;
 
 /// `spec:` must follow one of these comment openers on its line. `//!` and `/*!` are Rust's
 /// inner doc comments (`///` and `/**` already end in an opener); `#!` is a shebang, not one.
-const COMMENT_OPENERS: &[&str] = &["//", "//!", "#", "--", "/*", "/*!", "*", "<!--", ";"];
+pub const COMMENT_OPENERS: &[&str] = &["//", "//!", "#", "--", "/*", "/*!", "*", "<!--", ";"];
+
+/// What may close the comment of a mark, right after its reference.
+pub const MARK_CLOSERS: &[&str] = &["*/", "-->"];
+
+/// What a sentence may put after the reference of a mark, besides a closing `/`.
+pub const MARK_PUNCTUATION: &[char] = &['.', ',', ';', ':', ')'];
 
 // ---------- globs ----------
 
@@ -37,16 +43,16 @@ fn segments(p: &[&str], s: &[&str]) -> bool {
     match (p.first(), s.first()) {
         (None, None) => true,
         (Some(&"**"), _) => (0..=s.len()).any(|k| segments(&p[1..], &s[k..])),
-        (Some(pp), Some(ss)) => wildcard(pp.as_bytes(), ss.as_bytes()) && segments(&p[1..], &s[1..]),
+        (Some(pp), Some(ss)) => wildcard(&pp.chars().collect::<Vec<_>>(), &ss.chars().collect::<Vec<_>>()) && segments(&p[1..], &s[1..]),
         _ => false,
     }
 }
 
-fn wildcard(p: &[u8], s: &[u8]) -> bool {
+fn wildcard(p: &[char], s: &[char]) -> bool {
     match (p.first(), s.first()) {
         (None, None) => true,
-        (Some(b'*'), _) => wildcard(&p[1..], s) || (!s.is_empty() && wildcard(p, &s[1..])),
-        (Some(b'?'), Some(_)) => wildcard(&p[1..], &s[1..]),
+        (Some('*'), _) => wildcard(&p[1..], s) || (!s.is_empty() && wildcard(p, &s[1..])),
+        (Some('?'), Some(_)) => wildcard(&p[1..], &s[1..]),
         (Some(a), Some(b)) if a == b => wildcard(&p[1..], &s[1..]),
         _ => false,
     }
@@ -90,8 +96,8 @@ fn spec_words(line: &str) -> Vec<(usize, &str, &str)> {
         let start = line.len() - rest.len();
         // The mark is the next word, without a comment closer or sentence punctuation after it.
         let word = rest.split_whitespace().next().unwrap_or_default();
-        let word = word.strip_suffix("*/").or_else(|| word.strip_suffix("-->")).unwrap_or(word);
-        let word = word.trim_end_matches(['.', ',', ';', ':', ')']).trim_end_matches('/');
+        let word = MARK_CLOSERS.iter().find_map(|closer| word.strip_suffix(closer)).unwrap_or(word);
+        let word = word.trim_end_matches(MARK_PUNCTUATION).trim_end_matches('/');
         if !word.is_empty() {
             out.push((start, word, rest));
         }
@@ -528,6 +534,13 @@ pub fn print(rep: &Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_mark_matches_one_character_not_one_byte() {
+        assert!(path_matches("src/caf?.rs", "src/café.rs"));
+        assert!(path_matches("src/?.rs", "src/é.rs"));
+        assert!(!path_matches("src/??.rs", "src/é.rs"));
+    }
 
     #[test]
     fn globs() {

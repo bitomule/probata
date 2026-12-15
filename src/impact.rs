@@ -8,13 +8,18 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const IMPLEMENTATION: &str = "@implements";
 pub type Index = BTreeMap<String, BTreeSet<String>>;
 
+/// What an `implements:` mark may follow, with more of the same characters allowed after it
+/// (`///`, `/**`, `##`).
+pub const OPENERS: &[&str] = &["//!", "//", "#", "--", "/*!", "/*", "*", "<!--", ";"];
+
 /// The references of a line's `implements:` mark, and where they start in the line.
 fn implements_refs(line: &str) -> Option<(usize, &str)> {
     let trimmed = line.trim_start();
-    let rest = ["//!", "//", "#", "--", "/*!", "/*", "*", "<!--", ";"]
+    let rest = OPENERS
         .iter()
         .find_map(|prefix| trimmed.strip_prefix(prefix)?.trim_start_matches(['/', '*', '!', '#', '-', ';']).trim_start().strip_prefix("implements:"))?;
-    let rest = rest.trim_end().trim_end_matches("*/").trim_end_matches("-->").trim();
+    let rest = rest.trim_end();
+    let rest = crate::coverage::MARK_CLOSERS.iter().fold(rest, |rest, closer| rest.trim_end_matches(closer)).trim();
     Some((rest.as_ptr() as usize - line.as_ptr() as usize, rest))
 }
 

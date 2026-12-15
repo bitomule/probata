@@ -103,7 +103,7 @@ assert missing() == {"unit"}
 test.write_text(f"{marker} [unit]\n")
 assert missing() == {"cli"}
 
-# spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/follow-edits-to-tracked-tests [cli]
+# spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/follow-edits-to-tests [cli]
 test.write_text(f"\n\n{marker} [unit]\n{marker} [cli]\n")
 assert missing() == set()
 items = json.loads(run(1, "validate", "--list", "--json"))["items"]
