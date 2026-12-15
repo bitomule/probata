@@ -223,7 +223,7 @@ fn ledger_moves(root: &Path, from: &str, to: &str) -> Result<Vec<(PathBuf, PathB
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -250,11 +250,11 @@ pub(crate) mod tests {
         assert_eq!(retitled(text, Path::new("shop.probata"), 2, "New \"two\"").unwrap(), "component shop;\nrule \"New \\\"two\\\"\" { # kept\n");
     }
 
-    pub(crate) const SHOP: &str = "component shop {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n\n  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n";
+    pub const SHOP: &str = "component shop {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n\n  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n";
 
     const LEDGER: &str = "{\"format\":1,\"entries\":[]}";
 
-    pub(crate) fn fingerprints(root: &Path, specs: &[PathBuf], reference: &str) -> Vec<String> {
+    pub fn fingerprints(root: &Path, specs: &[PathBuf], reference: &str) -> Vec<String> {
         let ws = crate::load(specs, root);
         let cx = crate::verify::context(&ws.model, root).unwrap();
         let (comp, _) = reference.split_once('/').unwrap();

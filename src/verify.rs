@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::coverage::{self, path_matches};
-use crate::ledger::{self, JudgedEntry, Judgement};
+use crate::ledger::{self, Judgement};
 use crate::model::{Component, Machine, Model, Rule};
 
 fn hash(bytes: &[u8]) -> String {
@@ -65,7 +65,7 @@ pub fn event_hash(m: &Machine, event: &str) -> String {
 
 /// A file's text as it is hashed, with the references of its marks left out; `None` when it is
 /// not readable text.
-pub(crate) fn hashed_text(root: &Path, f: &str) -> Option<String> {
+pub fn hashed_text(root: &Path, f: &str) -> Option<String> {
     String::from_utf8(without_mark_references(std::fs::read(root.join(f)).ok()?)).ok()
 }
 
@@ -240,7 +240,7 @@ impl Context<'_> {
     }
 
     /// The versioned files other components own.
-    pub(crate) fn foreign_owned(&self, c: &Component) -> Rc<std::collections::HashSet<String>> {
+    pub fn foreign_owned(&self, c: &Component) -> Rc<std::collections::HashSet<String>> {
         if let Some(v) = self.foreign.borrow().get(&c.id) {
             return v.clone();
         }
@@ -251,7 +251,7 @@ impl Context<'_> {
     }
 
     /// The versioned files a component owns.
-    pub(crate) fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
+    pub fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
         if let Some(v) = self.owned.borrow().get(&c.id) {
             return v.clone();
         }
@@ -287,7 +287,7 @@ impl Context<'_> {
     }
 
     /// The hash of a versioned file, as every fingerprint reads it.
-    pub(crate) fn file_hash(&self, f: &str) -> String {
+    pub fn file_hash(&self, f: &str) -> String {
         if let Some(memo) = self.hashes.borrow_mut().as_mut() {
             return memo.entry(f.to_string()).or_insert_with(|| file_hash(&self.root, f)).clone();
         }
@@ -379,7 +379,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
         k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition, or judgment with --method")),
     };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
-    let mut entry: JudgedEntry = ledger::read(&path)?;
+    let mut entry = ledger::read_judged(&path)?;
     ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs });
     ledger::write(&path, &entry)?;
     let runs = cx.root.join(".probata/runs");
@@ -425,7 +425,7 @@ pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
 }
 
 /// The evaluation of a unit's methods; none for a parent rule that only groups its children.
-pub(crate) fn evaluation(cx: &Context, c: &Component, reference: &str) -> Result<Option<crate::methods::Evaluation>, String> {
+pub fn evaluation(cx: &Context, c: &Component, reference: &str) -> Result<Option<crate::methods::Evaluation>, String> {
     if let Some(r) = find_rule(cx.model, reference) {
         return match r.methods() {
             Some(_) => crate::methods::evaluate(cx, c, r).map(Some),
@@ -528,12 +528,12 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
     use std::process::Command;
 
     /// A git repository (files staged, nothing committed) holding `files`, in a fresh folder.
-    pub(crate) fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    pub fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
         let base = std::env::var("TEST_TMPDIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
         let root = base.join(format!("probata-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -547,7 +547,7 @@ pub(crate) mod tests {
         root
     }
 
-    pub(crate) fn stage(root: &Path, args: &[&str]) {
+    pub fn stage(root: &Path, args: &[&str]) {
         let ok = Command::new("git").arg("-C").arg(root).args(args).output().unwrap().status.success();
         assert!(ok, "git {args:?}");
     }
@@ -560,7 +560,7 @@ pub(crate) mod tests {
 
     /// Three components with hundreds of files, tests that cite across components, a mark with no
     /// space, one in a symlink, one in a binary file, one in production code and one naming nothing.
-    pub(crate) fn monorepo(name: &str) -> PathBuf {
+    pub fn monorepo(name: &str) -> PathBuf {
         let mut files: Vec<(String, String)> = vec![
             ("specs/suite.probata".into(), SUITE.into()),
             ("specs/shop.probata".into(), MONO_SHOP.into()),
@@ -585,7 +585,7 @@ pub(crate) mod tests {
         root
     }
 
-    pub(crate) fn monorepo_model(root: &Path) -> crate::Workspace {
+    pub fn monorepo_model(root: &Path) -> crate::Workspace {
         let ws = crate::load(&[root.join("specs")], root);
         assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
         ws
@@ -701,7 +701,7 @@ pub(crate) mod tests {
         let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()) };
         assert!(judge(&cx, &args("look", "person")).unwrap_err().contains("judged by agent"));
         let path = judge(&cx, &args("look", "agent")).unwrap();
-        let entry: JudgedEntry = ledger::read(&path).unwrap();
+        let entry: ledger::JudgedEntry = ledger::read(&path).unwrap();
         assert_eq!(entry.entries[0].evidence.len(), 1);
         assert!(entry.entries[0].evidence[0].starts_with("shots/a.png "));
         judge(&cx, &args("read", "agent")).unwrap();

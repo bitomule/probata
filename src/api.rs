@@ -1,0 +1,134 @@
+//! The operations a program runs over a read workspace. The command line calls these and only
+//! parses arguments and prints.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::changes::Baseline;
+use crate::diag::{Diagnostic, Severity};
+use crate::{Source, Workspace, changes, context, coverage, graph, ledger, lint, methods, rename, syntax, verify, view};
+
+/// What a verification ran and what it left.
+pub struct Verified {
+    pub runs: Vec<verify::FileRun>,
+    /// Every item not valid after the runs, as `validate` lists them.
+    pub remaining: Vec<verify::Item>,
+}
+
+impl Workspace {
+    pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diags.iter().filter(|d| d.severity == Severity::Error)
+    }
+
+    /// What `check` reports: the diagnostics of the specs, and, given the versioned files, the
+    /// warnings about validations that rest on far more than they verify.
+    pub fn check(&self, files: Option<&[String]>, limits: &lint::Limits) -> Vec<Diagnostic> {
+        let mut out = self.diags.clone();
+        out.extend(lint::check(&self.model, files, limits));
+        out.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
+        out
+    }
+
+    /// Every item that is not valid: checks to run and rules to judge. Runs nothing.
+    pub fn validate(&self, root: &Path) -> Result<Vec<verify::Item>, String> {
+        let cx = verify::context(&self.model, root)?;
+        cx.memoize_hashes();
+        verify::validate(&cx)
+    }
+
+    /// Runs the pending checks of each method through its runner and records each pass; `all`
+    /// runs every check. `report` also writes the results for CI to that file.
+    pub fn verify(&self, root: &Path, all: bool, report: Option<&Path>) -> Result<Verified, String> {
+        let cx = verify::context(&self.model, root)?;
+        let mut runs = vec![];
+        if !self.model.runners.is_empty() {
+            self.ensure_current()?;
+            runs.extend(methods::execute(&cx, all, self)?);
+        }
+        if !self.model.runners.is_empty() || report.is_some() {
+            self.ensure_current()?;
+            methods::report::publish(&verify::context(&self.model, root)?, report)?;
+        }
+        Ok(Verified { runs, remaining: self.remaining(root)? })
+    }
+
+    /// Records the results of a trusted CI report.
+    pub fn import(&self, root: &Path, report: &Path) -> Result<Verified, String> {
+        let cx = verify::context(&self.model, root)?;
+        let runs = methods::report::import(&cx, report, self)?;
+        Ok(Verified { runs, remaining: self.remaining(root)? })
+    }
+
+    fn remaining(&self, root: &Path) -> Result<Vec<verify::Item>, String> {
+        self.ensure_current()?;
+        let cx = verify::context(&self.model, root)?;
+        cx.memoize_hashes();
+        methods::remaining(&cx)
+    }
+
+    /// Records a validator's judgement; returns the ledger file written.
+    pub fn judge(&self, root: &Path, args: &verify::JudgeArgs) -> Result<PathBuf, String> {
+        verify::judge(&verify::context(&self.model, root)?, args)
+    }
+
+    /// Every rule as passed, failed, stale or not verified, from the ledger.
+    pub fn status(&self, root: &Path) -> Result<Vec<verify::RuleStatus>, String> {
+        let cx = verify::context(&self.model, root)?;
+        cx.memoize_hashes();
+        verify::status(&cx)
+    }
+
+    /// The graph (`probata.graph/0`); states need a git repository at `root`, else they are null.
+    pub fn graph(&self, root: &Path, base: Option<&Baseline>) -> Result<Value, String> {
+        let cx = verify::context(&self.model, root).ok();
+        graph::graph(&self.model, cx.as_ref(), base)
+    }
+
+    /// The views (`probata.views/0`), of one reference or all.
+    pub fn views(&self, root: &Path, only: Option<&str>, base: Option<&Baseline>) -> Value {
+        let cx = base.and_then(|_| verify::context(&self.model, root).ok());
+        view::views_against(&self.model, only, base, cx.as_ref())
+    }
+
+    /// What changed since `base`, by meaning: counts of new, changed, moved, renamed, removed
+    /// and unchanged items, and what that reopens when `root` is a git repository.
+    pub fn diff(&self, root: &Path, base: &Baseline) -> Value {
+        let cx = verify::context(&self.model, root).ok();
+        changes::summary(base, &self.model, cx.as_ref())
+    }
+
+    /// What applies to some code before working on it (`probata.context/0`).
+    pub fn context(&self, root: &Path, scope: &context::Scope) -> Result<Value, String> {
+        let cx = verify::context(&self.model, root).ok();
+        if let Some(cx) = &cx {
+            cx.memoize_hashes();
+        }
+        context::context(&self.model, root, &self.files, cx.as_ref(), scope)
+    }
+
+    /// Renames a rule, rewriting its marks and references and moving its ledger files.
+    pub fn rename(&self, root: &Path, from: &str, target: rename::Target) -> Result<rename::Report, String> {
+        let files = coverage::git_files(root)?;
+        rename::rename(&self.model, &self.files, root, &files, from, target)
+    }
+}
+
+/// The specs from `source` as the baseline of a comparison, labelled `rev`.
+pub fn baseline(source: &Source, paths: &[PathBuf], rev: &str) -> Result<Baseline, String> {
+    Ok(Baseline::from_sources(rev, &crate::sources(source, paths)?.0))
+}
+
+/// A spec's text in the canonical layout: comments, Unicode and the meaning are kept.
+pub fn format(text: &str) -> Result<String, Vec<Diagnostic>> {
+    let parsed = syntax::parse(text);
+    if !parsed.errors.is_empty() {
+        return Err(parsed.errors);
+    }
+    Ok(crate::fmt::format(&parsed))
+}
+
+/// The join of two versions of one ledger file, as `merge-ledger` writes it.
+pub fn merge_ledger(ours: &str, theirs: &str) -> Result<String, String> {
+    ledger::join_texts(ours, theirs)
+}

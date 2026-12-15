@@ -59,7 +59,7 @@ pub fn composition(cx: &Context, c: &Component, r: &Rule) -> Result<Composition,
         inputs.add(if i == 0 { "parent" } else { "child" }, if i == 0 { "rule".into() } else { s["ref"].as_str().unwrap_or_default().to_string() }, digest);
     }
     let fingerprint = inputs.fingerprint();
-    let entry: ledger::JudgedEntry = ledger::read(&path)?;
+    let entry = ledger::read_judged(&path)?;
     let state = match entry.entries.iter().find(|j| j.fingerprint == fingerprint) {
         Some(j) if j.verdict == "met" => "met",
         Some(_) => "unmet",

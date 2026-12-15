@@ -134,7 +134,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
         for comp in o.components.values() {
             for r in comp.rules.iter() {
                 let reference = format!("{}/{}", comp.id, r.id);
-                if changes::find_rule(model, &reference).is_some() || !wanted(&reference, &[]) {
+                if !changes::rule_gone(o, model, &reference) || !wanted(&reference, &[]) {
                     continue;
                 }
                 let mut v = rule_view(comp, r);

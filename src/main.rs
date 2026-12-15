@@ -1,41 +1,22 @@
-mod changes;
-mod context;
-mod coverage;
-mod diag;
-mod process;
-mod fmt;
-mod graph;
-mod lexer;
-mod lsp;
-mod model;
-mod methods;
-mod render;
-mod boundaries;
-mod functions;
-mod rename;
-mod ledger;
-mod syntax;
-mod timing;
-mod rules;
-mod links;
-mod verify;
-mod reviews;
-mod impact;
-mod view;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use diag::{Diagnostic, Severity};
-use model::{Builder, Model};
+mod lsp;
+
+use probata::diag::{self, Diagnostic, Severity};
+use probata::model::{self, Builder, Model};
+use probata::{changes, context, coverage, ledger, links, lint, rename, syntax, timing, verify};
+use probata::{Workspace, default_specs, load, spec_files};
 
 const USAGE: &str = "\
 probata — an open spec language
 
 usage:
-  probata check [paths…] [--root dir] [--against git-rev]
+  probata check [paths…] [--root dir] [--against git-rev] [--max-owned N]
                                 parse and lint every .probata file (default: specs/ or .); paths start at
-                                --root: the one folder given, or .
+                                --root: the one folder given, or .; warns when a component with checks
+                                owns more than N versioned files (default 200)
   probata fmt [--check] [paths…] rewrite files in the canonical layout; --check only lists them
   probata view [paths…] [--ref component[/id]] [--against git-rev] [--root dir]
                                 print the views of the model as JSON (probata.views/0); clients draw them.
@@ -77,135 +58,23 @@ usage:
                                 go to definition), for VS Code or any LSP editor
 ";
 
-/// Every `.probata` file under the given paths, sorted, skipping hidden dirs and `target`.
-fn spec_files(paths: &[PathBuf]) -> Vec<PathBuf> {
-    fn walk(p: &Path, out: &mut Vec<PathBuf>) {
-        if p.is_file() {
-            if p.extension().is_some_and(|e| e == "probata") {
-                out.push(p.to_path_buf());
-            }
-            return;
-        }
-        let Ok(rd) = std::fs::read_dir(p) else { return };
-        for e in rd.flatten() {
-            let path = e.path();
-            // The entry's type comes with the folder listing: a plain file costs no `stat`.
-            match e.file_type() {
-                // A linked folder inside a project is another view of files found elsewhere (Bazel's
-                // `bazel-*` links into its output tree): following it would read each spec twice.
-                Ok(t) if t.is_symlink() && path.is_dir() => continue,
-                Ok(t) if t.is_dir() => {
-                    let name = e.file_name();
-                    let name = name.to_string_lossy();
-                    if name.starts_with('.') || name == "target" || name == "node_modules" {
-                        continue;
-                    }
-                }
-                Ok(t) if t.is_file() => {
-                    if path.extension().is_some_and(|x| x == "probata") {
-                        out.push(path);
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-            walk(&path, out);
-        }
-    }
-    let mut out = vec![];
-    for p in paths {
-        walk(p, &mut out);
-    }
-    out.sort();
-    out.dedup();
-    out
-}
-
-pub struct Workspace {
-    pub model: Model,
-    pub diags: Vec<Diagnostic>,
-    pub files: Vec<PathBuf>,
-    spec_roots: Vec<PathBuf>,
-    source_hashes: Vec<blake3::Hash>,
-}
-
-/// Reads the specs under `paths`; runner paths start at `root`.
-pub fn load(paths: &[PathBuf], root: &Path) -> Workspace {
-    let files = spec_files(paths);
-    let mut sources = vec![];
-    let mut diags = vec![];
-    for f in &files {
-        let name = f.display().to_string();
-        match std::fs::read_to_string(f) {
-            Ok(s) => sources.push((name, s)),
-            Err(e) => {
-                let mut d = Diagnostic::error(Default::default(), "P000", format!("cannot read: {e}"));
-                d.file = name;
-                diags.push(d);
-            }
-        }
-    }
-    let (model, more) = analyze_at(&sources, root);
-    diags.extend(more);
-    diags.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
-    let source_hashes = sources.iter().map(|(_, text)| blake3::hash(text.as_bytes())).collect();
-    Workspace { model, diags, files, spec_roots: paths.to_vec(), source_hashes }
-}
-
-impl Workspace {
-    fn ensure_current(&self) -> Result<(), String> {
-        if spec_files(&self.spec_roots) != self.files || self.files.iter().zip(&self.source_hashes).any(|(file, expected)| {
-            std::fs::read(file).map_or(true, |s| blake3::hash(&s) != *expected)
-        }) {
-            return Err("specs changed during verification, run probata verify again".into());
-        }
-        Ok(())
-    }
-}
-
-/// Parses and checks a set of (name, source) pairs as one workspace.
-pub fn analyze(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
-    analyze_at(sources, Path::new("."))
-}
-
-/// Parses and checks a set of (name, source) pairs as one workspace; the runner packages it
-/// names are read from `root`.
-pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diagnostic>) {
-    let mut model = Model::default();
-    let mut diags = vec![];
-    for (name, src) in sources {
-        let parsed = syntax::parse(src);
-        for mut d in parsed.errors.clone() {
-            d.file = name.clone();
-            diags.push(d);
-        }
-        let mut b = Builder::new(&mut model, name);
-        b.file(&parsed);
-        diags.extend(b.diags);
-    }
-    diags.extend(links::resolve_adrs(&mut model));
-    diags.extend(model::check_components(&model));
-    diags.extend(links::check(&model));
-    diags.extend(methods::package::load(&mut model, root));
-    diags.extend(rules::check(&model));
-    diags.extend(boundaries::check(&model));
-    timing::mark("parse and check specs");
-    (model, diags)
-}
-
-/// Select the project's own specs without loading nested sample projects.
-/// Explicit paths always win. Test discovery still uses the entire project root.
-fn default_specs(root: &Path) -> PathBuf {
-    let dir = root.join("specs");
-    if dir.is_dir() { dir } else { root.to_path_buf() }
-}
 
 fn cmd_check(args: &[String]) -> ExitCode {
     if args.last().is_some_and(|s|s=="--against") {
         eprintln!("--against requires a revision");
         return ExitCode::from(2);
     }
-    let (opts, _, pos) = options(args, &["--root", "--against"], &[]);
+    let (opts, _, pos) = options(args, &["--root", "--against", "--max-owned"], &[]);
+    let mut limits = lint::Limits::default();
+    if let Some((_, n)) = opts.iter().find(|(k, _)| k == "--max-owned") {
+        match n.parse() {
+            Ok(n) => limits.owned_files = n,
+            Err(_) => {
+                eprintln!("--max-owned takes a number of files");
+                return ExitCode::from(2);
+            }
+        }
+    }
     let mut paths: Vec<PathBuf> = pos.iter().map(PathBuf::from).collect();
     // Paths start at the root: --root, else the one folder given, else here.
     let root = match (opts.iter().find(|(f, _)| f == "--root"), paths.as_slice()) {
@@ -252,11 +121,14 @@ fn cmd_check(args: &[String]) -> ExitCode {
         eprintln!("no .probata files found");
         return ExitCode::from(2);
     }
-    for d in &ws.diags {
+    // Outside a git repository there are no versioned files to count: W112 needs them.
+    let versioned = coverage::git_files(&root).ok();
+    let diags = ws.check(versioned.as_deref(), &limits);
+    for d in &diags {
         println!("{d}");
     }
-    let errors = ws.diags.iter().filter(|d| d.severity == Severity::Error).count();
-    let warnings = ws.diags.len() - errors;
+    let errors = diags.iter().filter(|d| d.severity == Severity::Error).count();
+    let warnings = diags.len() - errors;
     let m = &ws.model;
     let count = |f: fn(&model::Component) -> usize| m.components.values().map(f).sum::<usize>();
     println!(
@@ -283,17 +155,18 @@ fn cmd_fmt(args: &[String]) -> ExitCode {
             failed += 1;
             continue;
         };
-        let parsed = syntax::parse(&src);
-        if !parsed.errors.is_empty() {
-            for mut d in parsed.errors {
-                d.file = f.display().to_string();
-                eprintln!("{d}");
+        let out = match probata::format(&src) {
+            Ok(out) => out,
+            Err(errors) => {
+                for mut d in errors {
+                    d.file = f.display().to_string();
+                    eprintln!("{d}");
+                }
+                eprintln!("{}: not formatted, fix the syntax first", f.display());
+                failed += 1;
+                continue;
             }
-            eprintln!("{}: not formatted, fix the syntax first", f.display());
-            failed += 1;
-            continue;
-        }
-        let out = fmt::format(&parsed);
+        };
         if out != src {
             changed += 1;
             if check {
@@ -328,8 +201,7 @@ fn cmd_view(args: &[String]) -> ExitCode {
         Ok(b) => b,
         Err(code) => return code,
     };
-    let cx = base.as_ref().and_then(|_| verify::context(&ws.model, &root).ok());
-    let v = view::views_against(&ws.model, only.as_deref(), base.as_ref(), cx.as_ref());
+    let v = ws.views(&root, only.as_deref(), base.as_ref());
     if v["views"].as_array().is_some_and(|a| a.is_empty()) {
         eprintln!("no views match {}", only.unwrap_or_default());
         return ExitCode::FAILURE;
@@ -431,9 +303,9 @@ fn load_checked(specs: &[PathBuf], root: &Path) -> Option<Workspace> {
     None
 }
 
-/// The model, root and verification context shared by verify, judge and status.
-fn verification<'a>(ws: &'a Workspace, root: &Path) -> Result<verify::Context<'a>, ExitCode> {
-    verify::context(&ws.model, root).map_err(|e| {
+/// Verify, judge, validate and status need the files git tracks under the root: exit 2 without.
+fn verification(ws: &Workspace, root: &Path) -> Result<(), ExitCode> {
+    verify::context(&ws.model, root).map(|_| ()).map_err(|e| {
         eprintln!("{e}");
         ExitCode::from(2)
     })
@@ -457,29 +329,20 @@ fn cmd_verify(args: &[String]) -> ExitCode {
     let export = io.first().filter(|(k,_)|k=="--report").map(|(_,p)| Path::new(p));
     let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
-    let cx = match verification(&ws, &root) {
-        Ok(c) => c,
-        Err(code) => return code,
-    };
+    if let Err(code) = verification(&ws, &root) {
+        return code;
+    }
     let all = on.iter().any(|x| x == "--all");
     if args.iter().any(|a| a=="--bundle") {
         eprintln!("verify writes .probata/runs/results.json automatically");
         return ExitCode::from(2);
     }
-    let execute = || -> Result<Vec<verify::FileRun>, String> {
-        let mut runs = vec![];
-        if !ws.model.runners.is_empty() {
-            ws.ensure_current()?;
-            runs.extend(methods::execute(&cx, all, &ws)?);
-        }
-        if !ws.model.runners.is_empty() || export.is_some() {
-            ws.ensure_current()?;
-            methods::report::publish(&verify::context(&ws.model, &root)?, export)?;
-        }
-        Ok(runs)
+    let verified = match import {
+        Some(path) => ws.import(&root, path),
+        None => ws.verify(&root, all, export),
     };
-    let runs = match import.map_or_else(execute, |path| methods::report::import(&cx,path,&ws)) {
-        Ok(r) => r,
+    let probata::Verified { runs, remaining } = match verified {
+        Ok(v) => v,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::FAILURE;
@@ -495,19 +358,11 @@ fn cmd_verify(args: &[String]) -> ExitCode {
     }
     let mut pending = false;
     if has_methods {
-        match ws.ensure_current().and_then(|_| verify::context(&ws.model, &root)).and_then(|current| {
-            current.memoize_hashes();
-            methods::remaining(&current)
-        }) {
-            Err(e) => { eprintln!("{e}"); return ExitCode::FAILURE; }
-            Ok(items) => {
-                for i in items {
-                    pending |= i.kind != "manual";
-                    print_item(&i);
-                }
-                if !pending { println!("all automated method checks and reviews passed"); }
-            }
+        for i in remaining {
+            pending |= i.kind != "manual";
+            print_item(&i);
         }
+        if !pending { println!("all automated method checks and reviews passed"); }
     }
     if pending || runs.iter().any(|r| !r.passed) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
@@ -521,10 +376,9 @@ fn cmd_judge(args: &[String]) -> ExitCode {
     };
     let (root, specs) = root_and_specs(&opts, specs);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
-    let cx = match verification(&ws, &root) {
-        Ok(c) => c,
-        Err(code) => return code,
-    };
+    if let Err(code) = verification(&ws, &root) {
+        return code;
+    }
     let a = verify::JudgeArgs {
         reference: reference.clone(),
         kind: get("--kind").unwrap_or_else(|| if get("--method").is_some() { "judgment".into() } else { String::new() }),
@@ -534,7 +388,7 @@ fn cmd_judge(args: &[String]) -> ExitCode {
         method: get("--method"),
         by: get("--by"),
     };
-    match verify::judge(&cx, &a) {
+    match ws.judge(&root, &a) {
         Ok(p) => {
             println!("judged {reference} {} {verdict}: {}", a.kind, p.display());
             ExitCode::SUCCESS
@@ -551,12 +405,10 @@ fn cmd_validate(args: &[String]) -> ExitCode {
     let why = on.iter().any(|o| o == "--why");
     let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::from(2) };
-    let cx = match verification(&ws, &root) {
-        Ok(c) => c,
-        Err(code) => return code,
-    };
-    cx.memoize_hashes();
-    let items = match verify::validate(&cx) {
+    if let Err(code) = verification(&ws, &root) {
+        return code;
+    }
+    let items = match ws.validate(&root) {
         Ok(i) => i,
         Err(e) => {
             eprintln!("{e}");
@@ -602,12 +454,10 @@ fn cmd_status(args: &[String]) -> ExitCode {
     let (opts, on, pos) = options(args, &["--root"], &["--json", "--strict"]);
     let (root, specs) = root_and_specs(&opts, &pos);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
-    let cx = match verification(&ws, &root) {
-        Ok(c) => c,
-        Err(code) => return code,
-    };
-    cx.memoize_hashes();
-    let rows = match verify::status(&cx) {
+    if let Err(code) = verification(&ws, &root) {
+        return code;
+    }
+    let rows = match ws.status(&root) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
@@ -633,8 +483,7 @@ fn cmd_graph(args: &[String]) -> ExitCode {
         Err(code) => return code,
     };
     // States need the files git tracks; outside a repository the graph has none.
-    let cx = verify::context(&ws.model, &root).ok();
-    match graph::graph(&ws.model, cx.as_ref(), base.as_ref()) {
+    match ws.graph(&root, base.as_ref()) {
         Ok(g) => {
             println!("{}", serde_json::to_string_pretty(&g).unwrap());
             ExitCode::SUCCESS
@@ -738,7 +587,7 @@ fn cmd_rename(args: &[String]) -> ExitCode {
     };
     let (root, specs) = root_and_specs(&opts, specs);
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
-    let result = coverage::git_files(&root).and_then(|files| rename::rename(&ws.model, &ws.files, &root, &files, from, target));
+    let result = ws.rename(&root, from, target);
     match result {
         Ok(report) => {
             println!("{} -> {}", report.from, report.to);
