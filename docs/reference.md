@@ -446,7 +446,7 @@ meaning.
 | `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
 | `criteria` | a non-empty list of non-blank texts | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
 | `crosses` | a non-empty list of quoted `boundary/name` or `component/boundary/name` | Optional. The operations, events or data of a boundary (§4) the rule promises. One that names nothing is `P142`; another component's needs `depends on` (`P091`). |
-| `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every tracked file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no tracked file stops `validate` (exit 2). |
+| `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every tracked file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no tracked file stops `validate` (exit 2). A file it matches that git tracks but that cannot be read from disk leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
 | `evidence` | a non-empty list of quoted paths or globs relative to the root, without `..` | The files a capture or a video judge looks at. Required when `verify` lists one, and only then (`P124`). |
 
 - **Tables** are triple-quoted text with one `| a | b |` row per line; every row has the same
@@ -1248,8 +1248,9 @@ git.
 - `format` is `1`. A file with any other field, or that is not JSON, is not a ledger file: the
   commands that read it fail.
 - `entries` holds the verdicts, newest first, each with its fingerprint, `met`, `unmet` or (for a
-  method check) `incomplete`, and the hash of every artifact the runner reported (empty for a
-  judgement).
+  method check) `incomplete`, and its `evidence`: for a method check, `blake3:<hash>` of every
+  artifact the runner reported; for a capture or video judgment, `<path> <digest>` of each
+  evidence file it judged; empty for any other judgement.
 - Only fingerprints: no dates, no names, no free text. Who ran what, and when, is in the commit.
 - Each file keeps the last 8 fingerprints. A new verdict at a fingerprint already listed replaces
   the earlier one.
