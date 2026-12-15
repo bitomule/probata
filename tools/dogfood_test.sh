@@ -18,6 +18,8 @@ import sys
 
 
 def run(expected, *args):
+    # A commit holds only what git has, so verification refuses a spec nobody added.
+    subprocess.run(["git", "add", "-N", "--", "*.probata"], capture_output=True)
     result = subprocess.run([sys.argv[1], *args], text=True, capture_output=True)
     if result.returncode != expected:
         raise AssertionError((args, result.returncode, result.stdout, result.stderr))

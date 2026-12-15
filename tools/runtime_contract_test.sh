@@ -6,6 +6,7 @@ import os, sys, tempfile, subprocess, json, pathlib
 P=pathlib.Path
 binary=P(sys.argv[1]).resolve()
 def run(*args,code=0,timing='0'):
+    subprocess.run(['git','add','-N','--','*.probata'],capture_output=True)
     p=subprocess.run([binary,*args],text=True,capture_output=True,env={**os.environ,'PROBATA_TIMING':timing})
     assert p.returncode==code,(args,p.returncode,p.stdout,p.stderr)
     return p

@@ -185,6 +185,7 @@ rule "Buy" { when: "Pay" then: "Deliver" verify: [unit] }
     descriptor=dict(name='sample',version='1',protocol='probata.methods/1',capabilities={})
     manifest=pkg/'extension.json'
     manifest.write_text(json.dumps(descriptor))
+    subprocess.run(['git','add','extensions','spec.probata'],check=True)
     assert 'P119' in cli(1,'check')
     descriptor['capabilities']['test']={key:key for key in ('resolve','run','evidence')}
     manifest.write_text(json.dumps(descriptor))
@@ -207,6 +208,7 @@ else:
 print(json.dumps(reply))
 ''')
         f.chmod(0o755)
+    subprocess.run(['git','add','extensions'],check=True)
     cli(1,'validate')
     assert pending()[0]['kind']=='adequate'
     assert json.loads(latest.read_text())['results'][0]['passed'] is True
