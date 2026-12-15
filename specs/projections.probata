@@ -75,6 +75,12 @@ rule "Reviewers can explore behavior and see what changed" {
       verify: [cli]
     }
 
+    rule "Tell a move and a rename from a change" {
+      when: "A rule keeps its meaning under a new title, or keeps its title and meaning under another parent or component"
+      then: "Mark it `renamed` or `moved` with its old reference in `was`, never as one removed and one new rule. A parent's rename renames its children. A new title with a new meaning is a removed and a new rule. Counts of rules give `moved` and `renamed`."
+      verify: [unit]
+    }
+
     rule "Compare rules and decisions" {
       when: "A rule's condition and an ADR change in an existing component"
       then: "Mark the changed rule and ADR in both graph and view with their previous fields. Count each change once and leave unrelated machine events unchanged."

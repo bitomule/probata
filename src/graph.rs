@@ -222,7 +222,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
                 changes::put(&mut v, ("removed", None));
                 components.push(v);
             }
-            for r in c.rules.iter().filter(|r| changes::find_rule(model, &format!("{}/{}", c.id, r.id)).is_none()) {
+            for r in c.rules.iter().filter(|r| changes::rule_gone(o, model, &format!("{}/{}", c.id, r.id))) {
                 let mut v = rule_json(c, r);
                 v["tests"] = json!([]);
                 v["state"] = Value::Null;
@@ -324,7 +324,7 @@ mod tests {
         assert_eq!(g["decisions"][0]["change"], json!("changed"));
         assert_eq!(g["decisions"][0]["was"], json!({ "body": "Buyers pay strangers." }));
         assert_eq!(g["components"][0]["change"], json!("unchanged"));
-        assert_eq!(g["against"]["counts"]["rules"], json!({ "new": 1, "changed": 1, "removed": 0, "unchanged": 1 }));
+        assert_eq!(g["against"]["counts"]["rules"], json!({ "new": 1, "changed": 1, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 1 }));
         assert_eq!(g["against"]["counts"]["decisions"], json!({ "new": 0, "changed": 1, "removed": 0, "unchanged": 0 }));
         // A removed rule stays in the graph with its old content.
         let gone = graph(&base.model, None, Some(&Baseline { rev: "HEAD".into(), model: after, errors: 0 })).unwrap();

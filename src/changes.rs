@@ -6,7 +6,7 @@
 //! it or editing a comment changes nothing. Removed items are kept, with their old content, so a
 //! client draws a change to the specs as marked sheets.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -18,9 +18,11 @@ use crate::verify::Context;
 
 pub type Fields = Map<String, Value>;
 
-fn git(args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+fn git(dir: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
     use std::io::Write as _;
     let mut child = Command::new("git")
+        .arg("-C")
+        .arg(dir)
         .args(args)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
@@ -42,34 +44,56 @@ fn git(args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// The `.probata` files under `paths` at `rev`, with their text, named as the working tree's files
-/// are (relative to the current directory), skipping the folders `check` skips. Three `git` calls
-/// whatever the number of files: the revision, the file list, and every file's text in one batch.
+/// A path as the file system resolves it, even when its last parts no longer exist on disk.
+fn resolved(p: &Path) -> Result<PathBuf, String> {
+    let mut tail = vec![];
+    let mut at = if p.as_os_str().is_empty() { Path::new(".") } else { p };
+    loop {
+        if let Ok(real) = at.canonicalize() {
+            return Ok(tail.iter().rev().fold(real, |acc: PathBuf, part| acc.join(part)));
+        }
+        let (Some(parent), Some(name)) = (at.parent(), at.file_name()) else {
+            return Err(format!("`{}` is not inside a folder git can read", p.display()));
+        };
+        tail.push(name.to_os_string());
+        at = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+    }
+}
+
+/// The `.probata` files under `paths` at `rev`, with their text, named as reading the folder names
+/// them (each given path joined with the file's place under it), skipping the folders `check`
+/// skips. Three `git` calls whatever the number of files: the revision, the file list, and every
+/// file's text in one batch. Nothing is checked out.
 pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<Vec<(String, String)>, String> {
-    let commit = git(&["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")], None).map_err(|_| format!("`{rev}` is not a revision git knows"))?;
+    let Some(first) = paths.first() else { return Ok(vec![]) };
+    let first = resolved(first)?;
+    let dir = if first.is_dir() { first.clone() } else { first.parent().map(Path::to_path_buf).unwrap_or(first.clone()) };
+    let top = PathBuf::from(String::from_utf8_lossy(&git(&dir, &["rev-parse", "--show-toplevel"], None)?).trim());
+    let top = top.canonicalize().unwrap_or(top);
+    let commit = git(&top, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")], None).map_err(|_| format!("`{rev}` is not a revision git knows"))?;
     let commit = String::from_utf8_lossy(&commit).trim().to_string();
-    let prefix = String::from_utf8_lossy(&git(&["rev-parse", "--show-prefix"], None)?).trim().to_string();
+    // Each given path: as given, and where it sits in the repository.
+    let mut given = vec![];
+    for p in paths {
+        let inside = resolved(p)?.strip_prefix(&top).map(Path::to_path_buf).map_err(|_| format!("`{}` is outside the repository at {}", p.display(), top.display()))?;
+        given.push((p.clone(), inside));
+    }
     let mut args: Vec<String> = ["ls-tree", "-r", "-z", "--full-name", "--name-only", &commit, "--"].map(String::from).to_vec();
-    args.extend(paths.iter().map(|p| p.display().to_string()));
-    let listed = git(&args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
-    let mut names: BTreeSet<String> = BTreeSet::new();
-    for name in String::from_utf8_lossy(&listed).split('\0').filter(|n| n.ends_with(".probata")) {
-        let skipped = Path::new(name).parent().into_iter().flat_map(|d| d.components()).any(|c| {
-            let s = c.as_os_str().to_string_lossy();
-            s.starts_with('.') || s == "target" || s == "node_modules"
-        });
+    args.extend(given.iter().map(|(_, inside)| if inside.as_os_str().is_empty() { ".".to_string() } else { inside.display().to_string() }));
+    let listed = git(&top, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
+    let mut names: BTreeMap<PathBuf, String> = BTreeMap::new();
+    for full in String::from_utf8_lossy(&listed).split('\0').filter(|n| n.ends_with(".probata")) {
+        let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, below))) else { continue };
+        let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
         if !skipped {
-            names.insert(name.to_string());
+            let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
+            names.insert(name, full.to_string());
         }
     }
-    let request: String = names.iter().map(|n| format!("{commit}:{n}\n")).collect();
-    let out = git(&["cat-file", "--batch"], Some(request.as_bytes()))?;
+    let request: String = names.values().map(|n| format!("{commit}:{n}\n")).collect();
+    let out = git(&top, &["cat-file", "--batch"], Some(request.as_bytes()))?;
     let texts = split_batch(&out)?;
-    Ok(names
-        .into_iter()
-        .zip(texts)
-        .map(|(n, t)| (n.strip_prefix(&prefix).map(str::to_string).unwrap_or(n), t))
-        .collect())
+    Ok(names.into_keys().map(|n| n.display().to_string()).zip(texts).collect())
 }
 
 /// The objects of `git cat-file --batch`: `<sha> <type> <size>\n<bytes>\n` each.
@@ -253,7 +277,69 @@ pub fn event_refs(m: &Model) -> Vec<(String, String, String)> {
 pub fn rule_mark(before: &Model, after: &Model, reference: &str) -> (&'static str, Option<Value>) {
     let b = find_rule(before, reference).map(|(_, r)| rule_meaning(r));
     let a = find_rule(after, reference).map(|(_, r)| rule_meaning(r));
+    if let (None, Some(_)) = (&b, &a) {
+        if let Some((old, kind)) = rule_pairs(before, after).remove(reference) {
+            let (o, n) = (find_rule(before, &old).expect("paired").1, find_rule(after, reference).expect("paired").1);
+            let mut was = Fields::new();
+            was.insert("ref".into(), json!(old));
+            if o.title != n.title {
+                was.insert("title".into(), json!(o.title));
+            }
+            if o.parent != n.parent {
+                was.insert("parent".into(), json!(o.parent));
+            }
+            return (kind, Some(Value::Object(was)));
+        }
+    }
     mark(b.as_ref(), a.as_ref())
+}
+
+/// The rules of `after` under a reference `before` lacks that `before` held under another one with
+/// the same meaning: new reference → (old reference, `renamed` or `moved`). A rule is `renamed`
+/// when it keeps its component and parent (a parent's rename renames its children too), and
+/// `moved` when it keeps its title under another parent or component.
+pub fn rule_pairs(before: &Model, after: &Model) -> BTreeMap<String, (String, &'static str)> {
+    let removed: Vec<String> = rule_refs(before).into_iter().filter(|r| find_rule(after, r).is_none()).collect();
+    let mut added: Vec<String> = rule_refs(after).into_iter().filter(|r| find_rule(before, r).is_none()).collect();
+    if removed.is_empty() || added.is_empty() {
+        return BTreeMap::new();
+    }
+    // Parents first, so a child compares its parent as it is called now.
+    added.sort_by_key(|r| r.matches('/').count());
+    let rest = |r: &Rule| {
+        let mut m = rule_meaning(r);
+        m.shift_remove("title");
+        m.shift_remove("parent");
+        m
+    };
+    let (mut pairs, mut taken) = (BTreeMap::new(), BTreeMap::<String, String>::new());
+    for new in &added {
+        let (nc, nr) = find_rule(after, new).expect("listed");
+        let found = removed.iter().filter(|old| !taken.contains_key(*old)).find_map(|old| {
+            let (oc, or) = find_rule(before, old).expect("listed");
+            if rest(or) != rest(nr) {
+                return None;
+            }
+            let parent = or.parent.as_ref().map(|p| taken.get(p).cloned().unwrap_or_else(|| p.clone()));
+            if oc.id == nc.id && parent == nr.parent {
+                Some((old.clone(), "renamed"))
+            } else if or.title == nr.title {
+                Some((old.clone(), "moved"))
+            } else {
+                None
+            }
+        });
+        if let Some((old, kind)) = found {
+            taken.insert(old.clone(), new.clone());
+            pairs.insert(new.clone(), (old, kind));
+        }
+    }
+    pairs
+}
+
+/// Whether the rule `reference` of `before` is gone from `after`, not renamed nor moved.
+pub fn rule_gone(before: &Model, after: &Model, reference: &str) -> bool {
+    find_rule(after, reference).is_none() && !rule_pairs(before, after).values().any(|(old, _)| old == reference)
 }
 
 pub fn decision_mark(before: &Model, after: &Model, reference: &str) -> (&'static str, Option<Value>) {
@@ -283,6 +369,7 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
     for k in ["components", "rules", "events", "decisions"] {
         counts.insert(k.into(), json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 0 }));
     }
+    counts.insert("rules".into(), json!({ "new": 0, "changed": 0, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 0 }));
     let mut count = |kind: &str, change: &str| {
         let e = counts.entry(kind).or_insert_with(|| json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 0 }));
         e[change] = json!(e[change].as_u64().unwrap_or(0) + 1);
@@ -322,7 +409,8 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
             (p, v)
         })
     };
-    for r in union(rule_refs(after), rule_refs(before)) {
+    let paired: BTreeSet<String> = rule_pairs(before, after).into_values().map(|(old, _)| old).collect();
+    for r in union(rule_refs(after), rule_refs(before)).into_iter().filter(|r| !paired.contains(r)) {
         let (change, _) = rule_mark(before, after, &r);
         count("rules", change);
         let (Some(cx), Some(ar)) = (cx, find_rule(after, &r).map(|x| x.1)) else { continue };
@@ -402,13 +490,44 @@ mod tests {
         assert_eq!(was.unwrap(), json!({ "properties": { "when": "the buyer pays", "then": "hold the payment", "verify": ["unit"] } }));
     }
 
+    const NESTED: &str = "component x;\n\nmethod unit;\n\nrule \"Parent\" {\n  rule \"Leaf\" {\n    when: \"input\"\n    then: \"output\"\n    verify: [unit]\n  }\n}\n\nrule \"Pay\" {\n  when: \"the buyer pays\"\n  then: \"hold the payment\"\n  verify: [unit]\n}\n";
+
+    fn models(files: &[(&str, &str)]) -> Model {
+        let sources: Vec<(String, String)> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
+        let (m, diags) = crate::analyze(&sources);
+        assert!(diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{diags:?}");
+        m
+    }
+
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-move-and-a-rename-from-a-change [unit]
+    #[test]
+    fn a_new_title_is_a_rename_and_a_new_place_is_a_move() {
+        let base = model(NESTED);
+        let renamed = model(&NESTED.replace("rule \"Parent\"", "rule \"Ancestor\"").replace("rule \"Pay\"", "rule \"Pay later\""));
+        assert_eq!(rule_mark(&base, &renamed, "x/pay-later"), ("renamed", Some(json!({ "ref": "x/pay", "title": "Pay" }))));
+        assert_eq!(rule_mark(&base, &renamed, "x/ancestor").0, "renamed");
+        assert_eq!(rule_mark(&base, &renamed, "x/ancestor/leaf"), ("renamed", Some(json!({ "ref": "x/parent/leaf", "parent": "x/parent" }))), "a parent's rename renames its child");
+        assert!(!rule_gone(&base, &renamed, "x/pay") && !rule_gone(&base, &renamed, "x/parent/leaf"));
+        let s = summary(&Baseline { rev: "HEAD".into(), model: model(NESTED), errors: 0 }, &renamed, None);
+        assert_eq!(s["counts"]["rules"], json!({ "new": 0, "changed": 0, "moved": 0, "renamed": 3, "removed": 0, "unchanged": 0 }));
+
+        let pay = "rule \"Pay\" {\n  when: \"the buyer pays\"\n  then: \"hold the payment\"\n  verify: [unit]\n}\n";
+        let moved = models(&[("x.probata", &NESTED.replace(pay, "")), ("y.probata", &format!("component y;\n\n{pay}"))]);
+        assert_eq!(rule_mark(&base, &moved, "y/pay"), ("moved", Some(json!({ "ref": "x/pay" }))));
+        assert!(!rule_gone(&base, &moved, "x/pay"));
+
+        let changed = model(&NESTED.replace("rule \"Pay\"", "rule \"Pay later\"").replace("hold the payment", "hold it"));
+        assert_eq!(rule_mark(&base, &changed, "x/pay-later").0, "new", "a new title and a new meaning is another rule");
+        assert!(rule_gone(&base, &changed, "x/pay"));
+    }
+
     #[test]
     fn the_summary_counts_and_says_what_reopens() {
         let base = Baseline { rev: "HEAD".into(), model: model(BASE), errors: 0 };
         let head = model(&BASE.replace("then: \"hold the payment\"", "then: \"hold it\"").replace("rule \"Gone\" {\n  when: \"w\"\n  then: \"old\"\n  verify: [unit]\n}\n", ""));
         let s = summary(&base, &head, None);
         assert_eq!(s["rev"], json!("HEAD"));
-        assert_eq!(s["counts"]["rules"], json!({ "new": 0, "changed": 1, "removed": 1, "unchanged": 1 }));
+        assert_eq!(s["counts"]["rules"], json!({ "new": 0, "changed": 1, "moved": 0, "renamed": 0, "removed": 1, "unchanged": 1 }));
         assert_eq!(s["counts"]["components"], json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 1 }));
         assert_eq!(s["reopens"], json!({ "tests": [], "judgements": [] }));
     }
