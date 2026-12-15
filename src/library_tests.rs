@@ -539,6 +539,44 @@ fn assert_folder_is_commit(repository: &Path, root: &Path, case: &str) -> Vec<Va
     folder
 }
 
+// spec: library/programs-can-use-probata-as-a-library/read-a-folder-as-git-stores-it [unit]
+#[test]
+fn a_file_deleted_without_staging_is_no_runner_input_as_in_its_commit() {
+    // Owned by the component, and shared with every check of a package.
+    for (name, gone) in [("deleted-owned", "src/old.rs"), ("deleted-shared", "notes.txt")] {
+        let (repository, root) = shop(name, "");
+        std::fs::write(root.join(gone), "old\n").unwrap();
+        commit(&repository, "add a file");
+        std::fs::remove_file(root.join(gone)).unwrap();
+        assert_folder_is_commit(&repository, &root, name);
+        let _ = std::fs::remove_dir_all(repository);
+    }
+    let suite = DESK.replace("runner unit \"tools/run.sh\";", "runner unit \"tools/run.sh\" {\n  suite: [\"all\"]\n}");
+    let root = desk("deleted-suite", &[("docs/pay.json", "{}\n"), ("notes.txt", "n\n")]);
+    std::fs::write(root.join("specs/desk.probata"), suite).unwrap();
+    commit(&root, "suite");
+    std::fs::remove_file(root.join("notes.txt")).unwrap();
+    assert_folder_is_commit(&root, &root, "suite");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/read-a-folder-as-git-stores-it [unit]
+#[test]
+fn a_spec_that_is_not_utf8_is_unreadable_from_a_folder_and_a_commit() {
+    let root = desk("not-utf8", &[]);
+    std::fs::write(root.join("specs/latin.probata"), b"component caf\xe9;\n").unwrap();
+    commit(&root, "latin-1");
+    let specs = [root.join("specs")];
+    for source in [Source::Folder, Source::Commit("HEAD")] {
+        let ws = read(&source, &specs, &root).unwrap();
+        let found: Vec<_> = ws.errors().map(|d| (d.code, d.file.ends_with("latin.probata"))).collect();
+        assert_eq!(found, [("P000", true)]);
+    }
+    assert!(crate::changes::sources_at("HEAD", &specs).unwrap_err().contains("latin.probata: cannot read"));
+    assert_eq!(baseline(&Source::Commit("HEAD"), &specs, "HEAD", &root).unwrap().errors, 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // spec: library/programs-can-use-probata-as-a-library/line-endings-and-filters-change-no-fingerprint [unit]
 #[test]
 fn a_folder_has_the_fingerprints_of_its_commit_whatever_git_converts() {

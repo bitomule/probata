@@ -151,7 +151,10 @@ impl Workspace {
 
 /// The specs from `source` as the baseline of a comparison, labelled `rev`.
 pub fn baseline(source: &Source, paths: &[PathBuf], rev: &str, root: &Path) -> Result<Baseline, String> {
-    Ok(Baseline::from_sources(rev, &crate::sources(source, paths)?.0, root))
+    let (texts, diags) = crate::sources(source, paths)?;
+    let mut baseline = Baseline::from_sources(rev, &texts, root);
+    baseline.errors += diags.iter().filter(|d| d.severity == Severity::Error).count();
+    Ok(baseline)
 }
 
 /// A spec's text in the canonical layout: comments, Unicode and the meaning are kept.

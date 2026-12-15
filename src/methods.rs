@@ -476,14 +476,16 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         let mut roles: Vec<(&str, String)> = files.iter().map(|f| ("test", f.clone())).collect();
         roles.extend(cx.owned_files(c).iter().map(|f| ("owned", f.clone())));
         if let Some(mapped)=cx.implementations.get(&reference){roles.extend(mapped.iter().map(|f| ("implementation", f.clone())));}
+        // A file deleted from the folder is in no commit of it, staged or not.
+        let versioned: Vec<&String> = cx.files.iter().filter(|f| !cx.tree.deleted(f)).collect();
         for path in &scopes {
-            let matched:Vec<_>=cx.files.iter().filter(|f|path_matches(path,f)).cloned().collect();
+            let matched:Vec<_>=versioned.iter().copied().filter(|f|path_matches(path,f)).cloned().collect();
             if matched.is_empty(){return Err(format!("unmatched scope {path} on {reference}"))}
             roles.extend(matched.into_iter().map(|f| ("scope", f)));
         }
         let (_, patterns, _) = settings(d)?;
         for pattern in patterns {
-            let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).cloned().collect();
+            let matched: Vec<_> = versioned.iter().copied().filter(|f| path_matches(&pattern, f)).cloned().collect();
             if matched.is_empty() {
                 return Err(format!("runner {method}: input `{pattern}` matches no tracked file"));
             }
@@ -496,7 +498,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             // explicit mapping isolates a file this rule does not need.
             let mapped = cx.implementations.contains_key(&reference);
             let foreign = cx.foreign_owned(c);
-            roles.extend(cx.files.iter().filter(|f| {
+            roles.extend(versioned.iter().copied().filter(|f| {
                 let selects = pkg.selectors.iter().any(|p| path_matches(p, f));
                 !f.starts_with(".probata/") && !f.ends_with(".probata")
                     && (selects || (!foreign.contains(f.as_str()) && (!mapped || !cx.assigned.contains(*f))))
@@ -506,10 +508,11 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         roles.push(("runner", d.path.clone()));
         if runs_suite(d) {
             let counted: BTreeSet<String> = roles.iter().map(|(_, f)| f.clone()).collect();
-            roles.extend(cx.files.iter()
+            roles.extend(versioned.iter().copied()
                 .filter(|f| !f.starts_with(".probata/") && !f.ends_with(".probata") && !counted.contains(*f))
                 .map(|f| ("suite", f.clone())));
         }
+        roles.retain(|(role, f)| *role == "runner" || !cx.tree.deleted(f));
         let mut fpi = Inputs::default();
         for (role, f) in &roles {
             let h = cx.file_hash(f);

@@ -1329,7 +1329,8 @@ read the same ledger.
   counts only through its contract: for each component this one `depends on`, each of its
   boundaries (`boundary`) and the contract file each names (`contract`), never its code. A
   contract that is not a versioned file, or that git tracks but that cannot be read from disk,
-  stops `validate` (exit 2) and names it.
+  stops `validate` (exit 2) and names it. Any other file deleted from the folder is no input of a
+  check, staged or not, as in the commit that records the deletion.
 - An **adequate judgement's fingerprint** covers the unit's meaning, the meaning of every ADR it
   rests on (its status, texts and replacement), the selection of runners and every test that cites
   it. Where Probata can delimit the test file's functions (Rust, Swift, Go, JavaScript,

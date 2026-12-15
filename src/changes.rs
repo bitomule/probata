@@ -6,6 +6,7 @@
 //! it or editing a comment changes nothing. Removed items are kept, with their old content, so a
 //! client draws a change to the specs as marked sheets.
 
+use crate::diag::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -66,7 +67,16 @@ fn resolved(p: &Path) -> Result<PathBuf, String> {
 /// skips. Three `git` calls whatever the number of files: the revision, the file list, and every
 /// file's text in one batch. Nothing is checked out.
 pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<Vec<(String, String)>, String> {
-    let Some(first) = paths.first() else { return Ok(vec![]) };
+    let (texts, diags) = read_at(rev, paths)?;
+    match diags.first() {
+        Some(d) => Err(format!("{}: {}", d.file, d.message)),
+        None => Ok(texts),
+    }
+}
+
+/// `sources_at`, with a `P000` for each file that is not UTF-8 instead of its text.
+pub(crate) fn read_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>, Vec<Diagnostic>), String> {
+    let Some(first) = paths.first() else { return Ok((vec![], vec![])) };
     let first = resolved(first)?;
     let dir = if first.is_dir() { first.clone() } else { first.parent().map(Path::to_path_buf).unwrap_or(first.clone()) };
     let top = PathBuf::from(String::from_utf8_lossy(&git(&dir, &["rev-parse", "--show-toplevel"], None)?).trim());
@@ -87,10 +97,15 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<Vec<(String, String)>,
             names.insert(name, full);
         }
     }
-    names.into_iter().map(|(name, full)| {
+    let (mut texts, mut diags) = (vec![], vec![]);
+    for (name, full) in names {
         let bytes = commit.read(&full)?.ok_or_else(|| format!("{full} leads to no file at {rev}"))?;
-        Ok((name.display().to_string(), String::from_utf8_lossy(&bytes).into_owned()))
-    }).collect()
+        match String::from_utf8(bytes) {
+            Ok(text) => texts.push((name.display().to_string(), text)),
+            Err(e) => diags.push(crate::unreadable(name.display().to_string(), e)),
+        }
+    }
+    Ok((texts, diags))
 }
 
 /// The model at the baseline, with the revision it was read at.
@@ -113,7 +128,10 @@ impl Baseline {
 
 /// The baseline at a git revision: the CLI's edge, where git is read.
 pub fn baseline(rev: &str, paths: &[PathBuf], root: &Path) -> Result<Baseline, String> {
-    Ok(Baseline::from_sources(rev, &sources_at(rev, paths)?, root))
+    let (texts, unread) = read_at(rev, paths)?;
+    let mut baseline = Baseline::from_sources(rev, &texts, root);
+    baseline.errors += unread.len();
+    Ok(baseline)
 }
 
 // ---------- meanings ----------

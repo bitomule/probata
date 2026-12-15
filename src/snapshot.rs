@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::diag::Diagnostic;
 use crate::tree::{Git, Tree};
 use crate::{Workspace, coverage, verify};
 
@@ -52,11 +51,7 @@ pub fn open_at(root: &Path, rev: &str) -> Result<Snapshot, String> {
         let name = path.display().to_string();
         match tree.read(&rel).and_then(|b| String::from_utf8(b.ok_or("no such file")?).map_err(|e| e.to_string())) {
             Ok(text) => texts.push((name, text)),
-            Err(e) => {
-                let mut d = Diagnostic::error(Default::default(), "P000", format!("cannot read: {e}"));
-                d.file = name;
-                diags.push(d);
-            }
+            Err(e) => diags.push(crate::unreadable(name, e)),
         }
         spec_files.push(path);
     }

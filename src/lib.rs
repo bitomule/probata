@@ -144,16 +144,12 @@ pub fn sources(source: &Source, paths: &[PathBuf]) -> Result<(Vec<(String, Strin
                 let name = f.display().to_string();
                 match stored(&f).and_then(|b| String::from_utf8(b).map_err(std::io::Error::other)) {
                     Ok(s) => texts.push((name, s)),
-                    Err(e) => {
-                        let mut d = Diagnostic::error(Default::default(), "P000", format!("cannot read: {e}"));
-                        d.file = name;
-                        diags.push(d);
-                    }
+                    Err(e) => diags.push(unreadable(name, e)),
                 }
             }
             (texts, diags)
         }
-        Source::Commit(rev) => (changes::sources_at(rev, paths)?, vec![]),
+        Source::Commit(rev) => changes::read_at(rev, paths)?,
         Source::Proposed { base, files } => {
             let (mut texts, mut diags) = sources(base, paths)?;
             for (name, text) in files.iter() {
@@ -174,6 +170,12 @@ pub fn sources(source: &Source, paths: &[PathBuf]) -> Result<(Vec<(String, Strin
     };
     texts.sort_by(|a, b| Path::new(&a.0).cmp(Path::new(&b.0)));
     Ok((texts, diags))
+}
+
+pub(crate) fn unreadable(file: String, why: impl std::fmt::Display) -> Diagnostic {
+    let mut d = Diagnostic::error(Default::default(), "P000", format!("cannot read: {why}"));
+    d.file = file;
+    d
 }
 
 /// Reads the specs under `paths` from `source`; runner packages are read from `root`.

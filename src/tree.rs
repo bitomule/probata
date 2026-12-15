@@ -259,6 +259,11 @@ impl Git {
         }
     }
 
+    /// Whether a versioned file of the folder is gone, as `git add` would record it.
+    fn deleted(&self, rel: &str) -> bool {
+        self.work.is_some() && !self.entries.contains_key(&format!("{}{rel}", self.prefix))
+    }
+
     /// The blob of each plain file under the root: a link's blob is not the content it reads.
     pub fn blobs(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
         self.entries.iter().filter_map(|(p, (mode, object))| {
@@ -378,6 +383,10 @@ impl Work {
 
 impl Tree {
     /// The bytes of a file, `None` when there is none.
+    pub fn deleted(&self, rel: &str) -> bool {
+        matches!(self, Tree::Git(git) if git.deleted(rel))
+    }
+
     pub fn read(&self, rel: &str) -> Result<Option<Vec<u8>>, String> {
         match self {
             Tree::Folder(root) => match std::fs::read(root.join(rel)) {
