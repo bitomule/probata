@@ -612,7 +612,9 @@ probata version
 ```
 
 Every command takes `--help` or `-h`: it prints that command's usage and exits 0 without doing
-anything else. `probata --help` lists every command.
+anything else. `probata --help` and `probata help` list every command; `probata help <command>`
+prints that command's usage. `probata verify` is gone: it exits 2 and names `validate`, which runs
+the pending checks and lists what is left.
 
 Spec paths default to `specs/` if present, otherwise the project root. Folders are searched for `.probata` files as described in §1. Under
 `bazel run`, the tool changes to the directory where the command was typed
@@ -960,8 +962,8 @@ in model order, where `state` is `failed`, `stale`, `not-verified`, `manual` or 
 | Exit | When |
 |---|---|
 | 0 | No unit failed (with `--strict`: every unit passed or is a `manual` reminder). |
-| 1 | A spec has an error, a unit failed, a ledger file cannot be read, or, with `--strict`, a unit did not pass. |
-| 2 | `git` cannot be run, or the root is not inside a git repository. |
+| 1 | A unit failed, or, with `--strict`, a unit did not pass. |
+| 2 | A spec has an error, a ledger file cannot be read, `git` cannot be run, or the root is not inside a git repository, as for `validate`. |
 
 ### `merge-ledger`
 

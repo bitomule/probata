@@ -14,13 +14,13 @@ rule "Automation can distinguish command results from diagnostics" {
 
   rule "Distinguish errors from work" {
     when: "An agent calls the CLI"
-    then: "Exit 1 for pending automated validation, 2 for an unreadable spec during validation or an unknown command and 0 for clean validation."
+    then: "Exit 1 for pending automated validation, 2 for an unreadable spec during validation or status or an unknown command and 0 for clean validation. The retired verify command exits 2 and names validate."
     verify: [cli]
   }
 
   rule "Help runs nothing" {
-    when: "Any command is given --help or -h"
-    then: "Print that command's usage on stdout and exit 0 without reading or writing anything. probata --help lists every command."
+    when: "Any command is given --help or -h, or probata help names it"
+    then: "Print that command's usage on stdout and exit 0 without reading or writing anything. probata --help and probata help list every command."
     verify: [cli]
   }
 }

@@ -56,6 +56,12 @@ for args in [["fmt", "specs", "--help"], ["merge-ledger", "base", "ours", "their
     if result.returncode != 0 or not result.stdout.startswith("usage:\n"):
         failures.append(f"probata {' '.join(args)}: exit {result.returncode}")
 
+for args in [["help"], ["help", "validate"]]:
+    result = run(*args)
+    entries = {line.split()[1].rstrip(",") for line in result.stdout.splitlines() if line.startswith("  probata ")}
+    if (result.returncode, result.stderr) != (0, "") or entries != (set(COMMANDS) if args == ["help"] else {"validate"}):
+        failures.append(f"probata {' '.join(args)}: exit {result.returncode}, {sorted(entries)}")
+
 if run("nonsense", "--help").returncode != 2:
     failures.append("an unknown command must still exit 2")
 if tree() != before:

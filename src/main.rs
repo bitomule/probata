@@ -475,7 +475,7 @@ fn print_item(i: &verify::Item, why: bool) {
 fn cmd_status(args: &[String]) -> ExitCode {
     let (opts, on, pos) = options(args, &["--root"], &["--json", "--strict"]);
     let (root, specs) = root_and_specs(&opts, &pos);
-    let Some(ws) = load_checked(&specs, &root) else { return ExitCode::FAILURE };
+    let Some(ws) = load_checked(&specs, &root) else { return ExitCode::from(2) };
     if let Err(code) = verification(&ws, &root) {
         return code;
     }
@@ -483,7 +483,7 @@ fn cmd_status(args: &[String]) -> ExitCode {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
-            return ExitCode::FAILURE;
+            return ExitCode::from(2);
         }
     };
     if on.iter().any(|o| o == "--json") {
@@ -695,8 +695,9 @@ fn main() -> ExitCode {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some((command, rest)) = args.split_first() {
-        if asks_for_help(command) {
-            print!("{USAGE}");
+        if asks_for_help(command) || command == "help" {
+            let named = rest.first().filter(|_| command == "help").and_then(|c| usage_of(c));
+            print!("{}", named.unwrap_or_else(|| USAGE.to_string()));
             return ExitCode::SUCCESS;
         }
         let command = if command == "--version" { "version" } else { command };
@@ -720,6 +721,10 @@ fn main() -> ExitCode {
         Some("rename") => cmd_rename(&args[1..]),
         Some("validate") => cmd_validate(&args[1..]),
         Some("status") => cmd_status(&args[1..]),
+        Some("verify") => {
+            eprintln!("probata verify is now probata validate: it runs the pending checks and lists what is left");
+            ExitCode::from(2)
+        }
         Some("merge-ledger") => cmd_merge_ledger(&args[1..]),
         Some("register-merge-driver") => cmd_register(&args[1..]),
         Some("extensions") => cmd_extensions(&args[1..]),

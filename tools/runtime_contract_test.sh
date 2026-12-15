@@ -29,5 +29,7 @@ rule "Approve" {
     # spec: runtime/automation-can-distinguish-command-results-from-diagnostics/distinguish-errors-from-work [cli]
     spec.write_text('component ;')
     run('validate','--list',code=2)
+    run('status',code=2)
+    assert 'probata validate' in run('verify',code=2).stderr
     run('unknown',code=2)
 PY
