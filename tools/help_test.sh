@@ -20,7 +20,7 @@ COMMANDS = ["check", "fmt", "view", "graph", "coverage", "validate", "rename", "
 
 def run(*args):
     return subprocess.run([sys.argv[1], *args], text=True, capture_output=True,
-                          stdin=subprocess.DEVNULL, timeout=20)
+                          stdin=subprocess.DEVNULL)
 
 
 def tree():

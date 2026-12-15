@@ -1291,7 +1291,9 @@ Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs 
 sorted by role and id; a child counts in its parent's composition by its meaning, not its
 reference, so renaming it keeps the parent's. A rule's meaning is hashed over its
 model without source locations, so moving a rule, reformatting the file or editing a `#` comment
-keeps it, and changing its title, its parent, any property or the ADRs it rests on changes it. An
+keeps it, and so does changing its id, its title or its parent; changing any property or the ADRs
+it rests on changes it, and so does gaining its first child or losing its last one. The `given`
+steps of its parents and the content of its ADRs and `assets` count beside it. An
 event's meaning is hashed over its transitions (sources, target and guard) and the methods its
 machine lists. A file is hashed over its bytes. Only files git tracks count.
 
@@ -1324,7 +1326,7 @@ read the same ledger.
   eight lines after it, a Python test that takes fixtures by name, or a test that uses a macro the
   file defines counts whole (`test`).
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
-  its direct children: their titles, properties and the ADRs they rest on.
+  its direct children: their properties and the ADRs they rest on, never their titles.
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
 A change to one component's code, tests or rules re-opens that component's checks; every other

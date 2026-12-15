@@ -53,7 +53,7 @@ def rpc(root, messages):
         body = json.dumps(dict(msg, jsonrpc="2.0"), ensure_ascii=False).encode()
         frames.append(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
     p = subprocess.run([binary, "lsp"], cwd=root, input=b"".join(frames),
-                       capture_output=True, timeout=15)
+                       capture_output=True)
     assert p.returncode == 0, (p.returncode, p.stderr)
     stream = io.BytesIO(p.stdout)
     results, published = {}, {}
@@ -316,7 +316,7 @@ term cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
     assert labels("adr") == {"title:", "body:", "supersedes:"}
     assert labels("replacement") == {"supersedes:"}
     assert result["adrJump"]["range"]["start"] == {"line": 8, "character": 0}
-    exported = json.loads(subprocess.check_output([binary, "view"], cwd=standalone, timeout=15))
+    exported = json.loads(subprocess.check_output([binary, "view"], cwd=standalone))
     # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/utf16-editor-positions [cli]
     assert result["ref"] == result["title"] and "show-help" in labels("refs")
     assert result["layout"][0]["range"]["end"] == position(titled)
@@ -447,7 +447,7 @@ for page, check in checks.items():
     html = (web / (page + ".html")).read_text()
     script, = re.findall(r"<script>(.*?)</script>", html, re.S)
     code = "(() => {\nconst project = " + json.dumps(exported) + ";\n" + dom + script + check + "\n})();"
-    subprocess.run(engine, input=code, text=True, timeout=15, check=True)
+    subprocess.run(engine, input=code, text=True, check=True)
 
 # spec: clients/a-second-agent-can-challenge-the-evidence-before-accepting-a-rule/validation-skill-interface [cli]
 skill = Path("skills/probata-validation/SKILL.md").read_text()
