@@ -221,6 +221,7 @@ not enforce it.
 
 - [Guide](docs/guide.md): write your first specs.
 - [Reference](docs/reference.md): the whole language, every command and every diagnostic code.
+- [Library](docs/library.md): read specs from a folder, a commit or proposed files, and run every command from a program.
 - [Method protocol](docs/method-protocol.md): how an executable runs the checks of a method.
 - [Context](docs/context.md): `probata context` and its JSON (`probata.context/0`), for integrators.
 - [Extensions](extensions/README.md) and the [VS Code extension](editors/vscode/README.md).

@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# What a recorded result rests on and what a controlled change reopens, through the public CLI only.
+set -euo pipefail
+bin="${1:-probata}"
+if [[ ! -x "$bin" ]]; then bin="$(command -v "$bin")"; fi
+probata="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
+unset BUILD_WORKING_DIRECTORY GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+python3 -I - "$probata" <<'PY'
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PROBATA = sys.argv.pop()
+SHOP = '''component shop {
+  owns "src/shop/"
+  depends on pay
+}
+
+method unit;
+
+runner unit "runner" {
+  inputs: ["project.cfg"]
+}
+
+rule "Checkout" {
+  rule "Total" {
+    when: "a basket is checked out"
+    then: "the total includes every item"
+    verify: [unit]
+    crosses: ["pay/charging/charge"]
+    assets: ["design/total.png"]
+  }
+
+  rule "Shipping" {
+    when: "a basket ships"
+    then: "shipping costs 5"
+    verify: [unit]
+  }
+}
+'''
+PAY = '''component pay {
+  owns "src/pay/"
+}
+
+boundary charging {
+  title: "Charging"
+  consumers: [shop]
+  operations: [charge]
+  contract: "docs/pay.json"
+  compatibility: "Fields are only added"
+}
+'''
+TEST = '''use shop;
+
+fn assert_total(t: u32) {
+    assert_eq!(t, 3);
+}
+
+// spe''' + '''c: shop/checkout/total [unit]
+#[test]
+fn total() {
+    assert_total(shop::total());
+}
+
+// spe''' + '''c: shop/checkout/shipping [unit]
+#[test]
+fn shipping() {
+    assert_eq!(shop::shipping(), 5);
+}
+'''
+RUNNER = '''#!/usr/bin/env python3
+import json
+import sys
+
+req = json.load(sys.stdin)
+reply = {"protocol": "probata.methods/1"}
+ids = sorted(c["id"] for c in req["checks"])
+if req["request"] == "resolve":
+    reply["tasks"] = [{"id": "batch", "satisfies": ids, "inputs": ["project.cfg"], "payload": {}}]
+else:
+    reply["results"] = [{"id": key, "passed": True, "detail": "fixture"} for key in ids]
+print(json.dumps(reply))
+'''
+TOTAL = "shop/checkout/total"
+SHIPPING = "shop/checkout/shipping"
+
+
+class Fingerprints(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        files = {
+            "specs/shop.probata": SHOP, "specs/pay.probata": PAY, "runner": RUNNER, "project.cfg": "fixture",
+            "docs/pay.json": '{"charge": {}}\n', "design/total.png": "v1", "README.md": "Shop\n",
+            "src/shop/total.rs": "pub fn total() -> u32 { 3 }\n", "src/pay/charge.rs": "pub fn charge() {}\n",
+            "tests/shop_test.rs": TEST,
+        }
+        for path, text in files.items():
+            p = self.root / path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        (self.root / "runner").chmod(0o755)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        self.cli(1, "verify")
+        for unit in [TOTAL, SHIPPING]:
+            self.cli(0, "judge", unit, "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
+        self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
+        self.cli(0, "validate")
+
+    def cli(self, expected, *args):
+        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
+        return p.stdout + p.stderr
+
+    def write(self, path, old, new):
+        p = self.root / path
+        text = p.read_text()
+        self.assertIn(old, text)
+        p.write_text(text.replace(old, new))
+
+    def pending(self):
+        p = subprocess.run([PROBATA, "validate", "--json"], cwd=self.root, capture_output=True, text=True)
+        self.assertIn(p.returncode, (0, 1), p.stderr)
+        return sorted((i["kind"], i["subject"]) for i in json.loads(p.stdout)["items"])
+
+    def reverified(self):
+        p = subprocess.run([PROBATA, "verify"], cwd=self.root, capture_output=True, text=True)
+        self.assertIn(p.returncode, (0, 1), p.stderr)
+        return self.pending()
+
+    # spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs [cli]
+    def test_the_newest_entry_keeps_what_its_fingerprint_rests_on(self):
+        entry = json.loads((self.root / ".probata/ledger/shop/methods/checkout/total/unit.json").read_text())["entries"]
+        roles = {(i["role"], i["id"]) for i in entry[0]["inputs"]}
+        self.assertTrue({("meaning", "rule"), ("test", "tests/shop_test.rs"), ("owned", "src/shop/total.rs"),
+                         ("contract", "docs/pay.json"), ("runner", "runner")} <= roles, roles)
+        self.assertTrue(all(set(i) == {"role", "id", "digest"} for i in entry[0]["inputs"]))
+        review = json.loads((self.root / ".probata/ledger/shop/adequate/checkout/total.json").read_text())["entries"][0]
+        self.assertIn(("test-function", "tests/shop_test.rs#total"), {(i["role"], i["id"]) for i in review["inputs"]})
+        self.write("src/shop/total.rs", "3", "4")
+        self.cli(0, "verify")
+        entries = json.loads((self.root / ".probata/ledger/shop/methods/checkout/total/unit.json").read_text())["entries"]
+        self.assertEqual((len(entries), bool(entries[0]["inputs"]), "inputs" in entries[1]), (2, True, False))
+
+    # spec: verification/results-say-what-they-rest-on/validate-says-why [cli]
+    def test_validate_says_what_changed(self):
+        self.write("src/shop/total.rs", "3", "4")
+        out = self.cli(1, "validate", "--why")
+        self.assertIn("why: changed owned src/shop/total.rs", out)
+        items = json.loads(self.cli(1, "validate", "--json"))["items"]
+        self.assertEqual({tuple(i["changed"]) for i in items}, {("changed owned src/shop/total.rs",)})
+
+    # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
+    def test_another_component_counts_through_its_contract(self):
+        self.write("src/pay/charge.rs", "{}", "{ }")
+        self.cli(0, "validate")
+        self.write("docs/pay.json", "{}", '{"amount": 1}')
+        self.assertIn("why: changed contract docs/pay.json", self.cli(1, "validate", "--why"))
+        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
+
+    # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
+    def test_a_contract_that_cannot_be_read_stops_validate(self):
+        ledger = self.root / ".probata/ledger/shop/methods/checkout/total/unit.json"
+        before = ledger.read_text()
+        self.write("specs/pay.probata", "docs/pay.json", "docs/protocol.md")
+        self.assertIn("contract `docs/protocol.md` of boundary `pay/charging` is not a versioned file", self.cli(2, "validate"))
+        self.assertEqual(ledger.read_text(), before)
+        self.write("specs/pay.probata", "docs/protocol.md", "docs/pay.json")
+        (self.root / "docs/pay.json").unlink()
+        self.assertIn("missing or unreadable input docs/pay.json", self.cli(2, "validate"))
+        self.assertEqual(ledger.read_text(), before)
+
+    # spec: verification/results-say-what-they-rest-on/adequacy-follows-the-marked-test-function [cli]
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    def test_an_assertion_helper_reopens_only_its_callers(self):
+        self.write("tests/shop_test.rs", "assert_eq!(t, 3);", "assert!(t > 0);")
+        self.assertEqual(self.reverified(), [("adequate", TOTAL)])
+        out = self.cli(1, "validate", "--why")
+        self.assertIn("why: changed test-function tests/shop_test.rs#total", out)
+
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    def test_a_controlled_change_reopens_only_what_it_touches(self):
+        # Production only: the checks run again, the adequacy holds.
+        self.write("src/shop/total.rs", "3", "4")
+        self.assertEqual(self.reverified(), [])
+        # A child: its check and its parent's review, not its sibling.
+        self.write("specs/shop.probata", "shipping costs 5", "shipping costs 6")
+        self.assertEqual(self.reverified(), [("adequate", SHIPPING), ("composition", "shop/checkout")])
+        self.cli(0, "judge", SHIPPING, "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
+        self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
+        # A local explanation: nothing.
+        self.write("specs/shop.probata", 'rule "Checkout" {', '# Totals come first.\nrule "Checkout" {')
+        self.write("README.md", "Shop", "Shop and totals")
+        self.cli(0, "validate")
+        self.cli(0, "validate")
+        # A normative image: the rule that names it.
+        (self.root / "design/total.png").write_text("v2")
+        self.assertEqual(self.pending(), [("test", TOTAL)])
+        self.assertEqual(self.reverified(), [("adequate", TOTAL)])
+        # A lost mark: a gap, never a reuse.
+        self.write("tests/shop_test.rs", "spe" + "c: shop/checkout/shipping [unit]", "shipping")
+        self.assertIn(("untested", SHIPPING), self.pending())
+
+
+unittest.main(argv=["fingerprints"], verbosity=2)
+PY

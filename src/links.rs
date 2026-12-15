@@ -105,6 +105,12 @@ fn check_dependencies(model: &Model, comp: &Component, out: &mut Vec<Diagnostic>
         for l in r.rests_on.iter().filter(known) {
             refs.push((l.path.clone(), r.loc.file.clone(), l.line));
         }
+        let line = r.props.iter().find(|p| p.name == "crosses").map_or(r.loc.line, |p| p.line);
+        for entry in crate::boundaries::crosses(r).into_iter().filter(|e| e.split('/').count() == 3) {
+            if entry.split('/').next().is_some_and(|c| model.components.contains_key(c)) {
+                refs.push((entry, r.loc.file.clone(), line));
+            }
+        }
     }
     for d in &comp.decisions {
         // An inferred reverse edge places no new dependency on the old file.

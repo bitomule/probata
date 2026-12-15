@@ -1,0 +1,55 @@
+component boundaries {
+  owns "src/boundaries.rs"
+}
+
+rule "Components say what crosses their boundaries" {
+  rule "Declare a boundary" {
+    when: "A component declares `boundary <id> { … }`"
+    then: "The component is its provider. The boundary gives a `title`, its `consumers` (a component by name, or an outside consumer as text), what crosses it as `operations`, `events` and `data` (distinct kebab-case names, at least one), the `compatibility` it promises as text, and optionally its `contract` (a quoted path to the authoritative schema or protocol) and the `writers` that may write its data (components; the provider alone when it says none). A missing or malformed property, an unknown one, `writers` without `data`, or a repeated name is P140; a consumer or a writer that names no component is P141."
+    verify: [unit, cli]
+  }
+
+  rule "Rules say which crossings they promise" {
+    when: "A rule gives `crosses: [\"<boundary>/<name>\", …]`"
+    then: "Each entry names an operation, an event or a data item of a boundary of the rule's component, or `<component>/<boundary>/<name>` of another one, which needs `depends on` that component (P091). An entry that names nothing is P142."
+    verify: [unit, cli]
+  }
+
+  rule "A crossing without a rule is a warning" {
+    when: "No rule crosses an operation, an event or a data item a boundary declares"
+    then: "Check warns W111 at the boundary, naming the crossing, so every promise of a boundary has a rule that says what it does."
+    verify: [unit, cli]
+  }
+
+  rule "Approval diffs name the boundary that changed" {
+    when: "A boundary is renamed, or its properties change, since the baseline"
+    then: "Its provider component is marked changed, and the previous value lists each boundary by its id with its properties, so a reviewer can tell which contract changed."
+    verify: [unit]
+  }
+
+  rule "Views and the graph show boundaries" {
+    when: "A client reads the view or the graph of a component with boundaries"
+    then: "Each boundary appears with its provider, consumers, crossings, writers, contract and compatibility, and each crossing lists the rules that cross it."
+    verify: [cli]
+  }
+}
+
+rule "Components own what is left and say what they regenerate" {
+  rule "Own the rest" {
+    when: "A component says `owns rest`"
+    then: "It owns every versioned file that no other component owns, that is not exempt and that is not a spec or under `.probata/`, less its own `owns not`; a file leaves it as soon as another component owns it. A project has at most one such component, and it names no `owns` path of its own (P143). Its rules' checks rest on all of those files."
+    verify: [unit, cli]
+  }
+
+  rule "Declare regenerated files" {
+    when: "A component says `regenerates \"<path>\"`"
+    then: "The path is relative to the root, without `.` or `..` (P010), and names files the component's specs regenerate. Coverage reports C013 when it matches no versioned file or a file the component does not own. Views and the graph list them."
+    verify: [unit, cli]
+  }
+
+  rule "Paths are checked against real files" {
+    when: "Coverage reads the versioned files"
+    then: "A `scope` that matches no versioned file is C012, and a boundary `contract` that is not a versioned file is C014, each reported where it is declared."
+    verify: [cli]
+  }
+}

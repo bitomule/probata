@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::coverage::{self, path_matches};
-use crate::ledger::{self, JudgedEntry, Judgement};
+use crate::ledger::{self, Judgement};
 use crate::model::{Component, Machine, Model, Rule};
 
 fn hash(bytes: &[u8]) -> String {
@@ -61,6 +61,12 @@ pub fn decision_hash(d: &crate::model::Decision) -> String {
 pub fn event_hash(m: &Machine, event: &str) -> String {
     let meaning: Vec<_> = m.transitions.iter().filter(|t| t.event == event).map(|t| (&t.from, &t.to, &t.guard)).collect();
     hash(serde_json::json!([meaning, m.verify]).to_string().as_bytes())
+}
+
+/// A file's text as it is hashed, with the references of its marks left out; `None` when it is
+/// not readable text.
+pub fn hashed_text(root: &Path, f: &str) -> Option<String> {
+    String::from_utf8(without_mark_references(std::fs::read(root.join(f)).ok()?)).ok()
 }
 
 /// What `file_hash` gives a file git tracks whose content cannot be read.
@@ -162,6 +168,7 @@ pub struct Context<'a> {
     hashes: RefCell<Option<HashMap<String, String>>>,
     /// Component → the versioned files it owns, found once.
     owned: RefCell<HashMap<String, Rc<Vec<String>>>>,
+    foreign: RefCell<HashMap<String, Rc<std::collections::HashSet<String>>>>,
     /// Whether `files` is sorted, as git lists it: then a pattern is looked up by bisection.
     sorted: bool,
 }
@@ -206,6 +213,7 @@ impl<'a> Context<'a> {
             method_links: BTreeMap::new(),
             hashes: RefCell::new(None),
             owned: RefCell::new(HashMap::new()),
+            foreign: RefCell::new(HashMap::new()),
             sorted: files.is_sorted(),
             files,
         }
@@ -231,12 +239,27 @@ impl Context<'_> {
         self.hashes.borrow_mut().get_or_insert_with(HashMap::new);
     }
 
+    /// The versioned files other components own.
+    pub fn foreign_owned(&self, c: &Component) -> Rc<std::collections::HashSet<String>> {
+        if let Some(v) = self.foreign.borrow().get(&c.id) {
+            return v.clone();
+        }
+        let v: Rc<std::collections::HashSet<String>> = Rc::new(self.model.components.values().filter(|o| o.id != c.id)
+            .flat_map(|o| self.owned_files(o).iter().cloned().collect::<Vec<_>>()).collect());
+        self.foreign.borrow_mut().insert(c.id.clone(), v.clone());
+        v
+    }
+
     /// The versioned files a component owns.
-    pub(crate) fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
+    pub fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
         if let Some(v) = self.owned.borrow().get(&c.id) {
             return v.clone();
         }
-        let v: Rc<Vec<String>> = Rc::new(self.matching(c.owns.iter().map(|o| o.path.as_str())).into_iter().filter(|f| owned(c, f)).cloned().collect());
+        let v: Rc<Vec<String>> = Rc::new(if c.owns_rest.is_some() {
+            self.files.iter().filter(|f| crate::boundaries::owns(self.model, c, f)).cloned().collect()
+        } else {
+            self.matching(c.owns.iter().map(|o| o.path.as_str())).into_iter().filter(|f| owned(c, f)).cloned().collect()
+        });
         self.owned.borrow_mut().insert(c.id.clone(), v.clone());
         v
     }
@@ -264,7 +287,7 @@ impl Context<'_> {
     }
 
     /// The hash of a versioned file, as every fingerprint reads it.
-    pub(crate) fn file_hash(&self, f: &str) -> String {
+    pub fn file_hash(&self, f: &str) -> String {
         if let Some(memo) = self.hashes.borrow_mut().as_mut() {
             return memo.entry(f.to_string()).or_insert_with(|| file_hash(&self.root, f)).clone();
         }
@@ -317,6 +340,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
     }
     let (comp, unit_id) = reference.split_once('/').unwrap();
     let mut evidence = vec![];
+    let mut inputs = vec![];
     let (path, fingerprint, read): (PathBuf, String, Vec<String>) = match a.kind.as_str() {
         "judgment" => {
             let method = a.method.as_deref().ok_or("name the judgment method with --method")?;
@@ -332,11 +356,13 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
                 return Err(format!("{why}: add it before judging"));
             }
             evidence = j.evidence.iter().map(|(f, h)| format!("{f} {h}")).collect();
+            inputs = j.inputs;
             (j.path, j.fingerprint, j.read)
         }
         "composition" => {
             let parent = rule.filter(|r| r.has_children).ok_or("composition requires a parent rule")?;
             let review = crate::reviews::composition(cx, &cx.model.components[comp], parent)?;
+            inputs = review.inputs;
             (review.path, review.fingerprint, review.read)
         }
         "adequate" => {
@@ -346,14 +372,15 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
                 (None, Some((c, m, e))) => crate::methods::evaluate_event(cx, c, m, e)?,
                 (None, None) => unreachable!(),
             };
+            inputs = evaluation.review_inputs;
             let review = evaluation.review.ok_or("every automated method must pass before a joint review")?;
             (ledger::adequate_path(&cx.root, comp, unit_id), review.0, review.1)
         }
         k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition, or judgment with --method")),
     };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
-    let mut entry: JudgedEntry = ledger::read(&path)?;
-    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence });
+    let mut entry = ledger::read_judged(&path)?;
+    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs });
     ledger::write(&path, &entry)?;
     let runs = cx.root.join(".probata/runs");
     std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
@@ -398,7 +425,7 @@ pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
 }
 
 /// The evaluation of a unit's methods; none for a parent rule that only groups its children.
-pub(crate) fn evaluation(cx: &Context, c: &Component, reference: &str) -> Result<Option<crate::methods::Evaluation>, String> {
+pub fn evaluation(cx: &Context, c: &Component, reference: &str) -> Result<Option<crate::methods::Evaluation>, String> {
     if let Some(r) = find_rule(cx.model, reference) {
         return match r.methods() {
             Some(_) => crate::methods::evaluate(cx, c, r).map(Some),
@@ -472,6 +499,9 @@ pub struct Item {
     pub state: &'static str,
     /// The spec and the files to read.
     pub read: Vec<String>,
+    /// For a stale item, what changed since it was recorded: `added|removed|changed <role> <id>`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 /// Every item that is not valid at the current fingerprints. Never runs anything.
@@ -487,7 +517,7 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
         if let Some(parent) = find_rule(cx.model, &reference).filter(|r| r.has_children) {
             let review = crate::reviews::composition(cx,c,parent)?;
             if review.state != "met" {
-                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read });
+                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read, changed: review.changed });
             }
         }
         if let Some(e) = evaluation(cx, c, &reference)? {
@@ -498,12 +528,12 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
     use std::process::Command;
 
     /// A git repository (files staged, nothing committed) holding `files`, in a fresh folder.
-    pub(crate) fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    pub fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
         let base = std::env::var("TEST_TMPDIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
         let root = base.join(format!("probata-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -517,7 +547,7 @@ pub(crate) mod tests {
         root
     }
 
-    pub(crate) fn stage(root: &Path, args: &[&str]) {
+    pub fn stage(root: &Path, args: &[&str]) {
         let ok = Command::new("git").arg("-C").arg(root).args(args).output().unwrap().status.success();
         assert!(ok, "git {args:?}");
     }
@@ -530,7 +560,7 @@ pub(crate) mod tests {
 
     /// Three components with hundreds of files, tests that cite across components, a mark with no
     /// space, one in a symlink, one in a binary file, one in production code and one naming nothing.
-    pub(crate) fn monorepo(name: &str) -> PathBuf {
+    pub fn monorepo(name: &str) -> PathBuf {
         let mut files: Vec<(String, String)> = vec![
             ("specs/suite.probata".into(), SUITE.into()),
             ("specs/shop.probata".into(), MONO_SHOP.into()),
@@ -555,7 +585,7 @@ pub(crate) mod tests {
         root
     }
 
-    pub(crate) fn monorepo_model(root: &Path) -> crate::Workspace {
+    pub fn monorepo_model(root: &Path) -> crate::Workspace {
         let ws = crate::load(&[root.join("specs")], root);
         assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
         ws
@@ -671,7 +701,7 @@ pub(crate) mod tests {
         let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()) };
         assert!(judge(&cx, &args("look", "person")).unwrap_err().contains("judged by agent"));
         let path = judge(&cx, &args("look", "agent")).unwrap();
-        let entry: JudgedEntry = ledger::read(&path).unwrap();
+        let entry: ledger::JudgedEntry = ledger::read(&path).unwrap();
         assert_eq!(entry.entries[0].evidence.len(), 1);
         assert!(entry.entries[0].evidence[0].starts_with("shots/a.png "));
         judge(&cx, &args("read", "agent")).unwrap();

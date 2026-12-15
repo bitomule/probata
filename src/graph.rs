@@ -48,10 +48,13 @@ pub fn decision_json(comp: &Component, d: &Decision, rested_on_by: Vec<String>) 
     })
 }
 
-fn component_json(c: &Component) -> Value {
+fn component_json(model: &Model, c: &Component) -> Value {
     let mut v = json!({ "id": c.id });
     for (k, x) in changes::component_meaning(c) {
         v[k] = x;
+    }
+    if !c.boundaries.is_empty() {
+        v["boundaries"] = json!(c.boundaries.iter().map(|b| crate::boundaries::json(model, c, b)).collect::<Vec<_>>());
     }
     v["source"] = json!(c.loc.as_ref().map(source));
     v
@@ -134,7 +137,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
     let old = base.map(|b| &b.model);
     let (mut rules, mut events, mut decisions, mut components, mut machines) = (vec![], vec![], vec![], vec![], vec![]);
     for c in model.components.values() {
-        let mut v = component_json(c);
+        let mut v = component_json(model, c);
         if let Some(o) = old {
             changes::put(&mut v, changes::component_mark(o, model, &c.id));
         }
@@ -215,11 +218,11 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
         let now_events = changes::event_refs(model);
         for c in o.components.values() {
             if !model.components.contains_key(&c.id) {
-                let mut v = component_json(c);
+                let mut v = component_json(o, c);
                 changes::put(&mut v, ("removed", None));
                 components.push(v);
             }
-            for r in c.rules.iter().filter(|r| changes::find_rule(model, &format!("{}/{}", c.id, r.id)).is_none()) {
+            for r in c.rules.iter().filter(|r| changes::rule_gone(o, model, &format!("{}/{}", c.id, r.id))) {
                 let mut v = rule_json(c, r);
                 v["tests"] = json!([]);
                 v["state"] = Value::Null;
@@ -321,7 +324,7 @@ mod tests {
         assert_eq!(g["decisions"][0]["change"], json!("changed"));
         assert_eq!(g["decisions"][0]["was"], json!({ "body": "Buyers pay strangers." }));
         assert_eq!(g["components"][0]["change"], json!("unchanged"));
-        assert_eq!(g["against"]["counts"]["rules"], json!({ "new": 1, "changed": 1, "removed": 0, "unchanged": 1 }));
+        assert_eq!(g["against"]["counts"]["rules"], json!({ "new": 1, "changed": 1, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 1 }));
         assert_eq!(g["against"]["counts"]["decisions"], json!({ "new": 0, "changed": 1, "removed": 0, "unchanged": 0 }));
         // A removed rule stays in the graph with its old content.
         let gone = graph(&base.model, None, Some(&Baseline { rev: "HEAD".into(), model: after, errors: 0 })).unwrap();

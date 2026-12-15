@@ -134,7 +134,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
         for comp in o.components.values() {
             for r in comp.rules.iter() {
                 let reference = format!("{}/{}", comp.id, r.id);
-                if changes::find_rule(model, &reference).is_some() || !wanted(&reference, &[]) {
+                if !changes::rule_gone(o, model, &reference) || !wanted(&reference, &[]) {
                     continue;
                 }
                 let mut v = rule_view(comp, r);
@@ -153,7 +153,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
         }
     }
     let mut components: Vec<Value> = model.components.values().map(|c| {
-        let mut v = component_view(c);
+        let mut v = component_view(model, c);
         if let Some(o) = old {
             changes::put(&mut v, changes::component_mark(o, model, &c.id));
         }
@@ -161,7 +161,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
     }).collect();
     if let Some(o) = old {
         for c in o.components.values().filter(|c| !model.components.contains_key(&c.id)) {
-            let mut v = component_view(c);
+            let mut v = component_view(o, c);
             changes::put(&mut v, ("removed", None));
             components.push(v);
         }
@@ -173,8 +173,11 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
     result
 }
 
-fn component_view(c: &Component) -> Value {
+fn component_view(model: &Model, c: &Component) -> Value {
     json!({
+            "owns_rest": c.owns_rest.is_some(),
+            "regenerates": c.regenerates.iter().map(|o| &o.path).collect::<Vec<_>>(),
+            "boundaries": c.boundaries.iter().map(|b| crate::boundaries::json(model, c, b)).collect::<Vec<_>>(),
             "id": c.id, "files": c.files,
             "owns": c.owns.iter().map(|o| &o.path).collect::<Vec<_>>(),
             "owns_not": c.owns_not.iter().map(|o| &o.path).collect::<Vec<_>>(),

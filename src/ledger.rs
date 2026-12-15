@@ -9,7 +9,7 @@
 //!
 //! Each file keeps the last `KEEP` fingerprints, newest first, so branches that verify in parallel
 //! add to each other instead of overwriting. `probata merge-ledger` joins two versions for git:
-//! newest of each side in turn, duplicates once, and on the same fingerprint `unmet` wins.
+//! newest of each side in turn, duplicates once, and on the same fingerprint `unmet` wins over `incomplete`, which wins over `met`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,12 +24,71 @@ pub const ATTRIBUTE: &str = ".probata/ledger/** merge=probata-ledger";
 #[serde(deny_unknown_fields)]
 pub struct Judgement {
     pub fingerprint: String,
-    /// met or unmet.
+    /// met, unmet or, for a method check that was cut short, incomplete.
     pub verdict: String,
     /// A method check: `blake3:<hash>` of each artifact its runner reported. A capture or video
     /// judgment: `<path> <digest>` of each evidence file. Empty for other judgements.
     #[serde(default)]
     pub evidence: Vec<String>,
+    /// What went into the fingerprint, kept on the newest entry only: `validate --why` compares it
+    /// with what goes in now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<Input>,
+}
+
+/// One thing a fingerprint rests on: its role (`meaning`, `test`, `owned`, `contract`…), what it
+/// is (a path, a reference or a name) and its digest. No content.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    pub role: String,
+    pub id: String,
+    pub digest: String,
+}
+
+/// The canonical inputs of a fingerprint, each role and id once: the fingerprint is their digest,
+/// so what is stored explains exactly what was fingerprinted.
+#[derive(Debug, Clone, Default)]
+pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
+
+impl Inputs {
+    pub fn add(&mut self, role: &str, id: impl Into<String>, digest: impl Into<String>) {
+        self.0.insert((role.into(), id.into()), digest.into());
+    }
+
+    pub fn list(&self) -> Vec<Input> {
+        self.0.iter().map(|((role, id), digest)| Input { role: role.clone(), id: id.clone(), digest: digest.clone() }).collect()
+    }
+
+    /// The digest of the list. A rule's children count by their meaning, not their references, so
+    /// renaming one keeps its parent's fingerprint.
+    pub fn fingerprint(&self) -> String {
+        let mut canonical: Vec<(&str, &str, &str)> = self.0.iter()
+            .map(|((role, id), digest)| (role.as_str(), if role == "child" { "" } else { id.as_str() }, digest.as_str()))
+            .collect();
+        canonical.sort();
+        crate::methods::digest(serde_json::json!(canonical))
+    }
+}
+
+/// What changed between the inputs stored with the newest entry and the current ones, as
+/// `added|removed|changed <role> <id>`, in role and id order.
+pub fn changes(stored: &[Input], now: &[Input]) -> Vec<String> {
+    use std::collections::BTreeMap;
+    let index = |l: &[Input]| l.iter().map(|i| ((i.role.clone(), i.id.clone()), i.digest.clone())).collect::<BTreeMap<_, _>>();
+    let (before, after) = (index(stored), index(now));
+    let mut keys: Vec<_> = before.keys().chain(after.keys()).cloned().collect();
+    keys.sort();
+    keys.dedup();
+    keys.into_iter().filter_map(|k| {
+        let what = match (before.get(&k), after.get(&k)) {
+            (None, Some(_)) => "added",
+            (Some(_), None) => "removed",
+            (Some(a), Some(b)) if a != b => "changed",
+            _ => return None,
+        };
+        Some(format!("{what} {} {}", k.0, k.1))
+    }).collect()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -49,6 +108,27 @@ pub fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T, Stri
         Err(e) => Err(format!("{}: {e}", path.display())),
         Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{}: not a ledger entry Probata can read: {e}", path.display())),
     }
+}
+
+/// Refuses an entry of another format or with a verdict Probata does not know.
+pub fn check(entry: &JudgedEntry) -> Result<(), String> {
+    if entry.format != FORMAT {
+        return Err(format!("format {} is not {FORMAT}", entry.format));
+    }
+    match entry.entries.iter().find(|j| !matches!(j.verdict.as_str(), "met" | "unmet" | "incomplete")) {
+        Some(j) => Err(format!("`{}` is not a verdict", j.verdict)),
+        None => Ok(()),
+    }
+}
+
+/// A judged entry, refused when its format or a verdict is not one Probata knows.
+pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
+    if !path.try_exists().map_err(|e| format!("{}: {e}", path.display()))? {
+        return Ok(JudgedEntry { format: FORMAT, entries: vec![] });
+    }
+    let entry: JudgedEntry = read(path)?;
+    check(&entry).map_err(|why| format!("{}: not a ledger entry Probata can read: {why}", path.display()))?;
+    Ok(entry)
 }
 
 pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -96,6 +176,9 @@ pub fn join_judged(ours: &JudgedEntry, theirs: &JudgedEntry) -> JudgedEntry {
 pub fn add_judgement(entry: &mut JudgedEntry, j: Judgement) {
     entry.format = FORMAT;
     entry.entries.retain(|e| e.fingerprint != j.fingerprint);
+    for older in &mut entry.entries {
+        older.inputs.clear();
+    }
     entry.entries.insert(0, j);
     entry.entries.truncate(KEEP);
 }
@@ -109,13 +192,18 @@ pub fn merge_driver(args: &[String]) -> Result<(), String> {
     let (ours, theirs) = (Path::new(ours), Path::new(theirs));
     let text_o = std::fs::read_to_string(ours).map_err(|e| e.to_string())?;
     let text_t = std::fs::read_to_string(theirs).map_err(|e| e.to_string())?;
-    let joined = if let (Ok(a), Ok(b)) = (serde_json::from_str::<JudgedEntry>(&text_o), serde_json::from_str::<JudgedEntry>(&text_t)) {
-        serde_json::to_string_pretty(&join_judged(&a, &b)).unwrap()
-    } else {
-        // Leave ours untouched: git reports the conflict.
-        return Err("invalid_ledger: one side is not a ledger entry Probata can read".into());
-    };
-    std::fs::write(ours, joined + "\n").map_err(|e| e.to_string())
+    // On an error ours is left untouched: git reports the conflict.
+    let joined = join_texts(&text_o, &text_t)?;
+    std::fs::write(ours, joined).map_err(|e| e.to_string())
+}
+
+/// The join of two texts of one ledger file, ending in a newline.
+pub fn join_texts(ours: &str, theirs: &str) -> Result<String, String> {
+    let parse = |text: &str| serde_json::from_str::<JudgedEntry>(text).ok().filter(|e| check(e).is_ok());
+    match (parse(ours), parse(theirs)) {
+        (Some(a), Some(b)) => Ok(serde_json::to_string_pretty(&join_judged(&a, &b)).unwrap() + "\n"),
+        _ => Err("invalid_ledger: one side is not a ledger entry Probata can read".into()),
+    }
 }
 
 /// Registers the merge driver in this repository's git config and makes sure .gitattributes
@@ -145,8 +233,37 @@ pub fn register(root: &Path, program: &str) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    // spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs [unit]
+    #[test]
+    fn inputs_explain_the_fingerprint_and_only_the_newest_entry_keeps_them() {
+        let mut a = Inputs::default();
+        a.add("meaning", "rule", "m1");
+        a.add("child", "shop/a", "c1");
+        a.add("test", "tests/a.rs", "t1");
+        let mut renamed = Inputs::default();
+        renamed.add("meaning", "rule", "m1");
+        renamed.add("child", "shop/b", "c1");
+        renamed.add("test", "tests/a.rs", "t1");
+        assert_eq!(a.fingerprint(), renamed.fingerprint());
+        let mut b = a.clone();
+        b.add("test", "tests/a.rs", "t2");
+        b.add("owned", "src/a.rs", "o1");
+        assert_ne!(a.fingerprint(), b.fingerprint());
+        let mut gone = a.list();
+        gone.retain(|i| i.role != "child");
+        assert_eq!(changes(&a.list(), &b.list()), ["added owned src/a.rs", "changed test tests/a.rs"]);
+        assert_eq!(changes(&a.list(), &gone), ["removed child shop/a"]);
+        let mut entry = JudgedEntry::default();
+        for (fp, inputs) in [("f1", a.list()), ("f2", b.list())] {
+            add_judgement(&mut entry, Judgement { fingerprint: fp.into(), verdict: "met".into(), evidence: vec![], inputs });
+        }
+        assert_eq!((entry.entries[0].inputs.len(), entry.entries[1].inputs.len()), (4, 0));
+        let text = serde_json::to_string(&entry).unwrap();
+        assert!(!text.contains(r#""inputs":[]"#), "{text}");
+    }
+
     fn s(p: &[&str]) -> JudgedEntry {
-        JudgedEntry { format: 1, entries: p.iter().map(|x| Judgement { fingerprint: x.to_string(), verdict: "met".into(), evidence: vec![] }).collect() }
+        JudgedEntry { format: 1, entries: p.iter().map(|x| Judgement { fingerprint: x.to_string(), verdict: "met".into(), evidence: vec![], inputs: vec![] }).collect() }
     }
 
     fn fps(e: &JudgedEntry) -> Vec<&str> {
@@ -172,7 +289,7 @@ mod tests {
     // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval [unit]
     #[test]
     fn on_the_same_fingerprint_unmet_wins() {
-        let j = |v: &str, e: &str| JudgedEntry { format: 1, entries: vec![Judgement { fingerprint: "f".into(), verdict: v.into(), evidence: vec![e.into()] }] };
+        let j = |v: &str, e: &str| JudgedEntry { format: 1, entries: vec![Judgement { fingerprint: "f".into(), verdict: v.into(), evidence: vec![e.into()], inputs: vec![] }] };
         let joined = join_judged(&j("met", "blake3:1"), &j("unmet", "blake3:2"));
         assert_eq!(joined.entries.len(), 1);
         assert_eq!(joined.entries[0].verdict, "unmet");
@@ -188,5 +305,27 @@ mod tests {
     #[test]
     fn unknown_fields_are_not_a_ledger_entry() {
         assert!(serde_json::from_str::<JudgedEntry>(r#"{"format":1,"entries":[],"note":"x"}"#).is_err());
+    }
+
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    #[test]
+    fn a_merge_refuses_another_format_or_an_unknown_verdict() {
+        let entry = |format: u32, verdict: &str| format!(r#"{{"format":{format},"entries":[{{"fingerprint":"f","verdict":"{verdict}","evidence":[]}}]}}"#);
+        join_texts(&entry(1, "met"), &entry(1, "unmet")).unwrap();
+        for (ours, theirs) in [(entry(2, "met"), entry(1, "met")), (entry(1, "met"), entry(2, "met")), (entry(1, "met"), entry(1, "weird")), (entry(1, "weird"), entry(1, "met"))] {
+            assert!(join_texts(&ours, &theirs).unwrap_err().starts_with("invalid_ledger"), "{ours} + {theirs}");
+        }
+        let base = std::env::var("TEST_TMPDIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let dir = base.join(format!("probata-ledger-format-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("review.json");
+        std::fs::write(&path, entry(2, "met")).unwrap();
+        assert!(read_judged(&path).unwrap_err().ends_with("not a ledger entry Probata can read: format 2 is not 1"));
+        std::fs::write(&path, entry(1, "weird")).unwrap();
+        assert!(read_judged(&path).unwrap_err().ends_with("`weird` is not a verdict"));
+        std::fs::write(&path, entry(1, "met")).unwrap();
+        assert_eq!(read_judged(&path).unwrap().entries.len(), 1);
+        assert_eq!(read_judged(&dir.join("none.json")).unwrap(), JudgedEntry { format: FORMAT, entries: vec![] });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

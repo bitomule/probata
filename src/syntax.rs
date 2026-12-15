@@ -11,7 +11,7 @@ use crate::lexer::{Comment, Tok, Token, lex};
 pub const BLANK: &str = "\u{1}blank";
 
 /// The words that start an entry of a component block.
-const COMPONENT_ITEMS: &[&str] = &["owns", "exempt", "depends", "scope"];
+const COMPONENT_ITEMS: &[&str] = &["owns", "exempt", "depends", "scope", "regenerates"];
 
 #[derive(Debug, Clone)]
 pub struct Stmt {
@@ -210,7 +210,7 @@ impl Parser {
                 s.trailing = self.take_trailing(s.end_line);
                 Some(s)
             }
-            Some("adr") if self.word_at(1).is_some() && self.tok_at(2) == Some(&Tok::Punct("{")) => {
+            Some("adr" | "boundary") if self.word_at(1).is_some() && self.tok_at(2) == Some(&Tok::Punct("{")) => {
                 let mut s = mk(self.tokens[self.i..self.i + 2].to_vec(), pos.line);
                 let open = self.tokens[self.i + 2].pos;
                 self.i += 3;

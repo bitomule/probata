@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use serde_json::{Value, json};
 
-use crate::diag::Severity;
-use crate::model::{Loc, Model};
+use probata::diag::Severity;
+use probata::model::{Loc, Model};
 
-const TOP: &[&str] = &["component", "depends", "term", "rule", "machine", "adr", "method", "runner", "owns", "exempt", "scope"];
+const TOP: &[&str] = &["component", "depends", "term", "rule", "machine", "adr", "boundary", "method", "runner", "owns", "exempt", "scope", "regenerates"];
 const MACHINE: &[&str] = &["verify", "states"];
 
 struct Server {
@@ -216,7 +216,7 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
     if let Some(r) = c.rules.iter().find(|x| x.id == local) {
         let mut md = format!("**rule** `{}/{}`\n\n", c.id, r.id);
         md.push_str(&r.title);
-        let props = crate::rules::props_json(&r.props);
+        let props = probata::rules::props_json(&r.props);
         for key in ["when", "then"] {
             if let Some(value) = props[key].as_str() {
                 md.push_str(&format!("\n\n**{key}** {value}"));
@@ -308,7 +308,7 @@ impl Server {
     }
 
     fn files_of(&self, root: &Path) -> Vec<PathBuf> {
-        let mut set: BTreeSet<PathBuf> = crate::spec_files(&[root.to_path_buf()])
+        let mut set: BTreeSet<PathBuf> = probata::spec_files(&[root.to_path_buf()])
             .into_iter()
             .filter(|p| self.root_of(p) == root)
             .collect();
@@ -334,7 +334,7 @@ impl Server {
             let files = self.files_of(&root);
             let sources: Vec<(String, String)> =
                 files.iter().filter_map(|p| self.text(p).map(|t| (p.display().to_string(), t))).collect();
-            let (model, diags) = crate::analyze(&sources);
+            let (model, diags) = probata::analyze(&sources);
             self.models.insert(root.clone(), model);
             by_file.extend(files.iter().map(|p| (p.clone(), vec![])));
             self.collect(&sources, diags, &mut by_file);
@@ -342,7 +342,7 @@ impl Server {
         self.publish(conn, by_file)
     }
 
-    fn collect(&self, sources: &[(String, String)], diags: Vec<crate::diag::Diagnostic>, by_file: &mut BTreeMap<PathBuf, Vec<Value>>) {
+    fn collect(&self, sources: &[(String, String)], diags: Vec<probata::diag::Diagnostic>, by_file: &mut BTreeMap<PathBuf, Vec<Value>>) {
         for d in diags {
             let p = PathBuf::from(&d.file);
             let text = sources.iter().find(|(n, _)| *n == d.file).map(|(_, t)| t.as_str()).unwrap_or("");
@@ -408,7 +408,7 @@ impl Server {
                     .map(|n| (n.clone(), "verification method".into())).collect());
             }
             if body.matches('"').count() % 2 != 0 { return vec![]; }
-            let mut keys = if method_rule { vec!["given", "when", "then", "examples", "verify", "criteria", "evidence", "assets"] } else { vec!["title", "body", "supersedes"] };
+            let mut keys = if method_rule { vec!["given", "when", "then", "examples", "verify", "criteria", "evidence", "assets", "crosses"] } else { vec!["title", "body", "supersedes"] };
             if method_rule {
                 let mut decisions = vec![];
                 for c in model.components.values() {
@@ -477,9 +477,9 @@ impl Server {
         let model = path.as_ref().and_then(|p| self.model_for(p)).unwrap_or(&empty);
         let result = match req.method.as_str() {
             "textDocument/formatting" => {
-                let parsed = crate::syntax::parse(&text);
+                let parsed = probata::syntax::parse(&text);
                 if parsed.errors.is_empty() {
-                    let out = crate::fmt::format(&parsed);
+                    let out = probata::fmt::format(&parsed);
                     let lines = text.bytes().filter(|&b| b == b'\n').count();
                     let end = text.rsplit('\n').next().unwrap_or("").encode_utf16().count();
                     json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": lines, "character": end } }, "newText": out }])
@@ -589,11 +589,11 @@ mod tests {
     #[test]
     fn completes_methods_decisions_and_references() {
         let spec = "component item;\n\nmethod unit;\nmethod cli;\n\nadr keep {\n  title: \"Keep it\"\n  body: \"Because.\"\n}\n\nrule \"Card\" {\n  when: \"w\"\n  then: \"x\"\n  verify: [unit]\n}\n";
-        let (model, diags) = crate::analyze(&[("i.probata".into(), spec.into())]);
+        let (model, diags) = probata::analyze(&[("i.probata".into(), spec.into())]);
         assert!(diags.iter().all(|d| d.severity != Severity::Error), "{diags:?}");
         let s = Server { roots: vec![], open: BTreeMap::new(), models: BTreeMap::new(), published: BTreeSet::new() };
         let base = "component item;\nrule \"Other\" {\n  ";
-        assert_eq!(labels(&s, &model, base), ["given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "rests on:"]);
+        assert_eq!(labels(&s, &model, base), ["given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "crosses:", "rests on:"]);
         assert_eq!(labels(&s, &model, &format!("{base}verify: [unit, ")), ["cli"]);
         assert_eq!(labels(&s, &model, &format!("{base}rests on: [")), ["\"keep\""]);
         assert!(labels(&s, &model, &format!("{base}then: \"like [[")).contains(&"card".to_string()));

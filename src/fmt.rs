@@ -17,7 +17,7 @@ pub fn format(file: &File) -> String {
     let mut out = String::new();
     let mut prev_was_block = false;
     for (i, s) in file.stmts.iter().enumerate() {
-        let is_block = s.body.is_some() || s.props.as_ref().is_some_and(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr")));
+        let is_block = s.body.is_some() || s.props.as_ref().is_some_and(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr" | "boundary")));
         if i > 0 && (s.blank_before || is_block || prev_was_block) {
             out.push('\n');
         }
@@ -60,7 +60,7 @@ fn stmt(file: &File, s: &Stmt, depth: usize, out: &mut String) {
     let head = render::join(&s.head);
     let inner_dangling = file.dangling.iter().find(|(l, _)| *l == s.end_line && *l != 0).map(|(_, c)| c);
     // A rule, an ADR, or a runner with settings: `head {`, one `name: value` per line, `}`.
-    if let Some(items) = s.props.as_ref().filter(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr"))) {
+    if let Some(items) = s.props.as_ref().filter(|p| !p.is_empty() || matches!(s.keyword(), Some("rule" | "adr" | "boundary"))) {
         out.push_str(&format!("{ind}{head} {{\n"));
         let mut scopes = false;
         for child in s.body.iter().flatten().filter(|x|x.keyword()==Some("scope")) {

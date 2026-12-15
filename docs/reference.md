@@ -197,8 +197,8 @@ component checkout {
 }
 ```
 
-Each entry starts with `owns`, `exempt`, `depends` or `scope` and means what the statement of the
-same name means (below); anything else in the block is `P110`.
+Each entry starts with `owns`, `exempt`, `depends`, `scope` or `regenerates` and means what the
+statement of the same name means (below); anything else in the block is `P110`.
 
 ### `depends on`
 
@@ -281,6 +281,54 @@ component's own `owns`. The path is a word or a quoted string, and is one of:
 
 Paths use `/`, are relative to the coverage root (§12), and may not start with `/` or contain a `.`
 or `..` segment (`P010`). Any other form is `P010`.
+
+`owns rest;` makes the component own what is left: every versioned file that no other component
+owns, that is not exempt, and that is neither a `.probata` file nor under `.probata/`, less its own
+`owns not`. A file leaves it as soon as another component owns it. A project has at most one such
+component, it names no `owns` path of its own, and `owns rest` is given once (`P143`). Its rules'
+checks rest on all of those files (§14), so a change anywhere outside other components reopens them.
+
+### `regenerates`
+
+```probata
+regenerates "src/checkout/api/";
+```
+
+Exactly `regenerates "<path>";`: one quoted path, folder or glob, relative to the root, without `.`
+or `..` (`P010`). It names files the component's specs regenerate, so a client can set them aside
+and rebuild them from the specs. Coverage (§12) reports `C013` when the path matches no versioned
+file or a file the component does not own. Views and the graph list them.
+
+### `boundary`
+
+```probata
+boundary method-execution {
+  title: "Method execution"
+  consumers: [runners, "any compatible runner"]
+  operations: [resolve, run]
+  events: [result-reported]
+  data: [ledger]
+  writers: [host]
+  contract: "docs/method-protocol.md"
+  compatibility: "Fields are only added; a runner of probata.methods/1 keeps working"
+}
+```
+
+A contract the component provides: what a consumer can rely on when the provider is replaced
+([boundaries](boundaries.md)). The component that declares it is its provider. Its properties:
+
+| Property | Value | Notes |
+|---|---|---|
+| `title` | non-blank text | Required. |
+| `consumers` | a non-empty list: a component by name, or an outside consumer as quoted text | Required. A name that is no component is `P141`. |
+| `operations`, `events`, `data` | non-empty lists of kebab-case names | What crosses it; at least one of the three. A name appears once across them. |
+| `writers` | a non-empty list of components | Who may write its `data`; only with `data`. Without it, the provider alone. A name that is no component is `P141`. |
+| `contract` | a quoted path relative to the root | Optional. The authoritative representation (a schema, a protocol document); coverage reports `C014` when it is not a versioned file. |
+| `compatibility` | non-blank text | Required. What stays compatible and how a consumer detects a break. |
+
+Anything else, a missing required property or a malformed value is `P140`. A boundary's id shares
+the namespace of the component's rules, machines, terms and ADRs (`P070`). A rule promises a
+crossing with `crosses` (§5); a crossing that no rule crosses is warning `W111` at the boundary.
 
 ### `exempt`
 
@@ -397,6 +445,7 @@ meaning.
 | `examples` | a table: a header row and at least one more | Optional. Each `<name>` in `when`, `then` or `given` names one of its columns (`P122`); the rule holds for every row. Without `examples`, `<name>` is plain text. |
 | `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
 | `criteria` | a non-empty list of non-blank texts | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
+| `crosses` | a non-empty list of quoted `boundary/name` or `component/boundary/name` | Optional. The operations, events or data of a boundary (§4) the rule promises. One that names nothing is `P142`; another component's needs `depends on` (`P091`). |
 | `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every tracked file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no tracked file stops `validate` (exit 2). A file it matches that git tracks but that cannot be read from disk leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
 | `evidence` | a non-empty list of quoted paths or globs relative to the root, without `..` | The files a capture or a video judge looks at. Required when `verify` lists one, and only then (`P124`). |
 
@@ -550,7 +599,7 @@ probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
 probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
-probata validate [specs…] [--root dir] [--json]
+probata validate [specs…] [--root dir] [--json] [--why]
 probata verify [specs…] [--root dir] [--all] [--report new.json | --import trusted.json]
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--root dir] [specs…]
 probata status [specs…] [--root dir] [--json] [--strict]
@@ -572,12 +621,18 @@ Any other first argument, or none, prints the usage to stderr and exits `2`.
 ### `check`
 
 ```text
-probata check [paths…] [--root dir] [--against git-rev]
+probata check [paths…] [--root dir] [--against git-rev] [--max-owned N]
 ```
 
 Reads every file, builds the model, and runs all checks: syntax, structure, names, methods,
 machines, namespaces and references. With `--against <git-rev>` it also compares the ADRs with
 the specs at that revision and reports `P125` for one that was removed or edited (§4, `adr`).
+It also warns about validations that rest on far more than they verify: a component whose rules
+or events a runner checks and that owns more than `N` versioned files (200 by default) is `W112`,
+since a change to any of them reopens every one of those checks; two methods that run the same
+runner with the same settings, other than `inputs` and `selectors`, are `W113` (without such
+settings each method runs only the tests marked with it). `W112` counts the files git tracks under the root, so
+outside a git repository it is not reported.
 Prints every diagnostic as
 
 ```text
@@ -690,7 +745,7 @@ relative to `--root`.
 ### `validate`
 
 ```text
-probata validate [specs…] [--root dir] [--json]
+probata validate [specs…] [--root dir] [--json] [--why]
 ```
 
 Lists every item that is not valid at the current fingerprints (§14), as one round of work. It
@@ -754,8 +809,14 @@ clean: no automated checks or judgements pending
 ```
 
 With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "subject", "state",
-"read": [..], "method" }] }` on one line; `method` is absent for `adequate` and `composition`. Only
-`manual` items never make the status `pending`.
+"read": [..], "method", "changed": [..] }] }` on one line; `method` is absent for `adequate` and
+`composition`. Only `manual` items never make the status `pending`.
+
+A `stale` item carries `changed`: what was added, removed or changed since its newest entry
+(§14), each `added|removed|changed <role> <id>`, such as `changed owned src/shop/total.rs` or
+`changed test-function tests/shop_test.rs#total`. `--why` prints the same lines under each item as
+`why: …`. An entry recorded before Probata kept its inputs says `recorded before Probata kept its
+inputs`.
 
 | Exit | When |
 |---|---|
@@ -830,7 +891,7 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
   parents' `given` and the ADRs it rests on), its `criteria`, the method, its kind and judge, and
   the content of every file its `evidence` matches; each of those files and its hash go to the
   ledger entry as evidence. An `agent` or a `person` judgment also rests on the content of the code
-  it reads, which `validate` lists as `[<method>] code <file>`: the files marked `implements:` the
+  it reads, each file whole (`code`), which `validate` lists as `[<method>] code <file>`: the files marked `implements:` the
   rule, its component or a parent rule, and the files the rule's scopes match; when nothing is
   marked as implementing the rule, every file its component owns instead. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
   like a test's pass. `validate` lists it as a `judgment` until it is recorded, again when any of
@@ -915,7 +976,7 @@ two ledger files does not depend on it.
 | Exit | When |
 |---|---|
 | 0 | The join was written. |
-| 1 | Fewer than three arguments, a file cannot be read or written, or one side is not a ledger file Probata can read (`invalid_ledger`). `<ours>` is left untouched, and git reports a conflict. |
+| 1 | Fewer than three arguments, a file cannot be read or written, or one side is not a ledger file Probata can read (`invalid_ledger`): not JSON, a field Probata does not know, a `format` other than `1` or a verdict other than `met`, `unmet` or `incomplete`. `<ours>` is left untouched, and git reports a conflict. |
 
 ### `register-merge-driver`
 
@@ -1180,7 +1241,11 @@ git.
     {
       "fingerprint": "de93cafe5a25b0162fb2c8cf17a158b9",
       "verdict": "met",
-      "evidence": ["blake3:9fafd6fe91f750989258917441e63e7c"]
+      "evidence": ["blake3:9fafd6fe91f750989258917441e63e7c"],
+      "inputs": [
+        { "role": "meaning", "id": "rule", "digest": "0c1f6d1e8a3b4f6a9e2d7c5b3a1f0e9d" },
+        { "role": "test", "id": "tests/shipping_test.rs", "digest": "4b8e2a6c0d9f1e3a5c7b9d1f3e5a7c9b" }
+      ]
     }
   ]
 }
@@ -1195,26 +1260,47 @@ git.
 - Only fingerprints: no dates, no names, no free text. Who ran what, and when, is in the commit.
 - Each file keeps the last 8 fingerprints. A new verdict at a fingerprint already listed replaces
   the earlier one.
+- The newest entry keeps `inputs`: what its fingerprint was computed from, each a `role`, an `id` (a
+  path, a name, a reference, or `rule` for the unit itself) and a `digest`, never content. Older
+  entries keep only their fingerprints, so the file stays small. `validate --why` (§10) compares
+  the stored list with the current one.
 
 ### Fingerprints
 
-Fingerprints are the first 32 hex digits of a BLAKE3 hash. A rule's meaning is hashed over its
+Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs the entry stores,
+sorted by role and id; a child counts in its parent's composition by its meaning, not its
+reference, so renaming it keeps the parent's. A rule's meaning is hashed over its
 model without source locations, so moving a rule, reformatting the file or editing a `#` comment
-keeps it, and changing its title, its parent, any property or the ADRs it rests on changes it. An
+keeps it, and so does changing its id, its title or its parent; changing any property or the ADRs
+it rests on changes it, and so does gaining its first child or losing its last one. The `given`
+steps of its parents and the content of its ADRs and `assets` count beside it. An
 event's meaning is hashed over its transitions (sources, target and guard) and the methods its
 machine lists. A file is hashed over its bytes. Only files git tracks count.
 
 - A **method check's fingerprint**, for one rule or event and one method, covers the check's
   identity, the meaning of the rule or event, the runner and its settings, and every versioned
-  file the check can depend on: the test files that cite it for that method, the files the
-  component owns (`owns` minus `owns not`), the files in the rule's scope (its own, its
-  parents' and its component's), the implementation files linked to it, the runner's `inputs`
-  and `selectors`, and the runner executable.
+  file the check can depend on: the test files that cite it for that method (`test`), the files
+  the component owns (`owned`, `owns` minus `owns not`, or the rest for `owns rest`), the files in
+  the rule's scope, its own, its parents' and its component's (`scope`), the implementation files
+  linked to it (`implementation`), the runner's `inputs` and `selectors` (`runner-input`), and the
+  runner executable (`runner`). For an extension method, also the files no component owns
+  (`shared`) and the files that select its tests, whoever owns them. Another component counts only
+  through its contract: for each component this one `depends on`, each of its boundaries
+  (`boundary`) and the contract file each names (`contract`), never its code. A contract that is
+  not a versioned file, or that git tracks but that cannot be read from disk, stops `validate`
+  (exit 2) and names it.
 - An **adequate judgement's fingerprint** covers the unit's meaning, the meaning of every ADR it
-  rests on (its status, texts and replacement), the selection of runners and every test file that
-  cites it.
+  rests on (its status, texts and replacement), the selection of runners and every test that cites
+  it. Where Probata can delimit the test file's functions (Rust, Swift, Go, JavaScript,
+  TypeScript, Kotlin, Java, C, Objective-C and Python), a test counts as its marked function, the
+  helpers of the same file it names, called or passed as a value (every definition of each name,
+  and the helpers they name) and the file's lines outside every function (`test-function`,
+  `file#function`): editing another test of the file keeps the judgement, and editing a helper it
+  names reopens it. A file whose functions cannot all be delimited, a mark with no function in the
+  eight lines after it, a Python test that takes fixtures by name, or a test that uses a macro the
+  file defines counts whole (`test`).
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
-  its direct children: their titles, properties and the ADRs they rest on.
+  its direct children: their properties and the ADRs they rest on, never their titles.
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
 A change to one component's code, tests or rules re-opens that component's checks; every other
@@ -1325,6 +1411,10 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P124` | rule `r` is judged on a capture or a video: give `evidence` | `evidence` missing on a rule a capture or video method verifies, present on one none does, or not a list of relative paths (§5). |
 | `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with supersedes. |
 | `P126` | assets needs a non-empty list of paths or globs | `assets` that is not a non-empty list of relative paths inside the root (§5). |
+| `P140` | boundary `b` needs `p` / `p` of boundary `b` is empty or malformed | A boundary without its title, consumers, compatibility or crossings, with an unknown property, a malformed value, a repeated crossing, or writers without data (§4). |
+| `P141` | consumer or writer `x` of boundary `b` names no component | A consumer or writer given by name that is not a component; quote an outside consumer (§4). |
+| `P142` | `x` names no operation, event or data of a boundary | A `crosses` entry that names no crossing, or that is not a list of quoted references (§5). |
+| `P143` | `c` owns the rest, and so does `d` | More than one component with `owns rest`, one that also names `owns` paths, or `owns rest` twice (§4). |
 
 ### Warnings (`W`)
 
@@ -1335,6 +1425,10 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `W106` | `depends on c` is never used | A dependency nothing in the component cites. |
 | `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
 | `W110` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead | A rule resting on an ADR that a later one superseded: the rule still checks, but what it was judged against no longer stands. |
+| `W111` | boundary `b` declares kind `x`, but no rule crosses it | A crossing of a boundary without a rule that says what it does (§4). |
+| `W112` | component `c` owns n files, more than N | Every check of its rules and events rests on all of them: split it or map each rule's implementation (§10, `check`). |
+| `W113` | methods `a` and `b` run `p` with the same settings | Each pass runs the same tests twice: verify the rules with one of them (§10, `check`). |
+| `W114` | proposed file `f` is not a spec under the paths read: it is not read | A library caller's proposal adds or replaces a file that reading the folder would not read once written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, or not a `.probata` file ([library](library.md)). |
 
 ### Coverage problems (`C`)
 
@@ -1347,6 +1441,9 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `C005` | owned by `comp` and exempt at once | A file both owned and exempt. Error. |
 | `C008` | `spec: x` has `c`, which no reference has | A mark with characters no reference has; it is not read. Warning. |
 | `C011` | Invalid implementation link | A production annotation must name a declared component or rule. |
+| `C012` | `scope p` of `comp` matches no versioned file | A component's or rule's scope that matches nothing. Error. |
+| `C013` | `regenerates p` of `comp` matches no versioned file / matches a file `comp` does not own | Error. |
+| `C014` | contract `p` of boundary `b` is not a versioned file | Error. |
 
 Positions: syntax and structure errors carry the exact line and column. `P070`, the dependency and
 reference checks (`P090`–`P093`), the decision checks of `P095` that need the whole model,
@@ -1439,7 +1536,9 @@ with its mark, folds what did not change, and shows what each changed item held 
 |---|---|
 | `"change": "new"` | The baseline has no item with this reference. |
 | `"change": "changed"` | Its meaning differs. `"was"` holds the previous value of exactly the fields that changed, as the model holds them (`null` for a field the item lacked). |
-| `"change": "removed"` | The baseline had it and the working tree does not. It is kept, with its old content. |
+| `"change": "renamed"` | A rule only: the baseline held the same meaning under another reference in the same component and under the same parent, with another title. `"was"` holds its old `ref`, and its old `title` and `parent` when they differ. A parent's rename renames its children. |
+| `"change": "moved"` | A rule only: the baseline held it, same title and meaning, under another parent or component. `"was"` holds its old `ref` and `parent`. |
+| `"change": "removed"` | The baseline had it and the working tree does not, nor under another reference. It is kept, with its old content. |
 | `"change": "unchanged"` | Same meaning. |
 
 Items are compared by meaning (§14), never by layout: moving a rule, reformatting it or editing a
@@ -1461,7 +1560,7 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
   "rev": "HEAD~1",
   "counts": {
     "components": { "new": 0, "changed": 0, "removed": 0, "unchanged": 1 },
-    "rules":      { "new": 0, "changed": 1, "removed": 0, "unchanged": 4 },
+    "rules":      { "new": 0, "changed": 1, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 4 },
     "events":     { … }, "decisions": { … }
   },
   "reopens": {
@@ -1472,7 +1571,7 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
 ```
 
 `reopens` says what the change opens again in validation, in the working tree (§14): for each rule
-that is new or changed, the test files a runner runs that cite it and its adequate judgement; for
+that is new, changed, renamed or moved, the test files a runner runs that cite it and its adequate judgement; for
 each event new or changed, its tests and adequate judgement; for each ADR new, changed or removed,
 the adequate judgement of every rule that rests on it; for each rule whose runner settings
 changed, its tests (and its adequate judgement when the change alters which tests the runner

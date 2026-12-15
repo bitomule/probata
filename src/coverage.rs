@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
-use crate::model::{Component, Model};
+use crate::model::Model;
 
 /// `spec:` must follow one of these comment openers on its line. `//!` and `/*!` are Rust's
 /// inner doc comments (`///` and `/**` already end in an opener); `#!` is a shebang, not one.
@@ -238,10 +238,6 @@ pub fn git_files(root: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn owner_matches(c: &Component, path: &str) -> bool {
-    c.owns.iter().any(|o| path_matches(&o.path, path)) && !c.owns_not.iter().any(|o| path_matches(&o.path, path))
-}
-
 /// C001: every `owns` and `owns not` must match a versioned file; reported where it is declared.
 fn unmatched_owns(model: &Model, files: &[String]) -> Vec<Problem> {
     let mut out = vec![];
@@ -255,6 +251,38 @@ fn unmatched_owns(model: &Model, files: &[String]) -> Vec<Problem> {
                     "C001",
                     format!("`{kw} {}` of `{}` matches no versioned file", o.path, c.id),
                 ));
+            }
+        }
+    }
+    out
+}
+
+/// C012: a scope that matches no versioned file; C013: a `regenerates` that matches none or a file
+/// its component does not own; C014: a boundary contract that is not a versioned file.
+fn unmatched_paths(model: &Model, files: &[String]) -> Vec<Problem> {
+    let mut out = vec![];
+    for c in model.components.values() {
+        let at = c.loc.as_ref().map_or((String::new(), 0), |l| (l.file.clone(), l.line));
+        let scopes = c.scopes.iter().map(|s| (s, at.clone()))
+            .chain(c.rules.iter().flat_map(|r| r.scopes.iter().map(|s| (s, (r.loc.file.clone(), r.loc.line)))));
+        for (s, (file, line)) in scopes {
+            if !files.iter().any(|f| path_matches(s, f)) {
+                out.push(Problem::error(file, line, "C012", format!("`scope {s}` of `{}` matches no versioned file", c.id)));
+            }
+        }
+        for g in &c.regenerates {
+            let matched: Vec<&String> = files.iter().filter(|f| path_matches(&g.path, f)).collect();
+            let foreign = matched.iter().find(|f| !crate::boundaries::owns(model, c, f));
+            let msg = match (matched.is_empty(), foreign) {
+                (true, _) => format!("`regenerates {}` of `{}` matches no versioned file", g.path, c.id),
+                (false, Some(f)) => format!("`regenerates {}` of `{}` matches `{f}`, which `{}` does not own", g.path, c.id, c.id),
+                _ => continue,
+            };
+            out.push(Problem::error(g.loc.file.clone(), g.loc.line, "C013", msg));
+        }
+        for b in &c.boundaries {
+            if let Some(contract) = crate::boundaries::contract(b).filter(|p| !files.contains(p)) {
+                out.push(Problem::error(b.loc.file.clone(), b.loc.line, "C014", format!("contract `{contract}` of boundary `{}` is not a versioned file", b.id)));
             }
         }
     }
@@ -454,7 +482,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
     problems.extend(unmatched_owns(model, &files));
     let mut owner: BTreeMap<&str, &str> = BTreeMap::new();
     for c in model.components.values() {
-        for f in files.iter().filter(|f| owner_matches(c, f)) {
+        for f in files.iter().filter(|f| crate::boundaries::owns(model, c, f)) {
             if let Some(prev) = owner.insert(f, &c.id) {
                 problems.push(Problem::error(
                     f.clone(),
@@ -465,6 +493,8 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
             }
         }
     }
+
+    problems.extend(unmatched_paths(model, &files));
 
     // Exemptions: each must match something, and an owned file cannot be exempt.
     let exempts: Vec<(&crate::model::Exempt, &str)> =

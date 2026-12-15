@@ -223,7 +223,7 @@ fn ledger_moves(root: &Path, from: &str, to: &str) -> Result<Vec<(PathBuf, PathB
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -250,11 +250,11 @@ pub(crate) mod tests {
         assert_eq!(retitled(text, Path::new("shop.probata"), 2, "New \"two\"").unwrap(), "component shop;\nrule \"New \\\"two\\\"\" { # kept\n");
     }
 
-    pub(crate) const SHOP: &str = "component shop {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n\n  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n";
+    pub const SHOP: &str = "component shop {\n  owns \"src/\"\n}\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n\n  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n";
 
     const LEDGER: &str = "{\"format\":1,\"entries\":[]}";
 
-    pub(crate) fn fingerprints(root: &Path, specs: &[PathBuf], reference: &str) -> Vec<String> {
+    pub fn fingerprints(root: &Path, specs: &[PathBuf], reference: &str) -> Vec<String> {
         let ws = crate::load(specs, root);
         let cx = crate::verify::context(&ws.model, root).unwrap();
         let (comp, _) = reference.split_once('/').unwrap();
@@ -262,6 +262,13 @@ pub(crate) mod tests {
         let rule = crate::verify::find_rule(&ws.model, reference).unwrap();
         let e = crate::methods::evaluate(&cx, c, rule).unwrap();
         e.fingerprints().map(|(_, fp)| fp.to_string()).collect()
+    }
+
+    fn composition(root: &Path, specs: &[PathBuf], reference: &str) -> String {
+        let ws = crate::load(specs, root);
+        let cx = crate::verify::context(&ws.model, root).unwrap();
+        let c = &ws.model.components["shop"];
+        crate::reviews::composition(&cx, c, crate::verify::find_rule(&ws.model, reference).unwrap()).unwrap().fingerprint
     }
 
     // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/renaming-keeps-marks-and-results [unit]
@@ -277,6 +284,7 @@ pub(crate) mod tests {
         ]);
         let specs = vec![root.join("specs")];
         let before = fingerprints(&root, &specs, "shop/price/heavy");
+        let composed = composition(&root, &specs, "shop/price");
         let ws = crate::load(&specs, &root);
         let files = crate::coverage::git_files(&root).unwrap();
         let report = rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Shipping cost".into())).unwrap();
@@ -288,6 +296,11 @@ pub(crate) mod tests {
         assert!(root.join(".probata/ledger/shop/adequate/shipping-cost/heavy.json").is_file());
         assert!(!root.join(".probata/ledger/shop/methods/price").exists());
         assert_eq!(fingerprints(&root, &specs, "shop/shipping-cost/heavy"), before);
+        assert_eq!(composition(&root, &specs, "shop/shipping-cost"), composed, "the parent was renamed");
+        let ws = crate::load(&specs, &root);
+        rename(&ws.model, &ws.files, &root, &files, "shop/shipping-cost/heavy", Target::Title("Bulky".into())).unwrap();
+        assert_eq!(fingerprints(&root, &specs, "shop/shipping-cost/bulky"), before);
+        assert_eq!(composition(&root, &specs, "shop/shipping-cost"), composed, "the child was renamed");
         std::fs::remove_dir_all(root).unwrap();
     }
 
