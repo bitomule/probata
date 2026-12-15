@@ -613,7 +613,7 @@ probata version
 
 Every command takes `--help` or `-h`: it prints that command's usage and exits 0 without doing
 anything else. `probata --help` and `probata help` list every command; `probata help <command>`
-prints that command's usage. `probata verify` is gone: it exits 2 and names `validate`, which runs
+prints that command's usage, and exits 2 when there is no such command. `probata verify` is gone: it exits 2 and names `validate`, which runs
 the pending checks and lists what is left.
 
 Spec paths default to `specs/` if present, otherwise the project root. Folders are searched for `.probata` files as described in §1. Under
@@ -868,7 +868,7 @@ exist.
 |---|---|
 | 0 | Clean: nothing but `manual` reminders, and every check that ran passed. |
 | 1 | At least one item is pending, a check that ran failed, or the checks or the import could not be run or recorded. |
-| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, `git` cannot be run, the root is not inside a git repository, or the options do not go together. |
+| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, an input of a check cannot be read (`missing or unreadable input`) or a scope, an asset or a runner input matches no file, `git` cannot be run, the root is not inside a git repository, or the options do not go together. |
 
 ### `judge`
 
@@ -963,7 +963,7 @@ in model order, where `state` is `failed`, `stale`, `not-verified`, `manual` or 
 |---|---|
 | 0 | No unit failed (with `--strict`: every unit passed or is a `manual` reminder). |
 | 1 | A unit failed, or, with `--strict`, a unit did not pass. |
-| 2 | A spec has an error, a ledger file cannot be read, `git` cannot be run, or the root is not inside a git repository, as for `validate`. |
+| 2 | A spec has an error, a ledger file or an input of a check cannot be read or matches no file, `git` cannot be run, or the root is not inside a git repository, as for `validate`. |
 
 ### `merge-ledger`
 

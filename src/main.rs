@@ -696,8 +696,12 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some((command, rest)) = args.split_first() {
         if asks_for_help(command) || command == "help" {
-            let named = rest.first().filter(|_| command == "help").and_then(|c| usage_of(c));
-            print!("{}", named.unwrap_or_else(|| USAGE.to_string()));
+            let named = rest.first().filter(|name| command == "help" && !asks_for_help(name));
+            let Some(usage) = named.map_or_else(|| Some(USAGE.to_string()), |name| usage_of(name)) else {
+                eprint!("{USAGE}");
+                return ExitCode::from(2);
+            };
+            print!("{usage}");
             return ExitCode::SUCCESS;
         }
         let command = if command == "--version" { "version" } else { command };

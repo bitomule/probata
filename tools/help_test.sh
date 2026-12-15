@@ -62,8 +62,9 @@ for args in [["help"], ["help", "validate"]]:
     if (result.returncode, result.stderr) != (0, "") or entries != (set(COMMANDS) if args == ["help"] else {"validate"}):
         failures.append(f"probata {' '.join(args)}: exit {result.returncode}, {sorted(entries)}")
 
-if run("nonsense", "--help").returncode != 2:
-    failures.append("an unknown command must still exit 2")
+for args in [["nonsense", "--help"], ["help", "nonsense"]]:
+    if run(*args).returncode != 2:
+        failures.append(f"probata {' '.join(args)}: an unknown command must exit 2")
 if tree() != before:
     changed = sorted(k for k in before.keys() | tree().keys() if before.get(k) != tree().get(k))
     failures.append(f"asking for help changed files: {changed}")

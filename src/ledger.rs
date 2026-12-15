@@ -233,6 +233,57 @@ pub fn register(root: &Path, program: &str) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+    #[test]
+    fn the_published_recipe_gives_the_fingerprints_probata_computes() {
+        let page = std::fs::read_to_string("docs/contracts/runtime.md").unwrap();
+        let block = |name: &str| page.split_once(&format!("```{name}\n")).unwrap().1.split_once("\n```").unwrap().0.to_string();
+        let files: std::collections::BTreeMap<String, String> = serde_json::from_str(&block("project")).unwrap();
+        let files: Vec<_> = files.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
+        let root = crate::verify::tests::repo("published-recipe", &files);
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = crate::verify::context(&ws.model, &root).unwrap();
+        let shop = &ws.model.components["shop"];
+        let rule = |reference: &str| crate::verify::find_rule(&ws.model, reference).unwrap();
+        let (buy, refund) = (rule("shop/buy"), rule("shop/buy/refund"));
+        let evaluate = |r| crate::methods::evaluate(&cx, shop, r).unwrap();
+        let (file, passed) = evaluate(buy).fingerprints().map(|(p, fp)| (p.to_path_buf(), fp.to_string())).next().unwrap();
+        write(&file, &JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: passed, verdict: "met".into(), evidence: vec![], inputs: vec![] }] }).unwrap();
+        let (bought, refunded) = (evaluate(buy), evaluate(refund));
+        let composed = crate::reviews::composition(&cx, shop, buy).unwrap();
+        let mut computed = vec![
+            ("rule shop/buy".to_string(), crate::verify::rule_hash(buy)),
+            ("rule shop/buy/refund".into(), crate::verify::rule_hash(refund)),
+            ("adr shop/trust".into(), crate::verify::decision_hash(crate::links::find_decision(&ws.model, "shop/trust").unwrap())),
+            ("event shop/Order/pay".into(), crate::verify::event_hash(&shop.machines[0], "pay")),
+            ("meaning of shop/buy".into(), bought.review_inputs.iter().find(|i| i.role == "meaning").unwrap().digest.clone()),
+        ];
+        let entries = [
+            ("check shop/buy[unit]", bought.fingerprints().next().unwrap().1.to_string(), bought.inputs()[0].to_vec()),
+            ("adequate shop/buy", bought.review.as_ref().unwrap().0.clone(), bought.review_inputs.clone()),
+            ("judgment shop/buy/refund[review]", refunded.judgments[0].fingerprint.clone(), refunded.judgments[0].inputs.clone()),
+            ("composition shop/buy", composed.fingerprint, composed.inputs),
+        ];
+        for (name, fingerprint, inputs) in entries {
+            let values = inputs.into_iter().filter(|i| matches!(i.role.as_str(), "method" | "selection" | "test-function" | "criteria" | "parent" | "child"));
+            computed.extend(values.map(|i| (format!("{name}: {} {}", i.role, i.id), i.digest)));
+            computed.push((name.into(), fingerprint));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+
+        let mut published = vec![];
+        for line in block("fingerprints").lines() {
+            let (name, rest) = line.split_once(" = ").unwrap();
+            let (digest, value) = rest.split_once(' ').unwrap();
+            let hashed = crate::canonical::json(&serde_json::from_str(value).unwrap());
+            assert_eq!(blake3::hash(hashed.as_bytes()).to_hex()[..digest.len()], *digest, "{name}");
+            published.push((name.to_string(), digest.to_string()));
+        }
+        published.sort();
+        computed.sort();
+        assert_eq!(published, computed);
+    }
+
     // spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs [unit]
     #[test]
     fn inputs_explain_the_fingerprint_and_only_the_newest_entry_keeps_them() {

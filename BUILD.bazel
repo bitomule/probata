@@ -51,6 +51,7 @@ rust_test(
     size = "small",
     crate = ":lib",
     data = glob(["examples/**/*.probata", "src/**/*.rs"], allow_empty = True) + [
+        "docs/contracts/runtime.md",
         "docs/reference.md",
         "//examples/shop:specs",
         ":extensions",

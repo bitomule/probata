@@ -186,6 +186,12 @@ impl Evaluation {
         self.checks.iter().map(|(_, check, _)| (check.path.as_path(), check.fp.as_str()))
     }
 
+    /// What each check's fingerprint rests on.
+    #[cfg(test)]
+    pub fn inputs(&self) -> Vec<&[ledger::Input]> {
+        self.checks.iter().map(|(_, check, _)| check.fingerprint_inputs.as_slice()).collect()
+    }
+
     /// The exact hashed inputs of each runnable method. Keep the execution protocol private.
     pub fn runs(&self) -> impl Iterator<Item = (&str, &str, &BTreeSet<String>, &BTreeSet<String>)> {
         self.checks.iter().map(|(method, check, _)| (method.as_str(), check.id.as_str(), &check.review_files, &check.inputs))
