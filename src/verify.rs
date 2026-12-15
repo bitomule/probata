@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::coverage::{self, path_matches};
-use crate::ledger::{self, JudgedEntry, Judgement};
+use crate::ledger::{self, Judgement};
 use crate::model::{Component, Machine, Model, Rule};
 
 fn hash(bytes: &[u8]) -> String {
@@ -704,7 +704,7 @@ pub mod tests {
         let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()) };
         assert!(judge(&cx, &args("look", "person")).unwrap_err().contains("judged by agent"));
         let path = judge(&cx, &args("look", "agent")).unwrap();
-        let entry: JudgedEntry = ledger::read(&path).unwrap();
+        let entry: ledger::JudgedEntry = ledger::read(&path).unwrap();
         assert_eq!(entry.entries[0].evidence.len(), 1);
         assert!(entry.entries[0].evidence[0].starts_with("shots/a.png "));
         judge(&cx, &args("read", "agent")).unwrap();
