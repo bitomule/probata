@@ -123,6 +123,9 @@ pub fn check(entry: &JudgedEntry) -> Result<(), String> {
 
 /// A judged entry, refused when its format or a verdict is not one Probata knows.
 pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
+    if !path.try_exists().map_err(|e| format!("{}: {e}", path.display()))? {
+        return Ok(JudgedEntry { format: FORMAT, entries: vec![] });
+    }
     let entry: JudgedEntry = read(path)?;
     check(&entry).map_err(|why| format!("{}: not a ledger entry Probata can read: {why}", path.display()))?;
     Ok(entry)
@@ -322,6 +325,7 @@ mod tests {
         assert!(read_judged(&path).unwrap_err().ends_with("`weird` is not a verdict"));
         std::fs::write(&path, entry(1, "met")).unwrap();
         assert_eq!(read_judged(&path).unwrap().entries.len(), 1);
+        assert_eq!(read_judged(&dir.join("none.json")).unwrap(), JudgedEntry { format: FORMAT, entries: vec![] });
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
