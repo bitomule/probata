@@ -45,6 +45,9 @@ pub struct Model {
     pub judged: BTreeMap<String, Judging>,
     #[serde(skip)]
     pub packages: BTreeMap<String,crate::methods::package::Package>,
+    /// Why a method has no runner when its folder holds a package git does not.
+    #[serde(skip)]
+    pub unadded: BTreeMap<String, String>,
     pub components: BTreeMap<String, Component>,
 }
 

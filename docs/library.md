@@ -47,7 +47,7 @@ does.
 Nothing else on disk enters the model or a fingerprint. A link reads what it points at only when
 git holds that, else nothing; a submodule is the commit it points at; a spec git ignores is not
 read, and one git does not track yet refuses verification until it is added (`check` still reads
-it); a runner package counts once added. The one exception is a result just recorded and not added
+it); a runner package counts once added, and until then its checks say so. The one exception is a result just recorded and not added
 yet, unless git ignores it.
 
 A project with no spec files is refused, never listed as clean.

@@ -707,6 +707,35 @@ fn a_spec_git_does_not_track_refuses_verification_and_an_untracked_package_is_no
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// spec: library/programs-can-use-probata-as-a-library/say-why-a-package-does-not-count [unit]
+#[test]
+fn a_check_says_that_its_runner_package_is_not_added() {
+    let root = desk("unadded-package", &[]);
+    let spec = DESK.replace("method unit;", "method unit uses tool/test;").replace("runner unit \"tools/run.sh\";\n", "");
+    std::fs::write(root.join("specs/desk.probata"), &spec).unwrap();
+    commit(&root, "bound");
+    std::fs::create_dir_all(root.join("extensions/tool")).unwrap();
+    std::fs::write(root.join("extensions/tool/extension.json"), PACKAGE).unwrap();
+    std::fs::write(root.join("extensions/tool/run"), "#!/bin/sh\n").unwrap();
+    let why = "runner package extensions/tool/extension.json is not added to git: git add it";
+    let load = || crate::load(&[root.join("specs")], &root);
+    let unrun = |items: Vec<Item>| items.into_iter().find(|i| i.kind == "unrun").unwrap().read;
+    let folder = unrun(load().validate(&root, crate::Validation::List).unwrap().items);
+    assert_eq!(folder.last().unwrap(), &format!("[unit] {why}"));
+    let committed = unrun(validate_at(&root, "HEAD").unwrap());
+    assert!(!committed.iter().any(|line| line.contains("not added")), "{committed:?}");
+
+    std::fs::write(root.join("specs/desk.probata"), spec.replace("method review", "runner unit \"extensions/tool/run\";\nmethod review")).unwrap();
+    let errors: Vec<_> = load().errors().map(|d| d.message.clone()).collect();
+    assert_eq!(errors, [why]);
+    stage(&root, &["add", "specs", "extensions/tool/extension.json"]);
+    let errors: Vec<_> = load().errors().map(|d| d.message.clone()).collect();
+    assert_eq!(errors, ["runner package extensions/tool/run is not added to git: git add it"]);
+    stage(&root, &["add", "extensions"]);
+    assert_eq!(load().errors().count(), 0);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // spec: library/programs-can-use-probata-as-a-library/read-a-folder-as-git-stores-it [unit]
 #[test]
 fn a_submodule_counts_as_the_commit_it_points_at() {

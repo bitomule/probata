@@ -56,6 +56,12 @@ rule "Programs can use Probata as a library" {
     verify: [unit]
   }
 
+  rule "Say why a package does not count" {
+    when: "A folder holds a bound runner package, or one of its commands, that git does not"
+    then: "The check it would run, or the error, names the file and says to add it to git; a commit, which has no such file, says what it says of a package that is not there"
+    verify: [unit]
+  }
+
   rule "Nothing to verify is refused" {
     when: "A program verifies a project with no spec files"
     then: "It gets an error, never an empty list that reads as verified"

@@ -400,6 +400,12 @@ impl Tree {
         self.read(&parts.join("/"))
     }
 
+    /// Whether a working folder has on disk a file that git does not hold.
+    pub(crate) fn unadded(&self, rel: &str) -> bool {
+        let Tree::Git(git) = self else { return false };
+        git.work.is_some() && git.entry(rel).is_none() && git.root.join(rel).is_file()
+    }
+
     pub fn is_file(&self, rel: &str) -> bool {
         match self {
             Tree::Folder(root) => root.join(rel).is_file(),

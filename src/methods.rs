@@ -452,6 +452,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         item.read = locations.clone();
         let Some(d) = cx.model.runners.get(method) else {
             item.kind = "unrun";
+            item.read.extend(cx.model.unadded.get(method).map(|why| format!("[{method}] {why}")));
             items.push(item);
             continue;
         };

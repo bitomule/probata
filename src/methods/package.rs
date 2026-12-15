@@ -69,7 +69,7 @@ fn read(project: &Tree, uses: &str) -> Result<Option<Package>, String> {
         }
         let path = format!("{dir}/{cmd}");
         if !project.is_file(&path) {
-            return Err(format!("missing command {path}"));
+            return Err(if project.unadded(&path) { unadded(&path) } else { format!("missing command {path}") });
         }
         Ok(path)
     };
@@ -87,6 +87,16 @@ fn read(project: &Tree, uses: &str) -> Result<Option<Package>, String> {
     }))
 }
 
+fn unadded(path: &str) -> String {
+    format!("runner package {path} is not added to git: git add it")
+}
+
+/// The manifest of the package `uses` names, when the folder has it and git does not.
+fn unadded_manifest(project: &Tree, uses: &str) -> Option<String> {
+    let manifest = format!("extensions/{}/extension.json", uses.split_once('/')?.0);
+    project.unadded(&manifest).then_some(manifest)
+}
+
 pub fn load(model: &mut Model, project: &Tree) -> Vec<Diagnostic> {
     let mut out = vec![];
     for (method, uses) in &model.bindings {
@@ -96,7 +106,10 @@ pub fn load(model: &mut Model, project: &Tree) -> Vec<Diagnostic> {
             (Some(pkg), Some(r)) if r.path != pkg.run => {
                 Err(format!("method {method} uses {uses}: its runner must be \"{}\", or give none", pkg.run))
             }
-            (None, Some(_)) => Err(format!("method {method} uses {uses}, which is not installed: install it or drop the runner")),
+            (None, Some(_)) => Err(match unadded_manifest(project, uses) {
+                Some(manifest) => unadded(&manifest),
+                None => format!("method {method} uses {uses}, which is not installed: install it or drop the runner"),
+            }),
             (pkg, _) => Ok(pkg),
         });
         match loaded {
@@ -113,7 +126,12 @@ pub fn load(model: &mut Model, project: &Tree) -> Vec<Diagnostic> {
                 );
                 model.packages.insert(method.clone(), pkg);
             }
-            Ok(None) => {} // Specs can precede installation.
+            // Specs can precede installation.
+            Ok(None) => {
+                if let Some(manifest) = unadded_manifest(project, uses) {
+                    model.unadded.insert(method.clone(), unadded(&manifest));
+                }
+            }
             Err(e) => {
                 let mut d = Diagnostic::error(
                     Pos {
