@@ -437,16 +437,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         }
         let package=cx.model.packages.get(method);
         if let Some(pkg)=package {
-            // Files no component owns stay shared, and the files that select the tests always
-            // count. Another component's files count only through its contracts, below. An
-            // explicit mapping isolates a file this rule does not need.
-            let mapped = cx.implementations.contains_key(&reference);
-            let foreign = cx.foreign_owned(c);
             roles.extend(cx.files.iter().filter(|f| {
-                let selects = pkg.selectors.iter().any(|p| path_matches(p, f));
-                !f.starts_with(".probata/") && !f.ends_with(".probata")
-                    && (selects || (!foreign.contains(f.as_str()) && (!mapped || !cx.assigned.contains(*f))))
-            }).map(|f| ("shared", f.clone())));
+                !f.starts_with(".probata/") && !f.ends_with(".probata") && pkg.selectors.iter().any(|p| path_matches(p, f))
+            }).map(|f| ("selector", f.clone())));
             roles.extend(pkg.files().into_iter().map(|f| ("package", f.clone())));
         }
         roles.push(("runner", d.path.clone()));

@@ -1302,8 +1302,9 @@ read the same ledger.
   file the check can depend on: the test files that cite it for that method (`test`), the files
   the files that say they implement the rule, one of its parents or its component (`implementation`),
   the runner's `inputs` and `selectors` (`runner-input`) and the runner executable (`runner`).
-  For an extension method, also the files no other component's `implements:` marks name
-  (`shared`) and the files that select its tests. Another component
+  For an extension method, also the package's own files (`package`) and the files its selectors
+  match (`selector`). A file that no mark claims and no pattern matches is not an input, so
+  changing it reopens no check. Another component
   counts only through its contract: for each component this one `depends on`, each of its
   boundaries (`boundary`) and the contract file each names (`contract`), never its code. A
   contract that is not a file that counts

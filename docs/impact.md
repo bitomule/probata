@@ -61,9 +61,10 @@ review of its direct children. Reviewers should read the validation skill.
   A changed test can also invalidate its adequacy review. The parent design
   review depends on the children's contracts. Descendant failures still affect
   the overall parent status.
-- A direct runner includes test sources, files that `implements:` the rule, its parent or its component, the runner and its configured inputs, and the boundary and contract of the components it `depends on`. A package also keeps
-  unclassified files and build selectors as shared inputs. Checks without
-  explicit implementation links retain the package's broad fallback.
+- A direct runner includes test sources, files that `implements:` the rule, its parent or its component, the runner and its configured inputs, and the boundary and contract of the components it `depends on`. A package also
+  adds its own files and the files its selectors match. A file that nothing
+  claims is no input: a check without `implements:` marks rests only on its
+  tests, its runner and what its patterns match.
 - Marks and explicit runner inputs remain additive. An annotation cannot
   narrow a directory already declared as a common input.
 - The author must include indirect or runtime dependencies. A file with an

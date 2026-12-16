@@ -16,7 +16,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -166,14 +165,10 @@ pub struct Context<'a> {
     pub implementations: crate::impact::Index,
     /// Reference (component or rule) → the files that name it in an `implements:` mark.
     pub direct: crate::impact::Index,
-    pub assigned: BTreeSet<String>,
     /// Unit → method → locations of explicit test links.
     pub method_links: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// File hashes, kept once `memoize_hashes` is called: for commands that change nothing on disk.
     hashes: RefCell<Option<HashMap<String, String>>>,
-    /// Component → the counted files it owns, found once.
-    owned: RefCell<HashMap<String, Rc<Vec<String>>>>,
-    foreign: RefCell<HashMap<String, Rc<std::collections::HashSet<String>>>>,
     /// The folder where the extensions of this verification pass share their results.
     pub pass: RefCell<Option<PathBuf>>,
 }
@@ -193,7 +188,6 @@ pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String>
     }
     cx.implementations = crate::impact::expand(model, &direct);
     cx.direct = direct;
-    cx.assigned = cx.implementations.values().flatten().cloned().collect();
     Ok(cx)
 }
 
@@ -215,11 +209,8 @@ impl<'a> Context<'a> {
             marks: BTreeMap::new(),
             implementations: Default::default(),
             direct: Default::default(),
-            assigned: BTreeSet::new(),
             method_links: BTreeMap::new(),
             hashes: RefCell::new(None),
-            owned: RefCell::new(HashMap::new()),
-            foreign: RefCell::new(HashMap::new()),
             pass: RefCell::new(None),
             files,
         }
@@ -243,29 +234,6 @@ impl Context<'_> {
     /// From now on, each file is hashed once: for a command that changes nothing on disk while it runs.
     pub fn memoize_hashes(&self) {
         self.hashes.borrow_mut().get_or_insert_with(HashMap::new);
-    }
-
-    /// The counted files other components own.
-    pub fn foreign_owned(&self, c: &Component) -> Rc<std::collections::HashSet<String>> {
-        if let Some(v) = self.foreign.borrow().get(&c.id) {
-            return v.clone();
-        }
-        let v: Rc<std::collections::HashSet<String>> = Rc::new(self.model.components.values().filter(|o| o.id != c.id)
-            .flat_map(|o| self.owned_files(o).iter().cloned().collect::<Vec<_>>()).collect());
-        self.foreign.borrow_mut().insert(c.id.clone(), v.clone());
-        v
-    }
-
-    /// The counted files that say they implement the component or one of its rules.
-    pub fn owned_files(&self, c: &Component) -> Rc<Vec<String>> {
-        if let Some(v) = self.owned.borrow().get(&c.id) {
-            return v.clone();
-        }
-        let prefix = format!("{}/", c.id);
-        let files: BTreeSet<&String> = self.direct.iter().filter(|(r, _)| **r == c.id || r.starts_with(&prefix)).flat_map(|(_, f)| f).collect();
-        let v: Rc<Vec<String>> = Rc::new(files.into_iter().cloned().collect());
-        self.owned.borrow_mut().insert(c.id.clone(), v.clone());
-        v
     }
 
     /// The hash of a counted file, as every fingerprint reads it.

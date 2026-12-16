@@ -39,8 +39,9 @@ probata judge <component/rule> <met|unmet> --method <name> --by <agent|person> \
 ## Review composition
 
 Inspect `probata graph` and the implementation links in `probata coverage --json`.
-Check whether shared inputs, build configuration and runtime dependencies are
-represented. Return missing associations to the author. A production link
+Check whether build configuration, runtime dependencies and files several rules
+rely on are claimed by an `implements:` mark or a runner pattern: a file nothing
+claims changes no check. Return missing associations to the author. A production link
 never counts as a test. Review each parent against its direct children.
 
 ```sh

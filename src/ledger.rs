@@ -54,7 +54,7 @@ pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 
 /// Every role an input of a fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
-    "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "shared", "boundary", "contract",
+    "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "selector", "boundary", "contract",
     "selection", "selection-file", "criteria", "evidence", "code", "parent", "child",
 ];
 
