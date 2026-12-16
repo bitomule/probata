@@ -9,7 +9,9 @@
 //!   `refs/probata/remotes/<remote>/ledger`, without the network. Writing commits with plumbing and
 //!   a compare-and-swap of the ref; sharing fetches the remote's, joins file by file against their
 //!   common base (`join_texts` where both sides changed one), and pushes fast-forward, again when
-//!   someone pushed in between, never forced.
+//!   someone pushed in between, never forced, after a short wait that grows with each try.
+//!   A read-only clone (`--no-share`, `PROBATA_NO_SHARE=1`, a CI whose token can only read) fetches
+//!   and commits to its local ref, but never pushes.
 //! - Anywhere else it is the folder `.probata/ledger/` of the root.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -24,9 +26,30 @@ pub const REF: &str = "refs/probata/ledger";
 /// The folder that holds the ledger of a project outside git, below its root.
 pub const FOLDER: &str = ".probata/ledger";
 /// How many times sharing fetches, joins and pushes again when someone else pushed in between.
-pub const RETRIES: usize = 3;
+pub const RETRIES: usize = 8;
+/// The wait before the first retry; each retry waits a random time up to twice the previous
+/// ceiling, at most `MAX_WAIT_MS`, so clones that collided spread out instead of colliding again.
+pub const FIRST_WAIT_MS: u64 = 50;
+pub const MAX_WAIT_MS: u64 = 1000;
+
+/// How long to wait before retry `attempt` (from 0): a random share of a ceiling that doubles.
+fn backoff(attempt: usize) -> std::time::Duration {
+    use std::hash::{BuildHasher, Hasher};
+    let ceiling = (FIRST_WAIT_MS << attempt.min(16)).min(MAX_WAIT_MS);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    h.write_u32(std::process::id());
+    // Half the ceiling at least, so a retry never comes at once.
+    std::time::Duration::from_millis(ceiling / 2 + h.finish() % (ceiling / 2 + 1))
+}
 
 static OFFLINE: AtomicBool = AtomicBool::new(false);
+static NO_SHARE: AtomicBool = AtomicBool::new(false);
+
+/// Whether an environment switch is on: set, not empty and not `0`.
+fn switch(value: Option<&str>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && v != "0")
+}
 
 /// Keeps every write in this clone: no fetch, no push. `PROBATA_OFFLINE=1` does the same.
 pub fn set_offline(on: bool) {
@@ -34,7 +57,17 @@ pub fn set_offline(on: bool) {
 }
 
 pub fn offline() -> bool {
-    OFFLINE.load(Ordering::SeqCst) || std::env::var("PROBATA_OFFLINE").is_ok_and(|v| !v.is_empty() && v != "0")
+    OFFLINE.load(Ordering::SeqCst) || switch(std::env::var("PROBATA_OFFLINE").ok().as_deref())
+}
+
+/// Reads the remote's ledger but never pushes to it: what a write records stays in the local ref.
+/// `PROBATA_NO_SHARE=1` does the same.
+pub fn set_no_share(on: bool) {
+    NO_SHARE.store(on, Ordering::SeqCst);
+}
+
+pub fn no_share() -> bool {
+    NO_SHARE.load(Ordering::SeqCst) || switch(std::env::var("PROBATA_NO_SHARE").ok().as_deref())
 }
 
 /// What a ledger store does. Keys are paths below the ledger, `/`-separated.
@@ -716,14 +749,25 @@ impl Backend for GitRef {
 
     fn share(&mut self) -> Result<Vec<String>, String> {
         let Some(remote) = self.remote.clone() else { return Ok(vec![]) };
+        if no_share() {
+            // Read the remote's, when this command has not yet, so the clone sees both; never push.
+            let mut notes = self.fetch()?;
+            notes.push(match self.unshared()? {
+                0 => format!("read-only: nothing pushed to {remote}"),
+                n => format!("read-only: nothing pushed to {remote}, {n} ledger files kept in this clone"),
+            });
+            return Ok(notes);
+        }
         if offline() {
             return Ok(match self.unshared()? {
                 0 => vec![],
                 n => vec![format!("offline: {n} ledger files kept in this clone, shared with {remote} by the next write")],
             });
         }
+        // PROBATA_TIMING shows each try: how many and how long a write takes to share.
+        crate::timing::mark("ledger share start");
         let mut notes = vec![];
-        for _ in 0..=RETRIES {
+        for attempt in 0..=RETRIES {
             let tracking = match self.fetch_remote() {
                 Ok(t) => t,
                 Err(e) => return Ok([notes, self.kept(&remote, &e)].concat()),
@@ -752,9 +796,16 @@ impl Backend for GitRef {
                     let tracking = self.tracking_ref().unwrap();
                     let _ = self.git.run(&["update-ref", &tracking, &head], None, &[]);
                     self.reload()?;
+                    crate::timing::mark("ledger shared");
                     return Ok(notes);
                 }
-                Ok(Pushed::Behind) => continue,
+                Ok(Pushed::Behind) => {
+                    crate::timing::mark("ledger push behind");
+                    if attempt < RETRIES {
+                        std::thread::sleep(backoff(attempt));
+                    }
+                    continue;
+                }
                 Err(e) => return Ok([notes, self.kept(&remote, &e)].concat()),
             }
         }
@@ -762,6 +813,7 @@ impl Backend for GitRef {
             notes.push(format!("{remote} kept changing its ledger: results kept in this clone, shared by the next write"));
         }
         self.reload()?;
+        crate::timing::mark("ledger share end");
         Ok(notes)
     }
 
@@ -773,6 +825,8 @@ impl Backend for GitRef {
         }
         match self.unshared()? {
             0 => {}
+            // A read-only clone never shares them: nothing is waiting.
+            n if no_share() => notes.push(format!("read-only: {n} ledger files kept in this clone, never pushed to {remote}")),
             n => notes.push(format!("{n} ledger files not shared with {remote} yet: the next write shares them")),
         }
         Ok(notes)
@@ -818,6 +872,27 @@ mod tests {
         let out = Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn each_retry_waits_longer_up_to_a_ceiling() {
+        for attempt in 0..=RETRIES {
+            let ceiling = (FIRST_WAIT_MS << attempt).min(MAX_WAIT_MS);
+            let wait = backoff(attempt).as_millis() as u64;
+            assert!((ceiling / 2..=ceiling).contains(&wait), "retry {attempt} waits {wait} ms, not within {ceiling}/2..{ceiling}");
+        }
+        let total: u64 = (0..RETRIES).map(|a| (FIRST_WAIT_MS << a).min(MAX_WAIT_MS)).sum();
+        assert!(total <= 5000, "a write waits {total} ms at most, a few seconds");
+    }
+
+    #[test]
+    fn a_switch_is_on_when_set_to_anything_but_empty_or_zero() {
+        // PROBATA_NO_SHARE and PROBATA_OFFLINE read the same way.
+        assert!(!switch(None));
+        assert!(!switch(Some("")));
+        assert!(!switch(Some("0")));
+        assert!(switch(Some("1")));
+        assert!(switch(Some("true")));
     }
 
     const ENTRY: &str = "{\n  \"format\": 1,\n  \"entries\": []\n}\n";

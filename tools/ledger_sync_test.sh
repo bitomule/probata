@@ -7,13 +7,14 @@
 # spec: ledger/the-ledger-lives-outside-the-branches/a-write-without-the-network-keeps-its-result [cli]
 # spec: ledger/the-ledger-lives-outside-the-branches/reading-needs-no-network [cli]
 # spec: ledger/the-ledger-lives-outside-the-branches/a-pass-survives-squash-rebase-and-clean [cli]
+# spec: ledger/the-ledger-lives-outside-the-branches/a-read-only-clone-reads-but-never-pushes [cli]
 # Two clones of one bare remote write the ledger at the same time: it lives in refs/probata/ledger,
 # each write fetches, joins and pushes it, and nothing reaches a branch.
 set -euo pipefail
 bin="${1:-probata}"
 if [[ ! -x "$bin" ]]; then bin="$(command -v "$bin")"; fi
 probata="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
-unset BUILD_WORKING_DIRECTORY GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE PROBATA_OFFLINE
+unset BUILD_WORKING_DIRECTORY GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE PROBATA_OFFLINE PROBATA_NO_SHARE
 python3 -I - "$probata" <<'PY'
 import json
 import os
@@ -29,6 +30,7 @@ work = Path(tempfile.mkdtemp())
 ENV = dict(os.environ, HOME=str(work), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="Ana", GIT_AUTHOR_EMAIL="ana@example.com",
            GIT_COMMITTER_NAME="Ana", GIT_COMMITTER_EMAIL="ana@example.com", RUNS=str(work / "runs.log"))
 ENV.pop("PROBATA_OFFLINE", None)
+ENV.pop("PROBATA_NO_SHARE", None)
 REF = "refs/probata/ledger"
 
 SHOP = '''Feature: Shop
@@ -250,5 +252,47 @@ cli(a, 0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning
 if git(a, "rev-parse", REF) != git(remote, "rev-parse", REF):
     fail("the kept result was not shared by the next write")
 
-print("ok: both clones share one ledger in a ref, unmet wins, branches stay clean, nothing runs twice")
+# A read-only clone, as a CI whose token can only read: the remote takes no push to the ledger and
+# logs every try. The clone reads what the others passed, runs only the rest, keeps what it records
+# in its local ref and never tries to push.
+pushes = work / "pushes.log"
+hook.write_text(f'''#!/bin/sh
+while read old new ref; do
+  case "$ref" in
+    refs/probata/*) echo "$ref" >> "{pushes}"; refused=1 ;;
+  esac
+done
+[ -z "$refused" ]
+''')
+hook.chmod(0o755)
+shared = git(remote, "rev-parse", REF)
+ci = work / "ci"
+git(work, "clone", "-q", str(remote), str(ci))
+ran = len(runs())
+cli(ci, 0, "validate", "--no-share")
+if len(runs()) != ran:
+    fail(f"the read-only clone ran checks the others had passed: {runs()[ran:]}")
+git(ci, "checkout", "-q", "-b", "ci-change")
+(ci / "src/total.rs").write_text("// " + "implements: shop\npub fn total() -> u32 { 5 }\n")
+git(ci, "commit", "-q", "-am", "five")
+no_share = dict(ENV, PROBATA_NO_SHARE="1")
+changed = cli(ci, 0, "validate", env=no_share)
+if sorted(runs()[ran:]) != ["shop/checkout/shipping[unit]", "shop/checkout/total[unit]"]:
+    fail(f"the read-only clone did not run what changed: {runs()[ran:]}")
+if "could not share" in changed.stderr or "read-only: nothing pushed to origin, " not in changed.stderr:
+    fail(f"the read-only clone did not keep its passes quietly: {changed.stderr}")
+if git(ci, "rev-parse", REF) == shared:
+    fail("the read-only clone did not record its passes in its local ref")
+if pending(ci) != []:
+    fail(f"a later command of the read-only clone does not read its passes: {pending(ci)}")
+status = cli(ci, 0, "status", env=no_share)
+if "not shared with origin yet" in status.stderr or "never pushed to origin" not in status.stderr:
+    fail(f"status of a read-only clone counts its files as waiting to be shared: {status.stderr}")
+cli(ci, 0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w", "--no-share")
+if pushes.exists():
+    fail(f"the read-only clone tried to push: {pushes.read_text()}")
+if git(remote, "rev-parse", REF) != shared:
+    fail("the remote's ledger changed")
+
+print("ok: both clones share one ledger in a ref, unmet wins, branches stay clean, nothing runs twice, a read-only clone never pushes")
 PY

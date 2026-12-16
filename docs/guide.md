@@ -950,7 +950,7 @@ checkout/methods/Order/pay/unit.json       {"format":1,"entries":[{"fingerprint"
 checkout/composition/shipping-price.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 ```
 
-The files hold fingerprints only: no dates, no names, no free text. Each keeps its last 32
+The files hold fingerprints only: no dates, no names, no free text. Each keeps its last 64
 fingerprints, newest first, so branches that verify in parallel add to each other instead of
 overwriting.
 
@@ -968,8 +968,33 @@ ignored or shown in a pull request, and there is nothing to set up:
 - Offline, in a fork or with a read-only token, a write says so, keeps the result in your clone and
   shares it with the next write. `--offline` or `PROBATA_OFFLINE=1` keeps it local on purpose.
   `status` says how many files are not shared yet.
-- In CI, run `probata validate`: with `contents: write` it shares its passes, without it only reads
-  them.
+- `--no-share` or `PROBATA_NO_SHARE=1` reads the remote's ledger but never pushes: what the
+  command records stays in this clone's ref, and nothing is waiting to be shared.
+
+### The ledger in CI
+
+Give the CI read access only, and run it read-only:
+
+```sh
+PROBATA_NO_SHARE=1 probata validate
+```
+
+It needs `contents: read` and nothing more: `permissions: contents: read` in GitHub Actions, and
+what the token of a CI app such as Bitrise already gives each build. It reads what developers
+passed, runs only what is not covered, and pushes nothing.
+
+Why not let the CI write the ledger:
+
+- No git host scopes a token to one ref: write access to `refs/probata/ledger` is write access to
+  every branch.
+- Branch rulesets cover branches and tags, not `refs/probata/*`.
+- Whoever writes the ledger can record a pass that never happened.
+
+What it costs: the CI's passes are not shared, so developers run `probata validate` before they
+open a pull request, and their passes are what the CI finds. To reuse a CI run anyway, the CI
+saves `probata validate --all --report probata-ci.json` as an artifact and a developer imports it
+with `probata validate --import probata-ci.json` ([method protocol](method-protocol.md)); the CI
+still writes nothing.
 
 A project outside git keeps the ledger in the folder `.probata/ledger/`, with the same files.
 

@@ -47,7 +47,7 @@ for flag in ["--help", "-h"]:
             failures.append(f"probata {command} {flag}: exit {result.returncode}, "
                             f"{(result.stdout + result.stderr)[:80]!r}")
 
-for args in [["install", "specs", "--help"], ["validate", "--offline", "-h"]]:
+for args in [["install", "specs", "--help"], ["validate", "--offline", "-h"], ["validate", "--no-share", "-h"]]:
     result = run(*args)
     if result.returncode != 0 or not result.stdout.startswith("usage:\n"):
         failures.append(f"probata {' '.join(args)}: exit {result.returncode}")

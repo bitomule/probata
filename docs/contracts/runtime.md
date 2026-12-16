@@ -50,7 +50,7 @@ for graph, context and revision comparisons.
    at that moment, not from what the judge read: if a code, test or evidence file changed in between, the
    judgment still counts for the new content. A recording whose specs changed since they were read is
    refused (`specs changed during verification`). A unit that is stale or has no entry is judged like any
-   other: the entry is added at the front and the older ones stay (up to thirty-two), and only the new
+   other: the entry is added at the front and the older ones stay (up to sixty-four), and only the new
    fingerprint is met. A `composition` judgment does not ask for the state of the children.
 4. `validate --json` returns an object with status clean or pending, the checks
    it ran and items, each carrying kind, subject, state, read and method when
@@ -290,7 +290,7 @@ composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb
     it; an older one drops it, and a writer leaves the field out when the list is empty.
 
   Entries are newest first. Replace a same-fingerprint verdict locally. In a folder, write via a sibling temporary
-  file and rename. Retain up to thirty-two distinct fingerprints. Join a file changed on both sides alternating
+  file and rename. Retain up to sixty-four distinct fingerprints. Join a file changed on both sides alternating
   newest first from ours then theirs. Keep `inputs` on the first entry of the result only, and give it the `inputs` of the first entry of
   that fingerprint from ours, then from theirs, that has some; a reader reads the `inputs` of the first entry of a file
   only, whatever the other entries hold. For equal
