@@ -1,6 +1,6 @@
 // implements: discovery/inherit-implementation-inputs
 //! A composition judgement covers the parent and its direct children's contracts.
-//! Execution and adequacy still belong to each rule separately.
+//! Execution still belongs to each rule separately.
 use crate::{
     ledger,
     model::{Component, Rule},
@@ -90,18 +90,7 @@ pub fn sources(cx: &Context, id: &str, kind: &str) -> Result<Vec<Value>, String>
     if kind == "composition" {
         return Ok(composition(cx, c, r)?.sources);
     }
-    let mut out = vec![contract(cx, c, r)];
-    if kind == "adequate" {
-        for (method, links) in cx.method_links.get(id).into_iter().flatten() {
-            for link in links {
-                let Some((file, line)) = link.rsplit_once(':') else {
-                    continue;
-                };
-                out.push(json!({"kind":"test","rule":id,"method":method,"file":file,"line":line.parse::<u32>().ok(),"digest":cx.file_hash(file)}));
-            }
-        }
-    }
-    Ok(out)
+    Ok(vec![contract(cx, c, r)])
 }
 
 pub fn aggregate(cx: &Context, rows: &mut [RuleStatus]) -> Result<(), String> {

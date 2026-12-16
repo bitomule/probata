@@ -55,8 +55,9 @@ runners. The [wire contract](method-protocol.md) defines the messages of
 
 A **check** pairs a rule with one method. A **task** can satisfy several checks.
 The runner proposes a plan and reports observations. The host owns the accepted
-results and verification history. A passing result cannot grant itself an
-adequacy verdict. A client can read the outcome without knowing either
+results and verification history. A passing result says nothing on its own
+about whether its tests really check the rule: that is an adequate review, made on
+demand and never recorded. A client can read the outcome without knowing either
 program's implementation language.
 
 For a Rust to Go replacement, run the same independent runner against each

@@ -15,7 +15,7 @@ rule "Projects install extensions and see what each offers" {
 
   rule "Leave the tests of the package out" {
     when: "The folder given to `probata install` holds files with spec marks, such as the package's own tests"
-    then: "Install leaves out every file that carries a mark, except the commands the descriptor declares, so the installing project gets no mark that names a component of the package's project and its coverage stays clean."
+    then: "Install leaves out every file that carries a mark, except the commands the descriptor declares, so the installing project gets no mark that names a component of the package's project and its coverage stays clean. It also leaves out Python caches, `__pycache__/` folders and `*.pyc` files."
     verify: [cli]
   }
 
@@ -42,12 +42,6 @@ rule "Extensions check more than Bazel tests" {
   rule "Check a structured contract" {
     when: "A rule's mark sits in a contract file and its method uses `contract/snapshot` with a command that prints the current form"
     then: "The check passes when what the command prints equals the contract line for line, mark lines and trailing spaces aside, and fails naming the first line that differs. It compares structure and never reads the rule's text. A command that fails records no pass."
-    verify: [cli]
-  }
-
-  rule "Run any command" {
-    when: "A method uses `suite/command` with the project's own test command"
-    then: "The command runs once for the batch through the same protocol as every extension: its exit, or the JUnit report it writes, is the evidence the extension then assesses."
     verify: [cli]
   }
 

@@ -63,13 +63,9 @@ fn entries(case: &Value) -> Vec<Value> {
         out.insert(shown.clone(), json!({ "ledger": shown, "fingerprint": fingerprint, "inputs": inputs }));
     };
     for (c, reference) in &units {
-        let ledger_id = &reference[c.id.len() + 1..];
         if let Some(evaluation) = verify::evaluation(&cx, c, reference).unwrap() {
             for ((file, fingerprint), inputs) in evaluation.fingerprints().zip(evaluation.inputs()) {
                 put(file, fingerprint, inputs);
-            }
-            if let Some((fingerprint, _)) = &evaluation.review {
-                put(&ledger::adequate_path(&root, &c.id, ledger_id), fingerprint, &evaluation.review_inputs);
             }
             for j in &evaluation.judgments {
                 put(&j.path, &j.fingerprint, &j.inputs);

@@ -103,8 +103,6 @@ class Fingerprints(unittest.TestCase):
             p.write_text(text)
         (self.root / "runner").chmod(0o755)
         self.cli(1, "validate")
-        for unit in [TOTAL, SHIPPING]:
-            self.cli(0, "judge", unit, "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
         self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
         self.cli(0, "validate", "--list")
 
@@ -136,8 +134,7 @@ class Fingerprints(unittest.TestCase):
         self.assertTrue({("meaning", "rule"), ("test", "tests/shop_test.rs"), ("implementation", "src/shop/total.rs"),
                          ("contract", "docs/pay.json"), ("runner", "runner")} <= roles, roles)
         self.assertTrue(all(set(i) == {"role", "id", "digest"} for i in entry[0]["inputs"]))
-        review = json.loads((self.root / ".probata/ledger/shop/adequate/checkout/total.json").read_text())["entries"][0]
-        self.assertIn(("test", "tests/shop_test.rs"), {(i["role"], i["id"]) for i in review["inputs"]})
+        self.assertFalse((self.root / ".probata/ledger/shop/adequate").exists(), "an adequate review is never recorded")
         self.write("src/shop/total.rs", "3", "4")
         self.cli(0, "validate")
         entries = json.loads((self.root / ".probata/ledger/shop/methods/checkout/total/unit.json").read_text())["entries"]
@@ -172,21 +169,20 @@ class Fingerprints(unittest.TestCase):
         self.assertEqual(ledger.read_text(), before)
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
-    def test_an_edit_to_a_test_file_reopens_every_review_that_rests_on_it(self):
+    def test_an_edit_to_a_test_file_reopens_every_check_that_rests_on_it(self):
         self.write("tests/shop_test.rs", "assert_eq!(t, 3);", "assert!(t > 0);")
-        self.assertEqual(self.reverified(), [("adequate", SHIPPING), ("adequate", TOTAL)])
-        out = self.cli(1, "validate", "--list", "--why")
-        self.assertIn("why: changed test tests/shop_test.rs", out)
+        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
+        self.assertIn("why: changed test tests/shop_test.rs", self.cli(1, "validate", "--list", "--why"))
+        self.assertEqual(self.reverified(), [])
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
     def test_a_controlled_change_reopens_only_what_it_touches(self):
-        # Production only: the checks run again, the adequacy holds.
+        # Production only: the checks run again.
         self.write("src/shop/total.rs", "3", "4")
         self.assertEqual(self.reverified(), [])
         # A child: its check and its parent's review, not its sibling.
         self.write("specs/shop.probata", "shipping costs 5", "shipping costs 6")
-        self.assertEqual(self.reverified(), [("adequate", SHIPPING), ("composition", "shop/checkout")])
-        self.cli(0, "judge", SHIPPING, "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
+        self.assertEqual(self.reverified(), [("composition", "shop/checkout")])
         self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
         # A local explanation: nothing.
         self.write("specs/shop.probata", 'rule "Checkout" {', '# Totals come first.\nrule "Checkout" {')
@@ -196,7 +192,7 @@ class Fingerprints(unittest.TestCase):
         # A normative image: the rule that names it.
         (self.root / "design/total.png").write_text("v2")
         self.assertEqual(self.pending(), [("test", TOTAL)])
-        self.assertEqual(self.reverified(), [("adequate", TOTAL)])
+        self.assertEqual(self.reverified(), [])
         # A lost mark: a gap, never a reuse.
         self.write("tests/shop_test.rs", "spe" + "c: shop/checkout/shipping [unit]", "shipping")
         self.assertIn(("untested", SHIPPING), self.pending())
@@ -212,8 +208,8 @@ class Fingerprints(unittest.TestCase):
     def test_a_binary_file_is_read_as_it_is(self):
         png = self.root / "design/total.png"
         png.write_bytes(b"\0a\r\nb")
-        self.assertEqual(self.reverified(), [("adequate", TOTAL)])
-        self.cli(0, "judge", TOTAL, "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
+        self.assertEqual(self.pending(), [("test", TOTAL)])
+        self.assertEqual(self.reverified(), [])
         self.cli(0, "validate", "--list")
         png.write_bytes(b"\0a\nb")
         self.assertEqual(self.pending(), [("test", TOTAL)])
@@ -275,7 +271,7 @@ class Unclaimed(unittest.TestCase):
         self.root = Path(tmp.name)
         files = {
             "specs/shop.probata": PACKAGED, "extensions/pk/extension.json": json.dumps(DESCRIPTOR),
-            "build/BUILD": "suite\n", "tests/shop_test.rs": "// spe" + "c: shop/total [unit]\nfn total() {}\n",
+            "build/BUILD": "targets\n", "tests/shop_test.rs": "// spe" + "c: shop/total [unit]\nfn total() {}\n",
             "src/total.rs": "// " + "implements: shop/total\npub fn total() {}\n",
             "README.md": "Shop\n", "src/free.rs": "pub fn free() {}\n",
         }
@@ -288,8 +284,7 @@ class Unclaimed(unittest.TestCase):
             p.write_text(text)
             if path.startswith("extensions/pk/") and not path.endswith(".json"):
                 p.chmod(0o755)
-        Fingerprints.cli(self, 1, "validate")
-        Fingerprints.cli(self, 0, "judge", "shop/total", "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
+        Fingerprints.cli(self, 0, "validate")
         Fingerprints.cli(self, 0, "validate", "--list")
 
     def pending(self):
@@ -311,7 +306,7 @@ class Unclaimed(unittest.TestCase):
         (self.root / "vendor/new.rs").write_text("pub fn new() {}\n")
         (self.root / "vendor/lib1.rs").unlink()
         self.assertEqual(self.pending(), [])
-        (self.root / "build/BUILD").write_text("suite and more\n")
+        (self.root / "build/BUILD").write_text("targets and more\n")
         self.assertEqual(self.pending(), [("test", "shop/total")])
 
 

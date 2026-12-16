@@ -3,8 +3,10 @@
 //! names, no free text), in small files committed with the code:
 //!
 //!   .probata/ledger/<component>/methods/<unit>/<method>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
-//!   .probata/ledger/<component>/adequate/<unit>.json          the joint review of a unit's methods
 //!   .probata/ledger/<component>/composition/<rule>.json       the review of a parent by its children
+//!
+//! An adequate review is made on demand and never recorded: `retire_adequate` removes the
+//! `adequate/` folders that earlier versions wrote.
 //!
 //! A unit is a rule's id, or `Machine/event`.
 //!
@@ -12,7 +14,7 @@
 //! add to each other instead of overwriting. `probata merge-ledger` joins two versions for git:
 //! newest of each side in turn, duplicates once, and on the same fingerprint `unmet` wins over `incomplete`, which wins over `met`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
@@ -52,15 +54,18 @@ pub struct Input {
 #[derive(Debug, Clone, Default)]
 pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 
-/// Every role an input of a fingerprint can have: the conformance corpus holds a case of each.
+/// Every role an input of a recorded fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
     "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "selector", "boundary", "contract",
-    "selection", "selection-file", "criteria", "evidence", "code", "parent", "child",
+    "criteria", "evidence", "code", "parent", "child",
 ];
+
+/// The roles only an on-demand adequate review has: it is printed, never recorded.
+pub const REVIEW_ROLES: &[&str] = &["selection", "selection-file"];
 
 impl Inputs {
     pub fn add(&mut self, role: &str, id: impl Into<String>, digest: impl Into<String>) {
-        debug_assert!(ROLES.contains(&role), "`{role}` is not in ledger::ROLES: add it, and a case of it to the corpus");
+        debug_assert!(ROLES.contains(&role) || REVIEW_ROLES.contains(&role), "`{role}` is not in ledger::ROLES: add it, and a case of it to the corpus");
         self.0.insert((role.into(), id.into()), digest.into());
     }
 
@@ -106,8 +111,25 @@ pub struct JudgedEntry {
     pub entries: Vec<Judgement>,
 }
 
-pub fn adequate_path(root: &Path, component: &str, rule: &str) -> PathBuf {
-    root.join(".probata/ledger").join(component).join("adequate").join(format!("{rule}.json"))
+/// Removes the `adequate/` folder of every component of the ledger under `root`, which earlier
+/// versions wrote, and returns each one removed, relative to `root`, in order.
+pub fn retire_adequate(root: &Path) -> Result<Vec<String>, String> {
+    let ledger = root.join(".probata/ledger");
+    let components = match std::fs::read_dir(&ledger) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(format!("{}: {e}", ledger.display())),
+        Ok(entries) => entries,
+    };
+    let mut retired = vec![];
+    for entry in components {
+        let folder = entry.map_err(|e| e.to_string())?.path().join("adequate");
+        if folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            std::fs::remove_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            retired.push(folder.strip_prefix(root).unwrap_or(&folder).display().to_string());
+        }
+    }
+    retired.sort();
+    Ok(retired)
 }
 
 pub fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T, String> {
@@ -129,7 +151,7 @@ pub fn check(entry: &JudgedEntry) -> Result<(), String> {
     }
 }
 
-/// A judged entry (adequate, composition or judgment), refused when its format or a verdict is not
+/// A judged entry (composition or judgment), refused when its format or a verdict is not
 /// one Probata knows, or when it is `incomplete`, which only a method check can be.
 pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
     if !path.try_exists().map_err(|e| format!("{}: {e}", path.display()))? {
@@ -282,7 +304,6 @@ mod tests {
         ];
         let entries = [
             ("check shop/buy[unit]", bought.fingerprints().next().unwrap().1.to_string(), bought.inputs()[0].to_vec()),
-            ("adequate shop/buy", bought.review.as_ref().unwrap().0.clone(), bought.review_inputs.clone()),
             ("judgment shop/buy/refund[review]", refunded.judgments[0].fingerprint.clone(), refunded.judgments[0].inputs.clone()),
             ("composition shop/buy", composed.fingerprint, composed.inputs),
         ];

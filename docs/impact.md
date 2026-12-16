@@ -52,13 +52,13 @@ probata validate
 
 Validation lists missing links, methods without runners and outstanding checks.
 Run `validate` without `--list` only in a trusted checkout. It executes project tools. Passing tests
-still require a joint adequacy review. A parent has a separate composition
-review of its direct children. Reviewers should read the validation skill.
+make a rule pass; whether they really check it is an adequate review a validator makes on demand,
+which records nothing. A parent has a separate composition review of its direct children. Reviewers should read the validation skill.
 
 ## What changes a result
 
 - A changed implementation input invalidates the affected execution results.
-  A changed test can also invalidate its adequacy review. The parent design
+  The parent design
   review depends on the children's contracts. Descendant failures still affect
   the overall parent status.
 - A direct runner includes test sources, files that `implements:` the rule, its parent or its component, the runner and its configured inputs, and the boundary and contract of the components it `depends on`. A package also

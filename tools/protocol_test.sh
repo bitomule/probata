@@ -10,8 +10,10 @@ def cli(code,*args):
     r=subprocess.run([binary,*args],text=True,capture_output=True)
     assert r.returncode==code,(args,r.returncode,r.stdout,r.stderr)
     return r.stdout
-def pending():
-    return json.loads(cli(1,'validate','--list','--json'))['items']
+def pending(code=1):
+    return json.loads(cli(code,'validate','--list','--json'))['items']
+def tree():
+    return {str(p):p.read_bytes() for p in sorted(P('.probata').rglob('*')) if p.is_file()}
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
     subprocess.run(['git','init','-q'],check=True)
@@ -77,23 +79,33 @@ print(json.dumps(reply))
         assert len(pending())==3 and all(i['kind']=='test' for i in pending())
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/exchange-checks-with-independent-tools [cli]
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/combine-the-evidence [cli]
+    # spec: verification/adequacy-is-judged-on-demand [cli]
+    P('.probata/ledger/cart/adequate').mkdir(parents=True,exist_ok=True)
+    P('.probata/ledger/cart/adequate/buy.json').write_text('{"format":1,"entries":[]}')
+    cli(1,'validate','--list')
+    assert P('.probata/ledger/cart/adequate/buy.json').exists(), 'a list writes nothing'
     P('mode').write_text('fail')
     P('log').write_text('')
-    cli(1,'validate')
+    r=subprocess.run([binary,'validate'],text=True,capture_output=True)
+    assert r.returncode==1 and 'removed .probata/ledger/cart/adequate' in r.stderr,(r.stdout,r.stderr)
+    assert not P('.probata/ledger/cart/adequate').exists()
     log=P('log').read_text().splitlines()
     assert len(log)==5 and len([l for l in log if l.startswith('run flow ')])==2,log
     entry=json.loads(P('.probata/ledger/cart/methods/buy/flow.json').read_text())['entries'][0]
     assert entry['evidence']==['blake3:6437b3ac38465133ffb63b75273a8db5','blake3:af1349b9f5f9a1a6a0404dea36dcc949'],entry
     judge=['judge','cart/buy','met','--kind','adequate','--reasoning','paid delivery','--nearest-wrong','unpaid delivery']
     assert [(i['kind'],i['method']) for i in pending() if i['subject']=='cart/buy']==[('test','unit')]
-    cli(1,*judge)
+    assert 'every automated method must pass' in subprocess.run([binary,*judge],text=True,capture_output=True).stderr
     P('mode').write_text('pass')
     P('log').write_text('')
-    cli(1,'validate')
+    cli(0,'validate')
     assert P('log').read_text().splitlines()==['resolve unit cart/buy[unit]','run unit cart/buy[unit]']
-    assert sorted((i['subject'],i['kind']) for i in pending())==[('cart/buy','adequate'),('cart/return','adequate')]
-    cli(0,*judge)
-    assert [i['subject'] for i in pending()]==['cart/return']
+    assert pending(0)==[], 'both methods passed: nothing is left to judge'
+    before=tree()
+    assert 'adequate met' in cli(0,*judge)
+    assert 'adequate unmet' in cli(1,*[('unmet' if a=='met' else a) for a in judge])
+    assert tree()==before, 'an adequate review writes nothing'
+    assert pending(0)==[]
     # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/browse-evidence-without-committing-media [cli]
     def artifacts():
         return next(m['artifacts'] for t in json.loads(cli(0,'graph'))['tests']
@@ -107,7 +119,7 @@ print(json.dumps(reply))
     assert not artifact()['available']
     P('proof').unlink()
     assert not artifact()['available']
-    assert [i['subject'] for i in pending()]==['cart/return']
+    assert pending(0)==[]
     recording=b'FAKE-VIDEO-FRAME-'*120000
     P('proof').write_bytes(recording)
     P('mode').write_text('fail')
@@ -164,7 +176,7 @@ print(json.dumps(reply))
     cli(1,'validate','--import','ci.json')
     assert P('log').read_text()==''
     assert sorted((i['subject'],i['kind'],i['state']) for i in pending())==[
-        ('cart/buy','test','unmet'),('cart/return','adequate','missing')],pending()
+        ('cart/buy','test','unmet')],pending()
     assert [i['method'] for i in pending() if i['kind']=='test']==['unit']
     assert artifacts()==[{'available':False, **bundle['results'][0]['artifacts'][0]},second]
     assert not artifact()['available'] and artifact()['path']=='proof'
@@ -206,7 +218,7 @@ else:
 print(json.dumps(reply))
 ''')
         f.chmod(0o755)
-    cli(1,'validate')
-    assert pending()[0]['kind']=='adequate'
+    cli(0,'validate')
+    assert pending(0)==[]
     assert json.loads(latest.read_text())['results'][0]['passed'] is True
 PY

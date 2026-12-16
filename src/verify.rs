@@ -6,7 +6,8 @@
 //! - A test cites the unit and the method it proves (`spec: component/rule [unit]`). The runner of
 //!   that method knows how to run it and read whether it passed. `probata validate` runs the pending
 //!   checks and writes a pass per check at its fingerprint. Nobody types "pass".
-//! - Passing checks prove a unit only if they really check it: an **adequate** judgement.
+//! - Whether passing checks really check a unit is an **adequate** review, made on demand for one
+//!   unit with `probata judge --kind adequate`: it prints its verdict and records nothing.
 //! - A parent rule is proven by its children only if they cover it: a **composition** judgement.
 //!
 //! `probata validate` lists every item that is not valid; a validator (an agent that did not write
@@ -266,10 +267,24 @@ pub struct JudgeArgs {
     pub by: Option<String>,
 }
 
+/// What a judgement gave: where it was recorded (none for an adequate review, which is only
+/// printed), the fingerprint it holds at, its verdict and what it read.
+#[derive(Debug, Serialize)]
+pub struct Judged {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub kind: String,
+    pub verdict: String,
+    pub fingerprint: String,
+    pub read: Vec<String>,
+    pub recorded: Option<PathBuf>,
+}
+
 /// Records a judgement: its fingerprint goes to the ledger, its reasoning to the local record
-/// (`.probata/runs/judgements.jsonl`, never committed). Probata does not check who judged: the
+/// (`.probata/runs/judgements.jsonl`, never committed). An adequate review is on demand: it is
+/// checked and returned, and nothing is written. Probata does not check who judged: the
 /// validation skill asks for an agent that did not write the work.
-pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
+pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
     let reference = a.reference.as_str();
     let rule = find_rule(cx.model, reference);
     let event = find_event(cx.model, reference);
@@ -288,10 +303,10 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
             _ => "name the nearest wrong behaviour with --nearest-wrong".into(),
         });
     }
-    let (comp, unit_id) = reference.split_once('/').unwrap();
+    let comp = reference.split_once('/').unwrap().0;
     let mut evidence = vec![];
     let mut inputs = vec![];
-    let (path, fingerprint, read): (PathBuf, String, Vec<String>) = match a.kind.as_str() {
+    let (path, fingerprint, read): (Option<PathBuf>, String, Vec<String>) = match a.kind.as_str() {
         "judgment" => {
             let method = a.method.as_deref().ok_or("name the judgment method with --method")?;
             let r = rule.filter(|r| r.methods().is_some()).ok_or_else(|| format!("`{reference}` is not a rule that lists methods"))?;
@@ -307,13 +322,13 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
             }
             evidence = j.evidence.iter().map(|(f, h)| format!("{f} {h}")).collect();
             inputs = j.inputs;
-            (j.path, j.fingerprint, j.read)
+            (Some(j.path), j.fingerprint, j.read)
         }
         "composition" => {
             let parent = rule.filter(|r| r.has_children).ok_or("composition requires a parent rule")?;
             let review = crate::reviews::composition(cx, &cx.model.components[comp], parent)?;
             inputs = review.inputs;
-            (review.path, review.fingerprint, review.read)
+            (Some(review.path), review.fingerprint, review.read)
         }
         "adequate" => {
             let evaluation = match (rule, event) {
@@ -322,12 +337,13 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
                 (None, Some((c, m, e))) => crate::methods::evaluate_event(cx, c, m, e)?,
                 (None, None) => unreachable!(),
             };
-            inputs = evaluation.review_inputs;
-            let review = evaluation.review.ok_or("every automated method must pass before a joint review")?;
-            (ledger::adequate_path(&cx.root, comp, unit_id), review.0, review.1)
+            let review = evaluation.review.ok_or("every automated method must pass before an adequate review")?;
+            (None, review.0, review.1)
         }
         k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition, or judgment with --method")),
     };
+    let judged = Judged { reference: reference.into(), kind: a.kind.clone(), verdict: a.verdict.clone(), fingerprint: fingerprint.clone(), read: read.clone(), recorded: path.clone() };
+    let Some(path) = path else { return Ok(judged) };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry = ledger::read_judged(&path)?;
     ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs });
@@ -345,7 +361,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<PathBuf, String> {
     });
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(runs.join("judgements.jsonl")).map_err(|e| e.to_string())?;
     writeln!(f, "{record}").map_err(|e| e.to_string())?;
-    Ok(path)
+    Ok(judged)
 }
 
 // ---------- status ----------
@@ -365,7 +381,7 @@ pub struct RuleStatus {
     #[serde(rename = "ref")]
     pub reference: String,
     pub state: State,
-    /// What verifies it: its methods and the adequate judgement.
+    /// What verifies it: its methods, and for a parent its children and composition.
     pub by: Vec<String>,
     pub why: Option<String>,
 }
@@ -441,7 +457,7 @@ pub fn print_status(rows: &[RuleStatus]) {
 pub struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
-    /// untested, unrun, test, manual, judgment, adequate or composition.
+    /// untested, unrun, test, manual, judgment or composition.
     pub kind: &'static str,
     /// A unit: `component/rule` or `component/Machine/event`.
     pub subject: String,
@@ -460,7 +476,7 @@ pub struct Item {
 /// - `unrun`: a cited method with no runner installed.
 /// - `test`: a check with no pass at its current fingerprint: `probata validate`.
 /// - `manual`: a reminder for a person; it never blocks.
-/// - `adequate`, `composition`: a judgement to make: `probata judge`.
+/// - `judgment`, `composition`: a judgement to make: `probata judge`.
 pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
     let mut out = vec![];
     for (c, reference) in units(cx.model) {
@@ -502,7 +518,7 @@ pub mod tests {
         assert!(ok, "git {args:?}");
     }
 
-    const SUITE: &str = "component suite;\n\nmethod unit;\nmethod manual;\n";
+    const CHECKS: &str = "component checks;\n\nmethod unit;\nmethod manual;\n";
 
     const MONO_SHOP: &str = "component shop;\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit, manual]\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid, shipped!;\n  pay: placed -> paid;\n  ship: paid -> shipped;\n}\n";
 
@@ -512,7 +528,7 @@ pub mod tests {
     /// space, one in a symlink, one in a binary file, one in production code and one naming nothing.
     pub fn monorepo(name: &str) -> PathBuf {
         let mut files: Vec<(String, String)> = vec![
-            ("specs/suite.probata".into(), SUITE.into()),
+            ("specs/checks.probata".into(), CHECKS.into()),
             ("specs/shop.probata".into(), MONO_SHOP.into()),
             ("specs/pay.probata".into(), MONO_PAY.into()),
             ("src/shop/gen/api.rs".into(), "// generated\n".into()),
@@ -612,7 +628,7 @@ pub mod tests {
         let cx = context(&ws.model, &root).unwrap();
         let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()) };
         assert!(judge(&cx, &args("look", "person")).unwrap_err().contains("judged by agent"));
-        let path = judge(&cx, &args("look", "agent")).unwrap();
+        let path = judge(&cx, &args("look", "agent")).unwrap().recorded.unwrap();
         let entry: ledger::JudgedEntry = ledger::read(&path).unwrap();
         assert_eq!(entry.entries[0].evidence.len(), 1);
         assert!(entry.entries[0].evidence[0].starts_with("shots/a.png "));
@@ -629,7 +645,7 @@ pub mod tests {
         let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()) };
         let judged = |root: &Path| {
             let ws = crate::load(&[root.join("specs")], root);
-            judge(&context(&ws.model, root).unwrap(), &args).unwrap()
+            judge(&context(&ws.model, root).unwrap(), &args).unwrap().recorded.unwrap()
         };
         let path = judged(&root);
         let first = judgment_fingerprints(&root)[0].clone();
@@ -708,7 +724,7 @@ pub mod tests {
         let listed = validate(&cx).unwrap().into_iter().filter(|i| i.subject == "sample/check")
             .map(|i| (i.state, i.read.into_iter().filter(|l| l.starts_with("[review] ")).collect())).collect();
         let args = JudgeArgs { reference: "sample/check".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "checked".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()) };
-        (listed, judge(&context(&ws.model, root).unwrap(), &args))
+        (listed, judge(&context(&ws.model, root).unwrap(), &args).map(|j| j.recorded.unwrap()))
     }
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
@@ -764,5 +780,69 @@ pub mod tests {
         let error = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).err().unwrap();
         assert_eq!(error, "asset `design/*.jpg` of x/badge matches no file");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    const ON_DEMAND: &str = "component x;\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Pay\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held\"\n  verify: [unit]\n}\n";
+
+    /// Every file below `root` but git's own, with its bytes.
+    fn files_of(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut out = BTreeMap::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if path.file_name() != Some(".git".as_ref()) {
+                        dirs.push(path);
+                    }
+                } else {
+                    out.insert(path.strip_prefix(root).unwrap().to_path_buf(), std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        out
+    }
+
+    // spec: verification/adequacy-is-judged-on-demand [unit]
+    #[test]
+    fn an_adequate_review_is_printed_never_recorded_and_never_waited_for() {
+        let old = r#"{"format":1,"entries":[{"fingerprint":"f","verdict":"met","evidence":[]}]}"#;
+        let root = repo("adequate-on-demand", &[
+            ("specs/x.probata", ON_DEMAND),
+            ("run.sh", "#!/bin/sh\n"),
+            ("tests/pay.rs", concat!("// ", "spec: x/pay [unit]\n")),
+            (".probata/ledger/x/adequate/pay.json", old),
+        ]);
+        let ws = crate::load(&[root.join("specs")], &root);
+        let args = JudgeArgs { reference: "x/pay".into(), kind: "adequate".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None };
+        let cx = context(&ws.model, &root).unwrap();
+        assert!(judge(&cx, &args).unwrap_err().contains("every automated method must pass"), "refused before the check passes");
+        let pay = find_rule(&ws.model, "x/pay").unwrap();
+        let evaluation = crate::methods::evaluate(&cx, &ws.model.components["x"], pay).unwrap();
+        let (file, fingerprint) = evaluation.fingerprints().next().unwrap();
+        ledger::write(file, &ledger::JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![] }] }).unwrap();
+
+        let cx = context(&ws.model, &root).unwrap();
+        assert!(validate(&cx).unwrap().is_empty(), "a passed check leaves nothing to judge");
+        let row = status(&cx).unwrap().into_iter().find(|r| r.reference == "x/pay").unwrap();
+        assert_eq!((row.state, row.by), (State::Passed, vec!["unit".to_string()]));
+        let before = files_of(&root);
+        for verdict in ["met", "unmet"] {
+            let judged = judge(&cx, &JudgeArgs { verdict: verdict.into(), ..args_clone(&args) }).unwrap();
+            assert_eq!((judged.verdict.as_str(), judged.recorded.as_ref()), (verdict, None));
+            let review = crate::methods::evaluate(&cx, &ws.model.components["x"], pay).unwrap().review.unwrap();
+            assert_eq!((judged.fingerprint, judged.read), review);
+        }
+        assert_eq!(files_of(&root), before, "nothing is written: no ledger entry, no local record");
+        assert!(validate(&cx).unwrap().is_empty());
+
+        assert_eq!(ledger::retire_adequate(&root).unwrap(), [".probata/ledger/x/adequate"]);
+        assert!(!root.join(".probata/ledger/x/adequate").exists() && root.join(".probata/ledger/x/methods").is_dir());
+        assert!(ledger::retire_adequate(&root).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn args_clone(a: &JudgeArgs) -> JudgeArgs {
+        JudgeArgs { reference: a.reference.clone(), kind: a.kind.clone(), verdict: a.verdict.clone(), reasoning: a.reasoning.clone(), nearest_wrong: a.nearest_wrong.clone(), method: a.method.clone(), by: a.by.clone() }
     }
 }

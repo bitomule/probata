@@ -38,8 +38,7 @@ prints the time of each phase on stderr.
 ## What reopens
 
 A pass or a judgement holds at a fingerprint (reference §14). A fingerprint hashes some files: a
-method's pass hashes the tests that cite the rule for that method, the files that `implements:` the rule, its parent or its component, the runner and its inputs, and the boundary and contract of the components it `depends on`; an adequate judgement hashes the tests that cite
-the rule and the selection of runners; a composition judgement hashes the contracts of a parent
+method's pass hashes the tests that cite the rule for that method, the files that `implements:` the rule, its parent or its component, the runner and its inputs, and the boundary and contract of the components it `depends on`; a composition judgement hashes the contracts of a parent
 and its direct children. `context` computes each fingerprint once while noting the
 files it hashes, and reports every item whose fingerprint hashes one of the given files: a change
 to that file would make that item stale. Nothing is modified to find out.
@@ -75,7 +74,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
           "properties": { "when": "the parcel weighs more than 30 kg", "then": "shipping costs 12 €" },
           "examples": [],
           "rests_on": [],
-          "proof": { "evidence": ["tests/shipping_test.rs"], "by": ["shipping_test.rs", "adequate"] },
+          "proof": { "evidence": ["tests/shipping_test.rs"], "by": ["shipping_test.rs"] },
           "state": "not-verified",
           "why": "shipping_test.rs has not passed yet",
           "source": { "file": "examples/shop/specs/checkout.probata", "line": 24 }
@@ -140,7 +139,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 | `examples` | [string] | Example texts, if any. |
 | `rests_on` | [string] | As written. |
 | `proof.evidence` | [string] | The files that count and cite the rule, sorted. |
-| `proof.by` | [string] \| null | What `status` weighed: test file names, `adequate`, `composition`, child rules. |
+| `proof.by` | [string] \| null | What `status` weighed: test file names, `composition`, child rules. |
 | `state` | `"passed"` \| `"failed"` \| `"stale"` \| `"not-verified"` \| null | As `probata status` computes it. |
 | `why` | string \| null | Why it is not passed. |
 | `source` | {file, line} | |
@@ -149,13 +148,13 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 
 | Field | Type | Meaning |
 |---|---|---|
-| `kind` | `"run"` \| `"adequate"` | A method check's pass; an adequate judgement. |
-| `subject` | string | The check (`component/rule[method]`) for a `run`, or the rule reference for `adequate`. |
+| `kind` | `"run"` | A method check's pass. Earlier versions also gave `"adequate"`, for an adequate judgement, which is now made on demand and never recorded; integrators MUST ignore a kind they do not know. |
+| `subject` | string | The check (`component/rule[method]`). |
 | `rules` | [string] | The rules it proves. |
 | `state` | same values as `Rule.state` | Its state now, before the change. |
 | `because` | [string] | Which given files its fingerprint hashes, sorted. |
 
-Sorted by kind (`run`, `adequate`), then `subject`.
+Sorted by `subject`.
 
 ### Stability
 
@@ -178,7 +177,7 @@ checkout
 Per component: the rule titles first, each with `methods · evidence · state` on one line and its key
 properties below; then `depends on <component>: <rule titles>`, `rests on <decision> (<status>):
 <title>`, and one `if you change <files>:` block per set of causes. In it, one line per reopen:
-`<rule> [<method>] would run again` or `<rule> would be judged adequate again`, each with where the
+`<rule> [<method>] would run again`, each with where the
 item stands before the change: `passes today`, `fails today`, `stale already` or `not verified today`
 (the reopen's `state`; the JSON is unchanged). Then one line per uncovered file.
 The text is for reading; its layout is not part of the protocol. Parse the JSON.

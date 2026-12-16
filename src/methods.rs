@@ -1,7 +1,7 @@
 // implements: verification
 //! Project methods. Evaluation is local. Only verify invokes the method executables.
-//! A check is one (rule, method) pair. A task may cover several checks, and
-//! adequacy is a single review of the union of a rule's linked tests.
+//! A check is one (rule, method) pair. A task may cover several checks. Adequacy, whether a
+//! rule's linked tests really check it, is judged on demand over their union and never recorded.
 use crate::coverage::path_matches;
 use crate::process;
 use crate::ledger::{self, Inputs, JudgedEntry, Judgement};
@@ -157,15 +157,17 @@ fn contracts<'a>(cx: &Context<'a>, c: &Component) -> Vec<(&'a str, &'a crate::mo
 pub struct Evaluation {
     pub items: Vec<Item>,
     pub status: RuleStatus,
+    /// The fingerprint of an on-demand adequacy review and what it reads, once every automated
+    /// method passes. Never recorded in the ledger.
     pub review: Option<(String, Vec<String>)>,
-    /// What the joint review's fingerprint rests on.
+    /// What the adequacy review's fingerprint rests on.
     pub review_inputs: Vec<ledger::Input>,
     pub judgments: Vec<Judgment>,
     checks: Vec<(String, Check, bool)>,
 }
 
 impl Evaluation {
-    /// State of a single declared method, independent of the joint review.
+    /// State of a single declared method.
     pub fn method_state(&self, method: &str) -> &'static str {
         self.items.iter().find(|i| i.method.as_deref() == Some(method)).map_or("valid", |i| i.state)
     }
@@ -526,19 +528,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         for (m, s) in &selection {
             review_inputs.add("selection", m.to_string(), digest(s.clone()));
         }
-        let fp = review_inputs.fingerprint();
-        let (current, changed) = state_of(&ledger::adequate_path(&cx.root, &c.id, &ledger_id), &fp, &review_inputs)?;
-        if current != "valid" {
-            items.push(Item {
-                method: None,
-                kind: "adequate",
-                subject: reference.clone(),
-                state: current,
-                read: read.clone(),
-                changed,
-            });
-        }
-        review = Some((fp, read));
+        review = Some((review_inputs.fingerprint(), read));
     }
     let (state, why) = items
         .iter()
@@ -560,10 +550,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         })
         .min_by_key(|p| p.0)
         .unwrap_or((State::Passed, None));
-    let mut by: Vec<_> = names.iter().map(|s| s.to_string()).collect();
-    if review.is_some() {
-        by.push("adequate".into());
-    }
+    let by: Vec<_> = names.iter().map(|s| s.to_string()).collect();
     Ok(Evaluation {
         items,
         checks,

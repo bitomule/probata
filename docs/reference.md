@@ -69,8 +69,9 @@ Only files that count (see [Files and bytes](#files-and-bytes)) supply links.
 `probata validate` reports each rule and method pair once, with each matching location.
 In JSON, `method` names the method, `kind: untested` means the link is missing and
 `kind: unrun` means it exists but execution evidence is missing. Both are pending
-(exit 1). With a configured runner, `test` names a pending execution and
-`adequate` names the joint review after all automated methods pass. The reserved
+(exit 1). With a configured runner, `test` names a pending execution. Once every
+automated method passes the rule passes; an adequate review of its tests is made on
+demand (`judge --kind adequate`) and never recorded. The reserved
 method `manual` must be declared and gives a nonblocking reminder. A project can
 bind a runner with `runner cli "path/to/executable" { command: ["make", "test"] }`.
 See the [method protocol](method-protocol.md) and [runtime contract](contracts/runtime.md)
@@ -349,7 +350,7 @@ ADRs they rest on with `rests on` (§5).
   another one also supersedes is `P095`.
 - Title and body are opaque text: no `[[…]]` is read in them.
 - ADRs share the component's namespace with terms, rules and machines (`P070`).
-- The meaning of every ADR a rule rests on is part of that rule's adequate judgement (§14).
+- The meaning of every ADR a rule rests on is part of that rule's meaning, and so of its checks and judgments (§14).
 - `probata check --against <git-rev>` reports `P125` when an ADR that existed at that revision is
   removed or edited: append a successor instead.
 
@@ -400,7 +401,7 @@ meaning.
 | `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
 | `criteria` | a non-empty list of non-blank texts | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
 | `crosses` | a non-empty list of quoted `boundary/name` or `component/boundary/name` | Optional. The operations, events or data of a boundary (§4) the rule promises. One that names nothing is `P142`; another component's needs `depends on` (`P091`). |
-| `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every file they match is part of the rule's meaning: a new version reopens its tests, judgments and adequate review, and a capture or video judge reads them beside the evidence. A pattern that matches no file stops `validate` (exit 2). A file it matches that cannot be read leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
+| `assets` | a non-empty list of quoted paths or globs relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every file they match is part of the rule's meaning: a new version reopens its tests and judgments, and a capture or video judge reads them beside the evidence. A pattern that matches no file stops `validate` (exit 2). A file it matches that cannot be read leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
 | `evidence` | a non-empty list of quoted paths or globs relative to the root, without `..` | The files a capture or a video judge looks at. Required when `verify` lists one, and only then (`P124`). |
 
 - **Tables** are triple-quoted text with one `| a | b |` row per line; every row has the same
@@ -452,8 +453,7 @@ machine Order {
 A `machine` has a type name and holds:
 
 - **`verify`**: `verify: [unit];`, required (`P113`): the methods that prove its events. Each
-  event is a check of each listed method, cited as `component/Machine/event`, run and judged
-  adequate like a rule. An unknown or repeated method is `P119`.
+  event is a check of each listed method, cited as `component/Machine/event`, and run like a rule. An unknown or repeated method is `P119`.
 - **`states`** — `states a*, b, c!;`: state names separated by commas. A trailing `*` marks an
   initial state and a trailing `!` a final one. A state can be both (`a*!` or `a!*`): the machine
   may start already done. Any token other than a name or a comma is `P061`. Names are kebab-case
@@ -551,8 +551,8 @@ probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
 probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
-probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--root dir] [specs…]
-probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--root dir] [specs…]
+probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--root dir] [specs…]
 probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [specs…]
 probata extensions [--root dir] [--json]
 probata install <folder> [--root dir] [--replace]
@@ -671,7 +671,7 @@ a named component, or what changed since the merge-base with `<base-rev>` (defau
 else `main`). For each: its rules with their key properties, how each is proven (its methods and the
 tests that cite it) and its state (from the same code as `status`; `null` is never given: files that cannot be read are an error), the
 ADRs they rest on, the rule titles of the components it depends on, and, for paths, what a
-change to those files reopens (method passes and adequate judgements whose fingerprints
+change to those files reopens (method passes whose fingerprints
 hash them, computed without changing anything). Files no spec covers are listed. Specs are the
 `.probata` files given, or `--specs dir` (default `specs/` if present, otherwise the root). `--json` prints
 `probata.context/0`, normative in [context.md](context.md). No hooks: integration is the
@@ -723,7 +723,6 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 | `test` | A check that a test cites and a runner runs. | The ledger holds a pass at its current fingerprint. | The test locations. |
 | `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
 | `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or that there is no code to read; or a file it reads that cannot be read. |
-| `adequate` | A unit all of whose automated checks passed. | Its latest judgement at the current fingerprint is `met`. | The rule or event (`file:line`), each runner and every test location. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
 Each item is in one state: `missing` (nothing recorded yet), `stale` (recorded, but not at the
@@ -758,18 +757,20 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method)
 ```
 
-A unit is offered as `adequate` only once every automated check of it passed, and a parent as
-`composition` always: the author writes the missing tests first. When nothing is pending:
+A parent is offered as `composition` always: the author writes the missing tests first.
+Adequacy is never an item: it is reviewed on demand with `judge --kind adequate`. A `validate`
+that runs (without `--list`) removes the `adequate/` folders an earlier version recorded in the
+ledger and names each one on stderr. When nothing is pending:
 
 ```text
 clean: no automated checks or judgements pending
 ```
 
 With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "subject", "state",
-"read": [..], "method", "changed": [..] }] }` on one line; `method` is absent for `adequate` and
+"read": [..], "method", "changed": [..] }] }` on one line; `method` is absent for
 `composition`. Only `manual` items never make the status `pending`.
 
 A `stale` item carries `changed`: what was added, removed or changed since its newest entry
@@ -820,18 +821,22 @@ exist.
 ### `judge`
 
 ```text
-probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--root dir] [specs…]
-probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--root dir] [specs…]
+probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--root dir] [specs…]
 ```
 
-Records a validator's judgement of a unit: a rule, `component/rule`, or a machine event,
+Records a validator's judgement of a unit, or, for `--kind adequate`, gives one on demand without
+recording it: a rule, `component/rule`, or a machine event,
 `component/Machine/event`, always in full form. The verdict is `met` or `unmet`. Positional
 arguments after the verdict are spec paths (default `specs/` if present, otherwise the root).
 
-- `--kind adequate` judges that the tests citing the unit really check it, all its methods
-  together. It rests on the unit's meaning, the ADRs it rests on, the selection of runners and
-  every test file that cites it. `--nearest-wrong` names the closest broken behaviour the tests
-  would still accept.
+- `--kind adequate` judges, on demand, that the tests citing the unit really check it, all its
+  methods together. Its fingerprint covers the unit's meaning, the ADRs it rests on, the selection
+  of runners and every test file that cites it. `--nearest-wrong` names the closest broken
+  behaviour the tests would still accept. It prints the verdict, the fingerprint and what was
+  read (`--json`: `{"ref", "kind", "verdict", "fingerprint", "read", "recorded": null}`), exits `1`
+  when the verdict is `unmet`, and writes nothing: no ledger entry and no local record. No other
+  command lists or waits for it.
 - `--kind composition` judges that a parent rule and its direct children together say what the
   parent promises. It rests on the contract of the parent and of each direct child. `--nearest-wrong`
   names a possible gap between them.
@@ -845,11 +850,11 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
   no code to read and the judgment is refused. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
   like a test's pass. `validate` lists it as a `judgment` until it is recorded, again when any of
   those inputs changes, and as failed while it is `unmet`. A pending judgment does not hold back
-  the `adequate` review of the rule's tests.
+  an `adequate` review of the rule's tests.
 - `--reasoning` says what was read and why it holds or not. It is required, and so is
   `--nearest-wrong` for `adequate` and `composition`.
 
-The fingerprint and verdict go to the ledger (§14). The reasoning, the nearest wrong behaviour, the
+For a composition or a judgment, the fingerprint and verdict go to the ledger (§14). The reasoning, the nearest wrong behaviour, the
 sources read and the time go, as one JSON line, to `<root>/.probata/runs/judgements.jsonl`, which
 is never committed. Probata does not check who judged: the validation skill
 (`skills/probata-validation/SKILL.md`) asks for someone who did not write the work.
@@ -859,8 +864,8 @@ A judgement is refused when:
 - the reference is neither a rule nor an event, the verdict is neither `met` nor `unmet`, the kind
   is neither `adequate` nor `composition`, or `--reasoning` or `--nearest-wrong` is missing or empty;
 - `adequate`: the unit lists no methods because its children prove it (judge its composition
-  instead), or an automated check of it has not passed (`every automated method must pass before a
-  joint review`);
+  instead), or an automated check of it has not passed (`every automated method must pass before an
+  adequate review`);
 - `composition`: the rule has no child rules;
 - a judgment: the rule lists no judgment method of that name, `--by` is not the method's judge,
   an `evidence` pattern matches no file, or, for an agent or a person method, there is no code to read, or an evidence or code file cannot be read.
@@ -868,13 +873,15 @@ A judgement is refused when:
 A new judgement at the same fingerprint replaces the previous one.
 
 ```text
-judged checkout/Order/pay adequate met: examples/shop/.probata/ledger/checkout/adequate/Order/pay.json
+judged checkout/shipping-price composition met: examples/shop/.probata/ledger/checkout/composition/shipping-price.json
+judged checkout/Order/pay adequate met at <fingerprint> (on demand: nothing recorded)
+  read …
 ```
 
 | Exit | When |
 |---|---|
-| 0 | The judgement was written; the ledger path is printed. |
-| 1 | A spec has an error, the judgement was refused (`not judged: <reason>` on stderr), or a file cannot be read or written. |
+| 0 | The judgement was written and the ledger path is printed, or an adequate review on demand is `met`. |
+| 1 | An adequate review on demand is `unmet`, a spec has an error, the judgement was refused (`not judged: <reason>` on stderr), or a file cannot be read or written. |
 | 2 | Missing arguments (usage on stderr), or a file of the root cannot be read. |
 
 ### `status`
@@ -897,8 +904,8 @@ Computes the state of every unit, rules and machine events, from the ledger agai
 9 rules and events: 0 passed, 0 failed, 0 stale, 8 not verified
 ```
 
-In brackets, what verifies the unit: the methods it requires, `adequate` once a joint review is
-due, and for a parent `composition <state>` and its child rules. After the dash, the reason it has
+In brackets, what verifies the unit: the methods it requires, and for a parent
+`composition <state>` and its child rules. After the dash, the reason it has
 not passed.
 
 With `--json`, prints the rows as `[{ "ref", "state", "by": [what verifies it], "why": text or null }]`,
@@ -1212,8 +1219,6 @@ git.
 ```text
 .probata/ledger/<component>/methods/<rule>/<method>.json
 .probata/ledger/<component>/methods/<Machine>/<event>/<method>.json
-.probata/ledger/<component>/adequate/<rule>.json
-.probata/ledger/<component>/adequate/<Machine>/<event>.json
 .probata/ledger/<component>/composition/<rule>.json
 ```
 
@@ -1309,17 +1314,17 @@ read the same ledger.
   boundaries (`boundary`) and the contract file each names (`contract`), never its code. A
   contract that is not a file that counts
   stops `validate` (exit 2) and names it.
-- An **adequate judgement's fingerprint** covers the unit's meaning, the meaning of every ADR it
-  rests on (its status, texts and replacement), the selection of runners and every test that cites
-  it. A test counts as the whole file that marks it (`test`): editing any line of that file reopens
-  the judgement.
+- An **adequate review's fingerprint**, printed by `judge --kind adequate` and never recorded,
+  covers the unit's meaning, the meaning of every ADR it rests on (its status, texts and
+  replacement), the selection of runners and every test that cites it. A test counts as the whole
+  file that marks it (`test`).
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
   its direct children: their properties and the ADRs they rest on, never their titles.
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
 A change to one component's code, tests or rules re-opens that component's checks; every other
-check stays valid. A change to the code re-opens the checks, not the adequate judgement; a change to
-a test re-opens both for the units it cites; a change to a file that says `implements:` a rule re-opens the checks of
+check stays valid. A change to the code re-opens the checks; a change to
+a test re-opens the checks of the units it cites; a change to a file that says `implements:` a rule re-opens the checks of
 that rule; a change to an ADR, part of the meaning of the rules that
 rest on it, re-opens their checks and judgements; a change to a child rule re-opens the composition
 judgement of its parent.
@@ -1332,9 +1337,6 @@ judgement of its parent.
   its current fingerprint; **failed** when the verdict there is `unmet`; **stale** when the ledger
   has history but nothing at the current fingerprint; **not verified** when the ledger has none, or
   when no test cites the check (`untested`) or no runner runs it (`unrun`).
-- When every automated check passed, the adequate judgement: the entry at its current fingerprint
-  gives **passed** for `met` and **failed** for `unmet`; with no entry at that fingerprint it is
-  **not verified** when the file is empty and **stale** otherwise.
 - A unit that requires `manual` shows the reminder as **manual**: it blocks nothing, is not a
   pass and is never written to the ledger.
 - A parent rule takes the worst state of its own checks, its composition judgement and its child
@@ -1349,8 +1351,8 @@ judgement of its parent.
 | passed | `✓` | `passed` |
 
 A unit takes the worst state of its parts, in the order of the table. A unit that no test cites is
-not verified. So a rule passes when every method it requires passed at its current fingerprint
-and its tests were judged adequate (`met`) at the current fingerprint; an event, the same. A
+not verified. So a rule passes when every method it requires passed, or was judged `met`, at its
+current fingerprint; an event, the same. Adequacy does not count: it is reviewed on demand. A
 parent passes when its composition was judged `met` and every child passed. `probata validate`
 lists the same parts as items (§10).
 
@@ -1571,17 +1573,16 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
   },
   "reopens": {
     "tests": ["tests/shipping_test.rs"],
-    "judgements": [ { "ref": "checkout/shipping-price/heavy-parcels", "kind": "adequate" } ]
+    "judgements": [ { "ref": "checkout/shipping-price", "kind": "composition" } ]
   }
 }
 ```
 
 `reopens` says what the change opens again in validation, in the working tree (§14): for each rule
-that is new, changed, renamed or moved, the test files a runner runs that cite it and its adequate judgement; for
-each event new or changed, its tests and adequate judgement; for each ADR new, changed or removed,
-the adequate judgement of every rule that rests on it; for each rule whose runner settings
-changed, its tests (and its adequate judgement when the change alters which tests the runner
-selects). When the files under the root cannot be read, it is empty.
+that is new, changed, renamed or moved, the test files a runner runs that cite it, and the
+composition of its parent, or its own when it has children; for each event new or changed, its
+tests; for each ADR new, changed or removed, the tests of every rule that rests on it; for each rule
+whose runner settings changed, its tests. When the files under the root cannot be read, it is empty.
 
 The specs at the revision may have errors: they are compared as far as they can be read, with a
 note on stderr. A revision git does not know exits `2`.

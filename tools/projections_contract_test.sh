@@ -484,12 +484,11 @@ print(json.dumps(reply))
         self.configure()
         spec = self.root / "specs/shop.probata"
         old = spec.read_text()
-        for setting, review in [('timeout: "2min"', False), ('selector: "new"', True)]:
+        for setting in ['timeout: "2min"', 'selector: "new"']:
             spec.write_text(old.replace('inputs: ["settings"]', 'inputs: ["settings"] '+setting))
             for command in ("graph", "view"):
                 changes = self.cli(command, "--against", "HEAD")["against"]
-                self.assertEqual(changes["reopens"], {"tests":["test.py"], "judgements":
-                    [{"kind":"adequate", "ref":PAY}] if review else []})
+                self.assertEqual(changes["reopens"], {"tests":["test.py"], "judgements": []})
 
     # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/inspect-shared-method-evidence [cli]
     def test_graph_methods(self):
@@ -506,19 +505,16 @@ print(json.dumps(reply))
         spec.write_text(spec.read_text().replace('"Pay"', '"Wait"'))
         for command in ("graph", "view"):
             changes = self.cli(command, "--against", "HEAD")["against"]
-            self.assertEqual(changes["reopens"], {"tests": ["test.py"], "judgements": [
-                {"kind": "adequate", "ref": PAY}]})
+            self.assertEqual(changes["reopens"], {"tests": ["test.py"], "judgements": []})
 
     # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/explain-method-invalidation [cli]
     def test_reopens(self):
         self.configure()
         self.cli("validate", exit=1, output=False)
-        self.cli("judge", PAY, "met", "--kind", "adequate", "--reasoning", "Synthetic review",
-                 "--nearest-wrong", "Repeated payments may charge twice", output=False)
         for file, expected in [
             ("settings", [("run", PAY + "[unit]")]),
-            ("runner", [("run", PAY + "[unit]"), ("adequate", PAY)]),
-            ("test.py", [("run", PAY + "[unit]"), ("run", PAY + "[cli]"), ("adequate", PAY)]),
+            ("runner", [("run", PAY + "[unit]")]),
+            ("test.py", [("run", PAY + "[unit]"), ("run", PAY + "[cli]")]),
         ]:
             with self.subTest(file=file):
                 [shop] = self.cli("context", file, "--json")["components"]

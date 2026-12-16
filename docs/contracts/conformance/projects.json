@@ -3,48 +3,6 @@
     "about": "The worked example of the runtime contract: a parent with a given table, a decision, an event, a judged child, a test file with a helper and two functions.",
     "entries": [
       {
-        "fingerprint": "cca071cb67c78a645b450ef70fedcfcc",
-        "inputs": [
-          {
-            "digest": "b8379e9765332550866973da51b3b951",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "0eb43a01636fdba46050bdde1ddf9532",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "7285bd05ecf94b7dbeb1ffaa86ef7491",
-            "id": "tests/buy.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "shop/adequate/Order/pay.json"
-      },
-      {
-        "fingerprint": "2bbda32fb2f2cec0d1730b3977a72384",
-        "inputs": [
-          {
-            "digest": "f1086840f65344517df5d9bdf899719d",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "0eb43a01636fdba46050bdde1ddf9532",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "7285bd05ecf94b7dbeb1ffaa86ef7491",
-            "id": "tests/buy.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "shop/adequate/buy.json"
-      },
-      {
         "fingerprint": "6a6f507f561a81a49adca74f42e304bf",
         "inputs": [
           {
@@ -161,27 +119,6 @@
     "about": "The given steps of the parents come first in the meaning of a child, the farthest first, each text with the table written after it.",
     "entries": [
       {
-        "fingerprint": "261a217bbaa56f4d4fa1969839c537d3",
-        "inputs": [
-          {
-            "digest": "637d2c48d6a01ac7bd446d084621121d",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "6ba57114972690fba7c3b1785013e464",
-            "id": "tests/child.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "steps/adequate/grand/parent/child.json"
-      },
-      {
         "fingerprint": "6383bb28a6743d7d42ecf9f2483cef78",
         "inputs": [
           {
@@ -257,32 +194,6 @@
     "about": "Decisions a rule rests on, assets it must match, implementation marks, exempt samples, and a runner that names inputs and selectors.",
     "entries": [
       {
-        "fingerprint": "c4f1eacfa765ee012dbb0a12b8a30432",
-        "inputs": [
-          {
-            "digest": "6b500b960b1d32637b31e51f96d02e6b",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "4dc979013d9da9dd0f757f53bd256faf",
-            "id": "checks/runner.rs",
-            "role": "selection-file"
-          },
-          {
-            "digest": "e4388426801964acd59e8b3c8a1589fe",
-            "id": "tests/logo.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "design/adequate/logo.json"
-      },
-      {
         "fingerprint": "707dde92e262859bc79711d2b9d07365",
         "inputs": [
           {
@@ -349,27 +260,6 @@
   {
     "about": "A component rests on another only through its boundaries and their contract files; the other's code does not count.",
     "entries": [
-      {
-        "fingerprint": "959cb24305f6485564335a665708f9b5",
-        "inputs": [
-          {
-            "digest": "b78acb7c6daf1f4b2b94de4d856bdb18",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "b678b037c6fa312ae4bfd65ce428986c",
-            "id": "tests/use.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "app/adequate/use.json"
-      },
       {
         "fingerprint": "416e8b8cef3bcf10d4ca1219c452b8a5",
         "inputs": [
@@ -490,69 +380,6 @@
     "about": "An event rests on its transitions, guards included, and the methods its machine lists; a machine with two events has two checks.",
     "entries": [
       {
-        "fingerprint": "33ecb7f7771203dd4f78549dc3ab66c3",
-        "inputs": [
-          {
-            "digest": "b78fdf370439c459eb877c48b7c01127",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "b01a109697ec1bc3e6788f33938b8014",
-            "id": "tests/door.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "door/adequate/Door/close.json"
-      },
-      {
-        "fingerprint": "3319ed593eda0fd80138131155ee6ac5",
-        "inputs": [
-          {
-            "digest": "3c61b4760ecc2903b0afb087af5a4830",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "b01a109697ec1bc3e6788f33938b8014",
-            "id": "tests/door.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "door/adequate/Door/lock.json"
-      },
-      {
-        "fingerprint": "9ca5006cc368b1b883b1ee8a788daae6",
-        "inputs": [
-          {
-            "digest": "7bbc3023d13a8d9b5460e12a2324df71",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "b01a109697ec1bc3e6788f33938b8014",
-            "id": "tests/door.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "door/adequate/Door/open.json"
-      },
-      {
         "fingerprint": "d85d253537bdf4f1ad164c6380907dbd",
         "inputs": [
           {
@@ -657,98 +484,6 @@
   {
     "about": "A method of an installed package: its files are the roles `package`, the files its selectors match are `selector`, and a file that no mark claims and no selector matches (`docs/readme.md`, `lib/free.rs`) is in no entry; the selection of the adequate review is H(J([uses, run, config])) and the config of the method is {\"uses\": ..., \"config\": the runner's settings sent to the extension}.",
     "entries": [
-      {
-        "fingerprint": "5ef53c965aba29a0a4cef95708d071ef",
-        "inputs": [
-          {
-            "digest": "1a8c8cb6f0a4ec910fabf2543a2a8ae0",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "4489cf06401adb2b9801c396502a5423",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "a9590b75530a24ee59decf54302b096a",
-            "id": "checks/sel.rs",
-            "role": "selection-file"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/evidence",
-            "role": "selection-file"
-          },
-          {
-            "digest": "c01cad7b3aaaac4c5a8bbc9e7c02e007",
-            "id": "extensions/pk/extension.json",
-            "role": "selection-file"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/resolve",
-            "role": "selection-file"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/run",
-            "role": "selection-file"
-          },
-          {
-            "digest": "a25e1f5dcbbbac7557915514e71157a7",
-            "id": "tests/app.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "app/adequate/second.json"
-      },
-      {
-        "fingerprint": "064282a333663b5fb49d9f8619a5eda9",
-        "inputs": [
-          {
-            "digest": "612260a3310097199c544e6a6b92fcaa",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "4489cf06401adb2b9801c396502a5423",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "a9590b75530a24ee59decf54302b096a",
-            "id": "checks/sel.rs",
-            "role": "selection-file"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/evidence",
-            "role": "selection-file"
-          },
-          {
-            "digest": "c01cad7b3aaaac4c5a8bbc9e7c02e007",
-            "id": "extensions/pk/extension.json",
-            "role": "selection-file"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/resolve",
-            "role": "selection-file"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/run",
-            "role": "selection-file"
-          },
-          {
-            "digest": "a25e1f5dcbbbac7557915514e71157a7",
-            "id": "tests/app.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "app/adequate/works.json"
-      },
       {
         "fingerprint": "df729702799237cc107c70a2f6ec2e79",
         "inputs": [
@@ -894,27 +629,6 @@
     "about": "A component rests on another only through its boundaries and their contract files: the contract is a `contract` input and the other component's code never counts.",
     "entries": [
       {
-        "fingerprint": "959cb24305f6485564335a665708f9b5",
-        "inputs": [
-          {
-            "digest": "b78acb7c6daf1f4b2b94de4d856bdb18",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "b678b037c6fa312ae4bfd65ce428986c",
-            "id": "tests/use.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "app/adequate/use.json"
-      },
-      {
         "fingerprint": "416e8b8cef3bcf10d4ca1219c452b8a5",
         "inputs": [
           {
@@ -971,27 +685,6 @@
   {
     "about": "A reference `[[…]]` is written `[[]]` in every text of the meaning of a rule: its own properties and the `given` steps of its parents, so renaming the rule a text names reopens nothing.",
     "entries": [
-      {
-        "fingerprint": "975050625d566f3792582bec91053855",
-        "inputs": [
-          {
-            "digest": "0c577b7987db7aa0930a02d06e1c8ac5",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "6ba57114972690fba7c3b1785013e464",
-            "id": "tests/child.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "refs/adequate/parent/child.json"
-      },
       {
         "fingerprint": "c8f3b3fc2bfba04bbee1b58c5f1b298a",
         "inputs": [
@@ -1052,32 +745,6 @@
     "about": "A test file rests as a whole, `test` in the adequate review; a file the selectors match that marks nothing is `selection-file`, hashed as it is even with a NUL byte.",
     "entries": [
       {
-        "fingerprint": "314a432c208114ab562e6c74ae156c0a",
-        "inputs": [
-          {
-            "digest": "bcc84daa8b8418bf8c5740b6ab62fe29",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "8fd923425af9507aa7dfc5ae748864fd",
-            "id": "checks/data.bin",
-            "role": "selection-file"
-          },
-          {
-            "digest": "74787de118ea282a2f22ab9cf887f4dc",
-            "id": "tests/whole.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "whole/adequate/whole.json"
-      },
-      {
         "fingerprint": "5ea6d41232a65fbb1a7790ac7b41dd6d",
         "inputs": [
           {
@@ -1126,48 +793,6 @@
   {
     "about": "One `implement\u0073:` mark may name several references; the digest of the file leaves all of them out together, whatever the white space between them.",
     "entries": [
-      {
-        "fingerprint": "119ecab3592854ae79c46bc97d161345",
-        "inputs": [
-          {
-            "digest": "89275c2fda6e8f4f07e36ec9a7f46ffc",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "686403937559f04228296278d2a3e44f",
-            "id": "tests/t.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "impl/adequate/one.json"
-      },
-      {
-        "fingerprint": "88a8caf87e1f9500300c1309001e67fb",
-        "inputs": [
-          {
-            "digest": "f07a30bd7d1b102f26d3187a5c3bb24e",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f41c4694888909d2c63f41e60c4769e9",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "71040b72c1cd7062bec8cfb93c40ab9c",
-            "id": "src/y.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "impl/adequate/two.json"
-      },
       {
         "fingerprint": "c0da4ccc2329b98308575f9d4bf5ff9e",
         "inputs": [
@@ -1248,32 +873,6 @@
   {
     "about": "The config of a method is every setting of its runner as written, `inputs`, `selectors`, `timeout` and `hang` included; the selection of the adequate review leaves those four out, so a change of a timeout reopens the check and not the review.",
     "entries": [
-      {
-        "fingerprint": "a61f2b268e75ca24685263ec06ee4c8d",
-        "inputs": [
-          {
-            "digest": "d9d9e3ba14bb2df08aff3760c8cde7ba",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "af00864dfe3d6025ca17ae4e821ebc5d",
-            "id": "unit",
-            "role": "selection"
-          },
-          {
-            "digest": "3ae009c931cfd9c1fc8e677853472159",
-            "id": "sel/check.rs",
-            "role": "selection-file"
-          },
-          {
-            "digest": "6c8b31e3e1b42d8b82a3145d92f8f90f",
-            "id": "tests/s.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "settings/adequate/settings.json"
-      },
       {
         "fingerprint": "31738c6f4eb6ccbd9612d871b9b7bfd8",
         "inputs": [

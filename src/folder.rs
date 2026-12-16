@@ -238,7 +238,7 @@ pub(crate) mod tests {
     fn a_folder_named_probata_is_state_at_any_depth() {
         let tree = Tree::new("state", &[
             ("src/a.rs", "a"),
-            (".probata/ledger/x/adequate/r.json", "{}"),
+            (".probata/ledger/x/composition/r.json", "{}"),
             (".probata/runs/results.json", "{}"),
             ("examples/shop/.probata/ledger/shop/methods/r/unit.json", "{}"),
             ("examples/shop/src/b.rs", "b"),
