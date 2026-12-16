@@ -72,6 +72,14 @@ of the tags of the `Feature`, the `Rule` and the scenario, each once. Other tags
 Probata's. A `Rule`'s tags are inherited by its scenarios; the `Rule` itself is verified only when
 it has a contract of its own (below).
 
+**Tags with a value.** `@spec:<component>.<name>` on a `Feature` makes the feature one rule of that
+component instead of a component of its own: the rule `<name>`, whose `Background` is its `given` and
+whose scenarios are the rules under it (a `Rule` inside it is `G015`: a rule has two levels). Several
+features may name one component. `@id:<id>` on a scenario or a `Rule` is its id in place of the slug of
+its title (lowercase letters, digits, dots and hyphens, `G016`), so retitling it keeps its reference,
+its fingerprint and its ledger. `@decision:<id>` is an item of `rests on`, inherited by the scenarios
+below it like any other tag.
+
 **Description lines.** A line of a scenario's description written `Key: value` is one item of the
 list property of that name: `Rests on`, `Criteria`, `Crosses`, `Assets`, `Evidence`. A `Rule`'s
 description may also give `When:` and `Then:`, the contract of the parent rule itself, which Gherkin
@@ -1553,6 +1561,8 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `G012` | A bad ADR: no front matter, an unknown key, or no component to belong to. |
 | `G013` | A scenario or `Rule` whose title has no letter or digit. |
 | `G014` | A component's TOML file with no `.feature` of its name beside it, given to the reader directly. |
+| `G015` | A `@spec:` that is not `<component>.<name>`, or a `Rule` inside a feature that has one. |
+| `G016` | An `@id:` that is not lowercase letters, digits, dots and hyphens. |
 
 ### Warnings (`W`)
 
@@ -1566,6 +1576,8 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `W111` | boundary `b` declares kind `x`, but no rule crosses it | A crossing of a boundary without a rule that says what it does (§4). |
 | `W113` | methods `a` and `b` run `p` with the same settings | Each pass runs the same tests twice: verify the rules with one of them (§10, `check`). |
 | `W114` | proposed file `f` is not a spec under the paths read: it is not read | A library caller's proposal adds or replaces a file that reading the folder would not read once written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, ignored by `.gitignore` or `.probataignore`, or not a `.probata` file ([library](library.md)). |
+| `W115` | tag `@t` names no method, and `m` is declared | A tag that is a typo away from a declared method: a tag that is not a method is not Probata's, so a typo would be silent. |
+| `W116` | `k:` is not a key of a description, and `r:` is | A description line whose key is a typo away from `Rests on`, `Criteria`, `Crosses`, `Assets`, `Evidence` (or, in a `Rule`, `When`, `Then`): it would be read as prose. |
 
 ### Coverage problems (`C`)
 

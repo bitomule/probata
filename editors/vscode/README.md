@@ -9,6 +9,15 @@ Titled rules complete their `when:`, `then:` and `verify:` fields. Inside the li
 offers remaining project methods. Hover a title for the complete rule or jump from a method
 to its declaration. Use `rests on:` to reference standing decisions. ADRs support `title:`, `body:` and `supersedes:` with multiline text.
 
+## Gherkin
+
+In a project that writes components as `.feature` files, the same server gives them diagnostics as
+you type (a rule with no `verify`, an unknown decision, a tag or a key one typo from a real one),
+completion (methods after `@`, `decision:` ids, the keys of a description, ADRs after `Rests on:`,
+crossings after `Crosses:`), hover and go to definition on tags and `Rests on:` values. Highlighting
+and formatting of the Gherkin itself are left to a Cucumber extension; Probata does not format
+`.feature` files.
+
 ## Install (local, from this repo)
 
 Build the server, package the extension as a `.vsix`, and install it:

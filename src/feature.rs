@@ -39,6 +39,39 @@ fn table_text(rows: &[Vec<String>]) -> String {
     rows.iter().map(|row| format!("| {} |", row.join(" | "))).collect::<Vec<_>>().join("\n")
 }
 
+/// The values of the tags written `@key:value`, in order, each once.
+fn tag_values(tags: &[&Vec<String>], key: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for tag in tags.iter().flat_map(|t| t.iter()) {
+        let value = tag.trim_start_matches('@').strip_prefix(key).and_then(|v| v.strip_prefix(':'));
+        if let Some(v) = value.filter(|v| !v.is_empty() && !out.iter().any(|o| o == v)) {
+            out.push(v.to_string());
+        }
+    }
+    out
+}
+
+/// The edit distance between two short words.
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut last = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let next = row[j + 1];
+            row[j + 1] = (last + usize::from(ca != *cb)).min(row[j] + 1).min(row[j + 1] + 1);
+            last = next;
+        }
+    }
+    row[b.len()]
+}
+
+/// An id a tag gives: lowercase letters, digits, dots and hyphens.
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-')) && !id.starts_with(['.', '-'])
+}
+
 struct Reader<'a, 'b> {
     b: &'a mut Builder<'b>,
     lines: Vec<&'a str>,
@@ -64,32 +97,95 @@ pub fn read(b: &mut Builder, src: &str) -> Option<String> {
             return None;
         }
     };
-    let id = slug(&feature.name);
     let line = feature.position.line;
+    let spec = tag_values(&[&feature.tags], "spec").into_iter().next();
+    let (id, parent_id) = match &spec {
+        Some(spec) => match spec.split_once('.') {
+            Some((component, name)) if valid_id(name) => (component.to_string(), Some(name.to_string())),
+            _ => {
+                b.err(pos(line), "G015", "`@spec:` is `@spec:<component>.<name>`: the component, a dot and the id of the rule this feature is");
+                return None;
+            }
+        },
+        None => (slug(&feature.name), None),
+    };
     if id.is_empty() {
         b.err(pos(line), "G002", "a feature needs a title with letters or digits: its component id is the title's slug");
         return None;
     }
     if !is_kebab(&id) {
-        b.err(pos(line), "P011", format!("`{id}`, the slug of the feature's title, is not a valid component name: it starts with a letter"));
+        b.err(pos(line), "P011", format!("`{id}`, the component of the feature, is not a valid component name: use kebab-case starting with a letter"));
     }
     let mut comp = b.open_component(&id, line as u32);
     let mut r = Reader { b, lines: src.lines().collect(), component: id.clone() };
-    if let Some(background) = &feature.background {
-        let message = "a feature's background has no rule to belong to: put it in a `Rule`, whose background is the `given` of the parent rule";
-        r.b.err(pos(background.position.line), "G004", message);
-    }
-    for sc in &feature.scenarios {
-        r.scenario(&mut comp, None, &[&feature.tags], sc);
-    }
-    for rule in &feature.rules {
-        r.rule(&mut comp, &feature.tags, rule);
+    r.lint_tags(&feature.tags, line);
+    match parent_id {
+        // `@spec:<component>.<name>`: the feature is one rule of the component, and its scenarios
+        // are the rules under it. Its background is that rule's `given`.
+        Some(parent_id) => {
+            let mut props: Vec<Prop> = vec![];
+            if let Some(background) = &feature.background {
+                let (given, when, then, line_given, ..) = r.steps(&background.steps);
+                if !when.is_empty() || !then.is_empty() {
+                    r.b.err(pos(background.position.line), "G008", "a background holds `Given` steps only: they are the `given` of the parent rule");
+                }
+                if !given.is_empty() {
+                    props.push(Prop { name: "given".into(), value: PValue::List(given), line: line_given });
+                }
+            }
+            let loc = Loc { file: r.b.file.clone(), line: line as u32 };
+            let parent = r.b.rule(&id, parent_id.clone(), feature.name.clone(), props, !feature.scenarios.is_empty(), loc);
+            comp.rules.push(parent);
+            for sc in &feature.scenarios {
+                r.scenario(&mut comp, Some(&parent_id), &[&feature.tags], sc);
+            }
+            for rule in &feature.rules {
+                r.b.err(pos(rule.position.line), "G015", "a feature with `@spec:` is already a rule, and has no room for a `Rule` inside it: a rule has two levels");
+            }
+        }
+        None => {
+            if let Some(background) = &feature.background {
+                let message = "a feature's background has no rule to belong to: put it in a `Rule`, whose background is the `given` of the parent rule";
+                r.b.err(pos(background.position.line), "G004", message);
+            }
+            for sc in &feature.scenarios {
+                r.scenario(&mut comp, None, &[&feature.tags], sc);
+            }
+            for rule in &feature.rules {
+                r.rule(&mut comp, &feature.tags, rule);
+            }
+        }
     }
     r.b.close_component(comp);
     Some(id)
 }
 
 impl Reader<'_, '_> {
+    /// A tag that is not a declared method but is one typo away from one: the line it is on.
+    fn lint_tags(&mut self, tags: &[String], line: usize) {
+        for tag in tags {
+            let name = tag.trim_start_matches('@');
+            if name.contains(':') || name.len() < 3 || self.b.model.methods.contains_key(name) {
+                continue;
+            }
+            let near = self.b.model.methods.keys().find(|m| distance(name, m) <= 2 && distance(name, m) * 2 <= name.len().max(m.len())).cloned();
+            if let Some(method) = near {
+                let at = (0..line.saturating_sub(1)).rev().find(|i| self.lines[*i].split_whitespace().any(|w| w.trim_start_matches('@') == name)).map_or(line, |i| i + 1);
+                self.b.warn(pos(at), "W115", format!("tag `@{name}` names no method, and `{method}` is declared: a typo? a tag that is not a method is not Probata's"));
+            }
+        }
+    }
+
+    /// The id a scenario or a rule gives itself with `@id:<id>`, and the title's slug otherwise.
+    fn id_of(&mut self, tags: &[String], line: usize) -> Option<String> {
+        let id = tag_values(&[&tags.to_vec()], "id").into_iter().next()?;
+        if !valid_id(&id) {
+            self.b.err(pos(line), "G016", format!("`@id:{id}`: an id is lowercase letters, digits, dots and hyphens"));
+            return None;
+        }
+        Some(id)
+    }
+
     /// The methods the tags name, the first time each appears.
     fn verify(&self, tags: &[&Vec<String>]) -> Vec<String> {
         let mut out: Vec<String> = vec![];
@@ -113,6 +209,10 @@ impl Reader<'_, '_> {
             let Some((key, value)) = text.split_once(':') else { continue };
             let key = key.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
             if !allowed.contains(&key.as_str()) {
+                let near = allowed.iter().find(|k| distance(&key, k) <= 2 && distance(&key, k) * 2 <= key.len().max(k.len()));
+                if let (Some(known), false) = (near, text.starts_with(' ')) {
+                    self.b.warn(pos(line), "W116", format!("`{}:` is not a key of a description, and `{known}:` is: a typo? any other line is prose", text.split(':').next().unwrap_or_default().trim()));
+                }
                 continue;
             }
             if value.trim().is_empty() {
@@ -184,8 +284,12 @@ impl Reader<'_, '_> {
     }
 
     fn rule(&mut self, comp: &mut Component, inherited: &[String], rule: &gherkin::Rule) {
-        let id = slug(&rule.name);
         let line = rule.position.line;
+        self.lint_tags(&rule.tags, line);
+        let id = match self.id_of(&rule.tags, line) {
+            Some(id) => id,
+            None => slug(&rule.name),
+        };
         if id.is_empty() {
             return self.b.err(pos(line), "G013", format!("rule \"{}\" needs a title with letters or digits: its id is the title's slug", rule.name));
         }
@@ -199,9 +303,13 @@ impl Reader<'_, '_> {
                 props.push(Prop { name: "given".into(), value: PValue::List(given), line: line_given });
             }
         }
-        let keys = self.keys(&rule.description, line, &RULE_KEYS);
+        let mut keys = self.keys(&rule.description, line, &RULE_KEYS);
         let contract = keys.iter().any(|(k, ..)| k == "when" || k == "then");
         let verify = if contract { self.verify(&[&inherited.to_vec(), &rule.tags]) } else { vec![] };
+        if contract {
+            let decisions = tag_values(&[&inherited.to_vec(), &rule.tags], "decision");
+            keys.splice(0..0, decisions.into_iter().map(|d| ("rests on".to_string(), d, line)));
+        }
         let (own, rest): (Vec<_>, Vec<_>) = keys.into_iter().partition(|(k, ..)| k == "when" || k == "then");
         for key in ["when", "then"] {
             if let Some(prop) = grouped(&own, key, true) {
@@ -225,7 +333,11 @@ impl Reader<'_, '_> {
 
     fn scenario(&mut self, comp: &mut Component, parent: Option<&str>, inherited: &[&Vec<String>], sc: &Scenario) {
         let line = sc.position.line;
-        let slugged = slug(&sc.name);
+        self.lint_tags(&sc.tags, line);
+        let slugged = match self.id_of(&sc.tags, line) {
+            Some(id) => id,
+            None => slug(&sc.name),
+        };
         if slugged.is_empty() {
             return self.b.err(pos(line), "G013", format!("rule \"{}\" needs a title with letters or digits: its id is the title's slug", sc.name));
         }
@@ -259,7 +371,8 @@ impl Reader<'_, '_> {
                 None => self.b.err(pos(examples.position.line), "G006", "`Examples` needs a table: a header row and at least one more"),
             }
         }
-        let keys = self.keys(&sc.description, line, &SCENARIO_KEYS);
+        let mut keys: Vec<(String, String, usize)> = tag_values(&tags, "decision").into_iter().map(|d| ("rests on".to_string(), d, line)).collect();
+        keys.extend(self.keys(&sc.description, line, &SCENARIO_KEYS));
         props.extend(list_props(&keys));
         let mut id = slugged;
         let mut parent_ref = None;
@@ -437,5 +550,44 @@ mod tests {
         let (model, diags) = read_all(&[METHODS, ("carrito.feature", feature)]);
         assert!(diags.is_empty(), "{diags:?}");
         assert_eq!(rules(&model, "carrito"), ["totales", "totales/uno"]);
+    }
+
+    // spec: language/a-feature-can-be-one-rule-of-a-component-and-name-its-rules [unit]
+    #[test]
+    fn a_spec_tag_makes_the_feature_one_rule_of_a_component_and_id_tags_keep_ids_through_a_retitle() {
+        let feature = "@spec:billing.partial\n@decision:refund-what-is-left\n@unit\nFeature: Partial refunds\n  Prose.\n\n  Background:\n    Given a paid order of 30 EUR\n\n  @id:more-than-left\n  Scenario: More than what is left\n    When 20 EUR are refunded\n    Then the refund is refused\n\n  @id:up-to-left @cli\n  Scenario: Up to what is left\n    When 12 EUR are refunded\n    Then the refund is paid\n";
+        let (model, diags) = read_all(&[METHODS, ("specs/billing/partial.feature", feature)]);
+        assert_eq!(diags, ["P096@specs/billing/partial.feature:11", "P096@specs/billing/partial.feature:16"], "{diags:?}");
+        assert_eq!(rules(&model, "billing"), ["partial", "partial/more-than-left", "partial/up-to-left"]);
+        let c = &model.components["billing"];
+        assert!(c.rules[0].has_children);
+        assert_eq!(crate::rules::props_json(&c.rules[0].props), serde_json::json!({ "given": ["a paid order of 30 EUR"] }));
+        assert_eq!(c.rules[1].parent.as_deref(), Some("billing/partial"));
+        assert_eq!(crate::rules::props_json(&c.rules[1].props)["rests on"], serde_json::json!(["refund-what-is-left"]));
+        assert_eq!(c.rules[2].methods().unwrap().collect::<Vec<_>>(), ["unit", "cli"]);
+        // Retitled, the rule keeps its id and so its fingerprint and its ledger.
+        let retitled = feature.replace("More than what is left", "Refusing more than is left");
+        let (again, _) = read_all(&[METHODS, ("specs/billing/partial.feature", &retitled)]);
+        assert_eq!(rules(&again, "billing"), rules(&model, "billing"));
+    }
+
+    // spec: language/a-feature-can-be-one-rule-of-a-component-and-name-its-rules [unit]
+    #[test]
+    fn a_spec_feature_has_no_room_for_a_rule_and_a_bad_id_or_spec_is_reported() {
+        let feature = "@spec:billing\n@unit\nFeature: A\n\n  @id:Bad_Id\n  Scenario: One\n    When a\n    Then b\n";
+        let (_, diags) = read_all(&[METHODS, ("a.feature", feature)]);
+        assert_eq!(diags, ["G015@a.feature:3"]);
+        let feature = "@spec:billing.a\n@unit\nFeature: A\n\n  @id:Bad_Id\n  Scenario: One\n    When a\n    Then b\n\n  Rule: Inner\n    Scenario: Two\n      When a\n      Then b\n";
+        let (_, diags) = read_all(&[METHODS, ("a.feature", feature)]);
+        assert_eq!(diags, ["G016@a.feature:6", "G015@a.feature:10", "P113@a.feature:6"].map(String::from).iter().filter(|d| diags.contains(d)).cloned().collect::<Vec<_>>());
+        assert!(diags.iter().any(|d| d.starts_with("G016")) && diags.iter().any(|d| d.starts_with("G015")), "{diags:?}");
+    }
+
+    // spec: language/a-typo-in-a-tag-or-a-key-is-a-warning [unit]
+    #[test]
+    fn a_tag_or_a_key_one_typo_from_a_known_one_is_warned_and_prose_is_not() {
+        let feature = "@unti\nFeature: Cart\n\n  @unit @wip\n  Scenario: Pay\n    Rest on: x\n    Note: this is prose\n    The cart is paid: by card\n    When a\n    Then b\n";
+        let (_, diags) = read_all(&[METHODS, ("cart.feature", feature)]);
+        assert_eq!(diags, ["W115@cart.feature:1", "W116@cart.feature:6"]);
     }
 }

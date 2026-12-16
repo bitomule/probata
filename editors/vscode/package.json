@@ -8,7 +8,7 @@
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Programming Languages", "Formatters", "Linters"],
   "main": "./extension.js",
-  "activationEvents": ["onLanguage:probata"],
+  "activationEvents": ["onLanguage:probata", "workspaceContains:**/*.feature"],
   "contributes": {
     "languages": [
       {

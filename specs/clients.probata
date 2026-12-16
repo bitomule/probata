@@ -129,3 +129,9 @@ rule "A second agent can challenge the evidence before accepting a rule" {
     verify: [manual]
   }
 }
+
+rule "Features and tags complete in the editor" {
+  when: "A person edits a `.feature` file with the language server"
+  then: "Complete methods and `decision:` ids after `@`, the keys of a description and, after `Rests on:` and `Crosses:`, the ADRs and crossings the component can cite; hover and go to the definition of a tag or a `Rests on:` value. Diagnostics are those of `probata check`. Steps, titles and tables get no completion, and a `.feature` file is never formatted."
+  verify: [unit]
+}

@@ -85,3 +85,15 @@ rule "A rule's when and then may be lists of steps" {
   then: "Accept it as the text of a single step is accepted: each step is a nonblank text, and the placeholders of `examples` may be used in any of them. An empty list, or a step that is not text, is P114."
   verify: [unit]
 }
+
+rule "A feature can be one rule of a component and name its rules" {
+  when: "A feature is tagged `@spec:<component>.<name>`, a scenario or a rule is tagged `@id:<id>`, or a feature, a rule or a scenario is tagged `@decision:<id>`"
+  then: "The feature is the rule `<name>` of `<component>`, its `Background` is that rule's `given` and its scenarios are the rules under it; a `Rule` inside it is G015. `@id` is the id of the scenario or rule, so retitling it keeps its reference, its fingerprint and its ledger; a malformed id is G016. `@decision` is an item of `rests on`, inherited by the scenarios below."
+  verify: [unit]
+}
+
+rule "A typo in a tag or a key is a warning" {
+  when: "A tag is not a declared method but is a typo away from one, or a description line is `Key: value` with a key a typo away from a real one"
+  then: "Warn W115 or W116 at its line: `.probata` refuses an unknown name, and Gherkin would read it as prose. A tag or a line that is not close to a known name is silent."
+  verify: [unit]
+}
