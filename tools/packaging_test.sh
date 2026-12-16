@@ -9,7 +9,7 @@ from pathlib import Path
 version=next(l for l in Path('Cargo.toml').read_text().splitlines() if l.startswith('version = ')).split('"')[1]
 assert f'tag = "v{version}"' in Path('docs/library.md').read_text(), f'docs/library.md does not pin v{version}'
 workflow=Path('.github/workflows/release.yml').read_text()
-for expected in ['types: [published]', "startsWith(github.event.release.tag_name || inputs.tag, 'v')", 'runs-on: macos-14',
+for expected in ['types: [published]', "startsWith(github.event.release.tag_name || inputs.tag, 'v')", 'runs-on: macos-latest',
                  'ref: ${{ env.TAG }}', 'cargo build --release --locked', 'test "$(uname -m)" = arm64',
                  'shasum -a 256 probata-darwin-arm64 > probata-darwin-arm64.sha256',
                  'gh release upload "$TAG" probata-darwin-arm64 probata-darwin-arm64.sha256', 'contents: write']:
