@@ -24,11 +24,11 @@ The project chooses how to run each method. The rule stays readable before any c
 Read the [design principles](docs/principles.md), [boundaries](docs/boundaries.md)
 and [reconstruction procedure](docs/contracts/rebuild.md).
 
-## Try 0.3.2 in a Git project
+## Try 0.4.0 in a project
 
-Download the [release](https://github.com/bitomule/probata/releases/tag/v0.3.2)
+Download the [release](https://github.com/bitomule/probata/releases/tag/v0.4.0)
 for Apple Silicon, or build from source with `cargo build --release --locked`.
-Run the executable at the root of your Git project. Keep the spec files under
+Run the executable at the root of your project. Keep the spec files under
 `specs/`. Start with `probata check` and `probata validate`. Check the
 [implementation links guide](docs/impact.md) for a complete example.
 
