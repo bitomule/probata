@@ -15,41 +15,37 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-SHOP = '''component shop {
-  depends on pay
-}
+PROJECT = '''[method.unit]
 
-method unit;
-
-runner unit "runner" {
-  inputs: ["project.cfg"]
-}
-
-rule "Checkout" {
-  rule "Total" {
-    when: "a basket is checked out"
-    then: "the total includes every item"
-    verify: [unit]
-    crosses: ["pay/charging/charge"]
-    assets: ["design/total.png"]
-  }
-
-  rule "Shipping" {
-    when: "a basket ships"
-    then: "shipping costs 5"
-    verify: [unit]
-  }
-}
+[runner.unit]
+path = "runner"
+inputs = ["project.cfg"]
 '''
-PAY = '''component pay;
+SHOP = '''@unit
+Feature: Shop
 
-boundary charging {
-  title: "Charging"
-  consumers: [shop]
-  operations: [charge]
-  contract: "docs/pay.json"
-  compatibility: "Fields are only added"
-}
+  Rule: Checkout
+
+    Scenario: Total
+      Crosses: pay/charging/charge
+      Assets: design/total.png
+      When a basket is checked out
+      Then the total includes every item
+
+    Scenario: Shipping
+      When a basket ships
+      Then shipping costs 5
+'''
+SHOP_TOML = '''depends = ["pay"]
+'''
+PAY = '''Feature: Pay
+'''
+PAY_TOML = '''[boundary.charging]
+title = "Charging"
+consumers = ["shop"]
+operations = ["charge"]
+contract = "docs/pay.json"
+compatibility = "Fields are only added"
 '''
 TEST = '''use shop;
 
@@ -93,7 +89,8 @@ class Fingerprints(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         files = {
-            "specs/shop.probata": SHOP, "specs/pay.probata": PAY, "runner": RUNNER, "project.cfg": "fixture",
+            "specs/probata.toml": PROJECT, "specs/shop/shop.feature": SHOP, "specs/shop/shop.toml": SHOP_TOML,
+            "specs/pay/pay.feature": PAY, "specs/pay/pay.toml": PAY_TOML, "runner": RUNNER, "project.cfg": "fixture",
             "docs/pay.json": '{"charge": {}}\n', "design/total.png": "v1", "README.md": "Shop\n",
             "src/shop/total.rs": "// " + "implements: shop\npub fn total() -> u32 { 3 }\n", "src/pay/charge.rs": "// " + "implements: pay\npub fn charge() {}\n",
             "tests/shop_test.rs": TEST,
@@ -161,10 +158,10 @@ class Fingerprints(unittest.TestCase):
     def test_a_contract_that_cannot_be_read_stops_validate(self):
         ledger = self.root / ".probata/ledger/shop/methods/checkout/total/unit.json"
         before = ledger.read_text()
-        self.write("specs/pay.probata", "docs/pay.json", "docs/protocol.md")
+        self.write("specs/pay/pay.toml", "docs/pay.json", "docs/protocol.md")
         self.assertIn("contract `docs/protocol.md` of boundary `pay/charging` is not a file that counts", self.cli(2, "validate"))
         self.assertEqual(ledger.read_text(), before)
-        self.write("specs/pay.probata", "docs/protocol.md", "docs/pay.json")
+        self.write("specs/pay/pay.toml", "docs/protocol.md", "docs/pay.json")
         (self.root / "docs/pay.json").unlink()
         self.assertIn("contract `docs/pay.json` of boundary `pay/charging` is not a file that counts", self.cli(2, "validate"))
         self.assertEqual(ledger.read_text(), before)
@@ -182,11 +179,11 @@ class Fingerprints(unittest.TestCase):
         self.write("src/shop/total.rs", "3", "4")
         self.assertEqual(self.reverified(), [])
         # A child: its check and its parent's review, not its sibling.
-        self.write("specs/shop.probata", "shipping costs 5", "shipping costs 6")
+        self.write("specs/shop/shop.feature", "shipping costs 5", "shipping costs 6")
         self.assertEqual(self.reverified(), [("composition", "shop/checkout")])
         self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
         # A local explanation: nothing.
-        self.write("specs/shop.probata", 'rule "Checkout" {', '# Totals come first.\nrule "Checkout" {')
+        self.write("specs/shop/shop.feature", "  Rule: Checkout", "  # Totals come first.\n  Rule: Checkout")
         self.write("README.md", "Shop", "Shop and totals")
         self.cli(0, "validate", "--list")
         self.cli(0, "validate", "--list")
@@ -252,15 +249,15 @@ class Fingerprints(unittest.TestCase):
         self.assertFalse((other / ".probata/ledger").exists())
 
 
-PACKAGED = '''component shop;
+PACKAGED_PROJECT = '''[method.unit]
+uses = "pk/test"
+'''
+PACKAGED = '''@unit
+Feature: Shop
 
-method unit uses pk/test;
-
-rule "Total" {
-  when: "a basket is checked out"
-  then: "the total includes every item"
-  verify: [unit]
-}
+  Scenario: Total
+    When a basket is checked out
+    Then the total includes every item
 '''
 DESCRIPTOR = {"name": "pk", "version": "1.0.0", "description": "A package", "protocol": "probata.methods/1",
               "capabilities": {"test": {"description": "Runs tests", "resolve": "resolve", "run": "run",
@@ -288,7 +285,7 @@ class Unclaimed(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         files = {
-            "specs/shop.probata": PACKAGED, "extensions/pk/extension.json": json.dumps(DESCRIPTOR),
+            "specs/probata.toml": PACKAGED_PROJECT, "specs/shop/shop.feature": PACKAGED, "extensions/pk/extension.json": json.dumps(DESCRIPTOR),
             "build/BUILD": "targets\n", "tests/shop_test.rs": "// spe" + "c: shop/total [unit]\nfn total() {}\n",
             "src/total.rs": "// " + "implements: shop/total\npub fn total() {}\n",
             "README.md": "Shop\n", "src/free.rs": "pub fn free() {}\n",

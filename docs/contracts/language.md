@@ -1,90 +1,72 @@
 # Language contract
 
-Use this contract with the [language rules](../../specs/language.probata),
-[additional rules](../../specs/language-detail.probata) and
-[formatting rules](../../specs/formatting.probata). The linked reference sections supply
-the full production tables and diagnostic catalogue. A replacement implementation can run
+Use this contract with the [language rules](../../specs/language/language.feature) and
+[discovery rules](../../specs/discovery/discovery.feature). The linked reference sections supply
+the full tables and the diagnostic catalogue. A replacement implementation can run
 `tools/language_contract_test.sh /absolute/path/to/probata` without repository fixtures.
-The test builds temporary projects and a schema provider, then calls `check`, `view` and
-`fmt`. The [discovery tests](../../tools/dogfood_test.sh) also cover slugs, duplicate
+The test builds temporary projects and a schema provider, then calls `check` and `view`.
+The [discovery tests](../../tools/dogfood_test.sh) also cover slugs, duplicate
 locations, error recovery and file ordering.
 
-## From text to declarations
+## From files to declarations
 
-Read UTF-8 files in path order. Keep the original file, one-based line and column of every
-token. Count Unicode scalar values, including tabs as one, and start a new line on LF.
-Associate a comment with its position and whether a token preceded it on the line. The
-semantic model ignores comments. Formatting needs them and the presence of blank lines.
+A Probata spec is a set of files in three standard formats: Gherkin (`.feature`), TOML (`.toml`)
+and Markdown (`adr/*.md`). A replacement uses an existing reader for each format, as the reference
+implementation does, and defines only what the files mean. The [reference](../reference.md#1-files-and-components)
+lists the files.
 
-Apply the [lexical rules](../reference.md#2-lexical-rules) from left to right. Outside
-strings, skip whitespace and consume `#` through the end of the line as trimmed comment
-text. Recognize `->` even inside an otherwise continuous word. Separate `; { } [ ] , : | =`
-from words. Keep a colon inside a word only when the prefix consists entirely of ASCII
-digits and another digit follows immediately. Thus `at:09:58` yields three tokens.
-A double-quoted string decodes only `\"` and `\\`. A backslash followed by any other
-character survives. An unclosed quote reports P001 at the opening quote. Resume at the
-next line.
+Read UTF-8 files; a file that is not UTF-8 or cannot be read is P000. Keep the original file and
+the one-based line of every item that has one: the line of a `Scenario`, `Rule` or `Feature`
+keyword, of a TOML key or table, and line 1 of an ADR. Count Unicode scalar values. The semantic
+model ignores comments, tags that are not Probata's, prose and layout. A Gherkin file that does not
+parse is G001, reported at the line the parser stopped at, and its component is not read. A TOML
+file that does not parse is G010. Preserve independent diagnostics: a failure in one file leaves the
+others readable. Emit `file:line:column: error[Pnnn]: message` or `warning[Wnnn]` in the same
+position, with column 1 for every file kind. The [diagnostic catalogue](../reference.md#15-diagnostics)
+defines the meanings. `check` exits 1 for errors and 0 for warnings alone.
 
-The following grammar uses braces in quotes as literal tokens, parentheses for grouping,
-`*` for repetition, `+` for one or more occurrences and `?` for optional parts.
-Choose the special forms by their prefixes before parsing ordinary facts and blocks.
+### Which files are specs
 
-```text
-file           = component declaration*
-component      = "component" id (";" | "{" componentItem* "}")
-componentItem  = ("exempt" path | "depends" "on" id) ";"?
-declaration    = rule | runner | statement
-rule           = "rule" string "{" property* rule* "}"
-runner         = "runner" id string properties? ";"?
-properties     = "{" (word+ ":" value ";"?)* "}"
-property       = word+ ":" value ";"?
-value          = string | signedInteger | boolean | name | list
-list           = "[" (value ("," value)*)? "]"
-statement      = head (";" | "{" statement* "}")
-head           = (word | string | punctuationExceptBracesAndSemicolon)+
-path           = word | string
-```
+A file is a spec by its name. `<name>.feature` is a feature. `probata.toml` is the project's methods
+and runners. Another `<name>.toml` is a component's companion only when `<name>.feature` sits
+beside it; one given directly with no such feature is G014, and one found while walking a folder is
+not a spec. `adr/<id>.md` is an ADR only in the folder of a feature. Hidden folders, `target`,
+`node_modules` and what the ignore files name are not walked. These files hold no `spec:` or
+`implements:` marks: they are the specs, not code a spec answers for.
 
-Ignore standalone semicolons and semicolons after blocks. A component block begins another
-entry on an unquoted `exempt` or `depends`. Use a quoted path for a literal keyword.
-Read a property name as all words through the colon, joined with one space. Consume one
-scalar or one balanced list as its value. No trailing comma. A missing colon reports P110
-and skips the remainder of the offending line while preserving the closing brace. Skip a
-nested block that is not a rule as a unit and report P110. Braces and semicolons end a malformed
-list so the enclosing block can still be checked.
+### Reading order
 
-Report unmatched closing braces at the brace (P002), missing fact terminators at the
-closing brace or the start of the unfinished fact at EOF (P003), and unclosed blocks at
-their opening brace (P004). Preserve independent diagnostics. Emit
-`file:line:column: error[Pnnn]: message` or `warning[Wnnn]` in the same position.
-The [diagnostic catalogue](../reference.md#15-diagnostics) defines the remaining meanings.
-`check` exits 1 for errors and 0 for warnings alone.
+Read `probata.toml` first: it declares the methods the tags of a feature name. Then the features in
+path order. Then each `<name>.toml` and each `adr/<id>.md` in path order. Keep a component's rules
+in the order written, and its tables in the order written.
 
 ## Components and resolution
 
-Use the [component forms](../reference.md#4-top-level-declarations) and
-[name grammar](../reference.md#3-names-and-references). Exactly one component leads each
-file, including files used only to declare methods. Missing or misplaced headers are P020
-and later headers P021. Merge all files of a component, preserving file and declaration
-order. Keep source locations with individual paths, links and facts. A word ID
-matches `[a-z][a-z0-9]*(-[a-z0-9]+)*`. Kinds and machines use `[A-Z][A-Za-z0-9]*`.
-Titled rules have their own ID algorithm. Split on runs of characters outside ASCII
-letters and digits, discard empty parts, lowercase and join with a single hyphen. Keep
-leading digits and zeroes. An empty result is P110. A title change that changes the slug
-also changes the test reference.
+Use the [component forms](../reference.md#1-files-and-components) and
+[name grammar](../reference.md#3-names-and-references). A `Feature` declares a component: its id is
+the slug of the title. A feature tagged `@spec:<component>.<name>` is instead one rule of that
+component (a malformed tag is G015). Merge all files of a component, preserving file and
+declaration order. Keep source locations with individual paths, links and facts. A word ID matches
+`[a-z][a-z0-9]*(-[a-z0-9]+)*`. Machines use `[A-Z][A-Za-z0-9]*`.
 
-Collect terms, rules, machines **and decisions** in one component namespace. Report
-P070 on the later duplicate with the first file and line. A term
-needs a quoted `says`. Reject unknown declarations.
-Append exemptions to a list. An exemption takes one project-relative path, directory or glob without a `.`
-or `..` segment.
+The slug of a title: split on runs of characters outside ASCII letters and digits (an accented
+Latin letter counts as its unaccented letter), discard empty parts, lowercase and join with a single
+hyphen. Keep leading digits and zeroes. An empty result is G002 for a feature and G013 for a rule.
+A rule tagged `@id:<id>` uses that id in place of the slug of its title; an id that is not
+lowercase letters, digits, dots and hyphens is G016. A title change that changes the slug also
+changes the test reference, unless the rule has an `@id:`.
+
+Collect terms, rules, machines, boundaries **and decisions** in one component namespace. Report
+P070 on the later duplicate with the first file and line. A term needs a `says` (P014 when blank).
+Reject unknown keys in a component's TOML file (G011). Append exemptions to a list. An exemption
+takes one project-relative path, directory or glob without a `.` or `..` segment (P010).
 
 Resolve references after all files have contributed. Apply the
 [namespace rules](../reference.md#8-namespaces-and-resolution). Bare names are local.
 A qualified name chooses the named component. Dependencies authorize qualified references
 without importing bare names. Reject self or repeated dependencies (P090), missing
-dependencies (P091) and unknown dependency targets (P092). Check method bindings, decision links and explanation links.
-Warn on unused dependencies and terms (W106, W107).
+dependencies (P091) and unknown dependency targets (P092). Check method bindings, decision links
+and explanation links. Warn on unused dependencies and terms (W106, W107).
 
 In the texts of terms and rules, scan non-overlapping `[[…]]` pairs, trim the interior and
 resolve declarations, rules or machine events (P093). If the first
@@ -95,43 +77,61 @@ yields qualified IDs.
 
 ## Rules
 
-```probata
-component shop;
-method unit;
-method flow;
+```toml
+# probata.toml
+[method.unit]
 
-rule "Return to cart" {
-  when: "Payment is cancelled"
-  then: "Show the same items in the cart"
-  verify: [unit, flow]
-}
+[method.flow]
 ```
 
-Register each method once across the entire project. A method may bind itself to an
-installed package with `method unit uses bazel/test;`. Accept
-`when`, `then` and `verify` exactly once, plus optional `rests on` (see below). Require nonblank text for the first two
-and a nonempty list of distinct, declared, unquoted names for the last. Preserve list
-order. Every listed method is required. P112 means unknown property, P113 missing,
-P114 incorrect value type, P116 duplicate and P119 invalid method or runner declaration
-or use. A project can describe verification before it has executables.
+```gherkin
+Feature: Shop
 
-A `runner method "path"` declaration may supply a property block. Require a declared
-automated method, one runner at most per method and a relative executable path.
-`manual` is reserved for reminders when declared. Extract `inputs` as a list of relative
-project paths or globs and `timeout` as positive integer seconds, minutes or hours with
-suffix `s`, `min` or `h`, in a string. Pass remaining settings to the runner as JSON.
-Checking these declarations requires no test execution.
+  @unit @flow
+  Scenario: Return to cart
+    When payment is cancelled
+    Then show the same items in the cart
+```
 
-A rule may contain child rules, written as nested `rule "Title" { … }` blocks after its
-own properties. A child's id is its parent's id, `/`, and the slug of its own title, and it
-records its parent. Two rules with one id are P070, across files; children with one title
-under different parents have different ids. A parent with no properties only groups its children; a composition review covers it and its direct children.
-Code is tied to a rule only by an `implements: <component>[/<rule>]` comment in the file; `owns`, `scope` and `regenerates` are P016, which points to `implements:`.
+A `Scenario`, `Example` or `Scenario Outline` is a rule. Read the steps `Given`, `When` and `Then`
+in that order (G003 otherwise): the `Given` steps are `given`, in order, a data table following the
+step it belongs to; one `When` or `Then` step is the text of `when` or `then`, several are a list,
+one item per step. A doc string is G005, a table on a `When` or `Then` is G006, and so is a cell that
+holds `|` or a line break. An `Examples` table is `examples` (stored as text, one `| a | b |` row per
+line with one space around each cell); more than one is G007.
 
-An unquoted name matches `[A-Za-z][A-Za-z0-9_-]*` after recognizing booleans and signed
-64-bit integers. Keep names distinct from quoted text through checking. Encode both as
-JSON strings only when projecting values. Preserve booleans, integers and nested lists as
-JSON values.
+The tags of the `Feature`, the `Rule` and the scenario that name a declared method are the
+rule's `verify`, in that order, each once; other tags are not Probata's, and one a typo away from a
+method is W115. Require non-blank `when` and `then` texts and a nonempty `verify` (P113, P114).
+Every listed method is required. P112 means unknown property, P113 missing, P114 incorrect value
+and P119 invalid method or runner declaration or use. A project can describe verification before it
+has executables.
+
+Lines of a description written `Key: value` are list properties, one item per line: `Rests on`,
+`Criteria`, `Crosses`, `Assets` and `Evidence`. A `Rule` may also give `When:` and `Then:` lines:
+its own contract. Keys are English whatever the language of the file. Any other line is prose; a
+key with no value is G009 and a key a typo away from a real one is W116. `@decision:<id>` tags are
+items of `Rests on`.
+
+Register each method once across the entire project, in `probata.toml`. A method may bind itself to
+an installed package with `uses = "bazel/test"`. A `[runner.<method>]` table may supply
+settings. Require a declared automated method, one runner at most per method and a relative
+executable `path`. `manual` is reserved for reminders when declared. Extract `inputs` as a list of
+relative project paths or globs and `timeout` as positive integer seconds, minutes or hours with
+suffix `s`, `min` or `h`, in a text. Pass remaining settings to the runner as JSON. Checking these
+declarations requires no test execution.
+
+A `Rule` groups the scenarios under it as child rules. A child's id is its parent's id, `/`, and the
+slug of its own title (or its `@id:`), and it records its parent. A feature tagged `@spec` is a rule
+whose scenarios are its children and whose `Rule`s are parents one level below it. Two rules with one
+id are P070, across files; children with one title under different parents have different ids. A
+parent's `Background` is its `given` (a `Background` elsewhere is G004, and one with `When` or
+`Then` steps is G008). A parent with no contract of its own only groups its children; a composition
+review covers it and its direct children. Code is tied to a rule only by an
+`implements: <component>[/<rule>]` comment in the file.
+
+Property values are texts, whole numbers, booleans and lists of them. Keep names distinct from
+text through checking. Encode both as JSON strings only when projecting values.
 
 ## Decisions and machines
 
@@ -143,19 +143,22 @@ support (P096) and warn on superseded support (W110). Keep reverse rule links fo
 A new ADR records an accepted decision. A replacement declares its predecessor.
 The record being replaced never needs a source edit.
 
-```probata
-component shop;
-method flow;
+`adr/use-browser.md`:
 
-adr use-browser {
-  title: "Check the checkout flow in the browser"
-  body: "The browser exercises our original checkout."
-}
+```markdown
+---
+title: Check the checkout flow in the browser
+---
+The browser exercises our original checkout.
+```
 
-adr use-device {
-  title: "Run the checkout flow on a device"
-  supersedes: "use-browser"
-  body: """
+`adr/use-device.md`:
+
+```markdown
+---
+title: Run the checkout flow on a device
+supersedes: use-browser
+---
 # Context
 
 The payment handoff crosses an app boundary.
@@ -164,29 +167,31 @@ The payment handoff crosses an app boundary.
 
 - Exercise the return from the payment app.
 - Keep the browser suite for the web storefront.
-"""
-}
-
-rule "Resume payment" {
-  when: "The payment app returns control"
-  then: "Show the order confirmation"
-  verify: [flow]
-  rests on: ["use-device"]
-}
 ```
 
-Add `adr id properties` to the declaration grammar. The kebab-case ID shares the
-component decision namespace. Accept only `title`, `body` and optional `supersedes`.
-Require a nonblank single-line quoted title and a nonblank body (P094). The body
-accepts an ordinary quoted string or a literal delimited by three double quotes.
-In the literal, consume every character up to the next sequence of three double
-quotes, preserving whitespace, newlines, backslashes, hash marks, braces and embedded
-double quotes. An unclosed literal reports P001 at its start. The formatter changes
-only the surrounding layout. Neither title nor body participates in explanation
-reference lookup. Treat both as opaque text. Duplicate properties report P116.
-An explicit status is invalid. The current status comes from the links.
+And a scenario that rests on the newer decision:
 
-Normalize a quoted `supersedes` value from `id` or `component/id` to a qualified
+```gherkin
+Feature: Shop
+
+  @flow
+  Scenario: Resume payment
+    Rests on: use-device
+    When the payment app returns control
+    Then show the order confirmation
+```
+
+An ADR is the file `adr/<id>.md`; the kebab-case id is its name and shares the component decision
+namespace (P011 when it is not kebab-case). It belongs to the one feature in the folder above `adr/`,
+or names its `component` in its header (G012 otherwise). The header is front matter between `---`
+lines with `title`, optional `supersedes` and `component`, or TOML between `+++` lines with the
+same keys (`id`, `status`, `date` and `superseded_by` are ignored). Any other key is G012.
+Require a nonblank single-line title and a nonblank body (P094). The body is the Markdown after
+the header, whitespace and newlines preserved. Neither title nor body participates in explanation
+reference lookup. Treat both as opaque text. An explicit status is invalid. The current status
+comes from the links.
+
+Normalize a `supersedes` value from `id` or `component/id` to a qualified
 decision reference. Resolve all edges after loading the project. Reject missing
 predecessors, self-links, cycles and competing successors (P095).
 Only the component declaring the new cross-component edge needs the dependency.
@@ -194,49 +199,38 @@ Mark each predecessor superseded, set its immediate `superseded_by` link, and le
 the last ADR accepted. Keep intermediates so clients can traverse the chain.
 Standalone ADRs need no supporting rule.
 
-Rules may use `rests on` with a nonempty list of quoted decision references.
-Normalize before checking uniqueness, resolve across all loaded files, and apply
-P091, P096 and W110. Preserve the title of a rule
+Rules rest on ADRs with `Rests on:` lines or `@decision:` tags naming decision ids or
+qualified references. Normalize before checking uniqueness, resolve across all loaded files, and
+apply P091, P096 and W110. Preserve the title of a rule
 in its rule view. Expose the qualified links and their reverse links in graph.
 Graph and view show each ADR with `id`, `status`, `title`, `body`, `supersedes`
 (qualified predecessor or null), `superseded_by` and `rested_on_by`.
 
 Use `probata check --against HEAD` or another Git revision to enforce history.
-For each baseline ADR compare the same qualified identifier, record kind, title,
+For each baseline ADR compare the same qualified identifier, title,
 body and normalized predecessor. Report P125 if an ADR disappears or any of
-those values changes. Ignore location, surrounding formatting, comments and derived
+those values changes. Ignore location, surrounding layout, comments and derived
 successor or status changes. Plain `check` lints the current workspace alone.
 
 ### Machines
 
-Apply the [machine grammar](../reference.md#6-machines). Store state ID, initial `*` and
+Apply the [machine tables](../reference.md#6-machines). A `[machine.<Name>]` table of a component's
+TOML file holds `verify`, `states` and `transitions`. Store state ID, initial `*` and
 final `!` flags independently. Require declared states and at least one initial state.
 Allow several starts and a combined initial/final state. Expand each transition's
-`|`-separated sources in order, preserving event, destination, optional bracketed guard
-label and location. Reject unknown endpoints, transitions out of final states and a second
+`from` sources in order, preserving event, destination, optional guard
+label and location (the line of its `event`). Reject unknown endpoints, transitions out of final states and a second
 edge with the same event, source and guard even if the destination changes (P066–P068).
 Compute reachability from the union of starts by following edges until stable, ignoring
 guards. Warn W104 on unreachable states and W105 on nonfinal states without outgoing edges.
 
-## Canonical output
+## Fingerprints do not see layout
 
-Apply the [formatter layout](../reference.md#9-formatter) to syntax, even before names
-resolve. Leave a file with parser errors untouched. Print each fact with its semicolon,
-each property and component entry without one, and each closing brace on its own line.
-Omit empty settings blocks on executable declarations. Use two spaces per level.
-Separate tokens with one space except before `;`, `,`, `:`, `]` and after `[`. Re-escape
-backslashes and double quotes. Surround top-level blocks with a single blank line between
-neighbors. Collapse authored vertical gaps to one blank line. Keep leading, inner and
-end-of-file comments per the reference. Print an empty comment as `#`.
-
-A trailing comment belongs to the **last completed item** on the line, skipping optional
-semicolons. For example, `when: "Tap"; then: "Pay"; #now` prints the comment two spaces
-after `then: "Pay"`. A comment after a closing brace stays on that brace. End each emitted
-line with LF. A second formatting pass produces identical bytes. Compare semantic views
-before and after without source locations, since formatting changes line numbers.
-
-ADR metadata is structural. The ID is a kebab-case identifier, title is text,
-supersedes is an optional resolved decision reference and status is derived.
-The body is opaque Markdown. Domain-specific content never requires a schema.
+A rule's meaning is the model without source locations: moving a scenario, retitling a rule that has
+an `@id:`, reformatting a file, changing the alignment of a table or editing a comment keeps it. A
+table's cells are kept as text with one space around each, so only a change of cell changes the
+fingerprint. ADR metadata is structural: the id is the file's name, the title is text, `supersedes`
+is an optional resolved decision reference and status is derived. The body is opaque Markdown.
+Domain-specific content never requires a schema.
 
 <!-- implements: repository -->

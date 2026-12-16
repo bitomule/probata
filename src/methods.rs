@@ -278,7 +278,7 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
         spec: format!("{}:{}", r.loc.file, r.loc.line),
         names: r.methods().expect("method rule").collect(),
         meaning,
-        reminder: crate::rules::props_json(&r.props)["then"].as_str().unwrap_or_default().into(),
+        reminder: crate::rules::step_text(&crate::rules::props_json(&r.props), "then"),
         criteria: crate::rules::texts(r, "criteria"),
         assets: assets.into_keys().collect(),
         evidence: crate::rules::texts(r, "evidence"),
@@ -439,7 +439,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         let package=cx.model.packages.get(method);
         if let Some(pkg)=package {
             roles.extend(cx.files.iter().filter(|f| {
-                !f.starts_with(".probata/") && !f.ends_with(".probata") && pkg.selectors.iter().any(|p| path_matches(p, f))
+                !f.starts_with(".probata/") && !crate::is_spec_name(f) && pkg.selectors.iter().any(|p| path_matches(p, f))
             }).map(|f| ("selector", f.clone())));
             roles.extend(pkg.files().into_iter().map(|f| ("package", f.clone())));
         }

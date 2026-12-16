@@ -188,10 +188,18 @@ fn component_view(model: &Model, c: &Component) -> Value {
 mod tests {
     use super::*;
 
-    const SRC: &str = "component x;\n\nexempt \"docs/\";\n\nmethod unit;\n\nrule \"Decide\" {\n  when: \"bad\"\n  then: \"refuse\"\n  verify: [unit]\n}\n\nmachine M {\n  verify: [unit];\n  states a*, b!;\n  go: a -> b;\n}\n";
+    const PROJECT: &str = "[method.unit]\n";
+
+    const FEATURE: &str = "@unit\nFeature: X\n\n  Scenario: Decide\n    When bad\n    Then refuse\n";
+
+    const SIDECAR: &str = "exempt = [\"docs/\"]\n\n[machine.M]\nverify = [\"unit\"]\nstates = [\"a*\", \"b!\"]\ntransitions = [{ event = \"go\", from = \"a\", to = \"b\" }]\n";
+
+    fn read(feature: &str, sidecar: &str) -> (crate::model::Model, Vec<crate::diag::Diagnostic>) {
+        crate::analyze(&[("probata.toml".into(), PROJECT.into()), ("x.feature".into(), feature.into()), ("x.toml".into(), sidecar.into())])
+    }
 
     fn names(only: &str) -> Vec<String> {
-        let (model, diags) = crate::analyze(&[("x.probata".into(), SRC.into())]);
+        let (model, diags) = read(FEATURE, SIDECAR);
         assert!(diags.is_empty(), "{diags:?}");
         let v = views(&model, Some(only));
         v["views"].as_array().unwrap().iter().map(|x| format!("{} {}", x["view"].as_str().unwrap(), x["ref"].as_str().unwrap())).collect()
@@ -207,17 +215,19 @@ mod tests {
 
     #[test]
     fn components_list_exemptions_and_dependencies() {
-        let (model, _) = crate::analyze(&[("x.probata".into(), SRC.into())]);
+        let (model, _) = read(FEATURE, SIDECAR);
         let c = &views(&model, None)["components"][0];
         assert_eq!(c["exempt"][0]["path"], json!("docs/"));
+        assert_eq!(c["exempt"][0]["source"], json!({ "file": "x.toml", "line": 1 }));
         assert_eq!(c["depends"], json!([]));
+        assert_eq!(c["files"], json!(["x.feature", "x.toml"]));
     }
 
     #[test]
     fn against_a_baseline_views_carry_marks_and_keep_what_was_removed() {
-        let (before, _) = crate::analyze(&[("x.probata".into(), SRC.into())]);
-        let head = SRC.replace("then: \"refuse\"", "then: \"refuse for now\"").replace("  go: a -> b;\n", "  go: a -> b;\n  back: a -> b;\n");
-        let (after, diags) = crate::analyze(&[("x.probata".into(), head)]);
+        let (before, _) = read(FEATURE, SIDECAR);
+        let head = SIDECAR.replace("}]", "}, { event = \"back\", from = \"a\", to = \"b\" }]");
+        let (after, diags) = read(&FEATURE.replace("Then refuse", "Then refuse for now"), &head);
         assert!(diags.is_empty(), "{diags:?}");
         let base = Baseline { rev: "HEAD".into(), model: before, errors: 0 };
         let v = views_against(&after, None, Some(&base), None);

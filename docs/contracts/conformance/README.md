@@ -14,8 +14,9 @@ the code computes from it.
 | `canonical-json.json` | a `value`. | `j`, its canonical text, and `h`, the digest of it. |
 | `folders.json` | `files`: a folder, by path, with its ignore files. | `counted`: the files that count, in byte order. Every source of ignores (both ignore files, at the root and below it, each default exclusion, the state folder and `.git`) has a case. |
 
-In a `project` the specs are in `specs/`; a `given` is not a role of its own, the steps it holds are part of
-the `meaning` role.
+In a `project` the specs are in `specs/`, as `.feature` files, `probata.toml` (methods and runners), a `<name>.toml`
+beside its `<name>.feature` and `adr/<id>.md` files (see [the language contract](../language.md)); a `given` is not a
+role of its own, the steps it holds are part of the `meaning` role.
 
 `spec:` and `implements:` appear escaped (`spec:`) in the JSON so that the corpus is not
 read as marks of the project that holds it: unescape the JSON strings before reading them.

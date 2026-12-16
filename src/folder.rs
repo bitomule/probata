@@ -242,9 +242,9 @@ pub(crate) mod tests {
             (".probata/runs/results.json", "{}"),
             ("examples/shop/.probata/ledger/shop/methods/r/unit.json", "{}"),
             ("examples/shop/src/b.rs", "b"),
-            ("specs/shop.probata", "component shop;\n"),
+            ("specs/shop.feature", "Feature: Shop\n"),
         ]);
-        assert_eq!(counted(&tree), ["examples/shop/src/b.rs", "specs/shop.probata", "src/a.rs"]);
+        assert_eq!(counted(&tree), ["examples/shop/src/b.rs", "specs/shop.feature", "src/a.rs"]);
     }
 
     #[test]

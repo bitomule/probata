@@ -1,5 +1,5 @@
 // implements: clients
-// Starts `probata lsp` for .probata files. All language features live in the server.
+// Starts `probata lsp` for `.feature` files. All language features live in the server.
 const fs = require("fs");
 const path = require("path");
 const vscode = require("vscode");
@@ -27,9 +27,9 @@ function activate(context) {
     "Probata",
     { run: { command, args: ["lsp"] }, debug: { command, args: ["lsp"] } },
     {
-      documentSelector: [{ scheme: "file", language: "probata" }],
+      documentSelector: [{ scheme: "file", pattern: "**/*.feature" }],
       initializationOptions: { roots: vscode.workspace.getConfiguration("probata").get("roots") ?? [] },
-      synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher("**/*.probata") },
+      synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher("**/*.{feature,toml,md}") },
     },
   );
   client.start().catch((e) =>

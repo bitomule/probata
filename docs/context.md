@@ -22,7 +22,7 @@ Exactly one scope:
 | `--component <id>` | That component. |
 | `--changed [<base-rev>]` | The files changed in the working tree and since the merge-base of `HEAD` with `<base-rev>` (default: the upstream, else `main`), treated as `<path>…`. One `git diff --merge-base` call; two when there is no upstream. Untracked files are not listed: `git add -N` them to include them. |
 
-Specs are the `.probata` files given as arguments, and the folders given with `--specs <dir>`
+Specs are the spec files given as arguments (`.feature`, `probata.toml`, `<name>.toml`, `adr/*.md`), and the folders given with `--specs <dir>`
 (repeatable); by default every spec under `--root` (default `.`). The unit of context is the
 **component**: a rule speaks of a component's behaviour, never of one file.
 
@@ -64,7 +64,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
       "id": "checkout",
       "in_scope_by": ["implements", "cites", "reopens"],
       "complete": true,
-      "source": { "file": "examples/shop/specs/checkout.probata", "line": 1 },
+      "source": { "file": "examples/shop/specs/checkout.feature", "line": 1 },
       "rules": [
         {
           "ref": "checkout/shipping-price/heavy-parcels",
@@ -77,7 +77,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
           "proof": { "evidence": ["tests/shipping_test.rs"], "by": ["shipping_test.rs"] },
           "state": "not-verified",
           "why": "shipping_test.rs has not passed yet",
-          "source": { "file": "examples/shop/specs/checkout.probata", "line": 24 }
+          "source": { "file": "examples/shop/specs/checkout.feature", "line": 20 }
         }
       ],
       "decisions": [],

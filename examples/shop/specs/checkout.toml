@@ -1,0 +1,11 @@
+exempt = ["BUILD.bazel"]
+
+[machine.Order]
+verify = ["unit"]
+states = ["placed*", "paid", "shipped", "delivered!", "cancelled!"]
+transitions = [
+  { event = "pay", from = "placed", to = "paid" },
+  { event = "ship", from = "paid", to = "shipped" },
+  { event = "deliver", from = "shipped", to = "delivered" },
+  { event = "cancel", from = ["placed", "paid"], to = "cancelled", guard = "the buyer or the seller cancels before shipping" },
+]

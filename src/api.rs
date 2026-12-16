@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::changes::Baseline;
 use crate::diag::{Diagnostic, Severity};
-use crate::{Source, Workspace, changes, context, graph, ledger, lint, methods, rename, syntax, verify, view};
+use crate::{Source, Workspace, changes, context, graph, ledger, lint, methods, rename, verify, view};
 
 /// What `validate` does before it lists what is left.
 #[derive(Clone, Copy, Default)]
@@ -150,15 +150,6 @@ impl Workspace {
 pub fn baseline(source: &Source, paths: &[PathBuf], rev: &str) -> Result<Baseline, String> {
     let (sources, unread) = crate::sources(source, paths)?;
     Ok(Baseline::from_read(rev, &sources, &unread))
-}
-
-/// A spec's text in the canonical layout: comments, Unicode and the meaning are kept.
-pub fn format(text: &str) -> Result<String, Vec<Diagnostic>> {
-    let parsed = syntax::parse(text);
-    if !parsed.errors.is_empty() {
-        return Err(parsed.errors);
-    }
-    Ok(crate::fmt::format(&parsed))
 }
 
 /// What the ledger says while it saves and shares (a remote it cannot reach, a folder that moved

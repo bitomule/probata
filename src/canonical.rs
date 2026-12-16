@@ -62,16 +62,22 @@ mod tests {
     use crate::verify::tests::repo;
     use crate::verify::{self, JudgeArgs};
 
-    const SPEC: &str = "component billing;\n\nadr refunds {\n  title: \"Give the money back\"\n  body: \"Buyers trust a shop that refunds.\"\n}\n\nmethod unit;\nmethod review judged agent;\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [review]\n  criteria: [\"The refund is paid once\"]\n  rests on: [\"refunds\"]\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid;\n  pay: placed -> paid;\n}\n";
+    const METHODS: &str = "[method.unit]\n\n[method.review]\njudged = \"agent\"\n";
+
+    const FEATURE: &str = "Feature: Billing\n\n  @review\n  Scenario: Refund\n    Criteria: The refund is paid once\n    Rests on: refunds\n    When a buyer asks for a refund\n    Then it is paid within 48 hours\n";
+
+    const MACHINE: &str = "[machine.Order]\nverify = [\"unit\"]\nstates = [\"placed*\", \"paid\"]\ntransitions = [{ event = \"pay\", from = \"placed\", to = \"paid\" }]\n";
+
+    const ADR: &str = "---\ntitle: Give the money back\n---\nBuyers trust a shop that refunds.\n";
 
     /// The rule, decision, event and nested-object digests and the judgment fingerprint, as the
     /// build without `preserve_order` computes them.
     const GOLDEN: [&str; 5] = [
         "0ff6ce5d17d38b5488b5d09034eae100",
-        "b0dd453a70f7d164f5454228579b740c",
+        "0fcc79dd1c8ffe1321931fcc93c65655",
         "b8379e9765332550866973da51b3b951",
         "3968619b662cb81de758b8463c56a8b8",
-        "532ab25237412dca33fa8f1c645c6232",
+        "616358de91ffe488c19123a2e4224910",
     ];
 
     const LEDGER_PATH: &str = ".probata/ledger/billing/methods/refund/review.json";
@@ -79,7 +85,7 @@ mod tests {
   "format": 1,
   "entries": [
     {
-      "fingerprint": "532ab25237412dca33fa8f1c645c6232",
+      "fingerprint": "616358de91ffe488c19123a2e4224910",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -96,7 +102,7 @@ mod tests {
         {
           "role": "meaning",
           "id": "rule",
-          "digest": "b44f2eeed39937c93812178ca6e5022c"
+          "digest": "912a1ee2bd7ff8c2182aa8ecb5c6ba25"
         },
         {
           "role": "method",
@@ -111,7 +117,13 @@ mod tests {
 
     fn project(name: &str, extra: &[(&str, &str)]) -> PathBuf {
         let source = concat!("// ", "implements: billing/refund\nfn refund() -> u32 { 48 }\n");
-        let mut files = vec![("specs/billing.probata", SPEC), ("src/refund.rs", source)];
+        let mut files = vec![
+            ("specs/probata.toml", METHODS),
+            ("specs/billing/billing.feature", FEATURE),
+            ("specs/billing/billing.toml", MACHINE),
+            ("specs/billing/adr/refunds.md", ADR),
+            ("src/refund.rs", source),
+        ];
         files.extend_from_slice(extra);
         repo(name, &files)
     }

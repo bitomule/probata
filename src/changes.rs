@@ -61,7 +61,8 @@ fn resolved(p: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// The `.probata` files under `paths` at `rev`, with their text, named as reading the folder names
+/// The spec files (`.feature`, `probata.toml`, `<name>.toml` beside a feature, `adr/*.md`) under
+/// `paths` at `rev`, with their text, named as reading the folder names
 /// them (each given path joined with the file's place under it), and the diagnostics of the ones
 /// the folder reader would refuse (`P000`). The folders `check` skips are left out; ignore files
 /// decide only what the walk of a folder on disk counts. Four `git` calls whatever the number of
@@ -86,15 +87,13 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>
     let listed = String::from_utf8_lossy(&listed);
     let mut wanted: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
     let mut specs: Vec<(PathBuf, String)> = vec![];
-    for full in listed.split('\0').filter(|n| n.ends_with(".probata")) {
+    for full in listed.split('\0').filter(|n| crate::candidate(Path::new(n))) {
         let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, below))) else { continue };
         wanted.insert(full.to_string(), None);
-        if full.ends_with(".probata") {
-            let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
-            if !skipped {
-                let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
-                specs.push((name, full.to_string()));
-            }
+        let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
+        if !skipped {
+            let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
+            specs.push((name, full.to_string()));
         }
     }
     let request: String = wanted.keys().map(|n| format!("{commit}:{n}\n")).collect();
@@ -114,7 +113,11 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>
             }
         }
     }
-    Ok((texts.into_iter().map(|(n, t)| (n.display().to_string(), t)).collect(), diags))
+    // A TOML or Markdown file is a spec only beside the feature it belongs to, as on disk.
+    let mut texts: Vec<(String, String)> = texts.into_iter().map(|(n, t)| (n.display().to_string(), t)).collect();
+    let mut keep = crate::specs_among(&texts.iter().map(|(n, _)| PathBuf::from(n)).collect::<Vec<_>>()).into_iter();
+    texts.retain(|_| keep.next().unwrap_or(true));
+    Ok((texts, diags))
 }
 
 /// The objects of `git cat-file --batch`: `<sha> <type> <size>\n<bytes>\n` each.
@@ -485,31 +488,7 @@ mod tests {
         assert_eq!(split_batch(out).unwrap(), [b"he\nlo".to_vec(), vec![], b"ok".to_vec()]);
     }
 
-    fn model(src: &str) -> Model {
-        let (m, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
-        assert!(diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{diags:?}");
-        m
-    }
-
-    const BASE: &str = "component x;\n\nmethod unit;\n\nrule \"Top\" {\n  when: \"a buyer pays\"\n  then: \"Buyers are protected.\"\n  verify: [unit]\n}\n\nrule \"Pay\" {\n  when: \"the buyer pays\"\n  then: \"hold the payment\"\n  verify: [unit]\n}\n\nrule \"Gone\" {\n  when: \"w\"\n  then: \"old\"\n  verify: [unit]\n}\n";
-
-    #[test]
-    fn marks_compare_by_meaning_and_keep_what_was() {
-        let base = model(BASE);
-        let moved = model("component x;\n\nmethod unit;\n\n# a comment\nrule \"Gone\" { when: \"w\" then: \"old\" verify: [unit] }\n\nrule \"Pay\" {\n  when: \"the buyer pays\"\n  then: \"hold the payment\"\n  verify: [unit]\n}\n\nrule \"Top\" {\n  when: \"a buyer pays\"\n  then: \"Buyers are protected.\"\n  verify: [unit]\n}\n");
-        for r in ["x/top", "x/pay", "x/gone"] {
-            assert_eq!(rule_mark(&base, &moved, r), ("unchanged", None), "{r}");
-        }
-        let head = model(&BASE.replace("then: \"hold the payment\"", "then: \"hold the payment until the buyer confirms\"").replace("rule \"Gone\" {\n  when: \"w\"\n  then: \"old\"", "rule \"New one\" {\n  when: \"w\"\n  then: \"new\""));
-        assert_eq!(rule_mark(&base, &head, "x/top").0, "unchanged");
-        assert_eq!(rule_mark(&base, &head, "x/gone").0, "removed");
-        assert_eq!(rule_mark(&base, &head, "x/new-one").0, "new");
-        let (change, was) = rule_mark(&base, &head, "x/pay");
-        assert_eq!(change, "changed");
-        assert_eq!(was.unwrap(), json!({ "properties": { "when": "the buyer pays", "then": "hold the payment", "verify": ["unit"] } }));
-    }
-
-    const NESTED: &str = "component x;\n\nmethod unit;\n\nrule \"Parent\" {\n  rule \"Leaf\" {\n    when: \"input\"\n    then: \"output\"\n    verify: [unit]\n  }\n}\n\nrule \"Pay\" {\n  when: \"the buyer pays\"\n  then: \"hold the payment\"\n  verify: [unit]\n}\n";
+    const PROJECT: &str = "[method.unit]\n";
 
     fn models(files: &[(&str, &str)]) -> Model {
         let sources: Vec<(String, String)> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
@@ -518,11 +497,57 @@ mod tests {
         m
     }
 
+    /// The component `x` from one feature.
+    fn model(src: &str) -> Model {
+        models(&[("probata.toml", PROJECT), ("x.feature", src)])
+    }
+
+    const BASE: &str = "@unit\nFeature: X\n\n  Scenario: Top\n    When a buyer pays\n    Then Buyers are protected.\n\n  Scenario: Pay\n    When the buyer pays\n    Then hold the payment\n\n  Scenario: Gone\n    When w\n    Then old\n";
+
+    #[test]
+    fn the_baseline_reads_only_the_spec_files_of_a_revision() {
+        let root = crate::verify::tests::repo("sources-at", &[
+            ("specs/probata.toml", PROJECT),
+            ("specs/x.feature", BASE),
+            ("specs/adr/keep.md", "---\ntitle: Keep it\n---\nBecause.\n"),
+            ("specs/notes/adr/other.md", "no front matter\n"),
+            ("specs/Cargo.toml", "[package]\nname = \"x\"\n"),
+            ("specs/other.toml", "depends = []\n"),
+        ]);
+        crate::verify::tests::stage(&root, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "specs"]);
+        let (sources, unread) = sources_at("HEAD", &[root.join("specs")]).unwrap();
+        assert!(unread.is_empty(), "{unread:?}");
+        let names: Vec<String> = sources.iter().map(|(n, _)| Path::new(n).strip_prefix(&root).unwrap().display().to_string()).collect();
+        assert_eq!(names, ["specs/adr/keep.md", "specs/probata.toml", "specs/x.feature"]);
+        let base = Baseline::from_sources("HEAD", &sources);
+        assert!(base.model.components.contains_key("x"));
+        assert_eq!(Baseline::from_read("HEAD", &sources, &unread).errors, 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn marks_compare_by_meaning_and_keep_what_was() {
+        let base = model(BASE);
+        let moved = model("@unit\nFeature: X\n\n  # a comment\n  Scenario: Gone\n    When w\n    Then old\n\n  Scenario:   Pay\n    When   the buyer pays\n    Then hold the payment\n\n  Scenario: Top\n    When a buyer pays\n    Then Buyers are protected.\n");
+        for r in ["x/top", "x/pay", "x/gone"] {
+            assert_eq!(rule_mark(&base, &moved, r), ("unchanged", None), "{r}");
+        }
+        let head = model(&BASE.replace("Then hold the payment", "Then hold the payment until the buyer confirms").replace("Scenario: Gone\n    When w\n    Then old", "Scenario: New one\n    When w\n    Then new"));
+        assert_eq!(rule_mark(&base, &head, "x/top").0, "unchanged");
+        assert_eq!(rule_mark(&base, &head, "x/gone").0, "removed");
+        assert_eq!(rule_mark(&base, &head, "x/new-one").0, "new");
+        let (change, was) = rule_mark(&base, &head, "x/pay");
+        assert_eq!(change, "changed");
+        assert_eq!(was.unwrap(), json!({ "properties": { "when": "the buyer pays", "then": "hold the payment", "verify": ["unit"] } }));
+    }
+
+    const NESTED: &str = "@unit\nFeature: X\n\n  Scenario: Pay\n    When the buyer pays\n    Then hold the payment\n\n  Rule: Parent\n    Scenario: Leaf\n      When input\n      Then output\n";
+
     // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-move-and-a-rename-from-a-change [unit]
     #[test]
     fn a_new_title_is_a_rename_and_a_new_place_is_a_move() {
         let base = model(NESTED);
-        let renamed = model(&NESTED.replace("rule \"Parent\"", "rule \"Ancestor\"").replace("rule \"Pay\"", "rule \"Pay later\""));
+        let renamed = model(&NESTED.replace("Rule: Parent", "Rule: Ancestor").replace("Scenario: Pay", "Scenario: Pay later"));
         assert_eq!(rule_mark(&base, &renamed, "x/pay-later"), ("renamed", Some(json!({ "ref": "x/pay", "title": "Pay" }))));
         assert_eq!(rule_mark(&base, &renamed, "x/ancestor").0, "renamed");
         assert_eq!(rule_mark(&base, &renamed, "x/ancestor/leaf"), ("renamed", Some(json!({ "ref": "x/parent/leaf", "parent": "x/parent" }))), "a parent's rename renames its child");
@@ -530,12 +555,12 @@ mod tests {
         let s = summary(&Baseline { rev: "HEAD".into(), model: model(NESTED), errors: 0 }, &renamed, None);
         assert_eq!(s["counts"]["rules"], json!({ "new": 0, "changed": 0, "moved": 0, "renamed": 3, "removed": 0, "unchanged": 0 }));
 
-        let pay = "rule \"Pay\" {\n  when: \"the buyer pays\"\n  then: \"hold the payment\"\n  verify: [unit]\n}\n";
-        let moved = models(&[("x.probata", &NESTED.replace(pay, "")), ("y.probata", &format!("component y;\n\n{pay}"))]);
+        let pay = "  Scenario: Pay\n    When the buyer pays\n    Then hold the payment\n\n";
+        let moved = models(&[("probata.toml", PROJECT), ("x.feature", &NESTED.replace(pay, "")), ("y.feature", &format!("@unit\nFeature: Y\n\n{pay}"))]);
         assert_eq!(rule_mark(&base, &moved, "y/pay"), ("moved", Some(json!({ "ref": "x/pay" }))));
         assert!(!rule_gone(&base, &moved, "x/pay"));
 
-        let changed = model(&NESTED.replace("rule \"Pay\"", "rule \"Pay later\"").replace("hold the payment", "hold it"));
+        let changed = model(&NESTED.replace("Scenario: Pay", "Scenario: Pay later").replace("hold the payment", "hold it"));
         assert_eq!(rule_mark(&base, &changed, "x/pay-later").0, "new", "a new title and a new meaning is another rule");
         assert!(rule_gone(&base, &changed, "x/pay"));
     }
@@ -543,7 +568,7 @@ mod tests {
     #[test]
     fn the_summary_counts_and_says_what_reopens() {
         let base = Baseline { rev: "HEAD".into(), model: model(BASE), errors: 0 };
-        let head = model(&BASE.replace("then: \"hold the payment\"", "then: \"hold it\"").replace("rule \"Gone\" {\n  when: \"w\"\n  then: \"old\"\n  verify: [unit]\n}\n", ""));
+        let head = model(&BASE.replace("Then hold the payment", "Then hold it").replace("\n  Scenario: Gone\n    When w\n    Then old\n", ""));
         let s = summary(&base, &head, None);
         assert_eq!(s["rev"], json!("HEAD"));
         assert_eq!(s["counts"]["rules"], json!({ "new": 0, "changed": 1, "moved": 0, "renamed": 0, "removed": 1, "unchanged": 1 }));
@@ -554,26 +579,27 @@ mod tests {
     // spec: discovery/inherit-implementation-inputs [unit]
     #[test]
     fn a_changed_child_or_parent_reopens_the_composition_and_nothing_else_is_judged_again() {
-        let root = crate::verify::tests::repo("summary-composition", &[("specs/x.probata", NESTED)]);
+        let root = crate::verify::tests::repo("summary-composition", &[("specs/probata.toml", PROJECT), ("specs/x.feature", NESTED)]);
         let base = Baseline { rev: "HEAD".into(), model: model(NESTED), errors: 0 };
         let reopened = |text: &str| {
             let head = model(text);
             let cx = crate::verify::context(&head, &root).unwrap();
             summary(&base, &head, Some(&cx))["reopens"]["judgements"].clone()
         };
-        assert_eq!(reopened(&NESTED.replace("then: \"output\"", "then: \"other\"")), json!([{ "ref": "x/parent", "kind": "composition" }]));
-        assert_eq!(reopened(&NESTED.replace("then: \"hold the payment\"", "then: \"hold it\"")), json!([]), "a rule with no parent and no children");
+        assert_eq!(reopened(&NESTED.replace("Then output", "Then other")), json!([{ "ref": "x/parent", "kind": "composition" }]));
+        assert_eq!(reopened(&NESTED.replace("Then hold the payment", "Then hold it")), json!([]), "a rule with no parent and no children");
         assert_eq!(reopened(NESTED), json!([]));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn decisions_and_components_are_marked() {
-        let a = "component x;\n\nmethod unit;\n\nadr keep {\n  title: \"Keep it\"\n  body: \"Because b.\"\n}\n\nrule \"R\" {\n  when: \"w\"\n  then: \"r\"\n  verify: [unit]\n  rests on: [\"keep\"]\n}\n";
-        let b = a.replace("Because b.", "Because a.");
-        let (before, after) = (model(&b), model(a));
-        assert_eq!(decision_mark(&before, &after, "x/keep"), ("changed", Some(json!({ "body": "Because a." }))));
-        let (two, _) = crate::analyze(&[("x.probata".into(), a.into()), ("y.probata".into(), "component y;\n\nowns src/;\n".into())]);
+        let feature = "@unit\n@decision:keep\nFeature: X\n\n  Scenario: R\n    When w\n    Then r\n";
+        let adr = "---\ntitle: Keep it\n---\nBecause b.\n";
+        let files = |adr: &'static str| [("specs/probata.toml", PROJECT), ("specs/x.feature", feature), ("specs/adr/keep.md", adr)];
+        let (before, after) = (models(&files("---\ntitle: Keep it\n---\nBecause a.\n")), models(&files(adr)));
+        assert_eq!(decision_mark(&before, &after, "x/keep"), ("changed", Some(json!({ "body": "\nBecause a.\n" }))));
+        let two = models(&[("specs/probata.toml", PROJECT), ("specs/x.feature", feature), ("specs/adr/keep.md", adr), ("specs/y/y.feature", "@unit\nFeature: Y\n\n  Scenario: R\n    When w\n    Then r\n")]);
         assert_eq!(component_mark(&after, &two, "y").0, "new");
         assert_eq!(component_mark(&two, &after, "y").0, "removed");
         assert_eq!(component_mark(&after, &two, "x").0, "unchanged");

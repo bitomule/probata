@@ -40,21 +40,21 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
 mod tests {
     use super::*;
 
-    fn model(src: &str) -> Model {
-        let (m, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+    fn model(project: &str) -> Model {
+        let feature = "Feature: X\n\n  @unit\n  Scenario: Pay\n    When w\n    Then t\n";
+        let (m, diags) = crate::analyze(&[("probata.toml".into(), project.into()), ("x.feature".into(), feature.into())]);
         assert!(diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{diags:?}");
         m
     }
 
-    const SPEC: &str = "component x;\n\nmethod unit;\n\nrunner unit \"tools/unit.sh\";\n\nrule \"Pay\" {\n  when: \"w\"\n  then: \"t\"\n  verify: [unit]\n}\n";
+    const SPEC: &str = "[method.unit]\n\n[runner.unit]\npath = \"tools/unit.sh\"\n";
 
     // spec: library/check-warns-about-validations-that-rest-on-too-much/two-methods-that-run-the-same [unit]
     #[test]
     fn two_methods_that_run_the_same_are_reported_once() {
-        let two = SPEC.replace("method unit;", "method unit;\nmethod again;\nmethod other;")
-            .replace("runner unit \"tools/unit.sh\";", "runner unit \"tools/unit.sh\" {\n  target: \"//a\"\n}\n\nrunner again \"tools/unit.sh\" {\n  target: \"//a\"\n}\n\nrunner other \"tools/unit.sh\" {\n  target: \"//b\"\n}");
-        let ws = check(&model(&two));
-        let by_marks = SPEC.replace("method unit;", "method unit;\nmethod again;").replace("runner unit \"tools/unit.sh\";", "runner unit \"tools/unit.sh\";\n\nrunner again \"tools/unit.sh\";");
+        let two = "[method.unit]\n[method.again]\n[method.other]\n\n[runner.unit]\npath = \"tools/unit.sh\"\ntarget = \"//a\"\n\n[runner.again]\npath = \"tools/unit.sh\"\ntarget = \"//a\"\n\n[runner.other]\npath = \"tools/unit.sh\"\ntarget = \"//b\"\n";
+        let ws = check(&model(two));
+        let by_marks = format!("{SPEC}\n[method.again]\n\n[runner.again]\npath = \"tools/unit.sh\"\n");
         assert!(check(&model(&by_marks)).is_empty(), "methods with no settings run what is marked with each");
         assert_eq!(ws.iter().map(|d| d.code).collect::<Vec<_>>(), ["W113"], "{ws:?}");
         assert!(ws[0].message.contains("methods `again` and `unit` run `tools/unit.sh`") || ws[0].message.contains("methods `unit` and `again`"), "{}", ws[0].message);

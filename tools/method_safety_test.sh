@@ -14,24 +14,23 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-SPEC = '''component shop;
-method unit;
-runner unit "runner" {
-  inputs: ["project.cfg"]
-  targets: ["targets-a"]
-}
+PROJECT = '''[method.unit]
 
-rule "Charge" {
-  when: "Payment clears"
-  then: "Confirm the order"
-  verify: [unit]
-}
+[runner.unit]
+path = "runner"
+inputs = ["project.cfg"]
+targets = ["targets-a"]
+'''
+SPEC = '''@unit
+Feature: Shop
 
-rule "Refund" {
-  when: "A buyer returns the order"
-  then: "Refund the payment"
-  verify: [unit]
-}
+  Scenario: Charge
+    When Payment clears
+    Then Confirm the order
+
+  Scenario: Refund
+    When A buyer returns the order
+    Then Refund the payment
 '''
 RUNNER = '''#!/usr/bin/env python3
 import json
@@ -55,7 +54,7 @@ else:
     elif mode == "omit":
         ids.remove("shop/refund[unit]")
     elif mode == "rewrite":
-        spec = Path("shop.probata")
+        spec = Path("shop.feature")
         spec.write_text(spec.read_text().replace("Confirm the order", "Cancel the order"))
     reply["results"] = [{"id": key, "passed": True, "detail": "fixture"} for key in ids]
 print(json.dumps(reply))
@@ -68,8 +67,10 @@ class Methods(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.spec = self.root / "shop.probata"
+        self.spec = self.root / "shop.feature"
         self.spec.write_text(SPEC)
+        self.project = self.root / "probata.toml"
+        self.project.write_text(PROJECT)
         runner = self.root / "runner"
         runner.write_text(RUNNER)
         runner.chmod(0o755)
@@ -79,7 +80,7 @@ class Methods(unittest.TestCase):
         marks = ["# " + f"spec: {rule} [unit]" for rule in RULES]
         (self.root / "checks.py").write_text("\n".join(marks) + "\n")
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
-        subprocess.run(["git", "add", "shop.probata", "runner", "project.cfg", "checks.py"],
+        subprocess.run(["git", "add", "shop.feature", "probata.toml", "runner", "project.cfg", "checks.py"],
                        cwd=self.root, check=True)
 
     def cli(self, expected, *args):
@@ -129,7 +130,7 @@ class Methods(unittest.TestCase):
 
     # spec: discovery/inherit-implementation-inputs [cli]
     def test_inheritance(self):
-        self.spec.write_text(SPEC.replace('rule "Charge"', 'rule "Parent" {\nrule "Charge"')+'}\n')
+        self.spec.write_text(SPEC.replace("  Scenario: Charge", "  Rule: Parent\n\n  Scenario: Charge"))
         (self.root/'p.py').write_text('# implements: shop/parent\n')
         checks=self.root/'checks.py'
         checks.write_text(checks.read_text().replace('shop/','shop/parent/'))
@@ -194,7 +195,7 @@ class Methods(unittest.TestCase):
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/run-the-selected-tests-again [cli]
     def test_target_change_runs_the_checks_again(self):
         self.passed_baseline()
-        self.spec.write_text(SPEC.replace("targets-a", "targets-b"))
+        self.project.write_text(PROJECT.replace("targets-a", "targets-b"))
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
         self.cli(0, "validate")
         self.assertEqual((self.root / "last-target").read_text(), "targets-b")
@@ -202,7 +203,7 @@ class Methods(unittest.TestCase):
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/run-the-selected-tests-again [cli]
     def test_build_file_selects_a_different_test(self):
-        self.spec.write_text(SPEC.replace('inputs: ["project.cfg"]','selectors: ["project.cfg"]'))
+        self.project.write_text(PROJECT.replace('inputs = ["project.cfg"]', 'selectors = ["project.cfg"]'))
         self.passed_baseline()
         (self.root / "project.cfg").write_text("different targets")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
@@ -211,13 +212,13 @@ class Methods(unittest.TestCase):
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/manual-checks-are-reminders [cli]
     def test_manual_only_needs_no_ledger(self):
-        self.spec.write_text('''component shop;
-method manual;
-rule "Haptic feedback" {
-  when: "A payment succeeds"
-  then: "Check haptic feedback on a physical device"
-  verify: [manual]
-}
+        self.project.write_text("[method.manual]\n")
+        self.spec.write_text('''@manual
+Feature: Shop
+
+  Scenario: Haptic feedback
+    When A payment succeeds
+    Then Check haptic feedback on a physical device
 ''')
         self.cli(0, "validate")
         report = json.loads(self.cli(0, "validate", "--list", "--json"))

@@ -475,11 +475,15 @@ pub fn text(v: &Value) -> String {
 mod tests {
     use super::*;
 
-    const TESTING: &str = "component testing;\n\nmethod unit;\nrunner unit \"tools/unit\";\n";
+    const TESTING: &str = "[method.unit]\n\n[runner.unit]\npath = \"tools/unit\"\n";
 
-    const PAY: &str = "component pay;\n\nrule \"Charge the card once\" {\n  when: \"an order is paid\"\n  then: \"the card is charged once\"\n  verify: [unit]\n}\n";
+    const PAY: &str = "Feature: Pay\n\n  @unit\n  Scenario: Charge the card once\n    When an order is paid\n    Then the card is charged once\n";
 
-    const SHOP: &str = "component shop {\n  depends on pay\n}\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit]\n}\n";
+    const SHOP: &str = "Feature: Shop\n\n  @unit\n  Scenario: Hold\n    Rests on: hold-payments\n    When a buyer pays\n    Then the payment is held until the buyer confirms\n\n  @unit\n  Scenario: Refund\n    When a buyer asks for a refund\n    Then it is paid within 48 hours\n";
+
+    const SHOP_TOML: &str = "depends = [\"pay\"]\n";
+
+    const HOLD_PAYMENTS: &str = "---\ntitle: Hold the payment until the buyer confirms\n---\n\nBuyers trust a shop that can give the money back.\n";
 
     fn vcs(root: &Path, args: &[&str]) {
         let ok = Command::new("git").arg("-C").arg(root).args(["-c", "user.email=t@t", "-c", "user.name=t"]).args(args).output().unwrap().status.success();
@@ -491,9 +495,11 @@ mod tests {
         let root = base.join(format!("probata-context-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let files = [
-            ("testing.probata", TESTING),
-            ("pay.probata", PAY),
-            ("shop.probata", SHOP),
+            ("specs/probata.toml", TESTING),
+            ("specs/pay/pay.feature", PAY),
+            ("specs/shop/shop.feature", SHOP),
+            ("specs/shop/shop.toml", SHOP_TOML),
+            ("specs/shop/adr/hold-payments.md", HOLD_PAYMENTS),
             ("tools/unit", "#!/bin/sh\n"),
             ("pay/card.rs", concat!("// ", "implements: pay\nfn charge() {}\n")),
             ("src/hold.rs", concat!("// ", "implements: shop\nfn hold() {}\n")),
@@ -514,11 +520,9 @@ mod tests {
     }
 
     fn specs(root: &Path) -> (Model, Vec<PathBuf>) {
-        let names: Vec<PathBuf> = ["testing.probata", "pay.probata", "shop.probata"].iter().map(|n| root.join(n)).collect();
-        let srcs: Vec<(String, String)> = names.iter().map(|p| (p.display().to_string(), std::fs::read_to_string(p).unwrap())).collect();
-        let (m, diags) = crate::analyze(&srcs);
-        assert!(diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{diags:?}");
-        (m, names)
+        let ws = crate::load(&[root.join("specs")], root);
+        assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
+        (ws.model, ws.files)
     }
 
     fn run(root: &Path, scope: Scope) -> Value {
@@ -619,7 +623,7 @@ mod tests {
         assert_eq!(comp(&v, "shop")["reopens"][0]["because"], json!(["src/hold.rs"]));
         assert_eq!(comp(&v, "shop")["rules"][0]["state"], json!("passed"), "a passed run is all it takes: adequacy is judged on demand");
         // A spec file brings the components it declares.
-        let v = run(&root, paths(&["pay.probata"]));
+        let v = run(&root, paths(&["specs/pay/pay.feature"]));
         assert_eq!(ids(&v), ["pay"]);
         assert_eq!(comp(&v, "pay")["in_scope_by"], json!(["spec"]));
         let _ = std::fs::remove_dir_all(&root);
@@ -686,7 +690,7 @@ mod tests {
     #[test]
     fn the_scoped_context_is_the_full_one() {
         let root = verify::tests::monorepo("context-full-mono");
-        std::fs::write(root.join("specs/runners.probata"), "component runners;\n\nrunner unit \"tools/unit\";\n").unwrap();
+        std::fs::write(root.join("specs/probata.toml"), "[method.unit]\n\n[method.manual]\n\n[runner.unit]\npath = \"tools/unit\"\n").unwrap();
         std::fs::create_dir_all(root.join("tools")).unwrap();
         std::fs::write(root.join("tools/unit"), "#!/bin/sh\n").unwrap();
         verify::tests::stage(&root, &["add", "-A"]);

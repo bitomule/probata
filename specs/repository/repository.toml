@@ -1,0 +1,1 @@
+exempt = [".bazelversion", "Cargo.lock", "LICENSE-APACHE", "LICENSE-MIT", "MODULE.bazel.lock", "docs/LICENSE", "editors/vscode/package-lock.json", "editors/vscode/package.json", "renderers/web/sample/graph.json", "docs/impact.md", "docs/contracts/runtime.md", "extensions/", "examples/", "corpus/", "README.md", "docs/guide.md", "docs/reference.md"]

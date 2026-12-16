@@ -21,9 +21,11 @@ rust_library(
     version = "0.4.3",
     deps = [
         "@crates//:blake3",
+        "@crates//:gherkin",
         "@crates//:ignore",
         "@crates//:serde",
         "@crates//:serde_json",
+        "@crates//:toml",
     ],
 )
 
@@ -46,14 +48,13 @@ rust_binary(
     ],
 )
 
-# Unit tests of the library, plus the examples the formatter must leave canonical and
-# meaning-preserving.
+# Unit tests of the library, with the project's own specs and the examples as data.
 rust_test(
     name = "probata_test",
     size = "small",
-    compile_data = ["docs/reference.md"] + glob(["docs/contracts/conformance/*.json"]),
+    compile_data = ["docs/reference.md", "//examples/shop:specs"] + glob(["docs/contracts/conformance/*.json"]),
     crate = ":lib",
-    data = glob(["examples/**/*.probata", "src/**/*.rs", "docs/contracts/conformance/*.json"], allow_empty = True) + [
+    data = glob(["examples/**/specs/**", "specs/**", "src/**/*.rs", "docs/contracts/conformance/*.json"], allow_empty = True) + [
         "docs/contracts/runtime.md",
         "docs/reference.md",
         "//examples/shop:specs",
@@ -95,7 +96,7 @@ sh_test(
     data = [":probata"],
 )
 
-# The specs of the examples must pass `probata check` and be canonical.
+# The specs of the examples must pass `probata check`.
 sh_test(
     name = "examples_test",
     size = "small",
@@ -105,7 +106,7 @@ sh_test(
         ":extensions",
         ":probata",
         "//examples/shop:specs",
-    ] + glob(["examples/**/*.probata"], allow_empty = True),
+    ] + glob(["examples/**/specs/**"], allow_empty = True),
 )
 
 # The parity corpus: every hard case of a migration gives what corpus/parity/README.md says.
@@ -120,27 +121,19 @@ sh_test(
     ] + glob(["corpus/**"]),
 )
 
-# Probata's own specs pass `probata check` without warnings and are canonical.
+# Probata's own specs pass `probata check` without warnings.
 sh_test(
     name = "specs_test",
     size = "small",
     srcs = ["tools/specs_test.sh"],
     args = ["$(rootpath :probata)"],
-    data = [":probata"] + glob(["specs/*.probata"]),
+    data = [":probata"] + glob(["specs/**"]),
 )
 
 sh_test(
     name = "help_test",
     size = "small",
     srcs = ["tools/help_test.sh"],
-    args = ["$(rootpath :probata)"],
-    data = [":probata"],
-)
-
-sh_test(
-    name = "fmt_contract_test",
-    size = "small",
-    srcs = ["tools/fmt_contract.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
 )
@@ -158,12 +151,7 @@ sh_test(
     size = "small",
     srcs = ["tools/methods_test.sh"],
     args = ["$(rootpath :probata)"],
-    data = [
-        ":probata",
-        "specs/formatting.probata",
-        "src/fmt.rs",
-        "tools/fmt_contract.sh",
-    ],
+    data = [":probata"],
 )
 
 sh_test(

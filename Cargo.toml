@@ -4,7 +4,7 @@ name = "probata"
 version = "0.4.3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "An open spec language: rules with their reason, linked to the tests that prove them."
+description = "Specs as Gherkin: rules with their reason, linked to the tests that prove them."
 
 [lib]
 path = "src/lib.rs"
@@ -26,3 +26,5 @@ blake3 = { version = "1.8.9", features = ["pure"] }
 lsp-server = { version = "0.10.0", optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+gherkin = "0.16.0"
+toml = { version = "1.2.3", features = ["preserve_order"] }

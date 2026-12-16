@@ -31,25 +31,24 @@ ENV = dict(os.environ, HOME=str(work), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME=
 ENV.pop("PROBATA_OFFLINE", None)
 REF = "refs/probata/ledger"
 
-SHOP = '''component shop;
+SHOP = '''Feature: Shop
 
-method unit;
+  Rule: Checkout
 
-runner unit "runner";
+    @unit
+    Scenario: Total
+      When a basket is checked out
+      Then the total includes every item
 
-rule "Checkout" {
-  rule "Total" {
-    when: "a basket is checked out"
-    then: "the total includes every item"
-    verify: [unit]
-  }
+    @unit
+    Scenario: Shipping
+      When a basket ships
+      Then shipping costs 5
+'''
+PROJECT = '''[method.unit]
 
-  rule "Shipping" {
-    when: "a basket ships"
-    then: "shipping costs 5"
-    verify: [unit]
-  }
-}
+[runner.unit]
+path = "runner"
 '''
 RUNNER = '''#!/usr/bin/env python3
 import json, os, sys
@@ -65,7 +64,7 @@ else:
 print(json.dumps(reply))
 '''
 FILES = {
-    "specs/shop.probata": SHOP, "runner": RUNNER,
+    "specs/shop.feature": SHOP, "specs/probata.toml": PROJECT, "runner": RUNNER,
     "src/total.rs": "// " + "implements: shop\npub fn total() -> u32 { 3 }\n",
     "tests/shop_test.rs": "// spe" + "c: shop/checkout/total [unit]\n// spe" + "c: shop/checkout/shipping [unit]\n",
 }

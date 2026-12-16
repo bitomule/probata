@@ -1,15 +1,12 @@
 // implements: language
-//! The precise model: what a set of `.probata` files says, merged per component.
-//! Built from the generic syntax tree; every misuse becomes a diagnostic.
+//! The precise model: what a set of spec files says, merged per component.
+//! Built from `.feature`, TOML and Markdown files; every misuse becomes a diagnostic.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::Serialize;
 
 use crate::diag::{Diagnostic, Pos};
-use crate::lexer::{Tok, Token};
-use crate::render;
-use crate::syntax::{self, Stmt};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Loc {
@@ -46,6 +43,9 @@ pub struct Model {
     pub judged: BTreeMap<String, Judging>,
     #[serde(skip)]
     pub packages: BTreeMap<String,crate::methods::package::Package>,
+    /// The `probata.toml` files read: specs that belong to no component.
+    #[serde(skip)]
+    pub project_files: Vec<String>,
     pub components: BTreeMap<String, Component>,
 }
 
@@ -202,7 +202,7 @@ pub fn is_kebab(s: &str) -> bool {
         && !s.contains("--")
 }
 
-fn is_type_name(s: &str) -> bool {
+pub(crate) fn is_type_name(s: &str) -> bool {
     matches!(s.chars().next(), Some('A'..='Z')) && s.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
@@ -210,21 +210,7 @@ fn is_type_name(s: &str) -> bool {
 pub struct Builder<'a> {
     pub model: &'a mut Model,
     pub diags: Vec<Diagnostic>,
-    file: String,
-}
-
-fn word(t: Option<&Token>) -> Option<&str> {
-    match t.map(|t| &t.tok) {
-        Some(Tok::Word(w)) => Some(w),
-        _ => None,
-    }
-}
-
-fn string(t: Option<&Token>) -> Option<&str> {
-    match t.map(|t| &t.tok) {
-        Some(Tok::Str(s)) => Some(s),
-        _ => None,
-    }
+    pub(crate) file: String,
 }
 
 impl<'a> Builder<'a> {
@@ -232,238 +218,121 @@ impl<'a> Builder<'a> {
         Self { model, diags: Vec::new(), file: file.to_string() }
     }
 
-    fn loc(&self, s: &Stmt) -> Loc {
-        Loc { file: self.file.clone(), line: s.pos.line }
+    pub(crate) fn here(&self, line: u32) -> Loc {
+        Loc { file: self.file.clone(), line }
     }
 
-    fn err(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>) {
+    pub(crate) fn err(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>) {
         let mut d = Diagnostic::error(pos, code, msg);
         d.file = self.file.clone();
         self.diags.push(d);
     }
 
-    fn warn(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>) {
+    pub(crate) fn warn(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>) {
         let mut d = Diagnostic::warning(pos, code, msg);
         d.file = self.file.clone();
         self.diags.push(d);
     }
 
-    /// `kw "text";` → the text.
-    fn text_fact(&mut self, s: &Stmt) -> Option<String> {
-        let kw = s.keyword().unwrap_or_default().to_string();
-        if s.body.is_some() || s.head.len() != 2 || string(s.head.get(1)).is_none() {
-            self.err(s.pos, "P010", format!("`{kw}` takes one quoted text: `{kw} \"…\";`"));
-            return None;
-        }
-        string(s.head.get(1)).map(str::to_string)
-    }
-
-    /// `kw <id> { … }` → the id, checked.
-    fn block_id(&mut self, s: &Stmt, type_name: bool) -> Option<String> {
-        let kw = s.keyword().unwrap_or_default().to_string();
-        let id = word(s.head.get(1)).map(str::to_string);
-        let ok_shape = s.head.len() == 2 && s.body.is_some();
-        match id {
-            Some(id) if ok_shape => {
-                let valid = if type_name { is_type_name(&id) } else { is_kebab(&id) };
-                if !valid {
-                    let want = if type_name { "a type name like `Plan`" } else { "kebab-case like `reserve-the-average`" };
-                    self.err(s.head[1].pos, "P011", format!("`{id}` is not a valid {kw} name: use {want}"));
-                }
-                Some(id)
-            }
-            _ => {
-                let shape = if type_name { "Name" } else { "<id>" };
-                self.err(s.pos, "P012", format!("expected `{kw} {shape} {{ … }}`"));
-                None
-            }
-        }
-    }
-
-    pub fn file(&mut self, file: &syntax::File) {
-        let mut stmts = file.stmts.iter();
-        let Some(first) = stmts.next() else {
-            self.err(Pos { line: 1, col: 1 }, "P020", "empty file: it must start with `component <id>;`");
-            return;
-        };
-        let comp_id = match (first.keyword(), word(first.head.get(1))) {
-            (Some("component"), Some(id)) if first.head.len() == 2 && (first.body.is_none() || first.bare) => {
-                if !is_kebab(id) {
-                    self.err(first.head[1].pos, "P011", format!("`{id}` is not a valid component name: use kebab-case"));
-                }
-                id.to_string()
-            }
-            _ => {
-                self.err(first.pos, "P020", "a file starts with `component <id>;`");
-                return;
-            }
-        };
+    /// Takes the component `id` out of the model to add this file's facts to it, as the first
+    /// declaration of its file at `line`. `close_component` puts it back.
+    pub(crate) fn open_component(&mut self, id: &str, line: u32) -> Component {
         let file_name = self.file.clone();
-        let mut comp = std::mem::take(self.model.components.entry(comp_id.clone()).or_default());
+        let mut comp = std::mem::take(self.model.components.entry(id.to_string()).or_default());
         if comp.loc.is_none() {
-            comp.loc = Some(Loc { file: file_name.clone(), line: first.pos.line });
+            comp.loc = Some(Loc { file: file_name.clone(), line });
         }
-        comp.id = comp_id;
+        comp.id = id.to_string();
         comp.files.push(file_name);
-        // `component id { … }`: the block holds exemptions and dependencies.
-        for s in first.body.iter().flatten() {
-            match s.keyword() {
-                Some("exempt" | "depends" | "owns" | "scope" | "regenerates") => self.top(&mut comp, s),
-                _ => self.err(s.pos, "P110", "a component block holds `exempt \"path\"` and `depends on <component>`"),
-            }
-        }
-        for s in stmts {
-            self.top(&mut comp, s);
-        }
+        comp
+    }
+
+    pub(crate) fn close_component(&mut self, comp: Component) {
         self.model.components.insert(comp.id.clone(), comp);
     }
 
-    fn top(&mut self, comp: &mut Component, s: &Stmt) {
-        match s.keyword() {
-            Some("component") => self.err(s.pos, "P021", "one `component` per file, on its first line"),
-            Some(k @ ("owns" | "scope" | "regenerates")) => self.err(s.pos, "P016", format!("`{k}` is gone: write `implements: <component>` in the files that implement it")),
-            Some("boundary") => {
-                let (Some(id), Some(items)) = (word(s.head.get(1)), &s.props) else {
-                    return self.err(s.pos, "P140", "a boundary is `boundary <id> { title: … consumers: [...] … }`");
-                };
-                if !is_kebab(id) || s.head.len() != 2 {
-                    self.err(s.pos, "P140", "a boundary has one kebab-case identifier");
-                }
-                let props = self.props(items, &format!("boundary `{id}`"));
-                comp.boundaries.push(Boundary { id: id.into(), props, loc: self.loc(s) });
-            }
-            Some("method") => {
-                let name = word(s.head.get(1)).unwrap_or_default();
-                let rest: Vec<Option<&str>> = s.head.iter().skip(2).map(|t| word(Some(t))).collect();
-                let mut ok = s.body.is_none() && is_kebab(name) && !matches!(name, "true" | "false");
-                let mut at = 0;
-                let mut binding = None;
-                let mut judging = None;
-                if rest.first() == Some(&Some("judged")) {
-                    let kind = rest.get(1).copied().flatten();
-                    let by = match (rest.get(2).copied().flatten(), rest.get(3).copied().flatten()) {
-                        (Some("by"), Some(judge)) => {
-                            at = 4;
-                            Some(judge)
-                        }
-                        _ => {
-                            at = 2;
-                            None
-                        }
-                    };
-                    judging = match (kind, by) {
-                        (Some(k @ ("capture" | "video")), None | Some("agent" | "person")) => Some(Judging { kind: k.into(), by: by.unwrap_or("agent").into() }),
-                        (Some(k @ ("agent" | "person")), None) => Some(Judging { kind: k.into(), by: k.into() }),
-                        _ => None,
-                    };
-                    ok &= judging.is_some() && name != "manual";
-                } else if rest.first() == Some(&Some("uses")) {
-                    match rest.get(1).copied().flatten() {
-                        Some(u) if name != "manual" && u.split('/').count() == 2 && u.split('/').all(is_kebab) => binding = Some(u),
-                        _ => ok = false,
-                    }
-                    at = 2;
-                }
-                if !ok || at != rest.len() {
-                    self.err(s.pos, "P119", "declare a verification method with `method <kebab-case-name> [uses <package>/<capability>];`, or a judgment method with `method <name> judged capture|video [by agent|person];` or `judged agent|person;` (`manual` takes none)");
-                } else if let Some(first) = self.model.methods.get(name) {
-                    self.err(s.pos, "P119", format!("method `{name}` already declared at {}:{}", first.file, first.line));
-                } else {
-                    self.model.methods.insert(name.into(), self.loc(s));
-                    if let Some(uses)=binding {self.model.bindings.insert(name.into(),uses.into());}
-                    if let Some(j) = judging { self.model.judged.insert(name.into(), j); }
-                }
-            }
-            Some("runner") if s.bare => self.runner_decl(s),
-            Some("depends") => match (word(s.head.get(1)), word(s.head.get(2)), s.head.len(), &s.body) {
-                (Some("on"), Some(c), 3, None) => {
-                    if c == comp.id {
-                        return self.err(s.pos, "P090", "a component does not depend on itself");
-                    }
-                    if comp.depends.iter().any(|d| d.component == c) {
-                        return self.err(s.pos, "P090", format!("`depends on {c}` is already declared"));
-                    }
-                    comp.depends.push(Dependency { component: c.to_string(), loc: self.loc(s) });
-                }
-                _ => self.err(s.pos, "P090", "expected `depends on <component>;`"),
-            },
-            Some("exempt") => {
-                let path = match (s.head.get(1).map(|t| &t.tok), s.head.len(), &s.body) {
-                    (Some(Tok::Word(w) | Tok::Str(w)), 2, None) => w.clone(),
-                    _ => return self.err(s.pos, "P017", "expected `exempt \"<path>\";`"),
-                };
-                if path.starts_with('/') || path.split('/').any(|seg| seg == ".." || seg == ".") {
-                    return self.err(s.pos, "P010", format!("`{path}`: paths are relative to the repository root, without `.` or `..`"));
-                }
-                comp.exempt.push(Exempt { path, loc: self.loc(s) });
-            }
-            Some("term") => {
-                let Some(id) = self.block_id(s, false) else { return };
-                let mut says = None;
-                for c in s.body.iter().flatten() {
-                    match c.keyword() {
-                        Some("says") => says = self.text_fact(c),
-                        _ => self.err(c.pos, "P013", "a `term` only holds `says \"…\";`"),
-                    }
-                }
-                if says.is_none() {
-                    self.err(s.pos, "P014", format!("term `{id}` needs `says \"…\";`"));
-                }
-                comp.terms.push(Term { id, says: says.unwrap_or_default(), loc: self.loc(s) });
-            }
-            Some("rule") => self.rule_tree(comp, s, None),
-            Some("machine") => {
-                if let Some(m) = self.machine(s) {
-                    comp.machines.push(m);
-                }
-            }
-            Some("adr") => {
-                if let Some(d) = self.adr(s, &comp.id) {
-                    comp.decisions.push(d);
-                }
-            }
-            Some(k) => self.err(
-                s.pos,
-                "P016",
-                format!("unknown declaration `{k}`: expected term, rule, machine, adr, boundary, method, runner, exempt or depends on"),
-            ),
-            None => self.err(s.pos, "P016", "a declaration starts with a keyword"),
-        }
-    }
-
-    /// Property entries → properties (a typed rule's body, an extension's settings).
-    fn props(&mut self, items: &[syntax::Item], what: &str) -> Vec<crate::rules::Prop> {
-        use crate::rules::{Prop, parse_value};
-        let mut out: Vec<Prop> = vec![];
-        for it in items {
-            let line = it.pos.line;
-            let Some(value) = parse_value(&it.value) else {
-                if !it.value.is_empty() {
-                    self.err(it.pos, "P110", format!("`{}` has a value that is not \"text\", a number, true or false, a name, or a list `[a, b]`", it.name));
-                }
-                continue;
-            };
-            if out.iter().any(|p| p.name == it.name) {
-                self.err(it.pos, "P116", format!("`{}` is given twice in {what}", it.name));
-                continue;
-            }
-            out.push(Prop { name: it.name.clone(), value, line });
-        }
-        out
-    }
-
-    /// `rule "Title" { when: "…" then: "…" verify: [method, …] rests on: ["adr"] }`.
-    fn method_rule(&mut self, s: &Stmt, component: &str) -> Option<Rule> {
-        let [_, Token { tok: Tok::Str(title), .. }] = s.head.as_slice() else {
-            self.err(s.pos, "P110", "a rule is `rule \"Title\" { when: \"…\" then: \"…\" verify: [method] }`");
-            return None;
+    /// A verification method: `uses` a package's capability, or `judged` by an agent or a person.
+    pub(crate) fn method(&mut self, name: &str, uses: Option<&str>, judged: Option<&str>, by: Option<&str>, line: u32) {
+        let judging = match (judged, by) {
+            (Some(k @ ("capture" | "video")), None | Some("agent" | "person")) => Some(Judging { kind: k.into(), by: by.unwrap_or("agent").into() }),
+            (Some(k @ ("agent" | "person")), None) => Some(Judging { kind: k.into(), by: k.into() }),
+            _ => None,
         };
-        let id = crate::rules::slug(title);
-        if id.is_empty() {
-            self.err(s.pos, "P110", format!("rule \"{title}\" needs a title with letters or digits: its id is the title's slug"));
-            return None;
+        let binding = uses.filter(|u| u.split('/').count() == 2 && u.split('/').all(is_kebab));
+        let ok = is_kebab(name)
+            && !matches!(name, "true" | "false")
+            && ((uses.is_none() && judged.is_none() && by.is_none())
+                || (uses.is_some() && binding.is_some() && name != "manual" && judged.is_none() && by.is_none())
+                || (judged.is_some() && judging.is_some() && name != "manual" && uses.is_none()));
+        if !ok {
+            return self.err(Pos { line, col: 1 }, "P119", format!("method `{name}`: declare a verification method with a kebab-case name and optionally `uses = \"<package>/<capability>\"`, or `judged = \"capture\" | \"video\"` with `by = \"agent\" | \"person\"`, or `judged = \"agent\" | \"person\"` (`manual` takes none)"));
         }
-        let props = self.props(s.props.as_deref().unwrap_or_default(), &format!("rule `{id}`"));
+        if let Some(first) = self.model.methods.get(name) {
+            let message = format!("method `{name}` already declared at {}:{}", first.file, first.line);
+            return self.err(Pos { line, col: 1 }, "P119", message);
+        }
+        self.model.methods.insert(name.into(), self.here(line));
+        if let Some(uses) = binding {
+            self.model.bindings.insert(name.into(), uses.into());
+        }
+        if let Some(j) = judging {
+            self.model.judged.insert(name.into(), j);
+        }
+    }
+
+    /// An executable that runs a method's checks, at a path relative to the root.
+    pub(crate) fn runner(&mut self, name: &str, path: &str, settings: Vec<crate::rules::Prop>, line: u32) {
+        let pos = Pos { line, col: 1 };
+        if !is_kebab(name) {
+            return self.err(pos, "P117", format!("`{name}` is not a valid runner name: use kebab-case"));
+        }
+        if path.is_empty() || path.starts_with('/') || path.split('/').any(|seg| seg == ".." || seg == ".") {
+            return self.err(pos, "P117", format!("`{path}`: a runner's path is relative to the root, without `.` or `..`"));
+        }
+        if self.model.runners.contains_key(name) {
+            return self.err(pos, "P119", format!("duplicate runner for `{name}`"));
+        }
+        let decl = RunnerDecl { name: name.into(), path: path.into(), settings, loc: self.here(line) };
+        self.model.runners.insert(name.into(), decl);
+    }
+
+    pub(crate) fn depends(&mut self, comp: &mut Component, target: &str, line: u32) {
+        let pos = Pos { line, col: 1 };
+        if target == comp.id {
+            return self.err(pos, "P090", "a component does not depend on itself");
+        }
+        if comp.depends.iter().any(|d| d.component == target) {
+            return self.err(pos, "P090", format!("`{target}` is already in `depends`"));
+        }
+        comp.depends.push(Dependency { component: target.to_string(), loc: self.here(line) });
+    }
+
+    pub(crate) fn exempt(&mut self, comp: &mut Component, path: &str, line: u32) {
+        if path.is_empty() || path.starts_with('/') || path.split('/').any(|seg| seg == ".." || seg == ".") {
+            return self.err(Pos { line, col: 1 }, "P010", format!("`{path}`: paths are relative to the repository root, without `.` or `..`"));
+        }
+        comp.exempt.push(Exempt { path: path.to_string(), loc: self.here(line) });
+    }
+
+    pub(crate) fn term(&mut self, comp: &mut Component, id: &str, says: &str, line: u32) {
+        if !is_kebab(id) {
+            self.err(Pos { line, col: 1 }, "P011", format!("`{id}` is not a valid term name: use kebab-case like `reserve-the-average`"));
+        }
+        if says.trim().is_empty() {
+            self.err(Pos { line, col: 1 }, "P014", format!("term `{id}` needs `says`"));
+        }
+        comp.terms.push(Term { id: id.to_string(), says: says.to_string(), loc: self.here(line) });
+    }
+
+    pub(crate) fn boundary(&mut self, comp: &mut Component, id: &str, props: Vec<crate::rules::Prop>, line: u32) {
+        if !is_kebab(id) {
+            self.err(Pos { line, col: 1 }, "P140", "a boundary has one kebab-case identifier");
+        }
+        comp.boundaries.push(Boundary { id: id.into(), props, loc: self.here(line) });
+    }
+
+    /// A rule from its title's slug and its properties: reads its `rests on` links.
+    pub(crate) fn rule(&mut self, component: &str, id: String, title: String, props: Vec<crate::rules::Prop>, has_children: bool, loc: Loc) -> Rule {
         let mut rests_on: Vec<Link> = vec![];
         use crate::rules::PValue;
         for prop in props.iter().filter(|p| p.name == "rests on") {
@@ -486,174 +355,27 @@ impl<'a> Builder<'a> {
                 _ => self.err(pos, "P096", "rests on expects a nonempty list of quoted decision identifiers"),
             }
         }
-        Some(Rule {
-            parent: None,
-            has_children: s.body.iter().flatten().any(|x|x.keyword()==Some("rule")),
-            id,
-            rests_on,
-            title: title.clone(),
-            props,
-            loc: self.loc(s),
+        Rule { parent: None, has_children, id, rests_on, title, props, loc }
+    }
+
+    /// An ADR needs a nonblank title and body.
+    pub(crate) fn check_decision(&mut self, d: &Decision, pos: Pos) {
+        if d.title.trim().is_empty() || d.body.trim().is_empty() {
+            self.err(pos, "P094", format!("ADR `{}` requires a nonblank title and body", d.id));
+        }
+    }
+
+    /// A `supersedes` target: `decision` or `component/decision`, as `component/decision`.
+    pub(crate) fn supersedes_link(target: &str, component: &str, line: u32) -> Option<Link> {
+        (target.split('/').count() <= 2 && target.split('/').all(is_kebab)).then(|| {
+            let path = if target.contains('/') { target.to_string() } else { format!("{component}/{target}") };
+            Link { path, line }
         })
     }
 
-    /// A rule and the rules inside it. A child's id is its parent's id, `/`, and its own slug.
-    fn rule_tree(&mut self, comp: &mut Component, s: &Stmt, parent: Option<&str>) {
-        let Some(mut r) = self.method_rule(s, &comp.id) else { return };
-        if let Some(parent) = parent {
-            r.id = format!("{parent}/{}", r.id);
-            r.parent = Some(format!("{}/{parent}", comp.id));
-        }
-        let id = r.id.clone();
-        comp.rules.push(r);
-        for child in s.body.iter().flatten().filter(|x| x.keyword() == Some("rule")) {
-            self.rule_tree(comp, child, Some(&id));
-        }
-    }
-
-    /// `runner <method> "<path>" [{ setting: value … }]`.
-    fn runner_decl(&mut self, s: &Stmt) {
-        let (Some(name), Some(path)) = (word(s.head.get(1)), string(s.head.get(2))) else {
-            return self.err(s.pos, "P117", "a runner is declared as `runner <method> \"<path to its executable>\"`");
-        };
-        if !is_kebab(name) {
-            return self.err(s.head[1].pos, "P117", format!("`{name}` is not a valid runner name: use kebab-case"));
-        }
-        if path.is_empty() || path.starts_with('/') || path.split('/').any(|seg| seg == ".." || seg == ".") {
-            return self.err(s.pos, "P117", format!("`{path}`: a runner's path is relative to the root, without `.` or `..`"));
-        }
-        if self.model.runners.contains_key(name) {
-            return self.err(s.pos, "P119", format!("duplicate runner for `{name}`"));
-        }
-        let settings = self.props(s.props.as_deref().unwrap_or_default(), &format!("runner `{name}`"));
-        let decl = RunnerDecl { name: name.into(), path: path.into(), settings, loc: self.loc(s) };
-        self.model.runners.insert(name.into(), decl);
-    }
-
-    /// `adr <id> { title: "…" body: """…""" supersedes: "<id>" }`
-    fn adr(&mut self, s: &Stmt, component: &str) -> Option<Decision> {
-        let (Some(id), Some(items)) = (word(s.head.get(1)), &s.props) else {
-            self.err(s.pos, "P094", "expected an ADR with an identifier and a property block");
-            return None;
-        };
-        if !is_kebab(id) {
-            self.err(s.head[1].pos, "P011", "an ADR identifier must be kebab-case");
-        }
-        let mut d = Decision {
-            id: id.into(), status: "accepted".into(), supersedes: None, superseded_by: None,
-            title: String::new(), body: String::new(), loc: self.loc(s),
-        };
-        let mut seen = std::collections::BTreeSet::new();
-        for item in items {
-            if !seen.insert(&item.name) {
-                self.err(item.pos, "P116", format!("duplicate ADR property `{}`", item.name));
-                continue;
-            }
-            let value = item.value.first().map(|t| &t.tok);
-            match (item.name.as_str(), value) {
-                ("title", Some(Tok::Str(text))) => d.title = text.clone(),
-                ("body", Some(Tok::Raw(text) | Tok::Str(text))) => d.body = text.clone(),
-                ("supersedes", Some(Tok::Str(target))) if target.split('/').count() <= 2 && target.split('/').all(is_kebab) => {
-                    let path = if target.contains('/') { target.clone() } else { format!("{component}/{target}") };
-                    d.supersedes = Some(Link { path, line: item.pos.line });
-                }
-                ("supersedes", _) => self.err(item.pos, "P095", "supersedes expects one quoted decision identifier"),
-                _ => self.err(item.pos, "P094", "an ADR holds title, body and optional supersedes as text"),
-            }
-        }
-        if d.title.trim().is_empty() || d.body.trim().is_empty() {
-            self.err(s.pos, "P094", format!("ADR `{id}` requires a nonblank title and body"));
-        }
-        Some(d)
-    }
-
-    fn machine(&mut self, s: &Stmt) -> Option<Machine> {
-        let id = self.block_id(s, true)?;
-        let mut m = Machine { id: id.clone(), verify: vec![], verify_line: 0, states: vec![], transitions: vec![], loc: self.loc(s) };
-        let mut states_pos = None;
-        for c in s.body.iter().flatten() {
-            if c.keyword() == Some("states") && c.head.get(1).map(|t| &t.tok) != Some(&Tok::Punct(":")) {
-                states_pos = Some(c.pos);
-                for t in &c.head[1..] {
-                    match &t.tok {
-                        Tok::Punct(",") => {}
-                        Tok::Word(w) => {
-                            // `a*` initial, `a!` final, `a*!` both: a machine that may start done.
-                            let sid = w.trim_end_matches(['*', '!']).to_string();
-                            let marks = &w[sid.len()..];
-                            let initial = marks.contains('*');
-                            let is_final = marks.contains('!');
-                            if !is_kebab(&sid) {
-                                self.err(t.pos, "P011", format!("`{sid}` is not a valid state name: use kebab-case"));
-                            }
-                            if m.states.iter().any(|x| x.id == sid) {
-                                self.err(t.pos, "P060", format!("state `{sid}` is declared twice"));
-                                continue;
-                            }
-                            m.states.push(State { id: sid, initial, is_final });
-                        }
-                        _ => self.err(t.pos, "P061", "states are listed as `states a*, b, c!;` (* initial, ! final)"),
-                    }
-                }
-                continue;
-            }
-            if c.keyword() == Some("verify") && c.head.get(1).map(|t| &t.tok) == Some(&Tok::Punct(":")) {
-                match crate::rules::parse_value(&c.head[2..]) {
-                    Some(crate::rules::PValue::List(items)) if !items.is_empty() && m.verify.is_empty() && c.body.is_none() => {
-                        for v in items {
-                            match v {
-                                crate::rules::PValue::Name(n) if !m.verify.contains(&n) => m.verify.push(n),
-                                _ => self.err(c.pos, "P119", "`verify` lists distinct method names: `verify: [unit];`"),
-                            }
-                        }
-                        m.verify_line = c.pos.line;
-                    }
-                    _ => self.err(c.pos, "P119", "a machine says once which methods prove its events: `verify: [unit];`"),
-                }
-                continue;
-            }
-            // event: a | b -> c [guard];
-            let h = &c.head;
-            let arrow = h.iter().position(|t| t.tok == Tok::Punct("->"));
-            let ok = c.body.is_none() && word(h.first()).is_some() && h.get(1).map(|t| &t.tok) == Some(&Tok::Punct(":"));
-            let (Some(arrow), true) = (arrow, ok) else {
-                self.err(c.pos, "P062", "a machine holds `verify: [method];`, `states …;` and transitions `event: from | from -> to [guard];`");
-                continue;
-            };
-            let event = word(h.first()).unwrap().to_string();
-            if !is_kebab(&event) {
-                self.err(h[0].pos, "P011", format!("`{event}` is not a valid event name: use kebab-case"));
-            }
-            let mut from = vec![];
-            for t in &h[2..arrow] {
-                match &t.tok {
-                    Tok::Punct("|") => {}
-                    Tok::Word(w) => from.push(w.clone()),
-                    _ => self.err(t.pos, "P062", "sources are state names separated by `|`"),
-                }
-            }
-            let to = word(h.get(arrow + 1)).map(str::to_string);
-            let rest = &h[(arrow + 2).min(h.len())..];
-            let guard = match rest {
-                [] => None,
-                [open, inner @ .., close] if open.tok == Tok::Punct("[") && close.tok == Tok::Punct("]") && !inner.is_empty() => {
-                    Some(render::join(inner))
-                }
-                _ => {
-                    self.err(c.pos, "P063", "after the target state only a guard label `[…]` may follow");
-                    None
-                }
-            };
-            match (to, from.is_empty()) {
-                (Some(to), false) => m.transitions.push(Transition { event, from, to, guard, loc: self.loc(c) }),
-                _ => self.err(c.pos, "P062", "a transition is `event: from -> to;`"),
-            }
-        }
-        // Semantic checks.
-        let Some(sp) = states_pos else {
-            self.err(s.pos, "P064", format!("machine `{id}` needs `states …;`"));
-            return Some(m);
-        };
+    /// The checks of a machine's states and transitions; `sp` is where its states are declared.
+    pub(crate) fn check_machine(&mut self, m: &Machine, sp: Pos) {
+        let id = &m.id;
         let known: BTreeSet<&str> = m.states.iter().map(|s| s.id.as_str()).collect();
         if !m.states.iter().any(|s| s.initial) {
             self.err(sp, "P065", format!("machine `{id}` has no initial state: mark one with `*`"));
@@ -705,10 +427,8 @@ impl<'a> Builder<'a> {
             let pos = Pos { line, col: 1 };
             if is_err { self.err(pos, code, msg) } else { self.warn(pos, code, msg) }
         }
-        Some(m)
     }
 }
-
 /// Checks that need every file of a component: one namespace of IDs per component.
 pub fn check_components(model: &Model) -> Vec<Diagnostic> {
     let mut out = vec![];
@@ -745,47 +465,51 @@ pub fn check_components(model: &Model) -> Vec<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    fn codes(src: &str) -> Vec<String> {
-        let (_, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
-        diags.iter().map(|d| format!("{}@{}: {}", d.code, d.pos.line, d.message)).collect()
+    const PROJECT: (&str, &str) = ("probata.toml", "[method.unit]\n");
+
+    fn analyze(files: &[(&str, &str)]) -> (crate::model::Model, Vec<crate::diag::Diagnostic>) {
+        let mut sources: Vec<(String, String)> = vec![(PROJECT.0.into(), PROJECT.1.into())];
+        sources.extend(files.iter().map(|(n, t)| (n.to_string(), t.to_string())));
+        crate::analyze(&sources)
+    }
+
+    fn codes(files: &[(&str, &str)]) -> Vec<String> {
+        analyze(files).1.iter().map(|d| format!("{}@{}:{}: {}", d.code, d.file, d.pos.line, d.message)).collect()
     }
 
     // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/duplicate-names-identify-both-declarations [unit]
     #[test]
     fn duplicate_id_reports_the_later_declaration() {
-        let src = "component x;\nmethod unit;\n\nterm plan {\n  says \"A plan.\";\n}\n\nrule \"Plan\" {\n  when: \"a [[plan]] is made\"\n  then: \"it is kept\"\n  verify: [unit]\n}\n";
-        assert_eq!(codes(src), ["P070@8: `x/plan` is already declared at x.probata:4"]);
+        let feature = "Feature: X\n\n  @unit\n  Scenario: Plan\n    When a [[plan]] is made\n    Then it is kept\n";
+        let toml = "[term.plan]\nsays = \"A plan.\"\n";
+        let got = codes(&[("x.feature", feature), ("x.toml", toml)]);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("P070@") && got[0].contains("`x/plan` is already declared at "), "{got:?}");
+        // In one file the later scenario is the duplicate of the earlier one.
+        let twice = format!("{feature}\n  @unit\n  Scenario: Plan\n    When a plan is made again\n    Then it is kept\n");
+        assert_eq!(codes(&[("x.feature", &twice)]), ["P070@x.feature:9: `x/plan` is already declared at x.feature:4"]);
     }
 
     // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/child-rules-extend-their-parent-s-reference [unit]
     #[test]
     fn children_with_one_title_under_two_parents_are_two_rules() {
-        let rule = |title: &str, body: &str| format!("rule \"{title}\" {{\n{body}}}\n");
-        let leaf = rule("Pago en línea", "  when: \"a\"\n  then: \"b\"\n  verify: [unit]\n");
-        let one = format!("component x;\nmethod unit;\n{}", rule("Cards", &leaf));
-        let two = format!("component x;\n{}{}", rule("Transfers", &leaf), rule("Cards", &leaf));
-        let (m, d) = crate::analyze(&[("one.probata".into(), one), ("two.probata".into(), two)]);
+        let rule = |title: &str| format!("  Rule: {title}\n\n    @unit\n    Scenario: Pago en línea\n      When a\n      Then b\n\n");
+        let one = format!("Feature: X\n\n{}", rule("Cards"));
+        let two = format!("Feature: X\n\n{}{}", rule("Transfers"), rule("Cards"));
+        let (m, d) = analyze(&[("one.feature", &one), ("two.feature", &two)]);
         let ids: Vec<&str> = m.components["x"].rules.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["cards", "cards/pago-en-linea", "transfers", "transfers/pago-en-linea", "cards", "cards/pago-en-linea"]);
         let got: Vec<String> = d.iter().map(|d| format!("{}@{}:{}", d.code, d.file, d.pos.line)).collect();
-        assert_eq!(got, ["P070@two.probata:9", "P070@two.probata:10"]);
+        assert_eq!(got, ["P070@two.feature:10", "P070@two.feature:13"]);
     }
 
     #[test]
     fn a_state_can_be_initial_and_final() {
-        let src = "component x;\n\nmethod unit;\n\nmachine M {\n  verify: [unit];\n  states idle*!, busy;\n  go: idle -> busy;\n  stop: busy -> idle;\n}\n";
-        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        let toml = "[machine.M]\nverify = [\"unit\"]\nstates = [\"idle*!\", \"busy\"]\ntransitions = [\n  { event = \"go\", from = \"idle\", to = \"busy\" },\n  { event = \"stop\", from = \"busy\", to = \"idle\" },\n]\n";
+        let (model, diags) = analyze(&[("x.feature", "Feature: X\n"), ("x.toml", toml)]);
         let idle = &model.components["x"].machines[0].states[0];
         assert!(idle.initial && idle.is_final, "{idle:?}");
         // `idle` is final, so `go` out of it is refused as for any final state.
         assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["P067"]);
-    }
-
-    #[test]
-    fn a_declaration_that_is_gone_points_to_implements() {
-        for gone in ["owns src/;", "owns not src/tests/;", "owns rest;", "scope \"src/\";", "regenerates \"src/gen/\";"] {
-            let (_, diags) = crate::analyze(&[("x.probata".into(), format!("component x;\n\n{gone}\n"))]);
-            assert!(diags.iter().any(|d| d.code == "P016" && d.message.contains("implements:")), "{gone}: {diags:?}");
-        }
     }
 }

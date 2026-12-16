@@ -7,10 +7,11 @@ Start with the [principles and deletion inventory](principles.md) and
 specs, the [method protocol](method-protocol.md) for batched execution and
 the [runtime contract](contracts/runtime.md) for evidence and judgements.
 
-Probata is an open spec language and a spec engine: rules with their reason, typed vocabularies,
-state machines, and links from code and tests. The reference tool, `probata`, parses, checks,
-formats, measures coverage, runs the tests that cite a rule and keeps what verified each rule, and
-hands views out as JSON; it never draws.
+Probata is an open spec format and a spec engine: rules written as Gherkin scenarios with their
+reason, vocabularies, state machines, and links from code and tests. The specs are `.feature`,
+TOML and Markdown files. The reference tool, `probata`, reads and checks them, measures coverage,
+runs the tests that cite a rule and keeps what verified each rule, and hands views out as JSON; it
+never draws.
 
 - [Guide](guide.md): a tutorial for writing your first specs, from a first component to rules,
   terms, kinds, dependencies between components, cases as named conditions and decision tables,
@@ -18,10 +19,10 @@ hands views out as JSON; it never draws.
   test, verifying rules and machine events (test runners, one round of validation, untested
   parts, judgments and on-demand adequate reviews, incremental staleness), the ledger, the editor, and the
   everyday workflow.
-- [Reference](reference.md): the complete reference: lexical rules, `[[references]]` in texts,
-  every declaration and fact (including `depends on`, `extension` with its runners, and `uses`),
-  types, literal units and inferred example types, namespaces, the formatter, every command with
-  its flags and exit codes (`check`, `fmt`, `view`, `coverage`, `validate`, `judge`,
+- [Reference](reference.md): the complete reference: the Gherkin, TOML and Markdown files, `[[references]]`
+  in texts, every declaration (including `depends`, methods with their runners, and `uses`), rules,
+  tags and description keys, machines, namespaces, every command with
+  its flags and exit codes (`check`, `view`, `coverage`, `validate`, `judge`,
   `status`, `rename`, `extensions`, `install`, `lsp`), `spec:` marks, coverage, the views
   JSON (`probata.views/0`), the ledger in `refs/probata/ledger`, its fingerprints and how clones
   join it, and every
@@ -32,7 +33,8 @@ hands views out as JSON; it never draws.
 - [Validation skill](../skills/probata-validation/SKILL.md): how an agent who did not write the
   work validates it against its specs.
 
-The example in `examples/shop/` passes `probata check` and is used throughout both documents;
+The example in `examples/shop/` passes `probata check` and is used throughout both documents (its specs
+are Gherkin, with TOML and Markdown companions);
 `extensions/` holds generic extensions to copy into a project.
 
 <!-- implements: repository -->

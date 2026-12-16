@@ -226,11 +226,11 @@ fn the_corpus_holds_a_case_of_everything_the_code_tells_apart() {
         assert!(folders.iter().any(|c| c["files"].as_object().unwrap().keys().any(|p| p.contains(&format!("/{state}/")))), "no case of a file in `{state}/` below the root");
     }
 
-    let specs: Vec<&str> = projects.iter().flat_map(|c| c["project"].as_object().unwrap().iter().filter(|(p, _)| p.ends_with(".probata")).map(|(_, t)| t.as_str().unwrap())).collect();
+    let project_files: Vec<&str> = projects.iter().flat_map(|c| c["project"].as_object().unwrap().iter().filter(|(p, _)| p.ends_with("probata.toml")).map(|(_, t)| t.as_str().unwrap())).collect();
     for setting in crate::methods::RUNNER_SETTINGS {
-        assert!(specs.iter().any(|t| t.contains(&format!("{setting}:"))), "no case of the runner setting `{setting}`");
+        assert!(project_files.iter().any(|t| t.lines().any(|l| l.starts_with(&format!("{setting} = ")))), "no case of the runner setting `{setting}`");
     }
-    assert!(specs.iter().any(|t| t.contains(" uses ")), "no case of a method of a package");
+    assert!(project_files.iter().any(|t| t.lines().any(|l| l.starts_with("uses = "))), "no case of a method of a package");
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 

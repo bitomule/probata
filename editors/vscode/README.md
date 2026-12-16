@@ -1,13 +1,29 @@
 # Probata for VS Code
 
-Highlighting plus everything `probata lsp` offers: diagnostics as you type, format on save,
-completion (keywords per block, machine states, methods in `verify:`, components after
-`depends on`, ADRs after `rests on:`, and anything a `[[` can name), hover and go to definition
-(terms, rules, ADRs, methods, machines, states and transitions).
+Everything `probata lsp` offers, in `.feature` files: diagnostics as you type, completion, hover
+and go to definition.
 
-Titled rules complete their `when:`, `then:` and `verify:` fields. Inside the list, completion
-offers remaining project methods. Hover a title for the complete rule or jump from a method
-to its declaration. Use `rests on:` to reference standing decisions. ADRs support `title:`, `body:` and `supersedes:` with multiline text.
+- **Diagnostics** are those of `probata check`, re-run on the whole workspace on every change: a
+  scenario with no method tag, an unknown decision, a tag or a key one typo from a real one, a
+  `[[reference]]` that names nothing.
+- **Completion** offers methods after `@`, `decision:` and `spec:` values, the keys of a scenario
+  description (`Rests on:`, `Criteria:`, `Crosses:`, `Assets:`, `Evidence:`, and `When:` / `Then:`
+  under a `Rule:`), the ADRs after `Rests on:`, the crossings after `Crosses:` and anything a `[[`
+  can name.
+- **Hover and go to definition** work on method tags, decisions and `[[references]]`: a method
+  jumps to its declaration in `probata.toml`, a decision to its `adr/<id>.md`.
+
+The extension starts the server for files that match `**/*.feature` and re-reads the workspace when
+a `.feature`, `.toml` or `.md` file changes, so edits to `probata.toml`, a component's `.toml` file
+or an ADR show up in the diagnostics of the features that use them.
+
+## Highlighting
+
+The extension registers no language and no grammar: it does not colour Gherkin. Install a Cucumber
+extension for that, for example [Cucumber](https://marketplace.visualstudio.com/items?itemName=CucumberOpen.cucumber-official)
+(`CucumberOpen.cucumber-official`). Such an extension may underline steps that have no step
+definition; Probata specs have none, so turn that check off in its settings if it gets in the way.
+Probata does not format `.feature` files either.
 
 ## Install (local, from this repo)
 
@@ -22,6 +38,13 @@ code --install-extension /tmp/probata.vsix --force
 
 Reload VS Code. A folder symlinked into `~/.vscode/extensions` does not load in current VS Code;
 install the `.vsix` instead, and package and install it again after changing the extension.
+
+## Try it
+
+Open `examples/shop/specs/checkout.feature`, go to the tag above `Scenario: Refund window` and
+type `@unti` instead of `@unit`: the tag gets warning `W115` (a tag one typo from a declared
+method) and, since the scenario now has no method, error `P113`. Completion after `@` offers the
+methods of `probata.toml`.
 
 ## Settings
 

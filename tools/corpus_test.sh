@@ -104,7 +104,7 @@ class Corpus(unittest.TestCase):
         self.assertEqual(self.items(), [])
 
     def test_an_open_proposal_reads_against_the_approved_specs(self):
-        shutil.copy(self.root / "proposal" / "billing.probata", self.root / "specs" / "billing.probata")
+        shutil.copy(self.root / "proposal" / "billing.feature", self.root / "specs" / "billing" / "billing.feature")
         graph = json.loads(self.cli(0, "graph", "--against", "HEAD", stdout=True))
         changes = {r["ref"]: r["change"] for r in graph["rules"]}
         self.assertEqual(changes["billing/refund-what-is-left"], "changed")
@@ -129,7 +129,7 @@ class Corpus(unittest.TestCase):
         # The results are in refs/probata/ledger: the work tree has nothing to commit.
         self.assertEqual(self.status(), "")
         # Proposal: its difference with the approved specs and what it reopens.
-        shutil.copy(self.root / "proposal" / "billing.probata", self.root / "specs" / "billing.probata")
+        shutil.copy(self.root / "proposal" / "billing.feature", self.root / "specs" / "billing" / "billing.feature")
         graph = json.loads(self.cli(0, "graph", "--against", "HEAD", stdout=True))
         changed = sorted((r["ref"], r["change"]) for r in graph["rules"] if r["change"] != "unchanged")
         self.assertEqual(changed, [("billing/refund-what-is-left", "changed"), ("billing/refunds-name-their-reason", "new")])

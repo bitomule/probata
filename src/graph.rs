@@ -253,7 +253,16 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
 mod tests {
     use super::*;
 
-    const SRC: &str = "component x;\n\nmethod unit;\n\nadr hold-payments {\n  title: \"Hold every payment until the buyer confirms\"\n  body: \"Buyers pay strangers.\"\n}\n\nrule \"Top\" {\n  when: \"a buyer pays\"\n  then: \"The buyer is protected.\"\n  verify: [unit]\n}\n\nrule \"Release\" {\n  when: \"the buyer confirms\"\n  then: \"release the payment\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n";
+    const PROJECT: &str = "[method.unit]\n";
+
+    const FEATURE: &str = "@unit\nFeature: X\n\n  Scenario: Top\n    When a buyer pays\n    Then The buyer is protected.\n\n  @decision:hold-payments\n  Scenario: Release\n    When the buyer confirms\n    Then release the payment\n";
+
+    const ADR: &str = "---\ntitle: Hold every payment until the buyer confirms\n---\nBuyers pay strangers.\n";
+
+    /// The model of a project: its methods, one feature and its ADR.
+    fn read(feature: &str, adr: &str) -> (crate::model::Model, Vec<crate::diag::Diagnostic>) {
+        crate::analyze(&[("probata.toml".into(), PROJECT.into()), ("x.feature".into(), feature.into()), ("adr/hold-payments.md".into(), adr.into())])
+    }
 
     fn rule(g: &Value, r: &str) -> Value {
         g["rules"].as_array().unwrap().iter().find(|x| x["ref"] == json!(r)).unwrap().clone()
@@ -261,7 +270,7 @@ mod tests {
 
     #[test]
     fn the_graph_holds_rules_and_decisions() {
-        let (model, diags) = crate::analyze(&[("x.probata".into(), SRC.into())]);
+        let (model, diags) = read(FEATURE, ADR);
         assert!(diags.is_empty(), "{diags:?}");
         let g = graph(&model, None, None).unwrap();
         assert_eq!(g["schema"], json!("probata.graph/0"));
@@ -270,7 +279,7 @@ mod tests {
         assert_eq!(rule(&g, "x/release")["properties"]["then"], json!("release the payment"));
         assert_eq!(
             g["decisions"],
-            json!([{ "ref": "x/hold-payments", "component": "x", "id": "hold-payments", "status": "accepted", "title": "Hold every payment until the buyer confirms", "body": "Buyers pay strangers.", "supersedes": null, "superseded_by": null, "rested_on_by": ["x/release"], "source": { "file": "x.probata", "line": 5 } }])
+            json!([{ "ref": "x/hold-payments", "component": "x", "id": "hold-payments", "status": "accepted", "title": "Hold every payment until the buyer confirms", "body": "\nBuyers pay strangers.\n", "supersedes": null, "superseded_by": null, "rested_on_by": ["x/release"], "source": { "file": "adr/hold-payments.md", "line": 1 } }])
         );
         // Without a repository, no state and no test; without a baseline, no mark.
         assert_eq!(rule(&g, "x/top")["state"], Value::Null);
@@ -278,17 +287,17 @@ mod tests {
         assert!(rule(&g, "x/top").get("change").is_none() && g.get("against").is_none());
         assert_eq!(g["tests"], json!([]));
         assert_eq!(g["machines"], json!([]));
-        assert_eq!(g["components"][0]["source"], json!({ "file": "x.probata", "line": 1 }));
+        assert_eq!(rule(&g, "x/release")["source"], json!({ "file": "x.feature", "line": 9 }));
+        assert_eq!(g["components"][0]["source"], json!({ "file": "x.feature", "line": 2 }));
     }
 
     #[test]
     fn against_a_baseline_every_item_is_marked() {
-        let (before, _) = crate::analyze(&[("x.probata".into(), SRC.into())]);
-        let head = SRC
-            .replace("Buyers pay strangers.", "Buyers pay people they do not know.")
-            .replace("then: \"release the payment\"", "then: \"release the payment to the seller\"")
-            .replace("rule \"Top\" {", "rule \"Extra\" {\n  when: \"w\"\n  then: \"x\"\n  verify: [unit]\n}\n\nrule \"Top\" {");
-        let (after, diags) = crate::analyze(&[("x.probata".into(), head)]);
+        let (before, _) = read(FEATURE, ADR);
+        let head = FEATURE
+            .replace("Then release the payment", "Then release the payment to the seller")
+            .replace("  Scenario: Top", "  Scenario: Extra\n    When w\n    Then x\n\n  Scenario: Top");
+        let (after, diags) = read(&head, &ADR.replace("Buyers pay strangers.", "Buyers pay people they do not know."));
         assert!(diags.is_empty(), "{diags:?}");
         let base = Baseline { rev: "HEAD".into(), model: before, errors: 0 };
         let g = graph(&after, None, Some(&base)).unwrap();
@@ -297,7 +306,7 @@ mod tests {
         assert_eq!(rule(&g, "x/release")["change"], json!("changed"));
         assert_eq!(rule(&g, "x/release")["was"]["properties"]["then"], json!("release the payment"));
         assert_eq!(g["decisions"][0]["change"], json!("changed"));
-        assert_eq!(g["decisions"][0]["was"], json!({ "body": "Buyers pay strangers." }));
+        assert_eq!(g["decisions"][0]["was"], json!({ "body": "\nBuyers pay strangers.\n" }));
         assert_eq!(g["components"][0]["change"], json!("unchanged"));
         assert_eq!(g["against"]["counts"]["rules"], json!({ "new": 1, "changed": 1, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 1 }));
         assert_eq!(g["against"]["counts"]["decisions"], json!({ "new": 0, "changed": 1, "removed": 0, "unchanged": 0 }));
@@ -306,6 +315,23 @@ mod tests {
         assert_eq!(rule(&gone, "x/extra")["change"], json!("removed"));
         assert_eq!(rule(&gone, "x/extra")["properties"]["then"], json!("x"));
     }
+
+    #[test]
+    fn machines_and_their_events_are_in_the_graph() {
+        let toml = "[machine.Order]\nverify = [\"unit\"]\nstates = [\"placed*\", \"paid\", \"shipped!\"]\ntransitions = [{ event = \"pay\", from = \"placed\", to = \"paid\" }, { event = \"ship\", from = \"paid\", to = \"shipped\" }]\n";
+        let feature = FEATURE.replace("@decision:hold-payments\n  ", "");
+        let files = |toml: &str| [("probata.toml", PROJECT), ("x.feature", feature.as_str()), ("x.toml", toml)].map(|(n, t)| (n.to_string(), t.to_string()));
+        let (model, diags) = crate::analyze(&files(toml));
+        assert!(diags.is_empty(), "{diags:?}");
+        let g = graph(&model, None, None).unwrap();
+        assert_eq!(g["machines"][0]["ref"], json!("x/Order"));
+        let events: Vec<&str> = g["events"].as_array().unwrap().iter().map(|e| e["ref"].as_str().unwrap()).collect();
+        assert_eq!(events, ["x/Order/pay", "x/Order/ship"]);
+        let (before, _) = crate::analyze(&files(&toml.replace(", { event = \"ship\", from = \"paid\", to = \"shipped\" }", "")));
+        let g = graph(&model, None, Some(&Baseline { rev: "HEAD".into(), model: before, errors: 0 })).unwrap();
+        let ship = g["events"].as_array().unwrap().iter().find(|e| e["ref"] == json!("x/Order/ship")).unwrap();
+        assert_eq!(ship["change"], json!("new"));
+    }
 }
 
 #[cfg(test)]
@@ -313,18 +339,8 @@ mod nested_tests {
     // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/child-rules-extend-their-parent-s-reference [unit]
     #[test]
     fn child_references_extend_their_parents() {
-        let src = r#"component x;
-method unit;
-rule "Parent" {
-  rule "Middle" {
-    rule "Leaf" {
-      when: "input"
-      then: "output"
-      verify: [unit]
-    }
-  }
-}"#;
-        let (m, d) = crate::analyze(&[("x.probata".into(), src.into())]);
+        let src = "@unit\n@spec:x.parent\nFeature: Parent\n\n  Rule: Middle\n    Scenario: Leaf\n      When input\n      Then output\n";
+        let (m, d) = crate::analyze(&[("probata.toml".into(), "[method.unit]\n".into()), ("parent.feature".into(), src.into())]);
         assert!(d.is_empty(), "{d:?}");
         let g = super::graph(&m, None, None).unwrap();
         let rules = &g["rules"];
