@@ -550,15 +550,13 @@ probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
 probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
-probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
-probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [specs…]
-probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--root dir] [specs…]
-probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [specs…]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline]
+probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [--offline] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--root dir] [--offline] [specs…]
+probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [--offline] [specs…]
 probata extensions [--root dir] [--json]
 probata install <folder> [--root dir] [--replace]
 probata status [specs…] [--root dir] [--json] [--strict]
-probata merge-ledger <base> <ours> <theirs> [path]
-probata register-merge-driver [program] [--root dir]
 probata lsp
 probata version
 ```
@@ -700,8 +698,13 @@ relative to `--root`.
 ### `validate`
 
 ```text
-probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline]
 ```
+
+Unless `--list` is given, first reads the remote's ledger (§14, *The ledger in git*), so a check a
+teammate already passed is not pending; at the end it shares what it recorded. `--offline` (or
+`PROBATA_OFFLINE=1`) skips both. `judge` and `rename` share what they record the same way and take
+`--offline` too.
 
 Runs the pending `test` checks through their runners (see [Running checks](#running-checks)), then
 lists every item that is still not valid at the current fingerprints (§14), as one round of work:
@@ -809,7 +812,7 @@ a status other than 0 or runs out of time, or when its fingerprint changed while
 response that repeats a check, names one that was not requested or breaks the protocol is
 rejected whole and the checks stay pending; `validate` says why on stderr (`not run: …`) and still
 lists what is left. Each run writes the complete results to `<root>/.probata/runs/results.json`,
-which is never committed, and creates `<root>/.probata/.gitignore` with `runs/` when it does not
+which is never committed, and creates `<root>/.probata/.gitignore` with `*` when it does not
 exist.
 
 | Exit | When |
@@ -911,26 +914,15 @@ not passed.
 With `--json`, prints the rows as `[{ "ref", "state", "by": [what verifies it], "why": text or null }]`,
 in model order, where `state` is `failed`, `stale`, `not-verified`, `manual` or `passed`.
 
+`status` never uses the network. In a git project it says on stderr, after the rows, how many
+ledger files this clone has not shared yet, and that the remote's ledger has not been read in a
+clone where Probata never wrote (§14).
+
 | Exit | When |
 |---|---|
 | 0 | No unit failed (with `--strict`: every unit passed or is a `manual` reminder). |
 | 1 | A unit failed, or, with `--strict`, a unit did not pass. |
 | 2 | A spec has an error, a ledger file cannot be read, a file of the root or an input of a check cannot be read or matches no file, as for `validate`. |
-
-### `merge-ledger`
-
-```text
-probata merge-ledger <base> <ours> <theirs> [path]
-```
-
-The git merge driver for ledger files, called by git as `probata merge-ledger %O %A %B %P`. It
-joins the two versions (§14) and writes the result into `<ours>`. The base is not read: the join of
-two ledger files does not depend on it.
-
-| Exit | When |
-|---|---|
-| 0 | The join was written. |
-| 1 | Fewer than three arguments, a file cannot be read or written, or one side is not a ledger file Probata can read (`invalid_ledger`): not JSON, a field Probata does not know, a `format` other than `1` or a verdict other than `met`, `unmet` or `incomplete`. `<ours>` is left untouched, and git reports a conflict. |
 
 ### `rename`
 
@@ -970,31 +962,6 @@ needs every command the descriptor declares, executable, in the copy. Only then 
 place of the installed one, which is put back if the swap fails; a failed install changes nothing
 and leaves no staging folder. Neither runs any command of an extension
 ([method protocol](method-protocol.md)).
-
-### `register-merge-driver`
-
-```text
-probata register-merge-driver [program] [--root dir]
-```
-
-Routes the ledger of the repository at `--root` (default `.`) through `merge-ledger`. `program` is
-the path of the `probata` binary git should call (default: the running binary); it is refused
-unless `program --version` answers `probata …`. It sets, in that repository's git configuration:
-
-```text
-merge.probata-ledger.name    Probata ledger join
-merge.probata-ledger.driver  <program> merge-ledger %O %A %B %P
-```
-
-and adds the line `.probata/ledger/** merge=probata-ledger` to `<root>/.gitattributes` when it is
-not there; commit that file. The git configuration is not part of the repository: run the command once in every
-clone. A merge done on GitHub does not run git merge drivers; update a pull request branch locally
-so the ledger is joined.
-
-| Exit | When |
-|---|---|
-| 0 | Registered (the message says whether `.gitattributes` changed). |
-| 1 | The program does not answer as Probata, or the root is not a git repository. |
 
 ### `lsp`
 
@@ -1210,16 +1177,23 @@ spec are `null` (single values) or `[]` (lists).
 
 ## 14. Ledger
 
-`probata validate` and `probata judge` (§10) write what verified each check and each judgement in
-the repository, one small JSON file each, under `<root>/.probata/ledger/`. Commit the folder;
-there is no database. `<root>/.probata/runs/` holds the results of the last `validate` that ran checks
-(`results.json`), run logs and the reasoning of judgements (`judgements.jsonl`), and is ignored by
-git.
+`probata validate`, `probata judge` and `probata rename` (§10) write what verified each check and
+each judgement, one small JSON file each, in the ledger of the root. There is no database.
+
+- In a git work tree the ledger is the ref `refs/probata/ledger`: a history of commits whose tree
+  holds the files below, under the root's path in the work tree. It is never in the work tree, the
+  index or a branch, so nothing is committed, ignored or shown in a pull request (§14, *The ledger
+  in git*).
+- Anywhere else it is the folder `<root>/.probata/ledger/`, with the same files.
+
+`<root>/.probata/runs/` holds the results of the last `validate` that ran checks (`results.json`),
+run logs and the reasoning of judgements (`judgements.jsonl`); `<root>/.probata/.gitignore` keeps
+the whole of `.probata/` out of git.
 
 ```text
-.probata/ledger/<component>/methods/<rule>/<method>.json
-.probata/ledger/<component>/methods/<Machine>/<event>/<method>.json
-.probata/ledger/<component>/composition/<rule>.json
+<component>/methods/<rule>/<method>.json
+<component>/methods/<Machine>/<event>/<method>.json
+<component>/composition/<rule>.json
 ```
 
 ```json
@@ -1245,9 +1219,10 @@ git.
   method check) `incomplete`, and its `evidence`: for a method check, `blake3:<hash>` of every
   artifact the runner reported; for a capture or video judgment, `<path> <digest>` of each
   evidence file it judged; empty for any other judgement.
-- Only fingerprints: no dates, no names, no free text. Who ran what, and when, is in the commit.
-- Each file keeps the last 8 fingerprints. A new verdict at a fingerprint already listed replaces
-  the earlier one.
+- Only fingerprints: no dates, no names, no free text.
+- Each file keeps the last 32 fingerprints: every branch writes the same ledger, and the passes of
+  many branches must not push out the one of the main branch. A new verdict at a fingerprint
+  already listed replaces the earlier one.
 - The newest entry keeps `inputs`: what its fingerprint was computed from, each a `role`, an `id` (a
   path, a name, a reference, or `rule` for the unit itself) and a `digest`, never content. Older
   entries keep only their fingerprints, so the file stays small. `validate --why` (§10) compares
@@ -1356,21 +1331,61 @@ current fingerprint; an event, the same. Adequacy does not count: it is reviewed
 parent passes when its composition was judged `met` and every child passed. `probata validate`
 lists the same parts as items (§10).
 
+### The ledger in git
+
+A pass rests on the content of the files (§14, *Fingerprints*), not on a commit: it holds in every
+commit whose content gives the same fingerprint, so the ledger does not travel with a branch, and a
+squash, a rebase or `git clean -fdx` loses nothing.
+
+- **Reading** (`status`, `context`, `graph`, `validate --list`, `view`) never uses the network. It
+  joins the local ref with the remote's copy, `refs/probata/remotes/<remote>/ledger`, reading
+  every file with one `git cat-file --batch`. The remote is `origin`, or the only remote there is.
+- **Writing** saves in this clone first: the files go to blobs (`git hash-object`), a tree is built
+  in a temporary index (`git update-index`, `git write-tree`; the user's index is never used) and
+  committed (`git commit-tree`, as `Probata <probata@localhost>`), and the ref moves with
+  `git update-ref` only while it still holds the commit the write started from; when another
+  process of the clone moved it, the two are joined and swapped again. HEAD, the index and the
+  branches are never touched, and no hook runs.
+- **Sharing**, at the end of a command that wrote: fetch the remote's ref into its copy, join the
+  two (below), push fast-forward (`git push --no-verify <remote> <commit>:refs/probata/ledger`);
+  when the remote moved in between, fetch, join and push again, up to 3 times. It never forces.
+  `validate`, before it runs checks, also fetches, so what a teammate passed does not run again.
+- **Without the network or permission** (offline, a fork, a read-only token) a write says so on
+  stderr, keeps its commit in this clone and shares it with the next write; the command does not
+  fail for it. `--offline` or `PROBATA_OFFLINE=1` keeps every write in the clone.
+- The first fetch adds `+refs/probata/ledger:refs/probata/remotes/<remote>/ledger` to the clone's
+  `remote.<remote>.fetch`, so a plain `git fetch` brings the teammates' passes from then on. Until a
+  clone has read the remote's ledger, `status` says so.
+- In CI, `probata validate` needs no other step. With `contents: write` it shares its passes;
+  without, it only reads them, and that does not fail the job.
+- Anyone who can push can write the ref, as anyone could commit the ledger before; branch
+  protection rules do not cover it.
+
+**Moving from the committed folder.** A git project that still has `<root>/.probata/ledger/` reads
+it joined with the ref. The first write moves its files into the ref (adequate reviews, no longer
+recorded, are left out) and lists them in the ref's `.migrated`, so they are not read again; when
+git does not track the folder, it removes it, and while git tracks it, it says to run
+`git rm -r --cached .probata/ledger` and commit. The `merge.probata-ledger` driver is taken out of
+the clone's configuration, and a `.probata/ledger/** merge=probata-ledger` line in `.gitattributes`
+is named so it can be removed.
+
 ### Joining two versions
 
-`probata merge-ledger`, registered with `probata register-merge-driver` (§10), joins two versions
-of a ledger file when git merges branches:
+Two versions of the ledger, the local ref and the remote's, are joined file by file against their
+common base: a file changed on one side only takes that side, a file removed on one side and
+unchanged on the other is removed (so what `rename` moved stays moved), and a file removed on one
+side and changed on the other keeps the change. A file changed on both sides is joined:
 
 - The result takes the newest fingerprint of each side in turn, ours first, then the next of each,
-  and so on; each fingerprint once; at most 8.
+  and so on; each fingerprint once; at most 32.
 - When the same fingerprint was recorded on both sides, `unmet` wins over `incomplete`, which wins
   over `met`, and the evidence of both is kept.
-- Joining a file with itself changes nothing, and the base version is not used.
-- When either side is not a ledger file Probata can read, nothing is joined and git reports a
-  conflict.
+- Joining a file with itself changes nothing.
+- When either side is not a ledger file Probata can read, nothing is joined: this clone's version
+  is kept, the command says which file on stderr, and the other stays in the history of the ref
+  (the join is a commit with both as parents).
 
-A merge done on GitHub does not run git merge drivers. Update pull request branches locally, or
-re-run the join, so the ledger is joined rather than conflicted.
+There is never a conflict to resolve, and no merge driver.
 
 ## 15. Diagnostics
 

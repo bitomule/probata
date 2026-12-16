@@ -50,13 +50,22 @@ impl Workspace {
     pub fn validate(&self, root: &Path, how: Validation) -> Result<Validated, String> {
         let retired = match how {
             Validation::List => vec![],
-            _ => ledger::retire_adequate(root)?,
+            _ => {
+                // What a teammate already passed does not run again.
+                tell(ledger::fetch(root)?);
+                ledger::retire_adequate(root)?
+            }
         };
         let runs = match how {
-            Validation::List => vec![],
-            Validation::Run { all, component, report } => self.run_checks(root, all, component, report)?,
-            Validation::Import(report) => methods::report::import(&verify::context(&self.model, root)?, report, self)?,
+            Validation::List => Ok(vec![]),
+            Validation::Run { all, component, report } => self.run_checks(root, all, component, report),
+            Validation::Import(report) => verify::context(&self.model, root).and_then(|cx| methods::report::import(&cx, report, self)),
         };
+        if !matches!(how, Validation::List) {
+            // What passed before a failure is kept and shared all the same.
+            tell(ledger::finish(root)?);
+        }
+        let runs = runs?;
         if !matches!(how, Validation::List) {
             self.ensure_current()?;
         }
@@ -86,7 +95,11 @@ impl Workspace {
     /// and writes nothing.
     pub fn judge(&self, root: &Path, args: &verify::JudgeArgs) -> Result<verify::Judged, String> {
         self.ensure_current()?;
-        verify::judge(&verify::context(&self.model, root)?, args)
+        let judged = verify::judge(&verify::context(&self.model, root)?, args)?;
+        if judged.recorded.is_some() {
+            tell(ledger::finish(root)?);
+        }
+        Ok(judged)
     }
 
     /// Every rule as passed, failed, stale or not verified, from the ledger.
@@ -125,7 +138,11 @@ impl Workspace {
     /// Renames a rule, rewriting its marks and references and moving its ledger files.
     pub fn rename(&self, root: &Path, from: &str, target: rename::Target) -> Result<rename::Report, String> {
         let files = crate::folder::files(root)?;
-        rename::rename(&self.model, &self.files, root, &files, from, target)
+        let report = rename::rename(&self.model, &self.files, root, &files, from, target)?;
+        if !report.moved.is_empty() {
+            tell(ledger::finish(root)?);
+        }
+        Ok(report)
     }
 }
 
@@ -144,7 +161,10 @@ pub fn format(text: &str) -> Result<String, Vec<Diagnostic>> {
     Ok(crate::fmt::format(&parsed))
 }
 
-/// The join of two versions of one ledger file, as `merge-ledger` writes it.
-pub fn merge_ledger(ours: &str, theirs: &str) -> Result<String, String> {
-    ledger::join_texts(ours, theirs)
+/// What the ledger says while it saves and shares (a remote it cannot reach, a folder that moved
+/// into the ref) goes to stderr, as progress does: stdout stays the command's answer.
+fn tell(notes: Vec<String>) {
+    for n in notes {
+        eprintln!("ledger: {n}");
+    }
 }

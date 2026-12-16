@@ -37,12 +37,7 @@ fn contract(cx: &Context, c: &Component, r: &Rule) -> Value {
 
 pub fn composition(cx: &Context, c: &Component, r: &Rule) -> Result<Composition, String> {
     let id = format!("{}/{}", c.id, r.id);
-    let path = cx
-        .root
-        .join(".probata/ledger")
-        .join(&c.id)
-        .join("composition")
-        .join(format!("{}.json", r.id));
+    let path = ledger::address(&cx.root, &format!("{}/composition/{}.json", c.id, r.id));
     let mut children: Vec<_> = c
         .rules
         .iter()

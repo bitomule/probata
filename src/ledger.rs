@@ -1,9 +1,14 @@
 // implements: ledger
 //! The ledger: what verified each check and judged each unit, as fingerprints only (no dates, no
-//! names, no free text), in small files committed with the code:
+//! names, no free text), in small files:
 //!
-//!   .probata/ledger/<component>/methods/<unit>/<method>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
-//!   .probata/ledger/<component>/composition/<rule>.json       the review of a parent by its children
+//!   <component>/methods/<unit>/<method>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
+//!   <component>/composition/<rule>.json       the review of a parent by its children
+//!
+//! In a git project they live in the ref `refs/probata/ledger`, outside every branch, shared with
+//! the remote by each command that writes; elsewhere in the folder `.probata/ledger/` (`store`).
+//! The code names a file by its address, `<root>/.probata/ledger/<key>`, and every read and write
+//! goes through the store of its root.
 //!
 //! An adequate review is made on demand and never recorded: `retire_adequate` removes the
 //! `adequate/` folders that earlier versions wrote.
@@ -11,17 +16,20 @@
 //! A unit is a rule's id, or `Machine/event`.
 //!
 //! Each file keeps the last `KEEP` fingerprints, newest first, so branches that verify in parallel
-//! add to each other instead of overwriting. `probata merge-ledger` joins two versions for git:
-//! newest of each side in turn, duplicates once, and on the same fingerprint `unmet` wins over `incomplete`, which wins over `met`.
+//! add to each other instead of overwriting. Two versions of a file join (`join_texts`) newest of
+//! each side in turn, duplicates once, and on the same fingerprint `unmet` wins over `incomplete`,
+//! which wins over `met`.
 
-use std::path::Path;
-use std::process::Command;
+pub mod store;
+
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub const KEEP: usize = 8;
+/// Every branch writes the same ledger: enough fingerprints that the passes of many branches do
+/// not push out the one of the main branch.
+pub const KEEP: usize = 32;
 pub const FORMAT: u32 = 1;
-pub const ATTRIBUTE: &str = ".probata/ledger/** merge=probata-ledger";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -111,32 +119,90 @@ pub struct JudgedEntry {
     pub entries: Vec<Judgement>,
 }
 
-/// Removes the `adequate/` folder of every component of the ledger under `root`, which earlier
-/// versions wrote, and returns each one removed, relative to `root`, in order.
-pub fn retire_adequate(root: &Path) -> Result<Vec<String>, String> {
-    let ledger = root.join(".probata/ledger");
-    let components = match std::fs::read_dir(&ledger) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(format!("{}: {e}", ledger.display())),
-        Ok(entries) => entries,
-    };
-    let mut retired = vec![];
-    for entry in components {
-        let folder = entry.map_err(|e| e.to_string())?.path().join("adequate");
-        if folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            std::fs::remove_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-            retired.push(folder.strip_prefix(root).unwrap_or(&folder).display().to_string());
-        }
-    }
-    retired.sort();
-    Ok(retired)
+/// The address of a ledger file of `root`: where the code names it.
+pub fn address(root: &Path, key: &str) -> PathBuf {
+    root.join(store::FOLDER).join(key)
 }
 
-pub fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T, String> {
+/// The root and the key of an address.
+fn locate(path: &Path) -> Result<(PathBuf, String), String> {
+    let parts: Vec<_> = path.components().collect();
+    let at = parts.windows(2).rposition(|w| w[0].as_os_str() == ".probata" && w[1].as_os_str() == "ledger")
+        .ok_or_else(|| format!("{} is not a ledger file", path.display()))?;
+    let root: PathBuf = parts[..at].iter().collect();
+    let root = if root.as_os_str().is_empty() { PathBuf::from(".") } else { root };
+    let key = parts[at + 2..].iter().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+    Ok((root, key))
+}
+
+/// The text of a ledger file, `None` when there is none.
+pub fn read_text(path: &Path) -> Result<Option<String>, String> {
+    let (root, key) = locate(path)?;
+    store::open(&root)?.read(&key)
+}
+
+/// Writes a ledger entry to its store.
+pub fn write_entry(path: &Path, entry: &JudgedEntry) -> Result<(), String> {
+    let (root, key) = locate(path)?;
+    store::open(&root)?.write(&key, &(serde_json::to_string_pretty(entry).unwrap() + "\n"))
+}
+
+/// Where a ledger file is, as a person reads it: `.probata/ledger/<key>` or `refs/probata/ledger:<key>`.
+pub fn shown(path: &Path) -> String {
+    match locate(path) {
+        Ok((root, key)) => store::open(&root).map(|s| s.shown(&key)).unwrap_or(key),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// Reads the remote's ledger before a command that writes, so that what a teammate passed does
+/// not run again. Returns what to tell the user.
+pub fn fetch(root: &Path) -> Result<Vec<String>, String> {
+    store::open(root)?.fetch()
+}
+
+/// Saves what a command wrote and shares it. Returns what to tell the user.
+pub fn finish(root: &Path) -> Result<Vec<String>, String> {
+    store::open(root)?.finish()
+}
+
+/// What `status` says about sharing: results not shared yet, a remote not read yet.
+pub fn sharing(root: &Path) -> Result<Vec<String>, String> {
+    store::open(root)?.sharing()
+}
+
+/// Removes the `adequate/` folder of every component of the ledger under `root`, which earlier
+/// versions wrote, and returns each one removed, as `shown` names it, in order.
+pub fn retire_adequate(root: &Path) -> Result<Vec<String>, String> {
+    let s = store::open(root)?;
+    let mut retired = std::collections::BTreeSet::new();
+    for key in s.keys()? {
+        let mut parts = key.splitn(3, '/');
+        if let (Some(component), Some("adequate"), Some(_)) = (parts.next(), parts.next(), parts.next()) {
+            s.remove(&key)?;
+            retired.insert(s.shown(&format!("{component}/adequate")));
+        }
+    }
+    // A git project's old folder, which its first write moves into the ref without them.
+    let folder = root.join(store::FOLDER);
+    if let Ok(components) = std::fs::read_dir(&folder) {
+        for entry in components {
+            let dir = entry.map_err(|e| e.to_string())?.path().join("adequate");
+            if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                retired.insert(dir.strip_prefix(root).unwrap_or(&dir).display().to_string());
+            }
+        }
+    }
+    Ok(retired.into_iter().collect())
+}
+
+/// A JSON file of Probata's own outside the ledger (the run cache), or its default when there is none.
+pub fn read_file<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T, String> {
     match std::fs::read_to_string(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
         Err(e) => Err(format!("{}: {e}", path.display())),
-        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{}: not a ledger entry Probata can read: {e}", path.display())),
+        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{}: not a file Probata can read: {e}", path.display())),
     }
 }
 
@@ -154,22 +220,27 @@ pub fn check(entry: &JudgedEntry) -> Result<(), String> {
 /// A judged entry (composition or judgment), refused when its format or a verdict is not
 /// one Probata knows, or when it is `incomplete`, which only a method check can be.
 pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
-    if !path.try_exists().map_err(|e| format!("{}: {e}", path.display()))? {
+    let Some(text) = read_text(path)? else {
         return Ok(JudgedEntry { format: FORMAT, entries: vec![] });
-    }
-    let entry: JudgedEntry = read(path)?;
+    };
+    let unreadable = |why: String| format!("{}: not a ledger entry Probata can read: {why}", shown(path));
+    let entry: JudgedEntry = serde_json::from_str(&text).map_err(|e| unreadable(e.to_string()))?;
     check(&entry)
         .and_then(|()| match entry.entries.iter().any(|j| j.verdict == "incomplete") {
             true => Err("`incomplete` is a verdict of a method check only".into()),
             false => Ok(()),
         })
-        .map_err(|why| format!("{}: not a ledger entry Probata can read: {why}", path.display()))?;
+        .map_err(unreadable)?;
     Ok(entry)
 }
 
-pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+/// Writes a JSON file of Probata's own outside the ledger, whole or not at all.
+pub fn write_file<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    write_file_text(path, &(serde_json::to_string_pretty(value).unwrap() + "\n"))
+}
+
+pub(crate) fn write_file_text(path: &Path, text: &str) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    let text = serde_json::to_string_pretty(value).unwrap() + "\n";
     let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -223,50 +294,18 @@ pub fn add_judgement(entry: &mut JudgedEntry, j: Judgement) {
     entry.entries.truncate(KEEP);
 }
 
-/// git merge driver: `probata merge-ledger %O %A %B %P`. Writes the join into %A.
-/// The base (%O) is not needed: the join of two histories does not depend on it.
-pub fn merge_driver(args: &[String]) -> Result<(), String> {
-    let [_base, ours, theirs, ..] = args else {
-        return Err("usage: probata merge-ledger <base> <ours> <theirs> [path]".into());
-    };
-    let (ours, theirs) = (Path::new(ours), Path::new(theirs));
-    let text_o = std::fs::read_to_string(ours).map_err(|e| e.to_string())?;
-    let text_t = std::fs::read_to_string(theirs).map_err(|e| e.to_string())?;
-    // On an error ours is left untouched: git reports the conflict.
-    let joined = join_texts(&text_o, &text_t)?;
-    std::fs::write(ours, joined).map_err(|e| e.to_string())
+/// A ledger entry Probata can read: no unknown field, its format, verdicts it knows.
+pub(crate) fn parse_text(text: &str) -> Option<JudgedEntry> {
+    serde_json::from_str::<JudgedEntry>(text).ok().filter(|e| check(e).is_ok())
 }
 
-/// The join of two texts of one ledger file, ending in a newline.
+/// The join of two texts of one ledger file, ending in a newline: what the store writes where both
+/// sides changed a file.
 pub fn join_texts(ours: &str, theirs: &str) -> Result<String, String> {
-    let parse = |text: &str| serde_json::from_str::<JudgedEntry>(text).ok().filter(|e| check(e).is_ok());
-    match (parse(ours), parse(theirs)) {
+    match (parse_text(ours), parse_text(theirs)) {
         (Some(a), Some(b)) => Ok(serde_json::to_string_pretty(&join_judged(&a, &b)).unwrap() + "\n"),
         _ => Err("invalid_ledger: one side is not a ledger entry Probata can read".into()),
     }
-}
-
-/// Registers the merge driver in this repository's git config and makes sure .gitattributes
-/// routes the ledger to it. Refuses a program that does not answer as Probata.
-pub fn register(root: &Path, program: &str) -> Result<String, String> {
-    let ok = Command::new(program).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).starts_with("probata ")).unwrap_or(false);
-    if !ok {
-        return Err(format!("`{program}` does not answer as probata: give the path of the probata binary"));
-    }
-    let set = |key: &str, value: &str| {
-        Command::new("git").arg("-C").arg(root).args(["config", key, value]).status().map(|s| s.success()).unwrap_or(false)
-    };
-    if !set("merge.probata-ledger.name", "Probata ledger join") || !set("merge.probata-ledger.driver", &format!("{program} merge-ledger %O %A %B %P")) {
-        return Err(format!("{} is not a git repository", root.display()));
-    }
-    let attrs = root.join(".gitattributes");
-    let current = std::fs::read_to_string(&attrs).unwrap_or_default();
-    if !current.lines().any(|l| l.trim() == ATTRIBUTE) {
-        let sep = if current.is_empty() || current.ends_with('\n') { "" } else { "\n" };
-        std::fs::write(&attrs, format!("{current}{sep}{ATTRIBUTE}\n")).map_err(|e| e.to_string())?;
-        return Ok(format!("registered `{program}` and added `{ATTRIBUTE}` to .gitattributes (commit it)"));
-    }
-    Ok(format!("registered `{program}`; .gitattributes already routes the ledger"))
 }
 
 #[cfg(test)]
@@ -291,7 +330,7 @@ mod tests {
         let (buy, refund) = (rule("shop/buy"), rule("shop/buy/refund"));
         let evaluate = |r| crate::methods::evaluate(&cx, shop, r).unwrap();
         let (file, passed) = evaluate(buy).fingerprints().map(|(p, fp)| (p.to_path_buf(), fp.to_string())).next().unwrap();
-        write(&file, &JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: passed, verdict: "met".into(), evidence: vec![], inputs: vec![] }] }).unwrap();
+        write_entry(&file, &JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: passed, verdict: "met".into(), evidence: vec![], inputs: vec![] }] }).unwrap();
         let (bought, refunded) = (evaluate(buy), evaluate(refund));
         let composed = crate::reviews::composition(&cx, shop, buy).unwrap();
         let mut computed = vec![
@@ -366,9 +405,10 @@ mod tests {
 
     // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [unit]
     #[test]
-    fn entries_join_alternating_newest_first_and_keep_eight() {
+    fn entries_join_alternating_newest_first_and_keep_thirty_two() {
         assert_eq!(fps(&join_judged(&s(&["a2", "a1", "base"]), &s(&["b1", "base"]))), ["a2", "b1", "a1", "base"]);
-        let many: Vec<String> = (0..10).map(|i| format!("x{i}")).collect();
+        assert_eq!(KEEP, 32);
+        let many: Vec<String> = (0..40).map(|i| format!("x{i}")).collect();
         let m: Vec<&str> = many.iter().map(String::as_str).collect();
         assert_eq!(join_judged(&s(&m), &s(&[])).entries.len(), KEEP);
     }
@@ -410,7 +450,8 @@ mod tests {
             assert!(join_texts(&ours, &theirs).unwrap_err().starts_with("invalid_ledger"), "{ours} + {theirs}");
         }
         let base = std::env::var("TEST_TMPDIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
-        let dir = base.join(format!("probata-ledger-format-{}", std::process::id()));
+        let root = base.join(format!("probata-ledger-format-{}", std::process::id()));
+        let dir = root.join(".probata/ledger");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("review.json");
         std::fs::write(&path, entry(2, "met")).unwrap();
@@ -422,7 +463,7 @@ mod tests {
         std::fs::write(&path, entry(1, "met")).unwrap();
         assert_eq!(read_judged(&path).unwrap().entries.len(), 1);
         assert_eq!(read_judged(&dir.join("none.json")).unwrap(), JudgedEntry { format: FORMAT, entries: vec![] });
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]

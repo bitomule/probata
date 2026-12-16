@@ -45,14 +45,14 @@ fn save(root: &Path, c: &Check, passed: bool, files: &[Artifact]) -> Result<(), 
         let ignore = root.join(".probata/.gitignore");
         std::fs::create_dir_all(ignore.parent().unwrap()).map_err(|e| e.to_string())?;
         if !ignore.exists() {
-            std::fs::write(ignore, "runs/\n").map_err(|e| e.to_string())?;
+            std::fs::write(ignore, "*\n").map_err(|e| e.to_string())?;
         }
         let local = root.join(".probata/runs/.gitignore");
         std::fs::create_dir_all(local.parent().unwrap()).map_err(|e| e.to_string())?;
         if !local.exists() {
             std::fs::write(local, "*\n").map_err(|e| e.to_string())?;
         }
-        ledger::write(&path, &files)?;
+        ledger::write_file(&path, &files)?;
     }
     record(
         c,
@@ -80,7 +80,7 @@ pub(super) fn prepare(
 }
 
 fn lookup(root: &Path, c: &Check, j: &Judgement) -> Vec<Artifact> {
-    let files: Vec<Artifact> = ledger::read(&index(root, c)).unwrap_or_default();
+    let files: Vec<Artifact> = ledger::read_file(&index(root, c)).unwrap_or_default();
     if files.iter().all(|a| path_ok(&a.path))
         && files.iter().map(|a| &a.digest).eq(j.evidence.iter())
     {
@@ -192,7 +192,7 @@ pub fn publish(cx: &Context, export: Option<&Path>) -> Result<(), String> {
         return Err("report exceeds 16 MiB".into());
     }
     use std::io::Write;
-    ledger::write(&path, &report)?;
+    ledger::write_file(&path, &report)?;
     let Some(path) = export else {
         return Ok(());
     };

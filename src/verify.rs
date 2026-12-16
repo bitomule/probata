@@ -277,7 +277,12 @@ pub struct Judged {
     pub verdict: String,
     pub fingerprint: String,
     pub read: Vec<String>,
-    pub recorded: Option<PathBuf>,
+    /// Where it was recorded, as a person reads it: `refs/probata/ledger:<file>` in a git
+    /// project, `.probata/ledger/<file>` elsewhere.
+    pub recorded: Option<String>,
+    /// The address of the ledger file it was recorded in (`ledger::address`).
+    #[serde(skip)]
+    pub address: Option<PathBuf>,
 }
 
 /// Records a judgement: its fingerprint goes to the ledger, its reasoning to the local record
@@ -342,17 +347,17 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
         }
         k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition, or judgment with --method")),
     };
-    let judged = Judged { reference: reference.into(), kind: a.kind.clone(), verdict: a.verdict.clone(), fingerprint: fingerprint.clone(), read: read.clone(), recorded: path.clone() };
+    let judged = Judged { reference: reference.into(), kind: a.kind.clone(), verdict: a.verdict.clone(), fingerprint: fingerprint.clone(), read: read.clone(), recorded: path.as_deref().map(ledger::shown), address: path.clone() };
     let Some(path) = path else { return Ok(judged) };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry = ledger::read_judged(&path)?;
     ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs });
-    ledger::write(&path, &entry)?;
+    ledger::write_entry(&path, &entry)?;
     let runs = cx.root.join(".probata/runs");
     std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
     let ignore = cx.root.join(".probata/.gitignore");
     if !ignore.exists() {
-        let _ = std::fs::write(&ignore, "runs/\n");
+        let _ = std::fs::write(&ignore, "*\n");
     }
     let record = serde_json::json!({
         "kind": a.kind, "rule": reference, "method": a.method, "by": a.by, "fingerprint": fingerprint, "verdict": a.verdict,
@@ -628,8 +633,8 @@ pub mod tests {
         let cx = context(&ws.model, &root).unwrap();
         let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()) };
         assert!(judge(&cx, &args("look", "person")).unwrap_err().contains("judged by agent"));
-        let path = judge(&cx, &args("look", "agent")).unwrap().recorded.unwrap();
-        let entry: ledger::JudgedEntry = ledger::read(&path).unwrap();
+        let path = judge(&cx, &args("look", "agent")).unwrap().address.unwrap();
+        let entry = ledger::read_judged(&path).unwrap();
         assert_eq!(entry.entries[0].evidence.len(), 1);
         assert!(entry.entries[0].evidence[0].starts_with("shots/a.png "));
         judge(&cx, &args("read", "agent")).unwrap();
@@ -645,7 +650,7 @@ pub mod tests {
         let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()) };
         let judged = |root: &Path| {
             let ws = crate::load(&[root.join("specs")], root);
-            judge(&context(&ws.model, root).unwrap(), &args).unwrap().recorded.unwrap()
+            judge(&context(&ws.model, root).unwrap(), &args).unwrap().address.unwrap()
         };
         let path = judged(&root);
         let first = judgment_fingerprints(&root)[0].clone();
@@ -653,7 +658,7 @@ pub mod tests {
         let second = judgment_fingerprints(&root)[0].clone();
         assert_ne!(first, second);
         assert_eq!(judged(&root), path);
-        let entry: ledger::JudgedEntry = ledger::read(&path).unwrap();
+        let entry = ledger::read_judged(&path).unwrap();
         let fingerprints: Vec<_> = entry.entries.iter().map(|e| e.fingerprint.as_str()).collect();
         assert_eq!(fingerprints, [second.as_str(), first.as_str()]);
         assert!(!entry.entries[0].inputs.is_empty() && entry.entries[1].inputs.is_empty());
@@ -724,7 +729,7 @@ pub mod tests {
         let listed = validate(&cx).unwrap().into_iter().filter(|i| i.subject == "sample/check")
             .map(|i| (i.state, i.read.into_iter().filter(|l| l.starts_with("[review] ")).collect())).collect();
         let args = JudgeArgs { reference: "sample/check".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "checked".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()) };
-        (listed, judge(&context(&ws.model, root).unwrap(), &args).map(|j| j.recorded.unwrap()))
+        (listed, judge(&context(&ws.model, root).unwrap(), &args).map(|j| j.address.unwrap()))
     }
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
@@ -736,7 +741,7 @@ pub mod tests {
         let why = "no code to read: no file says `implements:` this rule, its parent or its component";
         let (_, judged) = review_of_check(&root);
         assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
-        assert!(!root.join(".probata/ledger/sample/methods/check/review.json").exists(), "nothing is recorded");
+        assert!(ledger::read_text(&ledger::address(&root, "sample/methods/check/review.json")).unwrap().is_none(), "nothing is recorded");
         std::fs::rename(&moved, root.join("src/file.rs")).unwrap();
         review_of_check(&root).1.unwrap();
         let _ = std::fs::remove_dir_all(&root);
@@ -820,7 +825,7 @@ pub mod tests {
         let pay = find_rule(&ws.model, "x/pay").unwrap();
         let evaluation = crate::methods::evaluate(&cx, &ws.model.components["x"], pay).unwrap();
         let (file, fingerprint) = evaluation.fingerprints().next().unwrap();
-        ledger::write(file, &ledger::JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![] }] }).unwrap();
+        ledger::write_entry(file, &ledger::JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![] }] }).unwrap();
 
         let cx = context(&ws.model, &root).unwrap();
         assert!(validate(&cx).unwrap().is_empty(), "a passed check leaves nothing to judge");
@@ -837,7 +842,7 @@ pub mod tests {
         assert!(validate(&cx).unwrap().is_empty());
 
         assert_eq!(ledger::retire_adequate(&root).unwrap(), [".probata/ledger/x/adequate"]);
-        assert!(!root.join(".probata/ledger/x/adequate").exists() && root.join(".probata/ledger/x/methods").is_dir());
+        assert!(!root.join(".probata/ledger/x/adequate").exists() && ledger::read_text(&ledger::address(&root, "x/methods/pay/unit.json")).unwrap().is_some());
         assert!(ledger::retire_adequate(&root).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }

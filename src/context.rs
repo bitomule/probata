@@ -550,10 +550,10 @@ mod tests {
         let comp = &model.components[c];
         let rule = comp.rules.iter().find(|x| x.id == r).unwrap();
         for (path, fp) in crate::methods::evaluate(&cx, comp, rule).unwrap().fingerprints() {
-            let mut e: crate::ledger::JudgedEntry = crate::ledger::read(path).unwrap();
+            let mut e = crate::ledger::read_judged(path).unwrap();
             let fp = fingerprint.unwrap_or(fp).to_string();
             crate::ledger::add_judgement(&mut e, crate::ledger::Judgement { fingerprint: fp, verdict: "met".into(), evidence: vec![], inputs: vec![] });
-            crate::ledger::write(path, &e).unwrap();
+            crate::ledger::write_entry(path, &e).unwrap();
         }
     }
 
