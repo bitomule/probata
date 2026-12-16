@@ -1,0 +1,17 @@
+{
+  "name": "mav",
+  "version": "1.0.0",
+  "description": "Runs mav flows on a simulator, replaying their network mocks.",
+  "protocol": "probata.methods/1",
+  "capabilities": {
+    "flow": {
+      "description": "A mav YAML flow that carries the mark is the test of its rule.",
+      "resolve": "probata-mav",
+      "run": "probata-mav",
+      "evidence": "probata-mav",
+      "selectors": [
+        ".mav/config.yaml"
+      ]
+    }
+  }
+}

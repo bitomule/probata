@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Run mav flows, the YAML flows of the Mobile Agent Verifier, as the tests of rules."""
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+PROTOCOL = "probata.methods/1"
+CONFIG = ".mav/config.yaml"
+MEDIA = Path(".probata/runs/media/mav")
+# Codes of a flow whose app did not do what the flow expects. Every other code is a failure of
+# the simulator, the build, the network redirector or mav itself, and records nothing.
+FAILURES = {
+    "wait_timeout", "assert_count_failed", "selector_not_found", "selector_ambiguous",
+    "scroll_until_timeout", "while_timeout", "tap_failed", "type_failed", "exec_assert_failed",
+    "extract_regex_no_match", "verify_rejected", "network_mock_unmatched", "network_mock_not_hermetic",
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def texts(value, field):
+    require(isinstance(value, list) and value and all(isinstance(s, str) and s.strip() for s in value),
+            f"{field} must be a non-empty list of strings")
+    return value
+
+
+def matches(pattern, path):
+    # A slash delimits one component. A complete ** component spans zero or more.
+    regex = "".join("(?:[^/]+/)*" if p == "**" else re.escape(p).replace(r"\*", "[^/]*") + "/"
+                    for p in pattern.split("/"))
+    return re.fullmatch(regex, path + "/") is not None
+
+
+def references(flow, seen=None):
+    """The HAR files a flow replays and the flows it includes, relative to the file that names
+    them, as mav resolves them. Read line by line: the extension needs only the standard library."""
+    seen = set() if seen is None else seen
+    if flow in seen:
+        return set()
+    seen.add(flow)
+    found = set()
+    for line in Path(flow).read_text(encoding="utf-8").splitlines():
+        for m in re.finditer(r"\b(file|replay|record)\s*:\s*[\"']?([^\"'\s,}#]+)", line.split(" #")[0]):
+            value = m.group(2)
+            if value in ("true", "false", "missing", "all", "none") or "${" in value or value.startswith("/"):
+                continue
+            path = os.path.normpath(os.path.join(os.path.dirname(flow), value))
+            if path.endswith(".har"):
+                found.add(path)
+            elif path.endswith((".yaml", ".yml")) and Path(path).is_file():
+                found.add(path)
+                found |= references(path, seen)
+    return found
+
+
+def mocked(flow):
+    return any(re.search(r"\bnetwork\.mock\s*:", line.split("#")[0])
+               for f in [flow, *sorted(p for p in references(flow) if p.endswith((".yaml", ".yml")))]
+               for line in Path(f).read_text(encoding="utf-8").splitlines())
+
+
+def settings(cfg):
+    require(isinstance(cfg, dict) and not set(cfg) - {"flows", "command", "build", "network"},
+            "mav settings are flows, command, build and network")
+    flows = texts(cfg.get("flows"), "flows")
+    command = texts(cfg.get("command", ["mav"]), "command")
+    build = texts(cfg["build"], "build") if "build" in cfg else None
+    network = cfg.get("network", "mocked")
+    require(network in ("mocked", "any"), 'network is "mocked" or "any"')
+    return flows, command, build, network
+
+
+def resolve(req):
+    flows, command, build, network = settings(req.get("config"))
+    method, checks = req.get("method"), req.get("checks")
+    require(isinstance(method, str) and method, "missing method")
+    require(isinstance(checks, list), "checks must be a list")
+    by_check = {}
+    for check in checks:
+        require(isinstance(check, dict) and isinstance(check.get("id"), str), "each check needs an id")
+        key = check["id"]
+        require(key == f'{check.get("rule")}[{method}]' and key not in by_check, f"{key} does not match the rule and method")
+        files = texts(check.get("files"), f"{key} files")
+        for path in files:
+            require(not Path(path).is_absolute() and ".." not in Path(path).parts and Path(path).is_file(),
+                    f"{key}: expected an existing project file, got {path}")
+            require(any(matches(g, path) for g in flows), f"{key}: {path} is not a mav flow of this runner")
+        by_check[key] = sorted(files)
+    if not by_check:
+        return []
+    every = sorted({f for files in by_check.values() for f in files})
+    inputs = set()
+    for flow in every:
+        lint = subprocess.run(command + ["flow", "lint", flow], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        require(lint.returncode == 0, f"mav flow lint {flow} exited {lint.returncode}: {lint.stdout.strip()[-1024:]}")
+        if network == "mocked":
+            require(mocked(flow), f"{flow} has no network.mock step: its requests would go out unchecked; "
+                                  'mock them or set network: "any"')
+        inputs |= references(flow)
+    if Path(CONFIG).is_file():
+        inputs.add(CONFIG)
+    payload = {"command": command, "build": build, "network": network, "flows": by_check}
+    return [{"id": f"mav-{method}", "satisfies": sorted(by_check), "inputs": sorted(inputs), "payload": payload}]
+
+
+def junit_case(path):
+    """The one test case mav writes for a flow: its code, what it printed and its run."""
+    root = ET.parse(path).getroot()
+    case = next(root.iter("testcase"), None)
+    require(case is not None, "mav wrote a JUnit report without a test case")
+    run = next((p.get("value") for p in case.iter("property") if p.get("name") == "run"), None)
+    out = case.findtext("system-out") or ""
+    for tag in ("failure", "error"):
+        node = case.find(tag)
+        if node is not None:
+            return {"code": node.get("type") or tag, "run": run, "output": (node.text or "")[-2048:]}
+    if case.find("skipped") is not None:
+        return {"code": "flow_not_run", "run": run, "output": out[-2048:]}
+    return {"code": None, "run": run, "output": out[-2048:]}
+
+
+def field(text, name):
+    m = re.search(rf"\b{name}=(\d+)", text)
+    return int(m.group(1)) if m else 0
+
+
+def network_of(run_dir):
+    """Requests that reached a server and requests no recording answered, from mav's log."""
+    log = run_dir / "network-mock.jsonl"
+    if not log.is_file():
+        return None
+    reached, unmatched = [], []
+    for line in log.read_text(encoding="utf-8").splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("event") != "request":
+            continue
+        request = f'{event.get("method", "")} {event.get("url", "")}'.strip()
+        if event.get("reached_server"):
+            reached.append(request)
+        if event.get("type") == "unmatched":
+            unmatched.append(request)
+    return {"reached": reached[:20], "unmatched": unmatched[:20]}
+
+
+def screenshots(run_dir, flow):
+    """Copy the screenshots of a run next to Probata's other media, so the run folder can go."""
+    if not run_dir.is_dir():
+        return []
+    target = MEDIA / re.sub(r"[^\w.-]+", "_", flow) / run_dir.name
+    copied = []
+    for picture in sorted(run_dir.glob("*.png")) + sorted(run_dir.glob("steps/*.png")):
+        destination = target / picture.relative_to(run_dir)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(picture, destination)
+        copied.append(destination.as_posix())
+    return copied
+
+
+def run(task):
+    payload = task["payload"]
+    command, build = payload["command"], payload["build"]
+    env = {**os.environ, "MAV_RECORD_MOCKS": "none"}
+    if build:
+        done = subprocess.run(build, stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=sys.stderr, env=env)
+        require(done.returncode == 0, f"the build {build[0]} exited {done.returncode}: nothing recorded")
+    observed = {}
+    flows = sorted({f for files in payload["flows"].values() for f in files})
+    with tempfile.TemporaryDirectory(prefix="probata-mav-") as tmp:
+        for index, flow in enumerate(flows):
+            junit = Path(tmp) / f"{index}.xml"
+            # The first flow builds the app once, unless a build command did; the rest reuse it.
+            skip = ["--skip-build"] if build or index else []
+            argv = command + ["run", flow, "--record-mocks=none", "--junit", str(junit)] + skip
+            done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
+            sys.stderr.write(done.stderr[-4096:])
+            require(junit.is_file(), f"mav run {flow} exited {done.returncode} without a JUnit report: nothing recorded")
+            case = junit_case(junit)
+            if done.returncode == 0 and case["code"] is not None or done.returncode not in (0, 1):
+                raise ValueError(f"mav run {flow} exited {done.returncode} and its report says {case['code']}: nothing recorded")
+            if done.returncode == 1 and case["code"] is None:
+                case["code"] = "exit_status"
+            if case["code"] is not None and case["code"] not in FAILURES:
+                raise ValueError(f"mav could not run {flow} ({case['code']}): a failure of the simulator, "
+                                 "the build, the network redirector or mav, nothing recorded")
+            run_dir = Path(".mav/runs") / (case["run"] or "")
+            observed[flow] = {
+                "exit": done.returncode, "code": case["code"], "run": case["run"],
+                "skipped": field(case["output"], "skipped"),
+                "unmatched": field(case["output"], "mock_unmatched"),
+                "network": network_of(run_dir) if case["run"] else None,
+                "screenshots": screenshots(run_dir, flow) if case["run"] else [],
+            }
+    return {"flows": observed}
+
+
+def assess(task, observed):
+    payload = task["payload"]
+    flows = observed.get("flows")
+    require(isinstance(flows, dict), "invalid mav evidence")
+    results = []
+    for key in task["satisfies"]:
+        problems, artifacts = [], []
+        for flow in payload["flows"][key]:
+            seen = flows.get(flow)
+            require(isinstance(seen, dict), f"no evidence for {flow}")
+            artifacts += seen.get("screenshots", [])
+            network = seen.get("network") or {}
+            if seen["code"]:
+                problems.append(f"{flow} failed: {seen['code']}")
+            if seen["skipped"]:
+                problems.append(f"{flow} skipped {seen['skipped']} steps")
+            unmatched = seen["unmatched"] or len(network.get("unmatched", []))
+            if unmatched:
+                problems.append(f"{flow} made {unmatched} requests without a mock")
+            if network.get("reached"):
+                problems.append(f"{flow} reached a server: {', '.join(network['reached'][:5])}")
+            if payload["network"] == "mocked" and not seen["code"] and seen.get("network") is None:
+                problems.append(f"{flow} left no network log to show its requests were mocked")
+        results.append({"id": key, "passed": not problems, "artifacts": artifacts,
+                        "detail": "; ".join(problems) if problems else
+                        f"mav passed {', '.join(payload['flows'][key])} replaying its mocks"})
+    return results
+
+
+def main():
+    try:
+        req = json.load(sys.stdin)
+        require(isinstance(req, dict) and req.get("protocol") == PROTOCOL, f"expected {PROTOCOL}")
+        if req.get("request") == "evidence":
+            task = req["task"]
+            require(sorted(task["satisfies"]) == sorted(c["id"] for c in req["checks"]),
+                    "evidence does not belong to this task")
+            response = {"results": assess(task, req["evidence"])}
+        else:
+            tasks = resolve(req)
+            if req.get("request") == "resolve":
+                response = {"tasks": tasks}
+            elif req.get("request") == "run":
+                require(len(tasks) == 1 and req.get("task") == tasks[0], "task differs from the current resolution")
+                observed = run(tasks[0])
+                response = {"evidence": observed} if req.get("uses") == "mav/flow" else {"results": assess(tasks[0], observed)}
+            else:
+                raise ValueError("expected resolve or run")
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, ET.ParseError) as exc:
+        print(json.dumps({"protocol": PROTOCOL, "error": str(exc)}))
+        return 1
+    print(json.dumps({"protocol": PROTOCOL, **response}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

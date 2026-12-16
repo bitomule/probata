@@ -55,7 +55,7 @@ class Extensions(unittest.TestCase):
         self.tmp = Path(tmp.name)
         # Runfiles are links: give install the plain folders a developer has.
         self.sources = self.tmp / "sources"
-        for name in ("contract", "suite"):
+        for name in ("contract", "suite", "mav"):
             shutil.copytree(EXTENSIONS / name, self.sources / name, symlinks=False)
         self.root = self.tmp / "project"
         (self.root / "src").mkdir(parents=True)
@@ -158,6 +158,14 @@ class Extensions(unittest.TestCase):
         shutil.copytree(self.sources / "suite", self.root / "extensions" / "misnamed")
         listed = {e["folder"]: e for e in json.loads(self.cli(1, "extensions", "--json"))["extensions"]}
         self.assertIn("named `suite`", listed["misnamed"]["problem"])
+
+    # spec: extensions/extensions-check-more-than-bazel-tests/run-a-mav-flow/resolve-a-flow-with-what-it-replays [cli]
+    def test_the_mav_extension_installs_with_its_flow_capability(self):
+        self.assertIn("installed mav 1.0.0 in extensions/mav", self.cli(0, "install", str(self.sources / "mav")))
+        mav, = json.loads(self.cli(0, "extensions", "--json"))["extensions"]
+        flow, = mav["capabilities"]
+        self.assertEqual((mav["problem"], flow["uses"]), (None, "mav/flow"))
+        self.assertTrue(os.access(self.root / "extensions" / "mav" / "probata-mav", os.X_OK))
 
     # spec: extensions/projects-install-extensions-and-see-what-each-offers/configure-an-installed-capability [cli]
     def test_a_runner_configures_the_capability_its_method_uses(self):
