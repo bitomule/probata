@@ -19,6 +19,12 @@ rule "Programs can use Probata as a library" {
     verify: [unit]
   }
 
+  rule "Run the checks of one component" {
+    when: "A program runs the pending checks naming one component of a project that has others with pending or failing checks"
+    then: "Only that component's checks run and reach the ledger, with the fingerprints the whole project gives them; the other components' checks do not run, keep what their ledger held, and are still listed as left. A component the specs do not declare is refused before anything runs."
+    verify: [unit]
+  }
+
   rule "Write what it read" {
     when: "A program writes a spec it read in the canonical layout and reads it again"
     then: "Comments, Unicode and every meaning are kept, the canonical text is a fixed point, and a text that does not parse is refused rather than rewritten."

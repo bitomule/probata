@@ -17,8 +17,9 @@ pub enum Validation<'a> {
     #[default]
     List,
     /// Runs the pending checks of each method through its runner and records each pass; `all`
-    /// runs every check. `report` also writes the results for CI to that file.
-    Run { all: bool, report: Option<&'a Path> },
+    /// runs every check. `component` runs only the checks of that component, and the others stay
+    /// as they were. `report` also writes the results for CI to that file.
+    Run { all: bool, component: Option<&'a str>, report: Option<&'a Path> },
     /// Records the results of a trusted CI report.
     Import(&'a Path),
 }
@@ -47,7 +48,7 @@ impl Workspace {
     pub fn validate(&self, root: &Path, how: Validation) -> Result<Validated, String> {
         let runs = match how {
             Validation::List => vec![],
-            Validation::Run { all, report } => self.run_checks(root, all, report)?,
+            Validation::Run { all, component, report } => self.run_checks(root, all, component, report)?,
             Validation::Import(report) => methods::report::import(&verify::context(&self.model, root)?, report, self)?,
         };
         if !matches!(how, Validation::List) {
@@ -58,12 +59,15 @@ impl Workspace {
         Ok(Validated { runs, items: verify::validate(&cx)? })
     }
 
-    fn run_checks(&self, root: &Path, all: bool, report: Option<&Path>) -> Result<Vec<verify::FileRun>, String> {
+    fn run_checks(&self, root: &Path, all: bool, component: Option<&str>, report: Option<&Path>) -> Result<Vec<verify::FileRun>, String> {
+        if let Some(id) = component.filter(|id| !self.model.components.contains_key(*id)) {
+            return Err(format!("no component `{id}` in these specs"));
+        }
         let cx = verify::context(&self.model, root)?;
         let mut runs = vec![];
         if !self.model.runners.is_empty() {
             self.ensure_current()?;
-            runs.extend(methods::execute(&cx, all, self)?);
+            runs.extend(methods::execute(&cx, all, component, self)?);
         }
         if !self.model.runners.is_empty() || report.is_some() {
             self.ensure_current()?;

@@ -132,6 +132,52 @@ fn reading_runs_nothing_and_writes_nothing() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// spec: library/programs-can-use-probata-as-a-library/run-the-checks-of-one-component [unit]
+#[test]
+fn running_one_component_runs_only_its_checks() {
+    use std::os::unix::fs::PermissionsExt;
+    const RUNNER: &str = r#"#!/usr/bin/env python3
+import json, sys
+req = json.load(sys.stdin)
+ids = sorted(c["id"] for c in req["checks"])
+with open("asked.txt", "a") as f:
+    f.write("".join(i + "\n" for i in ids))
+reply = {"protocol": "probata.methods/1"}
+if req["request"] == "resolve":
+    reply["tasks"] = [{"id": "all", "satisfies": ids, "inputs": ["state.txt"], "payload": {}}]
+else:
+    reply["results"] = [{"id": i, "passed": not i.startswith("shipping/"), "detail": i} for i in ids]
+print(json.dumps(reply))
+"#;
+    let root = repo("one-component", &[
+        ("specs/billing.probata", "component billing;\n\nmethod unit;\n\nrunner unit \"tools/runner.py\" {\n  inputs: [\"state.txt\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks\"\n  then: \"it is paid\"\n  verify: [unit]\n}\n"),
+        ("specs/shipping.probata", "component shipping;\n\nrule \"Label\" {\n  when: \"a parcel leaves\"\n  then: \"its label carries the address\"\n  verify: [unit]\n}\n"),
+        ("src/refund_test.rs", "// spec: billing/refund [unit]\n"),
+        ("src/label_test.rs", "// spec: shipping/label [unit]\n"),
+        ("state.txt", "ok\n"),
+        ("tools/runner.py", RUNNER),
+    ]);
+    std::fs::set_permissions(root.join("tools/runner.py"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ws = read(&Source::Folder, &[root.join("specs")], &root).unwrap();
+
+    let refused = ws.validate(&root, crate::Validation::Run { all: false, component: Some("returns"), report: None });
+    assert!(refused.is_err_and(|e| e.contains("returns")));
+    assert!(!root.join("asked.txt").exists(), "a check ran for a component the specs do not declare");
+
+    let validated = ws.validate(&root, crate::Validation::Run { all: false, component: Some("billing"), report: None }).unwrap();
+    assert!(!validated.runs.is_empty() && validated.runs.iter().all(|r| r.passed), "{:?}", validated.runs.iter().map(|r| (&r.file, r.passed, &r.detail)).collect::<Vec<_>>());
+    let asked = std::fs::read_to_string(root.join("asked.txt")).unwrap();
+    assert!(asked.lines().all(|id| id.starts_with("billing/")), "{asked}");
+    assert!(root.join(".probata/ledger/billing").exists());
+    assert!(!root.join(".probata/ledger/shipping").exists(), "shipping's check reached the ledger");
+    let left: Vec<_> = validated.items.iter().filter(|i| i.method.as_deref() == Some("unit")).map(|i| i.subject.as_str()).collect();
+    assert_eq!(left, ["shipping/label"]);
+
+    let whole = ws.validate(&root, crate::Validation::Run { all: false, component: None, report: None }).unwrap();
+    assert!(whole.runs.iter().any(|r| !r.passed), "the whole project runs shipping's failing check");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // spec: library/programs-can-use-probata-as-a-library/write-what-it-read [unit]
 #[test]
 fn writing_back_keeps_comments_unicode_and_meaning() {

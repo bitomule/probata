@@ -39,7 +39,7 @@ out with `git worktree add` and validate that folder.
 |---|---|
 | `ws.check()` | The diagnostics `probata check` prints, with the warning about methods that run the same (`W113`). |
 | `ws.validate(&root, Validation::List)` | Every item not valid, as `probata validate --list` lists them. Runs nothing. |
-| `ws.validate(&root, Validation::Run { all, report })` / `ws.validate(&root, Validation::Import(report))` | Runs the pending checks through their runners, every check with `all` (or records a trusted CI report), writes each pass to the ledger, then lists what is left, as `probata validate` does. |
+| `ws.validate(&root, Validation::Run { all, component, report })` / `ws.validate(&root, Validation::Import(report))` | Runs the pending checks through their runners, every check with `all`, only those of one component with `component` (or records a trusted CI report), writes each pass to the ledger, then lists what is left in the whole project, as `probata validate` does. |
 | `ws.judge(&root, &JudgeArgs { … })` | Records a validator's judgement. |
 | `ws.status(&root)` | Every rule as passed, failed, stale or not verified. |
 | `ws.graph(&root, base)` / `ws.views(&root, only, base)` | `probata.graph/0` and `probata.views/0`, marked against a baseline when given. |

@@ -579,9 +579,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
     })
 }
 
-fn evaluations(cx: &Context) -> Result<Vec<Evaluation>, String> {
+fn evaluations(cx: &Context, only: Option<&str>) -> Result<Vec<Evaluation>, String> {
     let mut out = vec![];
-    for c in cx.model.components.values() {
+    for c in cx.model.components.values().filter(|c| only.is_none_or(|id| c.id == id)) {
         for r in c.rules.iter().filter(|r| r.methods().is_some()) {
             out.push(evaluate(cx, c, r)?);
         }
@@ -711,7 +711,7 @@ fn run(cx: &Context, d: &RunnerDecl, checks: &[Check], task: &Task, ws: &crate::
     ws.ensure_current()?;
     let fresh = verify::context(cx.model, &cx.root)?;
     fresh.memoize_hashes();
-    let now: BTreeMap<_, _> = evaluations(&fresh)?
+    let now: BTreeMap<_, _> = evaluations(&fresh, None)?
         .into_iter()
         .flat_map(|e| e.checks)
         .map(|(_, c, _)| (c.id, c.fp))
@@ -739,7 +739,7 @@ fn run(cx: &Context, d: &RunnerDecl, checks: &[Check], task: &Task, ws: &crate::
     Ok(results)
 }
 
-pub fn execute(cx: &Context, all: bool, ws: &crate::Workspace) -> Result<Vec<FileRun>, String> {
+pub fn execute(cx: &Context, all: bool, only: Option<&str>, ws: &crate::Workspace) -> Result<Vec<FileRun>, String> {
     // A previous delivery must not masquerade as the outcome of an interrupted run.
     let dir = cx.root.join(".probata/runs");
     let ignore = dir.join(".gitignore");
@@ -757,15 +757,15 @@ pub fn execute(cx: &Context, all: bool, ws: &crate::Workspace) -> Result<Vec<Fil
         std::fs::remove_dir_all(&pass).map_err(|e| e.to_string())?;
     }
     *cx.pass.borrow_mut() = Some(pass.clone());
-    let out = execute_pass(cx, all, ws);
+    let out = execute_pass(cx, all, only, ws);
     *cx.pass.borrow_mut() = None;
     let _ = std::fs::remove_dir_all(&pass);
     out
 }
 
-fn execute_pass(cx: &Context, all: bool, ws: &crate::Workspace) -> Result<Vec<FileRun>, String> {
+fn execute_pass(cx: &Context, all: bool, only: Option<&str>, ws: &crate::Workspace) -> Result<Vec<FileRun>, String> {
     let mut groups: BTreeMap<String, Vec<Check>> = BTreeMap::new();
-    for (name, c, valid) in evaluations(cx)?.into_iter().flat_map(|e| e.checks) {
+    for (name, c, valid) in evaluations(cx, only)?.into_iter().flat_map(|e| e.checks) {
         if all || !valid {
             groups.entry(name).or_default().push(c);
         }
