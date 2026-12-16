@@ -29,14 +29,14 @@ The project chooses how to run each method. The rule stays readable before any c
 Read the [design principles](docs/principles.md), [boundaries](docs/boundaries.md)
 and [reconstruction procedure](docs/contracts/rebuild.md).
 
-## Try 0.4.3 in a project
+## Try 0.5.0 in a project
 
-Download the [release](https://github.com/bitomule/probata/releases/tag/v0.4.3)
+Download the [release](https://github.com/bitomule/probata/releases/tag/v0.5.0)
 for Apple Silicon, or build from source with `cargo build --release --locked`:
 
 ```sh
-curl -fLO https://github.com/bitomule/probata/releases/download/v0.4.3/probata-darwin-arm64
-curl -fLO https://github.com/bitomule/probata/releases/download/v0.4.3/probata-darwin-arm64.sha256
+curl -fLO https://github.com/bitomule/probata/releases/download/v0.5.0/probata-darwin-arm64
+curl -fLO https://github.com/bitomule/probata/releases/download/v0.5.0/probata-darwin-arm64.sha256
 shasum -a 256 -c probata-darwin-arm64.sha256 && install -m 755 probata-darwin-arm64 ~/.local/bin/probata
 ```
 
