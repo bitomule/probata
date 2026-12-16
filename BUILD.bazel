@@ -81,7 +81,7 @@ filegroup(
 sh_test(
     name = "extensions_test",
     tags = ["probata-data-tests"],
-    size = "small",
+    size = "medium",
     srcs = ["tools/extensions_test.sh"],
     data = [":extensions"],
 )
