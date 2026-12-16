@@ -1,0 +1,127 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "7c3347e6b8b141507a45aec5c728baaf",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": ".gitignore",
+          "digest": "4b671892f34c6b6ddec816fe070dd531"
+        },
+        {
+          "role": "implementation",
+          "id": "docs/README.md",
+          "digest": "cfb21fe368d13f6397457bd7f581f26a"
+        },
+        {
+          "role": "implementation",
+          "id": "docs/boundaries.md",
+          "digest": "a35f7218372acb342be592ce9f267875"
+        },
+        {
+          "role": "implementation",
+          "id": "docs/context.md",
+          "digest": "cb33737d9f0eec51bf3050a2c9993047"
+        },
+        {
+          "role": "implementation",
+          "id": "docs/contracts/language.md",
+          "digest": "6e2597da94ac001b3bbbfd9a0fc4c99c"
+        },
+        {
+          "role": "implementation",
+          "id": "docs/contracts/projections.md",
+          "digest": "b12cb4b9ee7aac7545e60e2f35e80370"
+        },
+        {
+          "role": "implementation",
+          "id": "docs/contracts/rebuild.md",
+          "digest": "f044a127f9037b315bbf7f0b90d09ad8"
+        },
+        {
+          "role": "implementation",
+          "id": "docs/library.md",
+          "digest": "6fb286f368bfc27d16e44b59475ceeba"
+        },
+        {
+          "role": "implementation",
+          "id": "docs/method-protocol.md",
+          "digest": "d62de573de5fa5f5c6c978e8d674a5c2"
+        },
+        {
+          "role": "implementation",
+          "id": "docs/principles.md",
+          "digest": "9811937af14fdd5f33289c83a069af49"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "f176d04fef38bab0e01ac41bfd5b7078"
+        },
+        {
+          "role": "method",
+          "id": "cli",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/extension.json",
+          "digest": "3b4f8d6e2347d50b60385f39998bd75c"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
+        },
+        {
+          "role": "selector",
+          "id": ".bazelignore",
+          "digest": "baa729fde44083bb15251a05d8df6913"
+        },
+        {
+          "role": "selector",
+          "id": ".bazelrc",
+          "digest": "c4012614d3d13534a01f8cf2cadaf792"
+        },
+        {
+          "role": "selector",
+          "id": ".bazelversion",
+          "digest": "026b821205f90f97817ce58292c3b4ef"
+        },
+        {
+          "role": "selector",
+          "id": "BUILD.bazel",
+          "digest": "e9a3201a1fa8fe4d6279b5c06f33d71f"
+        },
+        {
+          "role": "selector",
+          "id": "MODULE.bazel",
+          "digest": "83d62de33c3dad2d81a83c6a9940ea12"
+        },
+        {
+          "role": "selector",
+          "id": "MODULE.bazel.lock",
+          "digest": "7ce319c2fefa1e9510e881d5dfee76b9"
+        },
+        {
+          "role": "selector",
+          "id": "examples/shop/BUILD.bazel",
+          "digest": "c2f988f6ec20bb242feaf24d6d9ad45e"
+        },
+        {
+          "role": "test",
+          "id": "tools/specs_test.sh",
+          "digest": "f8912ffe38afe35155a48cf7d17f5deb"
+        }
+      ]
+    }
+  ]
+}

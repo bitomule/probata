@@ -1,0 +1,117 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "0ddf698f5e14a526ec0fa0d5a5574c5c",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": "docs/contracts/clients.md",
+          "digest": "7a7f0219979889eb1c6a4119186ccdb0"
+        },
+        {
+          "role": "implementation",
+          "id": "editors/vscode/README.md",
+          "digest": "489bb195622f6b3d3fcf867d1e20f2f7"
+        },
+        {
+          "role": "implementation",
+          "id": "editors/vscode/extension.js",
+          "digest": "e619f8ae76f4584538e18e58a6d56df7"
+        },
+        {
+          "role": "implementation",
+          "id": "renderers/web/README.md",
+          "digest": "947f1b27e5b24ee85a62492c333ca0a4"
+        },
+        {
+          "role": "implementation",
+          "id": "renderers/web/index.html",
+          "digest": "635a6b22b6bed7dfb4517b767627042f"
+        },
+        {
+          "role": "implementation",
+          "id": "renderers/web/review.html",
+          "digest": "2b5ce8bd8478a7f3e0a8bf189062ec89"
+        },
+        {
+          "role": "implementation",
+          "id": "skills/probata-validation/SKILL.md",
+          "digest": "5c8f8aacf38f62b6989aae505e2c9534"
+        },
+        {
+          "role": "implementation",
+          "id": "src/lsp.rs",
+          "digest": "40df052584ec66c2f6f9e52159789c70"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "382e9fef87933f1d51c4365c37a4381f"
+        },
+        {
+          "role": "method",
+          "id": "cli",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/extension.json",
+          "digest": "3b4f8d6e2347d50b60385f39998bd75c"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
+        },
+        {
+          "role": "selector",
+          "id": ".bazelignore",
+          "digest": "baa729fde44083bb15251a05d8df6913"
+        },
+        {
+          "role": "selector",
+          "id": ".bazelrc",
+          "digest": "c4012614d3d13534a01f8cf2cadaf792"
+        },
+        {
+          "role": "selector",
+          "id": ".bazelversion",
+          "digest": "026b821205f90f97817ce58292c3b4ef"
+        },
+        {
+          "role": "selector",
+          "id": "BUILD.bazel",
+          "digest": "e9a3201a1fa8fe4d6279b5c06f33d71f"
+        },
+        {
+          "role": "selector",
+          "id": "MODULE.bazel",
+          "digest": "83d62de33c3dad2d81a83c6a9940ea12"
+        },
+        {
+          "role": "selector",
+          "id": "MODULE.bazel.lock",
+          "digest": "7ce319c2fefa1e9510e881d5dfee76b9"
+        },
+        {
+          "role": "selector",
+          "id": "examples/shop/BUILD.bazel",
+          "digest": "c2f988f6ec20bb242feaf24d6d9ad45e"
+        },
+        {
+          "role": "test",
+          "id": "tools/clients_contract_test.sh",
+          "digest": "36bec05d9c573769acd75cf92364df54"
+        }
+      ]
+    }
+  ]
+}
