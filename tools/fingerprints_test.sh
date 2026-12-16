@@ -238,5 +238,82 @@ class Fingerprints(unittest.TestCase):
         self.assertEqual(self.cli(0, "validate", "--list"), before)
 
 
+PACKAGED = '''component shop;
+
+method unit uses pk/test;
+
+rule "Total" {
+  when: "a basket is checked out"
+  then: "the total includes every item"
+  verify: [unit]
+}
+'''
+DESCRIPTOR = {"name": "pk", "version": "1.0.0", "description": "A package", "protocol": "probata.methods/1",
+              "capabilities": {"test": {"description": "Runs tests", "resolve": "resolve", "run": "run",
+                                        "evidence": "evidence", "selectors": ["build/"]}}}
+OPERATION = '''#!/usr/bin/env python3
+import json, sys
+q = json.load(sys.stdin)
+ids = sorted(c["id"] for c in q["checks"])
+reply = {"protocol": q["protocol"]}
+if q["request"] == "resolve":
+    reply["tasks"] = [{"id": "job", "satisfies": ids, "payload": {}}]
+elif q["request"] == "run":
+    reply["evidence"] = {}
+else:
+    reply["results"] = [{"id": i, "passed": True, "detail": "fixture"} for i in ids]
+print(json.dumps(reply))
+'''
+
+
+class Unclaimed(unittest.TestCase):
+    """An extension method in a project where most files belong to nobody."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        files = {
+            "specs/shop.probata": PACKAGED, "extensions/pk/extension.json": json.dumps(DESCRIPTOR),
+            "build/BUILD": "suite\n", "tests/shop_test.rs": "// spe" + "c: shop/total [unit]\nfn total() {}\n",
+            "src/total.rs": "// " + "implements: shop/total\npub fn total() {}\n",
+            "README.md": "Shop\n", "src/free.rs": "pub fn free() {}\n",
+        }
+        files.update({f"vendor/lib{n}.rs": f"pub fn f{n}() {{}}\n" for n in range(50)})
+        for op in ("resolve", "run", "evidence"):
+            files[f"extensions/pk/{op}"] = OPERATION
+        for path, text in files.items():
+            p = self.root / path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+            if path.startswith("extensions/pk/") and not path.endswith(".json"):
+                p.chmod(0o755)
+        Fingerprints.cli(self, 1, "validate")
+        Fingerprints.cli(self, 0, "judge", "shop/total", "met", "--kind", "adequate", "--reasoning", "r", "--nearest-wrong", "w")
+        Fingerprints.cli(self, 0, "validate", "--list")
+
+    def pending(self):
+        return Fingerprints.pending(self)
+
+    # spec: verification/results-say-what-they-rest-on/a-file-nobody-claims-changes-no-check [cli]
+    def test_a_file_nobody_claims_is_in_no_entry(self):
+        ledger = self.root / ".probata/ledger/shop"
+        for f in ledger.rglob("*.json"):
+            ids = {i["id"] for i in json.loads(f.read_text())["entries"][0]["inputs"]}
+            self.assertFalse({"README.md", "src/free.rs", "vendor/lib0.rs"} & ids, (f, ids))
+        check = json.loads((ledger / "methods/total/unit.json").read_text())["entries"][0]["inputs"]
+        self.assertEqual({(i["role"], i["id"]) for i in check if i["role"] in ("test", "implementation", "selector")},
+                         {("test", "tests/shop_test.rs"), ("implementation", "src/total.rs"), ("selector", "build/BUILD")})
+
+    # spec: verification/results-say-what-they-rest-on/a-file-nobody-claims-changes-no-check [cli]
+    def test_editing_adding_or_removing_a_file_nobody_claims_reopens_nothing(self):
+        (self.root / "src/free.rs").write_text("pub fn free() -> u8 { 1 }\n")
+        (self.root / "vendor/new.rs").write_text("pub fn new() {}\n")
+        (self.root / "vendor/lib1.rs").unlink()
+        self.assertEqual(self.pending(), [])
+        (self.root / "build/BUILD").write_text("suite and more\n")
+        self.assertEqual(self.pending(), [("test", "shop/total")])
+
+
 unittest.main(argv=["fingerprints"], verbosity=2)
 PY

@@ -655,7 +655,7 @@
     }
   },
   {
-    "about": "A method of an installed package: its files are the roles `package`, the files its selectors match are `shared` (but not what an `implement\u0073:` mark assigns to a unit); the selection of the adequate review is H(J([uses, run, config])) and the config of the method is {\"uses\": ..., \"config\": the runner's settings sent to the extension}.",
+    "about": "A method of an installed package: its files are the roles `package`, the files its selectors match are `selector`, and a file that no mark claims and no selector matches (`docs/readme.md`, `lib/free.rs`) is in no entry; the selection of the adequate review is H(J([uses, run, config])) and the config of the method is {\"uses\": ..., \"config\": the runner's settings sent to the extension}.",
     "entries": [
       {
         "fingerprint": "5ef53c965aba29a0a4cef95708d071ef",
@@ -750,7 +750,7 @@
         "ledger": "app/adequate/works.json"
       },
       {
-        "fingerprint": "b1e064acbc872690660932bbe3eaafcb",
+        "fingerprint": "df729702799237cc107c70a2f6ec2e79",
         "inputs": [
           {
             "digest": "e9aa2dfa20d2a7622354ec89715f85db",
@@ -800,42 +800,7 @@
           {
             "digest": "a9590b75530a24ee59decf54302b096a",
             "id": "checks/sel.rs",
-            "role": "shared"
-          },
-          {
-            "digest": "cefe475939d15788b8bb79685fee49f6",
-            "id": "docs/readme.md",
-            "role": "shared"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/evidence",
-            "role": "shared"
-          },
-          {
-            "digest": "c01cad7b3aaaac4c5a8bbc9e7c02e007",
-            "id": "extensions/pk/extension.json",
-            "role": "shared"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/resolve",
-            "role": "shared"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/run",
-            "role": "shared"
-          },
-          {
-            "digest": "8c829e93a07ce9a52891d2cd979f4957",
-            "id": "lib/free.rs",
-            "role": "shared"
-          },
-          {
-            "digest": "a25e1f5dcbbbac7557915514e71157a7",
-            "id": "tests/app.rs",
-            "role": "shared"
+            "role": "selector"
           },
           {
             "digest": "a25e1f5dcbbbac7557915514e71157a7",
@@ -846,7 +811,7 @@
         "ledger": "app/methods/second/unit.json"
       },
       {
-        "fingerprint": "e8533b102e87c33876b0a8797c95c48d",
+        "fingerprint": "023dc98c234037719d11e7b9ec489873",
         "inputs": [
           {
             "digest": "9d236d2b892ababae57721e485deb79f",
@@ -896,42 +861,7 @@
           {
             "digest": "a9590b75530a24ee59decf54302b096a",
             "id": "checks/sel.rs",
-            "role": "shared"
-          },
-          {
-            "digest": "cefe475939d15788b8bb79685fee49f6",
-            "id": "docs/readme.md",
-            "role": "shared"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/evidence",
-            "role": "shared"
-          },
-          {
-            "digest": "c01cad7b3aaaac4c5a8bbc9e7c02e007",
-            "id": "extensions/pk/extension.json",
-            "role": "shared"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/resolve",
-            "role": "shared"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/run",
-            "role": "shared"
-          },
-          {
-            "digest": "8c829e93a07ce9a52891d2cd979f4957",
-            "id": "lib/free.rs",
-            "role": "shared"
-          },
-          {
-            "digest": "a25e1f5dcbbbac7557915514e71157a7",
-            "id": "tests/app.rs",
-            "role": "shared"
+            "role": "selector"
           },
           {
             "digest": "a25e1f5dcbbbac7557915514e71157a7",

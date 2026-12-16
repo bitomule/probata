@@ -144,12 +144,13 @@ multi-method example, including invalid plans and two digest vectors. Use
 [the Bazel adapter](../extensions/bazel/README.md) for target-level evidence.
 Use the suite runner's JUnit mode when test-level identities are available.
 
-## Selection and shared inputs
+## Selection and inputs
 
 Both `inputs` and `selectors` accept arrays of project-relative patterns.
 A matched selector affects both the test result and the review, since a
-file such as BUILD.bazel can change which tests run. Ordinary shared inputs
-only affect execution. The host checks both lists against the files that count.
+file such as BUILD.bazel can change which tests run. A plain input only
+affects execution. A file that neither list matches, no mark claims and no
+package owns is not an input. The host checks both lists against the files that count.
 The runner receives neither list. Executable name, bytes, remaining settings,
 linked files and any linked decisions also participate in the review.
 
