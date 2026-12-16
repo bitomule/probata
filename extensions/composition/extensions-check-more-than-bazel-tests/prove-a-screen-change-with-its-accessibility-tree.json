@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "d212ffd02d931576f83ca848c00063e5",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "child",
+          "id": "extensions/extensions-check-more-than-bazel-tests/prove-a-screen-change-with-its-accessibility-tree/capture-the-base-and-the-branch-in-one-work-tree",
+          "digest": "e76f72b33fe5cd76afea6a51a42bb3300fb5016faf15b99d67c296f34f36598d"
+        },
+        {
+          "role": "child",
+          "id": "extensions/extensions-check-more-than-bazel-tests/prove-a-screen-change-with-its-accessibility-tree/decide-from-the-trees-alone-again-on-a-new-base",
+          "digest": "298f25f81f0bd9cb1133087cf95786c0648f9ea6dab451ad850bcf1169509f5b"
+        },
+        {
+          "role": "child",
+          "id": "extensions/extensions-check-more-than-bazel-tests/prove-a-screen-change-with-its-accessibility-tree/read-the-tree-and-the-lines-a-rule-expects",
+          "digest": "3e8db3292994a6c082b027a6bb8cf54a1d3f478630133228ce4a4fdd938d0a97"
+        },
+        {
+          "role": "parent",
+          "id": "rule",
+          "digest": "e96ef87427b956afef8d207dd60fa95d52940a5097cce3512859dc697d5ba8da"
+        }
+      ]
+    }
+  ]
+}
