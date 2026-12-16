@@ -96,6 +96,19 @@ sh_test(
     data = [":probata"],
 )
 
+# Eight clones write the ledger at the same moment and no result is lost. The same script with 40
+# clones is run by hand: tools/ledger_contention.sh 40 (docs/ledger-contention.md).
+sh_test(
+    name = "ledger_contention_test",
+    size = "medium",
+    srcs = ["tools/ledger_contention.sh"],
+    args = [
+        "8",
+        "$(rootpath :probata)",
+    ],
+    data = [":probata"],
+)
+
 # The specs of the examples must pass `probata check`.
 sh_test(
     name = "examples_test",

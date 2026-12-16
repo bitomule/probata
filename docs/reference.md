@@ -547,10 +547,10 @@ probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
 probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
-probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline]
-probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [--offline] [specs…]
-probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--root dir] [--offline] [specs…]
-probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [--offline] [specs…]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline | --no-share]
+probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
+probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [--offline | --no-share] [specs…]
 probata extensions [--root dir] [--json]
 probata install <folder> [--root dir] [--replace]
 probata status [specs…] [--root dir] [--json] [--strict]
@@ -685,13 +685,16 @@ relative to `--root`.
 ### `validate`
 
 ```text
-probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline | --no-share]
 ```
 
 Unless `--list` is given, first reads the remote's ledger (§14, *The ledger in git*), so a check a
 teammate already passed is not pending; at the end it shares what it recorded. `--offline` (or
-`PROBATA_OFFLINE=1`) skips both. `judge` and `rename` share what they record the same way and take
-`--offline` too.
+`PROBATA_OFFLINE=1`) skips both. `--no-share` (or `PROBATA_NO_SHARE=1`), for a CI whose token can
+only read, reads the remote's ledger but never pushes: what the command records stays in the local
+ref, where later commands of the same clone read it, and one line on stderr says nothing was
+pushed. `judge` and `rename` share what they record the same way and take `--offline` and
+`--no-share` too.
 
 Runs the pending `test` checks through their runners (see [Running checks](#running-checks)), then
 lists every item that is still not valid at the current fingerprints (§14), as one round of work:
@@ -1215,8 +1218,9 @@ the whole of `.probata/` out of git.
   artifact the runner reported; for a capture or video judgment, `<path> <digest>` of each
   evidence file it judged; empty for any other judgement.
 - Only fingerprints: no dates, no names, no free text.
-- Each file keeps the last 32 fingerprints: every branch writes the same ledger, and the passes of
-  many branches must not push out the one of the main branch. A new verdict at a fingerprint
+- Each file keeps the last 64 fingerprints: every branch writes the same ledger, and the passes of
+  many branches must not push out the one of the main branch (40 branches at once keep it:
+  [ledger contention](ledger-contention.md)). A new verdict at a fingerprint
   already listed replaces the earlier one.
 - The newest entry keeps `inputs`: what its fingerprint was computed from, each a `role`, an `id` (a
   path, a name, a reference, or `rule` for the unit itself) and a `digest`, never content. Older
@@ -1343,18 +1347,31 @@ squash, a rebase or `git clean -fdx` loses nothing.
   branches are never touched, and no hook runs.
 - **Sharing**, at the end of a command that wrote: fetch the remote's ref into its copy, join the
   two (below), push fast-forward (`git push --no-verify <remote> <commit>:refs/probata/ledger`);
-  when the remote moved in between, fetch, join and push again, up to 3 times. It never forces.
+  when the remote moved in between, wait a random time (half to all of a ceiling that starts at
+  50 ms and doubles, up to 1 s), then fetch, join and push again, up to 8 times: under 5 s of
+  waiting in all. It never forces. A write that still did not get through keeps its result for the
+  next write ([ledger contention](ledger-contention.md) measures it with 40 clones at once).
   `validate`, before it runs checks, also fetches, so what a teammate passed does not run again.
 - **Without the network or permission** (offline, a fork, a read-only token) a write says so on
   stderr, keeps its commit in this clone and shares it with the next write; the command does not
   fail for it. `--offline` or `PROBATA_OFFLINE=1` keeps every write in the clone.
+- **Read-only** (`--no-share` or `PROBATA_NO_SHARE=1`): fetch as usual, commit to the local ref,
+  never push, and say so in one line on stderr. `status` with `PROBATA_NO_SHARE=1` does not count
+  those files as waiting to be shared.
 - The first fetch adds `+refs/probata/ledger:refs/probata/remotes/<remote>/ledger` to the clone's
   `remote.<remote>.fetch`, so a plain `git fetch` brings the teammates' passes from then on. Until a
   clone has read the remote's ledger, `status` says so.
-- In CI, `probata validate` needs no other step. With `contents: write` it shares its passes;
-  without, it only reads them, and that does not fail the job.
-- Anyone who can push can write the ref, as anyone could commit the ledger before; branch
-  protection rules do not cover it.
+- In CI, give the job `contents: read` only (`permissions: contents: read` in GitHub Actions; the
+  token a CI app such as Bitrise gives each build already is) and run
+  `PROBATA_NO_SHARE=1 probata validate`. It reads the teammates' passes, runs what is not covered
+  and pushes nothing.
+- Why the CI should not write: no git host scopes a token to one ref, branch rulesets cover
+  branches and tags but not `refs/probata/*`, and whoever can write the ref can record a pass that
+  never happened. Anyone who can push can write it, as anyone could commit the ledger before.
+- What that costs: the CI's passes are not shared, so developers validate before they open a pull
+  request. To reuse a CI run anyway, the CI writes `validate --report` as an artifact and a
+  developer imports it with `validate --import` (see the method protocol); the CI still writes
+  nothing.
 
 ### Joining two versions
 

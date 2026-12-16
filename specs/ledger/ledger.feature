@@ -15,12 +15,17 @@ Feature: Ledger
     @cli
     Scenario: Writing shares the ledger
       When A command that records results ends in a clone with a remote, and another clone pushed to the same ledger in between
-      Then Fetch the remote's ledger, join it file by file against their common base, commit with a compare-and-swap of the local ref and push fast-forward. When the remote moved again, fetch, join and push again, three times at most, never forced. Before it runs checks, validate reads the remote's ledger, so what a teammate passed does not run again.
+      Then Fetch the remote's ledger, join it file by file against their common base, commit with a compare-and-swap of the local ref and push fast-forward. When the remote moved again, fetch, join and push again after a random wait that grows with each try, up to a second, eight times at most, never forced. Before it runs checks, validate reads the remote's ledger, so what a teammate passed does not run again.
 
     @cli
     Scenario: A write without the network keeps its result
       When The remote cannot be reached or refuses the push, or the command runs with --offline or PROBATA_OFFLINE=1
       Then Say so on stderr, keep the commit in this clone and share it with the next write. The command does not fail for it.
+
+    @cli
+    Scenario: A read-only clone reads but never pushes
+      When A command that records results runs with --no-share or PROBATA_NO_SHARE=1, as in a CI whose token can only read
+      Then Fetch the remote's ledger first, so what a teammate passed does not run again, and commit what the command records to the local ref only, so later commands of the same clone read it. Never try to push, say so in one line on stderr, and do not let status count those files as waiting to be shared. The command does not fail for it.
 
     @cli
     Scenario: Reading needs no network
@@ -42,7 +47,7 @@ Feature: Ledger
     @unit @cli
     Scenario: Keep recent passes from both branches
       When Two clones recorded passes in the same ledger file since their common base
-      Then Alternate entries from the two histories, starting with ours and reading each newest first. Keep the first thirty-two distinct fingerprints at most, so the passes of many branches do not push out the one of the main branch.
+      Then Alternate entries from the two histories, starting with ours and reading each newest first. Keep the first sixty-four distinct fingerprints at most, so the passes of many branches do not push out the one of the main branch.
 
     @unit @cli
     Scenario: A rejection survives a conflicting approval

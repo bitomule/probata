@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 /// Every branch writes the same ledger: enough fingerprints that the passes of many branches do
 /// not push out the one of the main branch.
-pub const KEEP: usize = 32;
+pub const KEEP: usize = 64;
 pub const FORMAT: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -394,10 +394,10 @@ mod tests {
 
     // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [unit]
     #[test]
-    fn entries_join_alternating_newest_first_and_keep_thirty_two() {
+    fn entries_join_alternating_newest_first_and_keep_sixty_four() {
         assert_eq!(fps(&join_judged(&s(&["a2", "a1", "base"]), &s(&["b1", "base"]))), ["a2", "b1", "a1", "base"]);
-        assert_eq!(KEEP, 32);
-        let many: Vec<String> = (0..40).map(|i| format!("x{i}")).collect();
+        assert_eq!(KEEP, 64);
+        let many: Vec<String> = (0..70).map(|i| format!("x{i}")).collect();
         let m: Vec<&str> = many.iter().map(String::as_str).collect();
         assert_eq!(join_judged(&s(&m), &s(&[])).entries.len(), KEEP);
     }

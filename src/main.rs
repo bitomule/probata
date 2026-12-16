@@ -27,20 +27,22 @@ usage:
   probata coverage [specs…] [--root dir] [--json]
                                 which artifacts cite which rules, and the deletion test over the files
                                 that count under --root (default: .)
-  probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline]
+  probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline | --no-share]
                                 run the pending checks a runner can do and write a pass to the ledger for each
                                 that passes, then list every item still not valid: checks that failed or have
                                 no test, rules to judge (0 clean, 1 pending or failed, 2 unreadable); --list
                                 runs nothing, --all runs every check; --report and --import exchange method
                                 results with CI, never judgements or media. In git the ledger is the ref
-                                refs/probata/ledger: a write fetches the remote's, joins it and pushes, and
-                                --offline (or PROBATA_OFFLINE=1) keeps it in this clone
-  probata rename <c/rule> (--title TEXT | --to <c/rule>) [specs…] [--root dir] [--offline]
+                                refs/probata/ledger: a write fetches the remote's, joins it and pushes;
+                                --offline (or PROBATA_OFFLINE=1) keeps it in this clone, and --no-share
+                                (or PROBATA_NO_SHARE=1, for a CI that can only read) reads the remote's
+                                but never pushes
+  probata rename <c/rule> (--title TEXT | --to <c/rule>) [specs…] [--root dir] [--offline | --no-share]
                                 give a rule a new title, or, after moving it in its spec, its new reference;
                                 rewrites the marks and [[references]] to it and its children and moves their
                                 ledger files, so what passed stays passed
-  probata judge <c/rule> <met|unmet> --kind composition --reasoning TEXT --nearest-wrong TEXT [--json] [--offline]
-  probata judge <c/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--offline]
+  probata judge <c/rule> <met|unmet> --kind composition --reasoning TEXT --nearest-wrong TEXT [--json] [--offline | --no-share]
+  probata judge <c/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--offline | --no-share]
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata judge <c/rule> <met|unmet> --kind adequate --reasoning TEXT --nearest-wrong TEXT [--json]
                                 check on demand that a rule's passing tests really check it: prints the verdict,
@@ -293,10 +295,14 @@ fn verification(ws: &Workspace, root: &Path) -> Result<(), ExitCode> {
     })
 }
 
-/// `--offline`: what this command writes stays in this clone.
+/// `--offline`: what this command writes stays in this clone. `--no-share`: it reads the remote's
+/// ledger but never pushes to it.
 fn offline(on: &[String]) {
     if on.iter().any(|o| o == "--offline") {
         ledger::store::set_offline(true);
+    }
+    if on.iter().any(|o| o == "--no-share") {
+        ledger::store::set_no_share(true);
     }
 }
 
@@ -307,7 +313,7 @@ fn root_and_specs(opts: &[(String, String)], pos: &[String]) -> (PathBuf, Vec<Pa
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &["--json", "--offline"]);
+    let (opts, on, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &["--json", "--offline", "--no-share"]);
     offline(&on);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
@@ -349,7 +355,7 @@ fn cmd_judge(args: &[String]) -> ExitCode {
 }
 
 fn cmd_validate(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--report", "--import"], &["--json", "--why", "--list", "--all", "--offline"]);
+    let (opts, on, pos) = options(args, &["--root", "--report", "--import"], &["--json", "--why", "--list", "--all", "--offline", "--no-share"]);
     offline(&on);
     let why = on.iter().any(|o| o == "--why");
     let json = on.iter().any(|o| o == "--json");
@@ -566,7 +572,7 @@ fn cmd_context(args: &[String]) -> ExitCode {
 }
 
 fn cmd_rename(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--title", "--to"], &["--offline"]);
+    let (opts, on, pos) = options(args, &["--root", "--title", "--to"], &["--offline", "--no-share"]);
     offline(&on);
     let value = |flag: &str| opts.iter().find(|(f, _)| f == flag).map(|(_, v)| v.clone());
     let target = match (value("--title"), value("--to")) {
