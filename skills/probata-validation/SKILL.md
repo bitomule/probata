@@ -5,7 +5,7 @@ description: Validate a change against Probata specs as an independent reviewer.
 
 # Validate work against its specs
 
-Use this skill as an independent reviewer. If you wrote the change, disclose it and hand the review to someone else. Probata does not enforce reviewer identity. The spec defines the expected behaviour. Never edit code, tests or specs during validation. Never edit the ledger by hand. Read the actual assertions and open the evidence before judging.
+Use this skill as an independent reviewer. If you wrote the change, disclose it and hand the review to someone else. Probata does not enforce reviewer identity. The spec defines the expected behaviour: the `.feature` files under `specs/`, with the project's `probata.toml` (methods and runners), each component's `<name>.toml` (dependencies, machines, terms) and its `adr/` decisions. Never edit code, tests or specs during validation. Never edit the ledger by hand. Read the actual assertions and open the evidence before judging.
 
 ## Read the work list
 
@@ -49,7 +49,7 @@ probata judge <reference> <met|unmet> --kind composition --reasoning "<which chi
 
 ## Review adequacy on demand
 
-Adequacy, whether a rule's passing tests really check it, is never a validation item and is never recorded: validation does not wait for it. Review it when you are asked to check a specific rule or machine event. `probata context --component <id>` lists each rule's tests under `proof.evidence`. Read its full spec and every listed test, including the runner selection and the cited lines. For a rule with `verify: [unit, e2e]` wait until both methods pass: the review is refused before. Assess the evidence together: whether the combined evidence of the required methods demonstrates the rule, whatever the project named them. The methods may complement each other. Give one verdict per rule, even if one test target covers many rules.
+Adequacy, whether a rule's passing tests really check it, is never a validation item and is never recorded: validation does not wait for it. Review it when you are asked to check a specific rule or machine event. `probata context --component <id>` lists each rule's tests under `proof.evidence`. Read its full spec and every listed test, including the runner selection and the cited lines. For a scenario tagged `@unit @e2e` wait until both methods pass: the review is refused before. Assess the evidence together: whether the combined evidence of the required methods demonstrates the rule, whatever the project named them. The methods may complement each other. Give one verdict per rule, even if one test target covers many rules.
 
 Check the trigger and outcome against assertions, boundaries and plausible counterexamples. A free-shipping test with a basket of €60 alone would accept free shipping for every basket. For a machine event inspect every source state, guard and destination.
 

@@ -222,7 +222,7 @@
         "usagesDigest": "ZEXKyQr2VdCA5JzavRIaE4MvMkEeMgrH2sSvFwyMVEg=",
         "recordedFileInputs": {
           "@@//Cargo.lock": "ff913450e0d9d64e62b4b325ac8c39a16c0bb3cc18db839bd299281f18fa717b",
-          "@@//Cargo.toml": "e7c0cd1cda06eed7d9c8e6b1211acfd5b39425c0b7487a533e3319e73d3928d7"
+          "@@//Cargo.toml": "a9b287b6e3b0333d7052b7420f2c9c302a3c892ab552ab6cdca54e8953c6bbf5"
         },
         "recordedDirentsInputs": {},
         "envVariables": {

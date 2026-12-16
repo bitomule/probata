@@ -5,18 +5,25 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::verify::tests::{repo, stage};
-use crate::{Source, Workspace, baseline, format, lint, merge_ledger, read};
+use crate::{Source, Workspace, baseline, merge_ledger, read};
 
-const BILLING: &str = "# Refunds, in plain words: «reembolso» is a refund.\ncomponent billing;\n\nmethod unit;\nmethod manual;\n\nrunner unit \"tools/marker.sh\";\n\nrule \"Reembolso rápido\" {\n  when: \"un comprador pide el reembolso\"\n  then: \"se paga en 48 horas — sin excepciones\"\n  verify: [unit]\n}\n";
+const BILLING: &str = "# Refunds, in plain words: «reembolso» is a refund.\nFeature: Billing\n\n  @unit\n  Scenario: Reembolso rápido\n    When un comprador pide el reembolso\n    Then se paga en 48 horas — sin excepciones\n";
 
-const ORDERS: &str = "component orders;\n\n# A lost order cannot be reached: W104 on purpose.\nmachine Order {\n  verify: [unit];\n  states placed*, paid, lost;\n  pay: placed -> paid;\n}\n";
+const ORDERS: &str = "Feature: Orders\n";
+
+/// A machine with a state nobody reaches: W104 on purpose.
+const ORDERS_MACHINE: &str = "[machine.Order]\nverify = [\"unit\"]\nstates = [\"placed*\", \"paid\", \"lost\"]\ntransitions = [{ event = \"pay\", from = \"placed\", to = \"paid\" }]\n";
+
+const METHODS: &str = "[method.unit]\n\n[method.manual]\n\n[runner.unit]\npath = \"tools/marker.sh\"\n";
 
 const MARKER: &str = "#!/bin/sh\ntouch \"$(dirname \"$0\")/../ran\"\n";
 
 fn project(name: &str) -> PathBuf {
     let root = repo(name, &[
-        ("specs/billing.probata", BILLING),
-        ("specs/orders.probata", ORDERS),
+        ("specs/probata.toml", METHODS),
+        ("specs/billing.feature", BILLING),
+        ("specs/orders.feature", ORDERS),
+        ("specs/orders.toml", ORDERS_MACHINE),
         ("src/refund.rs", "fn refund() {}\n"),
         ("tools/marker.sh", MARKER),
     ]);
@@ -58,14 +65,16 @@ fn a_folder_a_commit_and_proposed_files_read_the_same() {
     assert!(folder.errors().next().is_none());
     assert_eq!(seen(&folder), seen(&read(&Source::Commit("HEAD"), &specs, &root).unwrap()));
 
-    let billing = root.join("specs/billing.probata").display().to_string();
-    let orders = root.join("specs/orders.probata").display().to_string();
+    let billing = root.join("specs/billing.feature").display().to_string();
+    let orders = root.join("specs/orders.feature").display().to_string();
+    let machine = root.join("specs/orders.toml").display().to_string();
     let retitled = BILLING.replace("Reembolso rápido", "Reembolso en dos días");
-    let proposal = [(billing.clone(), Some(retitled.clone())), (orders.clone(), None)];
+    let proposal = [(billing.clone(), Some(retitled.clone())), (orders.clone(), None), (machine.clone(), None)];
     let over_commit = read(&Source::Proposed { base: &Source::Commit("HEAD"), files: &proposal }, &specs, &root).unwrap();
     let over_folder = read(&Source::Proposed { base: &Source::Folder, files: &proposal }, &specs, &root).unwrap();
     std::fs::write(&billing, &retitled).unwrap();
     std::fs::remove_file(&orders).unwrap();
+    std::fs::remove_file(&machine).unwrap();
     let edited = read(&Source::Folder, &specs, &root).unwrap();
     assert!(edited.model.components.contains_key("billing") && !edited.model.components.contains_key("orders"));
     assert_eq!(seen(&over_commit), seen(&edited));
@@ -80,11 +89,12 @@ fn a_proposal_reads_what_the_folder_reads_once_written() {
     let root = project("proposal-scope");
     let specs = [root.join("specs")];
     let at = |name: &str| root.join(name).display().to_string();
-    let stray = ["examples/demo.probata", "specs/target/tmp.probata", "specs/.drafts/x.probata", "specs/notes.txt"];
-    let mut proposal: Vec<(String, Option<String>)> = stray.iter().map(|n| (at(*n), Some("component stray;\n".to_string()))).collect();
-    proposal.push((at("specs/orders.probata"), None));
-    proposal.push((at("archive/orders.probata"), Some(ORDERS.to_string())));
-    proposal.push((at("specs/extra/shipping.probata"), Some("component shipping;\n".to_string())));
+    let stray = ["examples/demo.feature", "specs/target/tmp.feature", "specs/.drafts/x.feature", "specs/notes.txt"];
+    let mut proposal: Vec<(String, Option<String>)> = stray.iter().map(|n| (at(*n), Some("Feature: Stray\n".to_string()))).collect();
+    proposal.push((at("specs/orders.feature"), None));
+    proposal.push((at("archive/orders.feature"), Some(ORDERS.to_string())));
+    proposal.push((at("specs/lonely.toml"), Some("depends = [\"billing\"]\n".to_string())));
+    proposal.push((at("specs/extra/shipping.feature"), Some("Feature: Shipping\n".to_string())));
 
     let over = read(&Source::Proposed { base: &Source::Folder, files: &proposal }, &specs, &root).unwrap();
     for (name, text) in &proposal {
@@ -104,10 +114,10 @@ fn a_proposal_reads_what_the_folder_reads_once_written() {
     assert_eq!(model, on_disk);
     let others: Vec<String> = over.diags.iter().filter(|d| d.code != "W114").map(|d| format!("{d}")).collect();
     assert_eq!(others, disk_diags);
-    assert_eq!(files, [root.join("specs/billing.probata"), root.join("specs/extra/shipping.probata")]);
+    assert_eq!(files, [root.join("specs/billing.feature"), root.join("specs/extra/shipping.feature"), root.join("specs/probata.toml")]);
     assert!(!over.model.components.contains_key("orders") && !over.model.components.contains_key("stray"));
     let warned: Vec<&str> = over.diags.iter().filter(|d| d.code == "W114").map(|d| d.file.as_str()).collect();
-    let mut expected: Vec<String> = stray.iter().chain(["archive/orders.probata"].iter()).map(|n| at(*n)).collect();
+    let mut expected: Vec<String> = stray.iter().chain(["archive/orders.feature"].iter()).map(|n| at(*n)).collect();
     expected.sort();
     assert_eq!(warned, expected, "{:?}", over.diags);
     let _ = std::fs::remove_dir_all(&root);
@@ -119,7 +129,7 @@ fn reading_runs_nothing_and_writes_nothing() {
     let root = project("read-only");
     let specs = [root.join("specs")];
     let before = tree(&root);
-    let proposal = [(root.join("specs/new.probata").display().to_string(), Some("component new;\n".to_string()))];
+    let proposal = [(root.join("specs/new.feature").display().to_string(), Some("Feature: New\n".to_string()))];
     for source in [Source::Folder, Source::Commit("HEAD"), Source::Proposed { base: &Source::Commit("HEAD"), files: &proposal }] {
         let ws = read(&source, &specs, &root).unwrap();
         assert!(ws.model.runners.contains_key("unit"));
@@ -150,10 +160,11 @@ else:
 print(json.dumps(reply))
 "#;
     let root = repo("one-component", &[
-        ("specs/billing.probata", "component billing;\n\nmethod unit;\n\nrunner unit \"tools/runner.py\" {\n  inputs: [\"state.txt\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks\"\n  then: \"it is paid\"\n  verify: [unit]\n}\n"),
-        ("specs/shipping.probata", "component shipping;\n\nrule \"Label\" {\n  when: \"a parcel leaves\"\n  then: \"its label carries the address\"\n  verify: [unit]\n}\n"),
-        ("src/refund_test.rs", "// spec: billing/refund [unit]\n"),
-        ("src/label_test.rs", "// spec: shipping/label [unit]\n"),
+        ("specs/probata.toml", "[method.unit]\n\n[runner.unit]\npath = \"tools/runner.py\"\ninputs = [\"state.txt\"]\n"),
+        ("specs/billing.feature", "Feature: Billing\n\n  @unit\n  Scenario: Refund\n    When a buyer asks\n    Then it is paid\n"),
+        ("specs/shipping.feature", "Feature: Shipping\n\n  @unit\n  Scenario: Label\n    When a parcel leaves\n    Then its label carries the address\n"),
+        ("src/refund_test.rs", concat!("// ", "spec: billing/refund [unit]\n")),
+        ("src/label_test.rs", concat!("// ", "spec: shipping/label [unit]\n")),
         ("state.txt", "ok\n"),
         ("tools/runner.py", RUNNER),
     ]);
@@ -176,27 +187,6 @@ print(json.dumps(reply))
     let whole = ws.validate(&root, crate::Validation::Run { all: false, component: None, report: None }).unwrap();
     assert!(whole.runs.iter().any(|r| !r.passed), "the whole project runs shipping's failing check");
     let _ = std::fs::remove_dir_all(&root);
-}
-
-// spec: library/programs-can-use-probata-as-a-library/write-what-it-read [unit]
-#[test]
-fn writing_back_keeps_comments_unicode_and_meaning() {
-    let messy = BILLING.replace("rule \"Reembolso rápido\" {\n  when:", "rule \"Reembolso rápido\"   {\n\n\n  when:").replace("component billing", "component   billing")
-        + "\n\n\n# The end, with «comillas» and ñ.\n";
-    let once = format(&messy).unwrap();
-    assert_ne!(once, messy);
-    for kept in ["# Refunds, in plain words: «reembolso» is a refund.", "Reembolso rápido", "48 horas — sin excepciones", "# The end, with «comillas» and ñ."] {
-        assert!(once.contains(kept), "lost `{kept}`:\n{once}");
-    }
-    assert_eq!(format(&once).unwrap(), once, "the canonical text is a fixed point");
-    let (before, _) = crate::analyze(&[("b.probata".into(), messy)]);
-    let base = crate::changes::Baseline { rev: "read".into(), model: before, errors: 0 };
-    let (after, diags) = crate::analyze(&[("b.probata".into(), once)]);
-    assert!(diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{diags:?}");
-    let counts = &crate::changes::summary(&base, &after, None)["counts"];
-    assert_eq!(counts["rules"]["unchanged"], json!(1), "{counts}");
-    assert_eq!(counts["components"]["unchanged"], json!(1), "{counts}");
-    assert!(format("component x {\n").is_err(), "a text that does not parse is not rewritten");
 }
 
 // spec: library/programs-can-use-probata-as-a-library/every-operation-without-the-command-line [unit]
@@ -234,7 +224,7 @@ fn every_operation_runs_from_the_library() {
 fn a_verdict_is_not_recorded_over_specs_that_are_not_the_ones_on_disk() {
     let root = project("judge-old-specs");
     let specs = [root.join("specs")];
-    let billing = root.join("specs/billing.probata").display().to_string();
+    let billing = root.join("specs/billing.feature").display().to_string();
     let retitled = BILLING.replace("Reembolso rápido", "Reembolso en dos días");
     let proposal = [(billing, Some(retitled))];
     let args = crate::verify::JudgeArgs {
@@ -247,7 +237,7 @@ fn a_verdict_is_not_recorded_over_specs_that_are_not_the_ones_on_disk() {
         by: None,
     };
     let proposed = read(&Source::Proposed { base: &Source::Folder, files: &proposal }, &specs, &root).unwrap();
-    std::fs::write(root.join("specs/billing.probata"), BILLING.replace("sin excepciones", "con excepciones")).unwrap();
+    std::fs::write(root.join("specs/billing.feature"), BILLING.replace("sin excepciones", "con excepciones")).unwrap();
     let committed = read(&Source::Commit("HEAD"), &specs, &root).unwrap();
     for ws in [proposed, committed] {
         let before = tree(&root);
@@ -271,7 +261,7 @@ fn objects_of_a_program_keep_their_key_order() {
 fn a_spec_that_is_not_utf8_is_p000() {
     let root = project("encoding");
     let specs = [root.join("specs")];
-    std::fs::write(root.join("specs/billing.probata"), b"component \xff;\n").unwrap();
+    std::fs::write(root.join("specs/billing.feature"), b"Feature: \xff\n").unwrap();
     let ws = read(&Source::Folder, &specs, &root).unwrap();
     assert!(ws.diags.iter().any(|d| d.code == "P000"), "{:?}", ws.diags);
     let _ = std::fs::remove_dir_all(&root);
@@ -280,7 +270,7 @@ fn a_spec_that_is_not_utf8_is_p000() {
 /// Three folders' worth of the same specs, one per source, each holding the spec `billing` written with CRLF.
 fn crlf_project(name: &str, extra: &[(&str, &str)]) -> PathBuf {
     let crlf = BILLING.replace('\n', "\r\n");
-    let mut files = vec![("specs/billing.probata", crlf.as_str())];
+    let mut files = vec![("specs/billing.feature", crlf.as_str())];
     files.extend_from_slice(extra);
     let root = repo(name, &files);
     stage(&root, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "specs"]);
@@ -292,7 +282,7 @@ fn crlf_project(name: &str, extra: &[(&str, &str)]) -> PathBuf {
 fn the_three_sources_read_crlf_as_lf() {
     let root = crlf_project("crlf-sources", &[]);
     let specs = [root.join("specs")];
-    let name = root.join("specs/billing.probata").display().to_string();
+    let name = root.join("specs/billing.feature").display().to_string();
     let proposal = [(name.clone(), Some(BILLING.replace('\n', "\r\n")))];
     for source in [Source::Folder, Source::Commit("HEAD"), Source::Proposed { base: &Source::Folder, files: &proposal }] {
         let (texts, diags) = crate::sources(&source, &specs).unwrap();
@@ -305,8 +295,8 @@ fn the_three_sources_read_crlf_as_lf() {
 // spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
 #[test]
 fn a_spec_of_a_commit_that_is_not_utf8_is_p000_as_in_a_folder() {
-    let root = repo("encoding-commit", &[("specs/ok.probata", "component ok;\n")]);
-    std::fs::write(root.join("specs/bad.probata"), b"component \xff;\n").unwrap();
+    let root = repo("encoding-commit", &[("specs/ok.feature", "Feature: Ok\n")]);
+    std::fs::write(root.join("specs/bad.feature"), b"Feature: \xff\n").unwrap();
     stage(&root, &["add", "-A"]);
     stage(&root, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "specs"]);
     let specs = [root.join("specs")];
@@ -325,27 +315,27 @@ fn a_spec_of_a_commit_that_is_not_utf8_is_p000_as_in_a_folder() {
 #[test]
 fn only_the_walk_of_a_folder_applies_ignore_files() {
     let root = repo("ignored-specs", &[
-        ("specs/keep.probata", "component keep;\n"),
-        ("specs/draft/skip.probata", "component skip;\n"),
-        ("specs/draft/back.probata", "component back;\n"),
-        ("specs/.probataignore", "draft/\n!draft/back.probata\n"),
-        ("specs/plain.probata", "component plain;\n"),
-        ("specs/.gitignore", "plain.probata\n"),
+        ("specs/keep.feature", "Feature: Keep\n"),
+        ("specs/draft/skip.feature", "Feature: Skip\n"),
+        ("specs/draft/back.feature", "Feature: Back\n"),
+        ("specs/.probataignore", "draft/\n!draft/back.feature\n"),
+        ("specs/plain.feature", "Feature: Plain\n"),
+        ("specs/.gitignore", "plain.feature\n"),
     ]);
     stage(&root, &["add", "-f", "-A"]);
     stage(&root, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "specs"]);
     let specs = [root.join("specs")];
     let names = |source: &Source| crate::sources(source, &specs).unwrap().0.into_iter().map(|(n, _)| n).collect::<Vec<_>>();
     let proposal = [
-        (root.join("specs/draft/new.probata").display().to_string(), Some("component new;\n".to_string())),
-        (root.join("specs/plain.probata").display().to_string(), Some("component plain;\n".to_string())),
+        (root.join("specs/draft/new.feature").display().to_string(), Some("Feature: New\n".to_string())),
+        (root.join("specs/plain.feature").display().to_string(), Some("Feature: Plain\n".to_string())),
     ];
     let path = |name: &str| root.join(name).display().to_string();
-    assert_eq!(names(&Source::Folder), [path("specs/keep.probata")]);
-    assert_eq!(crate::spec_files(&specs), [root.join("specs/keep.probata")]);
-    let tracked = ["specs/draft/back.probata", "specs/draft/skip.probata", "specs/keep.probata", "specs/plain.probata"].map(path);
+    assert_eq!(names(&Source::Folder), [path("specs/keep.feature")]);
+    assert_eq!(crate::spec_files(&specs), [root.join("specs/keep.feature")]);
+    let tracked = ["specs/draft/back.feature", "specs/draft/skip.feature", "specs/keep.feature", "specs/plain.feature"].map(path);
     assert_eq!(names(&Source::Commit("HEAD")), tracked);
     let proposed = Source::Proposed { base: &Source::Folder, files: &proposal };
-    assert_eq!(names(&proposed), ["specs/draft/new.probata", "specs/keep.probata", "specs/plain.probata"].map(path));
+    assert_eq!(names(&proposed), ["specs/draft/new.feature", "specs/keep.feature", "specs/plain.feature"].map(path));
     let _ = std::fs::remove_dir_all(&root);
 }

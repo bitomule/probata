@@ -1,6 +1,6 @@
 // implements: library
 //! Probata as a library: read specs from a folder, a git revision or proposed files, check them,
-//! say what is left to validate, run and record it, and write them back canonically.
+//! say what is left to validate, run and record it.
 //! Reading never runs a method nor writes a file. The command line and the language server are
 //! the `cli` feature's binary.
 
@@ -12,16 +12,12 @@ pub mod folder;
 pub mod diag;
 pub mod process;
 pub mod feature;
-pub mod fmt;
 pub mod graph;
-pub mod lexer;
 pub mod model;
 pub mod methods;
-pub mod render;
 pub mod boundaries;
 pub mod rename;
 pub mod ledger;
-pub mod syntax;
 pub mod timing;
 pub mod rules;
 pub mod sidecar;
@@ -39,8 +35,6 @@ mod library_tests;
 #[cfg(test)]
 mod conformance;
 
-#[cfg(test)]
-mod gherkin_tests;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -60,15 +54,16 @@ fn lexical(path: &Path) -> PathBuf {
     path.components().filter(|c| *c != std::path::Component::CurDir).collect()
 }
 
-/// What a spec file is, by its name: `.probata` and `.feature` files, the project's `probata.toml`,
-/// the `<name>.toml` beside a `<name>.feature`, and the `adr/<id>.md` of a folder of features.
+/// What a spec file is, by its name: a `.feature` file, the project's `probata.toml`, the
+/// `<name>.toml` beside a `<name>.feature`, or the `adr/<id>.md` of a folder of features.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    Probata,
     Feature,
     Project,
     Sidecar,
     Adr,
+    /// Not a spec: a name no reader reads.
+    Other,
 }
 
 impl Kind {
@@ -80,20 +75,20 @@ impl Kind {
             Some("toml") if file == sidecar::PROJECT => Kind::Project,
             Some("toml") => Kind::Sidecar,
             Some("md") => Kind::Adr,
-            _ => Kind::Probata,
+            _ => Kind::Other,
         }
     }
 }
 
-/// Whether a name is a `.probata` or a `.feature` file: a spec by its name alone, never code a spec answers for.
+/// Whether a name is a `.feature` file: a spec by its name alone, never code a spec answers for.
 pub(crate) fn is_spec_name(name: &str) -> bool {
-    name.ends_with(".probata") || name.ends_with(".feature")
+    name.ends_with(".feature")
 }
 
 /// Whether a file name may be a spec: by its extension, and for an ADR, its folder.
 pub(crate) fn candidate(name: &Path) -> bool {
     match name.extension().and_then(OsStr::to_str) {
-        Some("probata" | "feature" | "toml") => true,
+        Some("feature" | "toml") => true,
         Some("md") => name.parent().and_then(Path::file_name).is_some_and(|d| d == "adr"),
         _ => false,
     }
@@ -256,28 +251,35 @@ pub fn analyze(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
 /// Parses and checks a set of (name, source) pairs as one workspace; the runner packages it
 /// names are read from `root`.
 pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diagnostic>) {
+    let (mut model, mut diags) = declarations(sources);
+    diags.extend(links::resolve_adrs(&mut model));
+    diags.extend(model::check_components(&model));
+    diags.extend(links::check(&model));
+    diags.extend(methods::package::load(&mut model, root));
+    diags.extend(rules::check(&model));
+    diags.extend(boundaries::check(&model));
+    timing::mark("parse and check specs");
+    (model, diags)
+}
+
+/// What the files declare, read into a model and checked file by file: nothing is resolved between
+/// them, no package is read and nothing can run. What a comparison with an old revision reads.
+pub fn declarations(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
     let mut model = Model::default();
     let mut diags = vec![];
-    // The `.probata` files and `probata.toml` first: they declare the methods the tags of a
-    // `.feature` name. Then the features, then what hangs from them: `<name>.toml` and the ADRs.
+    // `probata.toml` first: it declares the methods the tags of a `.feature` name. Then the
+    // features, then what hangs from them: `<name>.toml` and the ADRs.
     let mut features: std::collections::BTreeMap<PathBuf, String> = Default::default();
     for pass in 0..3 {
         for (name, src) in sources {
             let kind = Kind::of(name);
-            if pass != match kind { Kind::Probata | Kind::Project => 0, Kind::Feature => 1, Kind::Sidecar | Kind::Adr => 2 } {
+            if pass != match kind { Kind::Project | Kind::Other => 0, Kind::Feature => 1, Kind::Sidecar | Kind::Adr => 2 } {
                 continue;
             }
             let mut b = Builder::new(&mut model, name);
             let at = lexical(Path::new(name));
             match kind {
-                Kind::Probata => {
-                    let parsed = syntax::parse(src);
-                    for mut d in parsed.errors.clone() {
-                        d.file = name.clone();
-                        b.diags.push(d);
-                    }
-                    b.file(&parsed);
-                }
+                Kind::Other => continue,
                 Kind::Project => sidecar::project(&mut b, src),
                 Kind::Feature => {
                     if let Some(id) = feature::read(&mut b, src) {
@@ -290,7 +292,9 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
                 },
                 Kind::Adr => {
                     if let Some(adr) = sidecar::read_adr(&mut b, src) {
-                        let beside: Vec<&String> = features.iter().filter(|(f, _)| f.parent() == at.parent().and_then(Path::parent)).map(|(_, id)| id).collect();
+                        let mut beside: Vec<&String> = features.iter().filter(|(f, _)| f.parent() == at.parent().and_then(Path::parent)).map(|(_, id)| id).collect();
+                        beside.sort();
+                        beside.dedup();
                         let id = at.file_stem().and_then(OsStr::to_str).unwrap_or_default().to_string();
                         match (adr.component.clone(), beside.as_slice()) {
                             (Some(c), _) => sidecar::decision(&mut b, &c.clone(), &id, adr),
@@ -303,13 +307,6 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
             diags.extend(b.diags);
         }
     }
-    diags.extend(links::resolve_adrs(&mut model));
-    diags.extend(model::check_components(&model));
-    diags.extend(links::check(&model));
-    diags.extend(methods::package::load(&mut model, root));
-    diags.extend(rules::check(&model));
-    diags.extend(boundaries::check(&model));
-    timing::mark("parse and check specs");
     (model, diags)
 }
 

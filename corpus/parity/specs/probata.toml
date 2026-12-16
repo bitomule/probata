@@ -1,0 +1,15 @@
+[method.unit]
+uses = "bazel/test"
+
+[method.integration]
+uses = "bazel/test"
+
+[runner.unit]
+path = "extensions/bazel/probata-bazel"
+command = ["python3", "tools/bazel"]
+targets = [["tests/billing_test.py", "//tests:billing_test"], ["tests/refunds_test.py", "//tests:refunds_test"]]
+
+[runner.integration]
+path = "extensions/bazel/probata-bazel"
+command = ["python3", "tools/bazel"]
+targets = [["tests/refunds_test.py", "//tests:refunds_test"], ["tests/shipping_test.py", "//tests:shipping_test"]]

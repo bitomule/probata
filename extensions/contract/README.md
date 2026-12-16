@@ -5,12 +5,13 @@ commands. Put the contract in a text file whose mark names the rule, and let a
 command print what the code offers now. The check passes when the two are equal
 line for line. It compares structure only: it never reads the rule's prose.
 
-```probata
-method surface uses contract/snapshot;
+```toml
+[method.surface]
+uses = "contract/snapshot"
 
-runner surface "extensions/contract/probata-contract" {
-  contracts: [["specs/billing/surface.txt", ["python3", "tools/surface.py", "src/billing"]]]
-}
+[runner.surface]
+path = "extensions/contract/probata-contract"
+contracts = [["specs/billing/surface.txt", ["python3", "tools/surface.py", "src/billing"]]]
 ```
 
 ```text

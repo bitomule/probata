@@ -7,21 +7,25 @@ of the rule its mark names. It needs mav 0.37 or later and Python 3 with the
 standard library. Run its own tests with `python3 -B extensions/mav/test_mav.py`;
 they use a fake mav and need no simulator.
 
-```probata
-component checkout;
-method flow uses mav/flow;
+```gherkin
+Feature: Checkout
 
-rule "Open checkout from a link" {
-  when: "A buyer opens a checkout link for an item"
-  then: "The checkout of that item opens."
-  verify: [flow]
-}
+  @flow
+  Scenario: Open checkout from a link
+    When a buyer opens a checkout link for an item
+    Then the checkout of that item opens
+```
 
-runner flow "extensions/mav/probata-mav" {
-  flows: ["flows/**/*.yaml"]
-  inputs: ["flows/**/*.har"]
-  timeout: "30min"
-}
+```toml
+# probata.toml
+[method.flow]
+uses = "mav/flow"
+
+[runner.flow]
+path = "extensions/mav/probata-mav"
+flows = ["flows/**/*.yaml"]
+inputs = ["flows/**/*.har"]
+timeout = "30min"
 ```
 
 The flow carries the mark as a YAML comment on its first line: a `#`, then

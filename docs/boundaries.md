@@ -4,9 +4,9 @@ A boundary describes what one party can rely on when another is replaced.
 A consumer can be a person, another component, an external client or a tool.
 Start by asking what must still work if the provider is rewritten tomorrow.
 
-A component declares one with `boundary` (reference §4): its consumers,
-what crosses it, who may write its data, its contract and the compatibility
-it promises. Each rule that promises a crossing names it with `crosses`, and
+A component declares one with a `[boundary.<id>]` table in its TOML file (reference §4): its
+consumers, what crosses it, who may write its data, its contract and the compatibility
+it promises. Each rule that promises a crossing names it with a `Crosses:` line, and
 a crossing without a rule is a warning, so every promise has a rule that
 says what it does.
 
@@ -14,7 +14,7 @@ says what it does.
 
 | Question | Representation | What can check it |
 |---|---|---|
-| May a spec in A refer to a decision declared by B? | `depends on B` in A | Name resolution in Probata |
+| May a spec in A refer to a decision declared by B? | `depends = ["b"]` in A's TOML file | Name resolution in Probata |
 | Which files implement A today? | `implements:` marks in the files and `exempt` | Repository discovery and change tracking |
 | What can a consumer of B rely on? | A public boundary, its contract and linked rules | Contract checks and review |
 | May code in A import B? | An architecture rule with a verification method | A dependency checker or a reviewer |
@@ -23,7 +23,7 @@ For example, a service spec can cite an ADR in a feature spec while the
 service code must never import the feature. Conversely two programs can
 communicate over a stable protocol while sharing no code. A client must label
 these relationships separately. An import diagram cannot be derived from
-`depends on` alone.
+`depends` alone.
 
 ## What to record
 
@@ -70,15 +70,18 @@ representation for the plan.
 Suppose service modules may never directly import feature modules. A rule can
 already express this in a project that declares the method `architecture`.
 
-```probata
-component services;
-method architecture;
+```toml
+# probata.toml
+[method.architecture]
+```
 
-rule "Services stay independent of features" {
-  when: "A production service module declares a direct dependency"
-  then: "Reject the dependency if the target is a feature module."
-  verify: [architecture]
-}
+```gherkin
+Feature: Services
+
+  @architecture
+  Scenario: Services stay independent of features
+    When a production service module declares a direct dependency
+    Then reject the dependency if the target is a feature module
 ```
 
 The project must also define how to recognise both roles. A Bazel adapter

@@ -1,7 +1,7 @@
 # Bazel runner for Probata methods
 
 Install this folder as extensions/bazel. The versioned extension.json declares
-the bazel/test capability. Use `method unit uses bazel/test;` in a spec.
+the bazel/test capability. Declare `[method.unit]` with `uses = "bazel/test"` in `probata.toml`.
 The adapter discovers direct test sources, filegroups and Rust test crates.
 A test wrapper can opt in to discovering data files with the Bazel tag
 `probata-data-tests`. The host asks the evidence operation to assess the
@@ -14,13 +14,12 @@ A project with ordinary test rules needs no mapping table. Given a mark
 for a declared method, the runner uses Bazel's own graph to find the test
 targets that list the marked file in `srcs`.
 
-```probata
-component testing;
-method cli;
+```toml
+[method.cli]
 
-runner cli "extensions/bazel/probata-bazel" {
-  selectors: ["**/BUILD.bazel", "MODULE.bazel*"]
-}
+[runner.cli]
+path = "extensions/bazel/probata-bazel"
+selectors = ["**/BUILD.bazel", "MODULE.bazel*"]
 ```
 
 Discovery issues one `bazel query` per resolution for all `*_test` rules and
@@ -35,11 +34,11 @@ the Python tests in the `extensions` filegroup. Other targets also receive
 that group as fixtures. This declaration selects the harness for those
 files while ordinary shell tests still use their own `srcs`.
 
-```probata
-runner cli "extensions/bazel/probata-bazel" {
-  data: ["//:extensions_test"]
-  selectors: ["**/BUILD.bazel", "MODULE.bazel*", "tools/extensions_test.sh"]
-}
+```toml
+[runner.cli]
+path = "extensions/bazel/probata-bazel"
+data = ["//:extensions_test"]
+selectors = ["**/BUILD.bazel", "MODULE.bazel*", "tools/extensions_test.sh"]
 ```
 
 A source match takes priority over all wrappers. If no source matches,
@@ -55,12 +54,12 @@ sources, separate crate targets, or configuration-dependent `select()`
 branches. A plain query sees possible branches before configuration.
 For example, Probata compiles its Rust tests from its library crate.
 
-```probata
-method unit;
+```toml
+[method.unit]
 
-runner unit "extensions/bazel/probata-bazel" {
-  targets: ["//:probata_test"]
-}
+[runner.unit]
+path = "extensions/bazel/probata-bazel"
+targets = ["//:probata_test"]
 ```
 
 A list of concrete test labels is a shared suite. Every check requires
@@ -68,13 +67,13 @@ every listed target. For multiple suites, supply pairs of exact file
 paths or directories ending in `/` and concrete labels. Every marked file
 must match at least one row. All matching rows apply.
 
-```probata
-runner cli "extensions/bazel/probata-bazel" {
-  targets: [
-    ["tools/fmt_contract.sh", "//:fmt_contract_test"],
-    ["tests/", "//:integration_test"]
-  ]
-}
+```toml
+[runner.cli]
+path = "extensions/bazel/probata-bazel"
+targets = [
+  ["tools/fmt_contract.sh", "//:fmt_contract_test"],
+  ["tests/", "//:integration_test"],
+]
 ```
 
 Choose one runner per method. Combining `data` with `targets` is an error.
@@ -117,12 +116,14 @@ that reports its end and does not exit within a minute is stopped the same way,
 and a report without its end or without any event records nothing. The host's
 `hang` setting bounds the whole call, queue included.
 
-```probata
-method unit uses bazel/test;
-runner unit "extensions/bazel/probata-bazel" {
-  timeout: "20min"
-  hang: "6h"
-}
+```toml
+[method.unit]
+uses = "bazel/test"
+
+[runner.unit]
+path = "extensions/bazel/probata-bazel"
+timeout = "20min"
+hang = "6h"
 ```
 
 ## Shared targets

@@ -12,14 +12,14 @@ def run(*args,code=0,timing='0'):
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
     subprocess.run(['git','init','-q'],check=True)
-    spec=P('rules.probata')
-    spec.write_text('''component demo;
-method unit;
-rule "Approve" {
-  when: "a change is proposed"
-  then: "it is tested"
-  verify: [unit]
-}
+    P('probata.toml').write_text('[method.unit]\n')
+    spec=P('rules.feature')
+    spec.write_text('''@unit
+Feature: Demo
+
+  Scenario: Approve
+    When a change is proposed
+    Then it is tested
 ''')
     # spec: runtime/automation-can-distinguish-command-results-from-diagnostics/diagnostics-stay-out-of-json [cli]
     a=run('validate','--list','--json',code=1)
@@ -27,7 +27,7 @@ rule "Approve" {
     assert json.loads(a.stdout)==json.loads(b.stdout)
     assert 'timing:' in b.stderr and 'timing:' not in a.stderr
     # spec: runtime/automation-can-distinguish-command-results-from-diagnostics/distinguish-errors-from-work [cli]
-    spec.write_text('component ;')
+    spec.write_text('not gherkin')
     run('validate','--list',code=2)
     run('status',code=2)
     assert 'probata verify is now probata validate' in run('verify',code=2).stderr

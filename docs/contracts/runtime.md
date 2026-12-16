@@ -12,10 +12,11 @@ Use a supplied root for project-relative paths. For default project discovery
 choose the specs directory when present, otherwise the project itself. Explicit
 paths replace this selection. Walk each path the way "Files and bytes" below walks a root (the
 ignore files, the default exclusions and the `.probata` state folders apply) and collect the
-regular .probata files, skipping dot directories, target and node_modules. A path that is a file is
+spec files (`.feature`, `probata.toml`, a `<name>.toml` with a `<name>.feature` beside it, and an `adr/<id>.md` in
+the folder of a feature), skipping dot directories, target and node_modules. A path that is a file is
 itself. Sort and deduplicate paths, read each as "Files and bytes" says (a file that is not UTF-8 is
 `P000`) and retain the complete source snapshots. A spec read from a git revision (`--against`) or
-proposed by a library caller is read by the same rules: the files of the revision are the `.probata`
+proposed by a library caller is read by the same rules: the files of the revision are the spec
 files outside the folders named above, ignore files decide nothing for them (only the walk of a
 folder on disk reads them), and the texts are normalized and checked for UTF-8 as above. Collect diagnostics in file and position
 order. Keep JSON stdout parseable. With PROBATA_TIMING set to a nonempty value
@@ -142,11 +143,13 @@ case of the corpus holds.
 
 * A **rule**'s own meaning is H(J) of its model without source locations, `id`, `title` and
   `parent`, so a rename keeps what was proven: `has_children`, `props` (each property as `name` and
-  `value`, in the order written, `rests on` among them; bare names are JSON strings, whole numbers are
+  `value`, in the model's fixed order: `given`, `when`, `then`, `verify`, `examples`, then the list properties in the order written, `rests on` among them; bare names are JSON strings, whole numbers are
   numbers, lists are arrays) when it has any, and `rests_on` (the ADRs as
   `component/adr`) when it has any.
-  A text is the characters the spec holds: a quoted text with `\"` and `\\` unescaped, a text between
-  triple quotes exactly as written, newlines and indentation included. Before hashing, each `[[…]]` in a
+  A text is the characters the spec holds: a step or a description line as the Gherkin reader gives
+  it, with the keyword and the surrounding spaces taken off; a table as the text of its rows, one `| a | b |`
+  line each with one space around every cell, whatever the alignment in the file; a TOML string as
+  parsed; the body of an ADR with a line break on each side. Before hashing, each `[[…]]` in a
   text is written `[[]]`: a reference is read by what it points to, so renaming the rule it names does
   not reopen the rule that cites it. This holds for the steps of the parents that a rule takes in its
   meaning as for its own properties, and for the properties of a parent and of its children in a
@@ -155,8 +158,8 @@ case of the corpus holds.
   text as written, and, in the steps of a parent, each step text and each table cell on its own.
 * The **steps** of a rule are its `given` list read in order. A text that is not a table makes a step
   `{"text": <the text>}`. A text that is a table is written after the step before it, as the `table` of that
-  step: its rows of cells, each a list of strings. A text is a table when, after dropping blank lines and
-  the spaces around each line, it has at least one line and every line starts and ends with `|` and has
+  step: its rows of cells, each a list of strings. A text is a table when it has at least one line and
+  every line, after the spaces around it are dropped, starts and ends with `|` and has
   at least two characters; each line then gives its cells, split on `|` between the first and the
   last character and trimmed. (A `given` that breaks this, a table first or two tables in a
   row or an item that is not a text, is `P120` and has no fingerprint.)
@@ -237,7 +240,10 @@ content (one letter of `spec:` is escaped so that this page marks nothing):
 ```project
 {
  "run.sh": "#!/bin/sh\n",
- "specs/shop.probata": "component shop;\n\nadr trust {\n  title: \"Deliver fast\"\n  body: \"Buyers come back.\"\n}\n\nmethod unit;\nmethod review judged agent;\nrunner unit \"run.sh\" { timeout: \"10min\" filter: \"fast\" }\n\nrule \"Buy\" {\n  given: [\"A basket\", \"\"\"\n    | sku | quantity |\n    | pen | 2        |\n  \"\"\"]\n  when: \"Pay\"\n  then: \"Deliver\"\n  verify: [unit]\n  rests on: [\"trust\"]\n\n  rule \"Refund\" {\n    given: [\"A paid order\"]\n    when: \"Return\"\n    then: \"Pay back\"\n    verify: [review]\n    criteria: [\"Once\"]\n  }\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid!;\n  pay: placed -> paid;\n}\n",
+ "specs/probata.toml": "[method.unit]\n\n[method.review]\njudged = \"agent\"\n\n[runner.unit]\npath = \"run.sh\"\ntimeout = \"10min\"\nfilter = \"fast\"\n",
+ "specs/shop/adr/trust.md": "---\ntitle: Deliver fast\n---\nBuyers come back.\n",
+ "specs/shop/shop.feature": "Feature: Shop\n\n  @unit\n  Rule: Buy\n    Rests on: trust\n    When: Pay\n    Then: Deliver\n\n    Background:\n      Given A basket\n        | sku | quantity |\n        | pen | 2 |\n\n    @review\n    Scenario: Refund\n      Criteria: Once\n      Given A paid order\n      When Return\n      Then Pay back\n",
+ "specs/shop/shop.toml": "[machine.Order]\nverify = [\"unit\"]\nstates = [\"placed*\", \"paid!\"]\ntransitions = [{ event = \"pay\", from = \"placed\", to = \"paid\" }]\n",
  "src/buy.rs": "// implement\u0073: shop\npub fn buy() -> u32 { 1 }\n",
  "tests/buy.rs": "use shop::buy;\n\nfn assert_bought(n: u32) {\n    assert_eq!(n, 1);\n}\n\n// spe\u0063: shop/buy [unit]\n#[test]\nfn buys() {\n    assert_bought(buy());\n}\n\n#[test]\nfn buys_nothing_twice() {\n    assert_eq!(buy() + buy(), 2);\n}\n\n// spe\u0063: shop/Order/pay [unit]\n#[test]\nfn pays() {\n    assert!(true);\n}\n"
 }
@@ -246,20 +252,20 @@ content (one letter of `spec:` is escaped so that this page marks nothing):
 Each line gives a name, its digest and the value whose J is hashed:
 
 ```fingerprints
-rule shop/buy = 057ab0c6c1eaae5d24dcc3321a1fe5f8 {"has_children":true,"props":[{"name":"given","value":["A basket","\n    | sku | quantity |\n    | pen | 2        |\n  "]},{"name":"when","value":"Pay"},{"name":"then","value":"Deliver"},{"name":"verify","value":["unit"]},{"name":"rests on","value":["trust"]}],"rests_on":["shop/trust"]}
-rule shop/buy/refund = 5f65aa2da8d114ed29c060730bc85669 {"has_children":false,"props":[{"name":"given","value":["A paid order"]},{"name":"when","value":"Return"},{"name":"then","value":"Pay back"},{"name":"verify","value":["review"]},{"name":"criteria","value":["Once"]}]}
-adr shop/trust = 49798df1772072773c5df0d8a54eba56 {"body":"Buyers come back.","status":"accepted","superseded_by":null,"supersedes":null,"title":"Deliver fast"}
+rule shop/buy = cfa886e14919a8c598212fa5d841910e {"has_children":true,"props":[{"name":"given","value":["A basket","| sku | quantity |\n| pen | 2 |"]},{"name":"when","value":"Pay"},{"name":"then","value":"Deliver"},{"name":"verify","value":["unit"]},{"name":"rests on","value":["trust"]}],"rests_on":["shop/trust"]}
+rule shop/buy/refund = 0a76de8b203811eee9fe7baf8c997eaf {"has_children":false,"props":[{"name":"given","value":["A paid order"]},{"name":"when","value":"Return"},{"name":"then","value":"Pay back"},{"name":"verify","value":["unit","review"]},{"name":"criteria","value":["Once"]}]}
+adr shop/trust = 55c608ba0b370424fd09e9acc3326cf0 {"body":"\nBuyers come back.\n","status":"accepted","superseded_by":null,"supersedes":null,"title":"Deliver fast"}
 event shop/Order/pay = b8379e9765332550866973da51b3b951 [[[["placed"],"paid",null]],["unit"]]
-meaning of shop/buy = f1086840f65344517df5d9bdf899719d ["057ab0c6c1eaae5d24dcc3321a1fe5f8",["49798df1772072773c5df0d8a54eba56"]]
-meaning of shop/buy/refund = 82415f4176f4f8b3385781eaf3f5daeb ["5f65aa2da8d114ed29c060730bc85669",[{"table":[["sku","quantity"],["pen","2"]],"text":"A basket"}]]
+meaning of shop/buy = aac1b08ec14918208c446459c08c810a ["cfa886e14919a8c598212fa5d841910e",["55c608ba0b370424fd09e9acc3326cf0"]]
+meaning of shop/buy/refund = 44d30253720b376d7b6382005e71961f ["0a76de8b203811eee9fe7baf8c997eaf",[{"table":[["sku","quantity"],["pen","2"]],"text":"A basket"}]]
 check shop/buy[unit]: method unit = f6aa521a7ee0910acf5eef1f06f6f187 ["probata.methods/1","run.sh",{"filter":"fast","timeout":"10min"}]
-check shop/buy[unit] = cfa7d6d5cdd4a08ed5b02a2161136b50 [["implementation","src/buy.rs","67fb4415ae0f187e3b522162a8d12f5c"],["meaning","rule","f1086840f65344517df5d9bdf899719d"],["method","unit","f6aa521a7ee0910acf5eef1f06f6f187"],["runner","run.sh","bc1f407a11c9377c8b9b13f956b279c8"],["test","tests/buy.rs","7285bd05ecf94b7dbeb1ffaa86ef7491"]]
+check shop/buy[unit] = ccc3a7c2e03f5922fd838fcd1bfd5f41 [["implementation","src/buy.rs","67fb4415ae0f187e3b522162a8d12f5c"],["meaning","rule","aac1b08ec14918208c446459c08c810a"],["method","unit","f6aa521a7ee0910acf5eef1f06f6f187"],["runner","run.sh","bc1f407a11c9377c8b9b13f956b279c8"],["test","tests/buy.rs","7285bd05ecf94b7dbeb1ffaa86ef7491"]]
 judgment shop/buy/refund[review]: method review = acac82d068cfb51b3e6329a315acdc1d ["judgment/1","agent","agent"]
 judgment shop/buy/refund[review]: criteria rule = 02c3e5ea08a6c4a3df23cc63943e81a1 ["Once"]
-judgment shop/buy/refund[review] = e0a00206d855909d3882b52ede19be86 [["code","src/buy.rs","67fb4415ae0f187e3b522162a8d12f5c"],["criteria","rule","02c3e5ea08a6c4a3df23cc63943e81a1"],["meaning","rule","82415f4176f4f8b3385781eaf3f5daeb"],["method","review","acac82d068cfb51b3e6329a315acdc1d"]]
-composition shop/buy: parent rule = 85a3cbe1d6ee7a28aee34f4f99af36f427c3a82c7ecf562135f4a64512937ed1 [{"props":{"given":["A basket","\n    | sku | quantity |\n    | pen | 2        |\n  "],"rests on":["trust"],"then":"Deliver","verify":["unit"],"when":"Pay"}},[{"digest":"49798df1772072773c5df0d8a54eba56","ref":"shop/trust"}]]
-composition shop/buy: child shop/buy/refund = 5b21d604d520abd1dbf86671eb36d80c0b6cf422271ef3784147e4990aa07025 [{"props":{"criteria":["Once"],"given":["A paid order"],"then":"Pay back","verify":["review"],"when":"Return"}},[]]
-composition shop/buy = 6a6f507f561a81a49adca74f42e304bf [["child","","5b21d604d520abd1dbf86671eb36d80c0b6cf422271ef3784147e4990aa07025"],["parent","rule","85a3cbe1d6ee7a28aee34f4f99af36f427c3a82c7ecf562135f4a64512937ed1"]]
+judgment shop/buy/refund[review] = 22ac73e53725b8f896efb3f3d657a43c [["code","src/buy.rs","67fb4415ae0f187e3b522162a8d12f5c"],["criteria","rule","02c3e5ea08a6c4a3df23cc63943e81a1"],["meaning","rule","44d30253720b376d7b6382005e71961f"],["method","review","acac82d068cfb51b3e6329a315acdc1d"]]
+composition shop/buy: parent rule = 055c7cc85c713771aa4c8505eb03aae116eb338b6a505d1e749d3cddaac9b439 [{"props":{"given":["A basket","| sku | quantity |\n| pen | 2 |"],"rests on":["trust"],"then":"Deliver","verify":["unit"],"when":"Pay"}},[{"digest":"55c608ba0b370424fd09e9acc3326cf0","ref":"shop/trust"}]]
+composition shop/buy: child shop/buy/refund = f1330acbeb29321c40984afe44d79276f1cb2188868573ed734257a7bff09278 [{"props":{"criteria":["Once"],"given":["A paid order"],"then":"Pay back","verify":["unit","review"],"when":"Return"}},[]]
+composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb29321c40984afe44d79276f1cb2188868573ed734257a7bff09278"],["parent","rule","055c7cc85c713771aa4c8505eb03aae116eb338b6a505d1e749d3cddaac9b439"]]
 ```
 
 ### The ledger files
@@ -291,7 +297,7 @@ composition shop/buy = 6a6f507f561a81a49adca74f42e304bf [["child","","5b21d604d5
   which does not know what kind of file it joins, accepts all three verdicts. Never resolve an unreadable side by erasing it.
   Two units whose ledger paths differ only by letter case would share a file on some systems:
   `check` refuses them (`P127`).
-  See [ledger rules](../../specs/ledger.probata) and the Git integration test.
+  See [ledger rules](../../specs/ledger/ledger.feature) and the Git integration test.
 * A previous completed method result is marked incomplete before forced resolution.
   Verify the enumerated spec paths and their content before and after the task.
   Rebuild links and input digests before recording results. This guards against

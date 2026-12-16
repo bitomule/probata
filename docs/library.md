@@ -14,7 +14,7 @@ the files read. The source is one of:
 
 | Source | Reads |
 |---|---|
-| `Source::Folder` | The `.probata` files on disk under the spec paths. |
+| `Source::Folder` | The spec files on disk under the spec paths: `.feature`, `probata.toml`, `<name>.toml` and `adr/*.md`. |
 | `Source::Commit("main")` | The same files at a git revision, through git; nothing is checked out. |
 | `Source::Proposed { base, files }` | `base` with each `(name, Some(text))` replacing or adding that file and each `(name, None)` removing it. |
 
@@ -22,7 +22,7 @@ the files read. The source is one of:
 The three give the same model, diagnostics and file names for the same texts: a file is named as
 reading the folder names it, the spec path as given joined with the file's place under it.
 A proposed file is read only if reading the folder would read it once written: under a spec path,
-outside hidden, `target` and `node_modules` folders, with the `.probata` extension. Ignore files do not apply to a proposed file or to a revision: only reading a folder on disk applies them. Any other added
+outside hidden, `target` and `node_modules` folders, and named as a spec file: `.feature`, `probata.toml`, a `.toml` beside a `.feature`, or an `adr/*.md`. Ignore files do not apply to a proposed file or to a revision: only reading a folder on disk applies them. Any other added
 or replaced file is left out of the model and the files read, with a `W114` warning naming it.
 Reading never starts a runner or an extension and never writes a file.
 
@@ -46,7 +46,6 @@ out with `git worktree add` and validate that folder.
 | `probata::baseline(&source, &spec_paths, "main")` and `ws.diff(&root, &base)` | What changed by meaning: new, changed, renamed, moved, removed and unchanged, and what it reopens. |
 | `ws.context(&root, &scope)` | `probata.context/0` for some paths, a component or what changed. |
 | `ws.rename(&root, "c/rule", target)` | Renames a rule, rewriting its marks and moving its ledger files. |
-| `probata::format(text)` | The canonical text: comments, Unicode and meaning kept. |
 | `probata::merge_ledger(ours, theirs)` | The join of two versions of one ledger file. |
 
 `validate` (unless `Validation::List`), `judge` and `rename` write to the project; the others only read.

@@ -1,7 +1,7 @@
 // implements: clients
 //! `probata lsp`: a language server over stdio.
 //!
-//! Every change re-analyses the whole workspace (the `.probata` files on disk, with the open
+//! Every change re-analyses the whole workspace (the spec files on disk, with the open
 //! buffers in place of their files), so diagnostics, completion, hover and definitions always
 //! agree with `probata check`. Specs are small; this stays fast.
 
@@ -14,9 +14,6 @@ use serde_json::{Value, json};
 
 use probata::diag::Severity;
 use probata::model::{Loc, Model};
-
-const TOP: &[&str] = &["component", "depends", "term", "rule", "machine", "adr", "boundary", "method", "runner", "exempt"];
-const MACHINE: &[&str] = &["verify", "states"];
 
 struct Server {
     /// Independent workspaces: every spec under one root is analysed together.
@@ -105,77 +102,6 @@ fn word_at(text: &str, line: u32, col: u32) -> Option<String> {
     (s < e).then(|| chars[s..e].iter().collect())
 }
 
-/// Text before the cursor with strings and comments blanked, so braces inside them do not count.
-fn code_before(text: &str, line: u32, col: u32) -> String {
-    let mut out = String::new();
-    let mut multiline = false;
-    for (i, l) in text.lines().enumerate() {
-        let l: String = if i as u32 == line { l.chars().take(col as usize).collect() } else { l.to_string() };
-        let mut in_str = false;
-        let mut esc = false;
-        let mut chars = l.chars();
-        while let Some(c) = chars.next() {
-            if !in_str && c == '"' && chars.as_str().starts_with("\"\"") {
-                chars.next();
-                chars.next();
-                multiline = !multiline;
-                out.push('"');
-                continue;
-            }
-            if multiline {
-                out.push(' ');
-                continue;
-            }
-            if in_str {
-                out.push(if c == '"' && !esc { in_str = false; '"' } else { ' ' });
-                esc = c == '\\' && !esc;
-                continue;
-            }
-            match c {
-                '#' => break,
-                '"' => {
-                    in_str = true;
-                    out.push('"');
-                }
-                _ => out.push(c),
-            }
-        }
-        if i as u32 == line {
-            break;
-        }
-        out.push('\n');
-    }
-    out
-}
-
-/// Heads of the blocks open at the cursor (outermost first), and the fact typed so far.
-fn context(text: &str, line: u32, col: u32) -> (Vec<Vec<String>>, String) {
-    let code = code_before(text, line, col);
-    let mut stack: Vec<Vec<String>> = vec![];
-    let mut current = String::new();
-    for c in code.chars() {
-        match c {
-            '{' => {
-                stack.push(current.split_whitespace().map(str::to_string).collect());
-                current.clear();
-            }
-            '}' => {
-                stack.pop();
-                current.clear();
-            }
-            ';' => current.clear(),
-            _ => current.push(c),
-        }
-    }
-    (stack, current.trim_start().to_string())
-}
-
-fn component_of(text: &str) -> Option<String> {
-    let code = code_before(text, u32::MAX, 0);
-    let mut words = code.split(|c: char| c.is_whitespace() || c == ';').filter(|w| !w.is_empty());
-    (words.next() == Some("component")).then(|| words.next().map(str::to_string)).flatten()
-}
-
 // ---------- model lookups ----------
 
 /// What a name refers to: (markdown, location).
@@ -241,28 +167,6 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
     None
 }
 
-// Only resolve methods in method slots: a rule and a method can share the same name.
-fn in_verify_list(code: &str) -> Option<&str> {
-    let (prefix, items) = code.rsplit_once('[')?;
-    let owner = prefix.trim_end().strip_suffix(':')?.split_whitespace().last()?;
-    (owner == "verify" && !items.contains(']')).then_some(items)
-}
-
-fn symbol_at(model: &Model, comp: &str, path: &Path, text: &str, line: u32, col: u32) -> Option<(String, Loc)> {
-    let prefix = code_before(text, line, col);
-    let current = prefix.rsplit([';', '{', '}']).next()?.trim_start();
-    if current.starts_with("rule \"") && current.matches('"').count() == 1 {
-        let rule = model.components.get(comp)?.rules.iter().find(|r| r.loc.line == line + 1
-            && Path::new(&r.loc.file) == path)?;
-        return describe(model, comp, &rule.id);
-    }
-    let word = word_at(text, line, col)?;
-    if in_verify_list(&prefix).is_some() || matches!(current.split_whitespace().next(), Some("runner" | "method")) {
-        return method_symbol(model, &word);
-    }
-    describe(model, comp, &word)
-}
-
 /// Everything a `[[…]]` reference can name from `comp`: local names bare, others qualified.
 fn reference_targets(model: &Model, comp: &str) -> Vec<(String, String)> {
     let mut out = vec![];
@@ -309,6 +213,8 @@ enum Spot {
     Key { typed: String, rule: bool },
     /// In a description after `Key:`: the key in lowercase and what is typed after it.
     Value { key: String, typed: String },
+    /// Inside `[[` in a text: what a reference can name.
+    Reference,
     /// Anywhere else: steps, titles, tables.
     Prose,
 }
@@ -319,6 +225,9 @@ const HEADERS: [&str; 8] = ["Feature:", "Rule:", "Scenario:", "Scenario Outline:
 fn spot(text: &str, line: u32, col: u32) -> Spot {
     let before: String = line_of(text, line).chars().take(col as usize).collect();
     let trimmed = before.trim_start();
+    if before.rfind("[[").is_some_and(|o| before.rfind("]]").is_none_or(|c| c < o)) {
+        return Spot::Reference;
+    }
     if trimmed.starts_with('@') {
         let token = trimmed.rsplit(char::is_whitespace).next().unwrap_or("");
         return Spot::Tag(token.trim_start_matches('@').to_string());
@@ -383,6 +292,7 @@ fn feature_completion(model: &Model, path: &Path, text: &str, line: u32, col: u3
             }
             keys.into_iter().map(|k| (k.to_string(), "keyword".to_string())).collect()
         }
+        Spot::Reference => reference_targets(model, comp).into_iter().map(|(label, detail)| (label, detail)).collect(),
         Spot::Value { key, .. } if key == "rests on" => decisions_for(model, comp).into_iter().map(|(id, title)| (id, format!("decision: {title}"))).collect(),
         Spot::Value { key, .. } if key == "crosses" => {
             let mut out = vec![];
@@ -422,6 +332,14 @@ fn feature_symbol(model: &Model, path: &Path, text: &str, line: u32, col: u32) -
     let trimmed = row.trim_start();
     let chars: Vec<char> = row.chars().collect();
     let at = (col as usize).min(chars.len());
+    // A `[[reference]]` in a text.
+    let before: String = chars[..at].iter().collect();
+    if let Some(open) = before.rfind("[[").filter(|o| before.rfind("]]").is_none_or(|c| c < *o)) {
+        let after: String = chars[at..].iter().collect();
+        let close = after.find("]]")?;
+        let name = format!("{}{}", &before[open + 2..], &after[..close]);
+        return describe(model, comp, name.trim());
+    }
     if trimmed.starts_with('@') {
         let start = chars[..at].iter().rposition(|c| c.is_whitespace()).map_or(0, |i| i + 1);
         let end = chars[at..].iter().position(|c| c.is_whitespace()).map_or(chars.len(), |i| at + i);
@@ -457,7 +375,7 @@ impl Server {
             .filter(|p| self.root_of(p) == root)
             .collect();
         set.extend(
-            self.open.keys().filter(|p| p.extension().is_some_and(|e| e == "probata" || e == "feature") && self.root_of(p) == root).cloned(),
+            self.open.keys().filter(|p| probata::Kind::of(&p.to_string_lossy()) != probata::Kind::Other && self.root_of(p) == root).cloned(),
         );
         set.into_iter().collect()
     }
@@ -523,136 +441,26 @@ impl Server {
         Ok(())
     }
 
-    fn completion(&self, model: &Model, text: &str, line: u32, col: u32) -> Vec<Value> {
-        let (stack, fact) = context(text, line, col);
-        let comp = component_of(text).unwrap_or_default();
-        let to_items = |items: Vec<(String, String)>| -> Vec<Value> {
-            items
-                .into_iter()
-                .map(|(label, detail)| {
-                    let kind = if detail == "keyword" { 14 } else if detail.contains("value") || detail == "state" { 20 } else { 7 };
-                    json!({ "label": label, "detail": detail, "kind": kind })
-                })
-                .collect()
-        };
-        // Inside `[[…` in a text: everything a reference can name.
-        let raw: String = line_of(text, line).chars().take(col as usize).collect();
-        if raw.rfind("[[").is_some_and(|o| raw.rfind("]]").is_none_or(|c| c < o)) {
-            return to_items(reference_targets(model, &comp));
-        }
-        // Unlike classic facts, properties need no semicolon between them.
-        let head = stack.last().map(|h| h.join(" ")).unwrap_or_default();
-        let method_rule = head.starts_with("rule \"") && head.ends_with('"');
-        if method_rule || head.starts_with("adr ") {
-            let code = code_before(text, line, col);
-            let body = code.rsplit('{').next().unwrap_or("");
-            if method_rule && let Some(items) = in_verify_list(body) {
-                let used: BTreeSet<_> = items.split(',').map(str::trim).collect();
-                return to_items(model.methods.keys().filter(|n| !used.contains(n.as_str()))
-                    .map(|n| (n.clone(), "verification method".into())).collect());
-            }
-            if body.matches('"').count() % 2 != 0 { return vec![]; }
-            let mut keys = if method_rule { vec!["given", "when", "then", "examples", "verify", "criteria", "evidence", "assets", "crosses"] } else { vec!["title", "body", "supersedes"] };
-            if method_rule {
-                let mut decisions = vec![];
-                for c in model.components.values() {
-                    let local = c.id == comp;
-                    if !local && !model.components.get(&comp).is_some_and(|here| here.depends.iter().any(|d| d.component == c.id)) {
-                        continue;
-                    }
-                    for d in c.decisions.iter().filter(|d| d.status == "accepted") {
-                        let id = if local { d.id.clone() } else { format!("{}/{}", c.id, d.id) };
-                        decisions.push((format!("\"{id}\""), d.title.clone()));
-                    }
-                }
-                if let Some((before, after)) = body.rsplit_once('[')
-                    && before.trim_end().strip_suffix(':').is_some_and(|s| s.trim_end().ends_with("rests on"))
-                    && !after.contains(']')
-                {
-                    return to_items(decisions);
-                }
-                if !decisions.is_empty() { keys.push("rests on"); }
-            }
-            return to_items(keys.into_iter().filter(|key| {
-                !body.match_indices(':').any(|(i, _)| body[..i].trim_end().ends_with(*key))
-            }).map(|key| (format!("{key}:"), "keyword".into())).collect());
-        }
-        if head.starts_with("machine ") && let Some(items) = in_verify_list(&code_before(text, line, col)) {
-            let used: BTreeSet<_> = items.split(',').map(str::trim).collect();
-            return to_items(model.methods.keys().filter(|n| !used.contains(n.as_str())).map(|n| (n.clone(), "verification method".into())).collect());
-        }
-        let words: Vec<&str> = fact.split_whitespace().collect();
-        let typing_new_word = fact.is_empty() || !fact.ends_with(char::is_whitespace);
-        let head = |i: usize| stack.get(i).and_then(|h| h.first()).map(String::as_str);
-        let block = stack.last().and_then(|h| h.first()).map(String::as_str);
-        let kw = |list: &[&str]| -> Vec<(String, String)> { list.iter().map(|k| (k.to_string(), "keyword".to_string())).collect() };
-
-        let first = words.first().copied().unwrap_or("");
-        let nwords = words.len() - usize::from(typing_new_word && !fact.is_empty());
-        let items: Vec<(String, String)> = match (block, first, nwords) {
-            // Starting a fact: keywords of the block.
-            (_, _, 0) => match block {
-                None => kw(TOP),
-                Some("machine") => kw(MACHINE),
-                Some("term") => kw(&["says"]),
-                _ => vec![],
-            },
-            (None, "depends", 1) => kw(&["on"]),
-            (None, "depends", 2) => model.components.keys().filter(|c| **c != comp).map(|c| (c.clone(), "component".to_string())).collect(),
-            (Some("machine"), _, _) if fact.contains(':') => {
-                let m = head(stack.len() - 1).and(stack.last().and_then(|h| h.get(1))).and_then(|id| {
-                    model.components.get(&comp)?.machines.iter().find(|m| &m.id == id)
-                });
-                m.map(|m| m.states.iter().map(|s| (s.id.clone(), "state".to_string())).collect()).unwrap_or_default()
-            }
-            _ => vec![],
-        };
-        to_items(items)
-    }
-
     fn handle(&mut self, conn: &Connection, req: Request) -> Result<(), Box<dyn Error + Sync + Send>> {
         let p = &req.params;
         let path = p["textDocument"]["uri"].as_str().and_then(uri_to_path);
         let (line, col) = (p["position"]["line"].as_u64().unwrap_or(0) as u32, p["position"]["character"].as_u64().unwrap_or(0) as u32);
         let text = path.as_ref().and_then(|p| self.text(p)).unwrap_or_default();
         let col = scalar_column(line_of(&text, line), col);
-        let comp = component_of(&text).unwrap_or_default();
         let empty = Model::default();
         let model = path.as_ref().and_then(|p| self.model_for(p)).unwrap_or(&empty);
+        let file = path.as_deref().filter(|p| is_feature(p));
+        let symbol = || file.and_then(|f| feature_symbol(model, f, &text, line, col));
         let result = match req.method.as_str() {
-            "textDocument/formatting" if path.as_deref().is_some_and(is_feature) => Value::Null,
-            "textDocument/formatting" => {
-                let parsed = probata::syntax::parse(&text);
-                if parsed.errors.is_empty() {
-                    let out = probata::fmt::format(&parsed);
-                    let lines = text.bytes().filter(|&b| b == b'\n').count();
-                    let end = text.rsplit('\n').next().unwrap_or("").encode_utf16().count();
-                    json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": lines, "character": end } }, "newText": out }])
-                } else {
-                    Value::Null
-                }
-            }
-            "textDocument/completion" if path.as_deref().is_some_and(is_feature) => {
-                let items = feature_completion(model, path.as_deref().unwrap_or(Path::new("")), &text, line, col);
+            "textDocument/completion" => {
+                let items = file.map(|f| feature_completion(model, f, &text, line, col)).unwrap_or_default();
                 json!({ "isIncomplete": false, "items": items.into_iter().map(|(label, detail)| json!({ "label": label, "detail": detail, "kind": if detail == "keyword" { 14 } else { 7 } })).collect::<Vec<_>>() })
             }
-            "textDocument/completion" => json!({ "isIncomplete": false, "items": self.completion(model, &text, line, col) }),
-            "textDocument/hover" if path.as_deref().is_some_and(is_feature) => match path.as_deref().and_then(|file| feature_symbol(model, file, &text, line, col)) {
+            "textDocument/hover" => match symbol() {
                 Some((md, _)) => json!({ "contents": { "kind": "markdown", "value": md } }),
                 None => Value::Null,
             },
-            "textDocument/definition" if path.as_deref().is_some_and(is_feature) => match path.as_deref().and_then(|file| feature_symbol(model, file, &text, line, col)) {
-                Some((_, loc)) => {
-                    let l = loc.line.saturating_sub(1);
-                    json!({ "uri": path_to_uri(Path::new(&loc.file)), "range": { "start": { "line": l, "character": 0 }, "end": { "line": l, "character": 0 } } })
-                }
-                None => Value::Null,
-            },
-            "textDocument/hover" => match path.as_deref().and_then(|file| symbol_at(model, &comp, file, &text, line, col)) {
-                Some((md, _)) => json!({ "contents": { "kind": "markdown", "value": md } }),
-                None => Value::Null,
-            },
-            "textDocument/definition" => match path.as_deref().and_then(|file| symbol_at(model, &comp, file, &text, line, col)) {
+            "textDocument/definition" => match symbol() {
                 Some((_, loc)) => {
                     let l = loc.line.saturating_sub(1);
                     json!({ "uri": path_to_uri(Path::new(&loc.file)), "range": { "start": { "line": l, "character": 0 }, "end": { "line": l, "character": 0 } } })
@@ -670,8 +478,7 @@ pub fn run() -> Result<(), Box<dyn Error + Sync + Send>> {
     let (conn, io) = Connection::stdio();
     let caps = json!({
         "textDocumentSync": { "openClose": true, "change": 1, "save": true },
-        "documentFormattingProvider": true,
-        "completionProvider": { "triggerCharacters": [" ", ":", "|", "/", "[", ","] },
+        "completionProvider": { "triggerCharacters": ["@", ":", " ", "[", "/"] },
         "hoverProvider": true,
         "definitionProvider": true,
     });
@@ -731,35 +538,6 @@ pub fn run() -> Result<(), Box<dyn Error + Sync + Send>> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn context_tracks_blocks_and_ignores_braces_in_strings() {
-        let text = "component x;\nrule \"R\" {\n  then: \"a { b\"\n  rule \"C\" {\n    ";
-        let (stack, fact) = context(text, 4, 4);
-        assert_eq!(stack.len(), 2, "{stack:?}");
-        assert_eq!(stack[0][0], "rule");
-        assert_eq!(fact, "");
-    }
-
-    fn labels(s: &Server, model: &Model, text: &str) -> Vec<String> {
-        let line = text.lines().count() as u32 - 1;
-        let col = text.lines().last().unwrap().chars().count() as u32;
-        s.completion(model, text, line, col).iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
-    }
-
-    #[test]
-    fn completes_methods_decisions_and_references() {
-        let spec = "component item;\n\nmethod unit;\nmethod cli;\n\nadr keep {\n  title: \"Keep it\"\n  body: \"Because.\"\n}\n\nrule \"Card\" {\n  when: \"w\"\n  then: \"x\"\n  verify: [unit]\n}\n";
-        let (model, diags) = probata::analyze(&[("i.probata".into(), spec.into())]);
-        assert!(diags.iter().all(|d| d.severity != Severity::Error), "{diags:?}");
-        let s = Server { roots: vec![], open: BTreeMap::new(), models: BTreeMap::new(), published: BTreeSet::new() };
-        let base = "component item;\nrule \"Other\" {\n  ";
-        assert_eq!(labels(&s, &model, base), ["given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "crosses:", "rests on:"]);
-        assert_eq!(labels(&s, &model, &format!("{base}verify: [unit, ")), ["cli"]);
-        assert_eq!(labels(&s, &model, &format!("{base}rests on: [")), ["\"keep\""]);
-        assert!(labels(&s, &model, &format!("{base}then: \"like [[")).contains(&"card".to_string()));
-        assert!(labels(&s, &model, "component item;\n").contains(&"rule".to_string()));
-    }
-
     const FEATURE: &str = "@unit\nFeature: Item\n\n  Scenario: Card\n    Prose here.\n    Rests on: keep\n    When w\n    Then x\n";
 
     fn feature_model() -> Model {
@@ -780,7 +558,7 @@ mod tests {
         feature_completion(model, Path::new("specs/item.feature"), text, line, col).into_iter().map(|(l, _)| l).collect()
     }
 
-    // spec: clients/features-and-tags-complete-in-the-editor [unit]
+    // spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion [unit]
     #[test]
     fn feature_files_complete_tags_keys_and_decisions() {
         let model = feature_model();
@@ -790,12 +568,13 @@ mod tests {
         assert_eq!(at(&model, "Feature: Item\n\n  Rule: Group\n    "), ["Rests on:", "Criteria:", "Crosses:", "Assets:", "Evidence:", "When:", "Then:"]);
         assert_eq!(at(&model, "Feature: Item\n\n  Scenario: Card\n    Rests on: "), ["keep"]);
         assert_eq!(at(&model, "Feature: Item\n\n  Scenario: Card\n    Crosses: "), ["api/charge"]);
+        assert!(at(&model, "Feature: Item\n\n  Scenario: Card\n    When see [[").contains(&"card".to_string()));
         // After the first step the lines are steps, not a description.
         assert!(at(&model, "Feature: Item\n\n  Scenario: Card\n    When w\n    ").is_empty());
         assert!(at(&model, "Feature: Item\n\n  Scenario: Card\n    Then ").is_empty());
     }
 
-    // spec: clients/features-and-tags-complete-in-the-editor [unit]
+    // spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion [unit]
     #[test]
     fn feature_files_hover_and_define_methods_and_decisions() {
         let model = feature_model();
@@ -819,7 +598,7 @@ mod tests {
 
     #[test]
     fn uris_round_trip() {
-        let p = PathBuf::from("/tmp/a b/ñ.probata");
+        let p = PathBuf::from("/tmp/a b/ñ.feature");
         assert_eq!(uri_to_path(&path_to_uri(&p)).unwrap(), p);
     }
 }

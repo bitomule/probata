@@ -14,7 +14,17 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-HEADER = "component shop;\n"
+HEADER = "Feature: Shop\n\n"
+PROJECT = "[method.cli]\n"
+
+
+def scenario(body, tags="@cli"):
+    """One scenario of the shop, from the lines of its description and steps."""
+    return f"  {tags}\n  Scenario: Sell\n" + "".join(f"    {line}\n" for line in body.splitlines())
+
+
+SELL = "When Tap\nThen Pay"
+SELL_ADR = HEADER + scenario(SELL)
 
 
 class Language(unittest.TestCase):
@@ -22,113 +32,119 @@ class Language(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.file = self.root / "shop.probata"
+        self.file = self.root / "shop.feature"
+        self.sidecar = self.root / "shop.toml"
+        self.project = self.root / "probata.toml"
 
-    def cli(self, command, status=0):
-        p = subprocess.run([PROBATA, command], cwd=self.root, text=True,
-                           capture_output=True)
+    def cli(self, command, status=0, *args):
+        p = subprocess.run([PROBATA, command, *args], cwd=self.root, text=True, capture_output=True)
         self.assertEqual(p.returncode, status, (self.file.read_text(), p.stdout, p.stderr))
         return p
 
-    def check(self, source, *codes):
+    def check(self, source, *codes, toml=None, project=PROJECT):
+        """`source` is shop.feature, `toml` shop.toml; the codes are expected in the report."""
         self.file.write_text(source)
-        p = self.cli("check", int(any(c.startswith("P") for c in codes)))
+        self.project.write_text(project)
+        if toml is None:
+            self.sidecar.unlink(missing_ok=True)
+        else:
+            self.sidecar.write_text(toml)
+        p = self.cli("check", int(any(not c.startswith("W") for c in codes)))
         message = p.stdout + p.stderr
         for code in codes:
-            severity = "error" if code.startswith("P") else "warning"
-            self.assertIn(f"{severity}[{code}]", message, source)
+            severity = "warning" if code.startswith("W") else "error"
+            self.assertIn(f"{severity}[{code}]", message, (source, toml))
         return message
 
     def cases(self, table):
-        for code, body in table:
-            with self.subTest(body=body):
-                self.check(HEADER + body, code)
+        for code, toml in table:
+            with self.subTest(toml=toml):
+                self.check(SELL_ADR, code, toml=toml)
 
-    def view(self, source, kind="rule"):
-        self.check(source)
+    def view(self, source, kind="rule", toml=None):
+        self.check(source, toml=toml)
         data = json.loads(self.cli("view").stdout)
         return [v for v in data["views"] if v["view"] == kind]
 
-    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/read-tokens-and-locate-errors [cli]
-    def test_tokens(self):
-        [glossary] = self.view(HEADER + r'term r { says "€#; -> \"yes\" \\ \n"; }#ignored', "glossary")
-        self.assertEqual(glossary["terms"][0]["says"], '€#; -> "yes" \\ \\n')
-        for line, col, code in [('term r { says "broken', 15, "P001"),
-                                ('term r { says "€"; } }', 22, "P002"),
-                                ('term r { says "é" }', 19, "P003"),
-                                ('term r {', 8, "P004")]:
-            msg = self.check(HEADER + line, code)
-            self.assertIn(f"shop.probata:2:{col}: error[{code}]: ", msg)
-
     # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/assemble-component-declarations [cli]
     def test_component(self):
-        for bad, code in [("", "P020"), ("term r {}", "P020"), ("component Bad;", "P011"),
-                          ("component no--way;", "P011"), (HEADER + HEADER, "P021")]:
+        for bad, code in [("Feature: !!\n", "G002"), ("not gherkin\n", "G001")]:
             self.check(bad, code)
-        self.cases([("P010", 'exempt "../lib";'), ("P016", 'owns "lib/";'), ("P017", "exempt;"), ("P017", 'exempt "a" because "b";'),
-                    ("P016", "other x;"), ("P016", "kind Box { a; }"), ("P014", "term box {}")])
-        (self.root / "a.probata").write_text('component shop { exempt "lib/gen/" } method cli;'
-                                             ' rule "Early" { when: "A" then: "B" verify: [cli] }')
-        self.check(HEADER + 'exempt "tests/data/"; rule "Sell" { when: "C" then: "D" verify: [cli] }')
+        self.cases([("P010", 'exempt = ["../lib"]'), ("G011", 'owns = ["lib/"]'), ("G011", "other = 1"),
+                    ("G011", "[kind.Box]\na = 1"), ("G011", "[term.box]")])
+        # Another file of the same component adds to it, in the order the files are read.
+        (self.root / "a.feature").write_text("@cli\nFeature: Shop\n\n  Scenario: Early\n    When A\n    Then B\n")
+        (self.root / "a.toml").write_text('exempt = ["lib/gen/"]\n')
+        self.check(HEADER + scenario("When C\nThen D"), toml='exempt = ["tests/data/"]\n')
         [c] = json.loads(self.cli("view").stdout)["components"]
         self.assertEqual([e["path"] for e in c["exempt"]], ["lib/gen/", "tests/data/"])
         self.assertEqual([r["ref"] for r in json.loads(self.cli("view").stdout)["views"]],
                          ["shop/early", "shop/sell"])
-        self.check(HEADER + 'term box { says "Box"; } rule "Box" { when: "E" then: "F" verify: [cli] }', "P070")
+        (self.root / "a.feature").unlink()
+        (self.root / "a.toml").unlink()
+        self.check(HEADER + scenario("When E\nThen F").replace("Sell", "Box"), "P070", toml='[term.box]\nsays = "Box"\n')
 
     # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/resolve-vocabulary-and-references [cli]
     def test_references(self):
-        (self.root / "z.probata").write_text('component catalog; term item { says "An item"; }')
-        rule = '''method cli;
-                   rule "Read" { when: "[[catalog/item]] [[Cart/pay]]" then: "[[read]]" verify: [cli] }
-                   machine Cart { verify: [cli]; states open*, done!; pay: open->done; }'''
-        self.check(HEADER + 'depends on catalog; ' + rule)
-        self.check(HEADER + rule, "P091")
-        self.check(HEADER + rule.replace("[[read]]", "[[read/missing]]"), "P093")
-        self.cases([("P090", "depends on shop;"), ("P092", "depends on nowhere;"),
-                    ("P093", 'method cli; rule "R" { when: "[[missing]]" then: "x" verify: [cli] }')])
-        self.check(HEADER + 'depends on catalog;', "W106", "W107")
+        (self.root / "catalog").mkdir()
+        (self.root / "catalog/catalog.feature").write_text("Feature: Catalog\n")
+        (self.root / "catalog/catalog.toml").write_text('[term.item]\nsays = "An item"\n')
+        read = HEADER + scenario("When [[catalog/item]] [[Cart/pay]]\nThen [[read]]").replace("Sell", "Read")
+        cart = '[machine.Cart]\nverify = ["cli"]\nstates = ["open*", "done!"]\ntransitions = [{ event = "pay", from = "open", to = "done" }]\n'
+        self.check(read, toml='depends = ["catalog"]\n' + cart)
+        self.check(read, "P091", toml=cart)
+        self.check(read.replace("[[read]]", "[[read/missing]]"), "P093", toml='depends = ["catalog"]\n' + cart)
+        self.cases([("P090", 'depends = ["shop"]'), ("P092", 'depends = ["nowhere"]')])
+        self.check(HEADER + scenario("When [[missing]]\nThen x"), "P093")
+        self.check(HEADER, "W106", "W107", toml='depends = ["catalog"]\n')
 
     # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [cli]
     def test_steps_and_examples(self):
-        src = HEADER + 'method cli;\nrule "Ship" {\n  given: ["a basket", """\n    | item | kg |\n    | lamp | 31 |\n  """]\n  when: "it weighs <kg>"\n  then: "pay"\n  verify: [cli]\n  examples: """\n    | kg |\n    | 31 |\n  """\n}\n'
+        src = (HEADER + "  @cli\n  Scenario Outline: Ship\n    Given a basket\n      | item | kg |\n      | lamp | 31 |\n"
+               "    When it weighs <kg>\n    Then pay\n\n    Examples:\n      | kg |\n      | 31 |\n")
         [rule] = self.view(src)
         steps = [{"text": "a basket", "table": [["item", "kg"], ["lamp", "31"]]}]
         examples = {"columns": ["kg"], "rows": [["31"]]}
         self.assertEqual((rule["given"], rule["examples"]), (steps, examples))
         self.assertNotIn("given", rule["properties"])
-        self.cli("fmt")
-        [again] = [v for v in json.loads(self.cli("view").stdout)["views"] if v["view"] == "rule"]
-        self.assertEqual((again["given"], again["examples"]), (steps, examples))
         self.check(src.replace("<kg>", "<g>"), "P122")
-        self.check(src.replace('["a basket", ', '['), "P120")
 
     # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/check-method-rule-shape [cli]
     def test_methods(self):
-        good = 'method cli; rule "Buy" { when: "Tap" then: "Pay" verify: [cli] }'
-        self.check(HEADER + good + ' runner cli "run" { inputs: ["src/"] timeout: "2min" }')
-        for old, new, code in [('when: "Tap"', "", "P113"), ('"Tap"', '" "', "P114"),
-                               ('"Pay"', '5', "P114"), ('"Pay"', '" "', "P114"),
-                               ("[cli]", "[unit]", "P119"), ('"Buy"', '"!!"', "P110"),
-                               ('then:', 'why: true then:', "P112"), ('then:', 'then: "A" then:', "P116"),
-                               ("[cli]", "[]", "P119"), ("[cli]", '["cli"]', "P119"),
-                               ("[cli]", "[cli,]", "P110"), ("[cli]", "cli", "P119"),
-                               ("[cli]", 'example "B" {}', "P110")]:
-            self.check(HEADER + good.replace(old, new), code)
-        self.cases([("P110", 'rule refund { says "Refund"; }'),
-                    ("P110", 'method cli; rule "Buy": cli { when: "Tap" then: "Pay" }'),
-                    ("P016", 'decision hold { says "Hold"; because "Trust"; }'),
-                    ("P016", 'extension e2e "tools/e2e";')])
-        for extra in ['method cli;', 'runner unknown "go"', 'runner cli "go" runner cli "go"',
-                      'runner cli "go" { timeout: "0s" }', 'runner cli "go" { inputs: ["../src"] }']:
-            self.check(HEADER + good + " " + extra, "P119")
+        good = HEADER + scenario("When Tap\nThen Pay").replace("Sell", "Buy")
+        self.check(good, project=PROJECT + '\n[runner.cli]\npath = "run"\ninputs = ["src/"]\ntimeout = "2min"\n')
+        for old, new, code in [("    When Tap\n", "", "P113"), ("Buy", "!!", "G013"),
+                               ("  @cli\n", "", "P113"), ("  @cli\n", "  @unit\n", "P113")]:
+            self.check(good.replace(old, new), code)
+        self.cases([("G011", '[decision.hold]\nsays = "Hold"'), ("G011", '[extension.e2e]\npath = "tools/e2e"'),
+                    ("G011", 'rule = "refund"')])
+        runner = '\n[runner.cli]\npath = "go"\n'
+        more = self.root / "more"
+        more.mkdir()
+        for project, other in [(PROJECT, "[method.cli]\n"), (PROJECT + runner, '[runner.cli]\npath = "go"\n')]:
+            (more / "probata.toml").write_text(other)
+            self.check(good, "P119", project=project)
+        (more / "probata.toml").unlink()
+        for project in [PROJECT + '\n[runner.unknown]\npath = "go"\n', PROJECT + runner + 'timeout = "0s"\n',
+                        PROJECT + runner + 'inputs = ["../src"]\n']:
+            self.check(good, "P119", project=project)
+
+    def adr(self, id, title, body="Why", supersedes=None, folder="adr", component=None):
+        path = self.root / folder / f"{id}.md"
+        path.parent.mkdir(exist_ok=True)
+        lines = ["---"] + ([f"title: {title}"] if title is not None else []) + \
+                ([f"supersedes: {supersedes}"] if supersedes else []) + \
+                ([f"component: {component}"] if component else []) + ["---"]
+        path.write_text("\n".join(lines) + "\n" + (body or "") + "\n")
+        return path
 
     # spec: language/replacing-a-decision-preserves-the-original-and-its-history/keep-adr-prose-intact [cli]
     def test_adr(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         prose = '\n# Trade-offs\n\n' + ('  > "€" \\path [[example]] {x} # raw\n' * 200)
-        src = HEADER + 'adr use-mav{title:"Use mav" body:"""' + prose + '""" #kept\n}'
-        [adr] = self.view(src, "decision")
+        (self.root / "adr").mkdir()
+        (self.root / "adr/use-mav.md").write_text('---\ntitle: Use mav\n---' + prose)
+        [adr] = self.view(SELL_ADR, "decision")
         self.assertEqual(adr["ref"], "shop/use-mav")
         self.assertEqual(adr["id"], "use-mav")
         self.assertEqual((adr["status"], adr["title"], adr["body"]), ("accepted", "Use mav", prose))
@@ -137,67 +153,63 @@ class Language(unittest.TestCase):
         [decision] = json.loads(self.cli("graph").stdout)["decisions"]
         self.assertEqual(decision["body"], prose)
         self.assertEqual(decision["title"], "Use mav")
-        self.cli("fmt")
-        formatted = self.file.read_text()
-        self.assertIn('  body: """' + prose + '"""  # kept\n', formatted)
-        self.cli("fmt")
-        self.assertEqual(self.file.read_text(), formatted)
-        self.assertEqual(self.view(formatted, "decision")[0]["body"], prose)
-        self.cases([
-            ("P011", 'adr Bad { title: "X" body: "Y" }'),
-            ("P094", 'adr bad { body: "Y" }'),
-            ("P094", 'adr bad { title: "X" }'),
-            ("P094", 'adr bad { title: " " body: "Y" }'),
-            ("P094", 'adr bad { title: "X" body: """\n  """ }'),
-            ("P094", 'adr bad { title: true body: "Y" }'),
-            ("P094", 'adr bad { title: "X" body: "Y" status: rejected }'),
-            ("P116", 'adr bad { title: "X" title: "Z" body: "Y" }'),
-            ("P001", 'adr bad { title: "X" body: """unfinished\n}'),
-        ])
+        self.file.write_text(SELL_ADR)
+        (self.root / "adr/use-mav.md").unlink()
+        for code, id, title, body, extra in [
+                ("P011", "Bad", "X", "Y", None), ("P094", "bad", None, "Y", None), ("P094", "bad", "X", "", None),
+                ("P094", "bad", " ", "Y", None), ("P094", "bad", "X", "  ", None), ("G012", "bad", "X", "Y", "status: rejected")]:
+            path = self.adr(id, title, body)
+            if extra:
+                path.write_text(path.read_text().replace("---\n", f"---\n{extra}\n", 1))
+            with self.subTest(code=code, title=title, body=body, extra=extra):
+                self.check(SELL_ADR, code)
+            path.unlink()
 
     # spec: language/replacing-a-decision-preserves-the-original-and-its-history/append-decision-replacements [cli]
     def test_adr_history(self):
-        old = self.root / "z.probata"
-        old.write_text('component history; adr first { title: "A" body: "Cost" }')
+        (self.root / "history").mkdir()
+        (self.root / "history/history.feature").write_text("Feature: History\n")
+        old = self.adr("first", "A", "Cost", folder="history/adr")
         original = old.read_bytes()
-        src = HEADER + '''depends on history;
-        adr third { title: "C" body: "Cost" supersedes: "second" }
-        adr second { title: "B" body: "Time" supersedes: "history/first" }
-        '''
-        decisions = {d["ref"]: d for d in self.view(src, "decision")}
-        first, second, third = [decisions[k] for k in ("history/first", "shop/second", "shop/third")]
+        self.adr("third", "C", "Cost", supersedes="second")
+        second = self.adr("second", "B", "Time", supersedes="history/first")
+        toml = 'depends = ["history"]\n'
+        decisions = {d["ref"]: d for d in self.view(SELL_ADR, "decision", toml=toml)}
+        first, second_, third = [decisions[k] for k in ("history/first", "shop/second", "shop/third")]
         self.assertEqual((first["status"], first["superseded_by"]), ("superseded", "shop/second"))
-        self.assertEqual((second["status"], second["supersedes"], second["superseded_by"]),
+        self.assertEqual((second_["status"], second_["supersedes"], second_["superseded_by"]),
                          ("superseded", "history/first", "shop/third"))
         self.assertEqual((third["status"], third["supersedes"]), ("accepted", "shop/second"))
         self.assertEqual(old.read_bytes(), original)
-        self.check(src.replace("depends on history;", ""), "P091")
-        self.check(src + 'method cli; rule "R" { when: "A" then: "B" verify: [cli] rests on: ["second"] }', "W110")
-        for bad in ['"second"', '"third"', '"unknown"', '["shop/x"]', 'true']:
-            self.check(src.replace('"history/first"', bad), "P095")
-        self.check(src + 'adr fourth { title: "D" body: "Cost" supersedes: "second" }', "P095")
+        self.check(SELL_ADR, "P091")
+        self.check(SELL_ADR.replace("@cli", "@cli @decision:second"), "W110", toml=toml)
+        for bad in ["second", "third", "unknown", "shop/x"]:
+            self.adr("second", "B", "Time", supersedes=bad)
+            self.check(SELL_ADR, "P095", toml=toml)
+        self.adr("second", "B", "Time", supersedes="history/first")
+        self.adr("fourth", "D", "Cost", supersedes="second")
+        self.check(SELL_ADR, "P095", toml=toml)
 
     # spec: language/replacing-a-decision-preserves-the-original-and-its-history/explain-method-rules-with-decisions [cli]
     def test_method_decisions(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
-        (self.root / "ext.probata").write_text('component ui; adr design { title: "Design" body: "Style" }')
-        src = HEADER + '''method cli;
-        depends on ui;
-        adr local { title: "Local" body: "Time" }
-        rule "New UI" {
-          when: "Open" then: "Show" verify: [cli]
-          rests on: ["local", "ui/design"]
-        }'''
-        [rule] = self.view(src)
+        (self.root / "ui").mkdir()
+        (self.root / "ui/ui.feature").write_text("Feature: Ui\n")
+        self.adr("design", "Design", "Style", folder="ui/adr")
+        self.adr("local", "Local", "Time")
+        src = HEADER + "  @cli @decision:local @decision:ui/design\n  Scenario: New UI\n    When Open\n    Then Show\n"
+        toml = 'depends = ["ui"]\n'
+        [rule] = self.view(src, toml=toml)
         self.assertEqual(rule["title"], "New UI")
         graph = json.loads(self.cli("graph").stdout)
         [row] = graph["rules"]
         self.assertEqual(row["rests_on"], ["shop/local", "ui/design"])
         self.assertEqual([d["rested_on_by"] for d in graph["decisions"]], [["shop/new-ui"]] * 2)
-        self.check(src.replace("depends on ui;", ""), "P091")
-        self.check(src + 'adr next { title: "X" body: "Why" supersedes: "local" }', "W110")
-        for bad in ['["local", "shop/local"]', '["missing"]', '[]', '"local"', '[local]']:
-            self.check(src.replace('["local", "ui/design"]', bad), "P096")
+        self.check(src, "P091")
+        self.adr("next", "X", "Why", supersedes="local")
+        self.check(src, "W110", toml=toml)
+        for bad in ["@decision:local @decision:shop/local", "@decision:missing"]:
+            self.check(src.replace("@decision:local @decision:ui/design", bad), "P096", toml=toml)
 
     # spec: language/replacing-a-decision-preserves-the-original-and-its-history/protect-committed-adrs [cli]
     def test_adr_immutability(self):
@@ -205,8 +217,11 @@ class Language(unittest.TestCase):
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=t@example.org",
                             *args], cwd=self.root, check=True)
 
-        def against(source, status):
-            self.file.write_text(source)
+        def against(files, status):
+            for path in (self.root / "adr").glob("*.md"):
+                path.unlink()
+            for name, text in files.items():
+                (self.root / "adr" / f"{name}.md").write_text(text)
             p = subprocess.run([PROBATA, "check", "--against", "HEAD"], cwd=self.root,
                                capture_output=True, text=True)
             self.assertEqual(p.returncode, status, (p.stdout, p.stderr))
@@ -215,86 +230,52 @@ class Language(unittest.TestCase):
                 self.assertIn("shop/second", p.stdout)
 
         git("init", "-q")
-        first = HEADER + 'adr first { title: "First" body: "Version one" }\n'
-        src = first + 'adr second { title: "Second" body: "Version two" supersedes: "first" }\n'
-        self.file.write_text(src)
-        git("add", "shop.probata")
+        (self.root / "adr").mkdir()
+        first = "---\ntitle: First\n---\nVersion one\n"
+        second = "---\ntitle: Second\nsupersedes: first\n---\nVersion two\n"
+        self.file.write_text(SELL_ADR)
+        self.project.write_text(PROJECT)
+        files = {"first": first, "second": second}
+        for name, text in files.items():
+            (self.root / "adr" / f"{name}.md").write_text(text)
+        git("add", ".")
         git("commit", "-qm", "base")
-        against(src.replace("Second", "Updated"), 1)
-        against(src.replace("Version two", "Revised"), 1)
-        against(src.replace('supersedes: "first"', ''), 1)
-        against(first, 1)
-        against('# comment\n' + src.replace('"first"', '"shop/first"'), 0)
-        against(src + 'adr third { title: "Third" body: "Version three" supersedes: "second" }', 0)
+        against({**files, "second": second.replace("Second", "Updated")}, 1)
+        against({**files, "second": second.replace("Version two", "Revised")}, 1)
+        against({**files, "second": second.replace("supersedes: first\n", "")}, 1)
+        against({"first": first}, 1)
+        against({**files, "second": second.replace("supersedes: first", "supersedes: shop/first")}, 0)
+        against({**files, "third": "---\ntitle: Third\nsupersedes: second\n---\nVersion three\n"}, 0)
 
     # spec: language/authors-can-describe-state-changes/validate-machine-transitions [cli]
     def test_machine(self):
-        src = HEADER + '''method cli;
-        machine Cart {
-          verify: [cli];
-          states idle*, busy, done!;
-          pay: idle | busy->done [if paid];
-          wait: idle->busy;
-        }'''
-        [machine] = self.view(src, "state-machine")
-        self.assertEqual([(e["from"], e["to"], e["guard"]) for e in machine["edges"]],
+        def machine(states=("idle*", "busy", "done!"), pay_from=("idle", "busy"), after=(), verify='["cli"]'):
+            transitions = [
+                {"event": "pay", "from": list(pay_from), "to": "done", "guard": "if paid"},
+                {"event": "wait", "from": "idle", "to": "busy"},
+            ] + list(after)
+            text = "[machine.Cart]\n" + (f"verify = {verify}\n" if verify else "")
+            text += "states = [" + ", ".join(json.dumps(s) for s in states) + "]\ntransitions = [\n"
+            for t in transitions:
+                text += "  { " + ", ".join(f"{k} = {json.dumps(v)}" for k, v in t.items()) + " },\n"
+            return text + "]\n"
+
+        [machine_view] = self.view(SELL_ADR, "state-machine", toml=machine())
+        self.assertEqual([(e["from"], e["to"], e["guard"]) for e in machine_view["edges"]],
                          [("idle", "done", "if paid"), ("busy", "done", "if paid"), ("idle", "busy", None)])
-        self.check(HEADER + "method cli; machine Empty { verify: [cli]; states only*!; }")
-        self.check(HEADER + "machine Empty { states only*!; }", "P113")
-        self.check(src.replace("wait:", "pay: idle -> busy [if late]; wait:"))
-        for old, new, code in [("idle*", "idle*, idle", "P060"), ("idle*", "idle", "P065"),
-                               ("idle->", "gone->", "P066"), ("->busy", "->gone", "P066"),
-                               ("idle->", "done->", "P067"),
-                               ("[if paid]", "if paid", "P063"), ("wait:", "pay: idle -> busy [if paid]; wait:", "P068"),
-                               ("wait: idle->busy;", "", "W104"), ("done!", "done", "W105")]:
-            self.check(src.replace(old, new), code)
-
-    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/print-canonical-syntax [cli]
-    def test_format(self):
-        src = '''#header
-component shop{exempt "src/";} ;
-method cli; ;
-rule "Buy"{when:"Tap"; then:"Pay"; #now
-verify:[cli]
-#end
-}
-machine Cart{verify:[cli];states open*,done!;pay:open->done[if paid];}
-term notify{says "Say \\"hi\\"";} #whole'''
-        expected = '''# header
-component shop {
-  exempt "src/"
-}
-
-method cli;
-
-rule "Buy" {
-  when: "Tap"
-  then: "Pay"  # now
-  verify: [cli]
-  # end
-}
-
-machine Cart {
-  verify: [cli];
-  states open*, done!;
-  pay: open -> done [if paid];
-}
-
-term notify {
-  says "Say \\"hi\\"";
-}  # whole
-'''
-        before = self.view(src)
-        self.cli("fmt")
-        self.assertEqual(self.file.read_text(), expected)
-        after = self.view(expected)
-        for item in before + after:
-            item.pop("source")
-        self.assertEqual(before, after)
-        broken = 'component   shop; term r { says "Oops" }'
-        self.file.write_text(broken)
-        self.cli("fmt", 1)
-        self.assertEqual(self.file.read_text(), broken)
+        only = '[machine.Empty]\nverify = ["cli"]\nstates = ["only*!"]\ntransitions = []\n'
+        self.check(SELL_ADR, toml=only)
+        self.check(SELL_ADR, "P113", toml=only.replace('verify = ["cli"]\n', ""))
+        self.check(SELL_ADR, toml=machine(after=[{"event": "pay", "from": "idle", "to": "busy", "guard": "if late"}]))
+        for toml, code in [(machine(states=("idle*", "idle", "busy", "done!")), "P060"),
+                           (machine(states=("idle", "busy", "done!")), "P065"),
+                           (machine(pay_from=("gone", "busy")), "P066"),
+                           (machine(after=[{"event": "go", "from": "idle", "to": "gone"}]), "P066"),
+                           (machine(after=[{"event": "go", "from": "done", "to": "idle"}]), "P067"),
+                           (machine(after=[{"event": "pay", "from": "idle", "to": "busy", "guard": "if paid"}]), "P068"),
+                           (machine().replace('  { event = "wait", from = "idle", to = "busy" },\n', ""), "W104"),
+                           (machine(states=("idle*", "busy", "done")), "W105")]:
+            self.check(SELL_ADR, code, toml=toml)
 
 
 unittest.main()

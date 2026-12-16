@@ -24,16 +24,17 @@ def run(expected, *args):
     return result.stdout + result.stderr
 
 
-Path("specs").mkdir()
-spec = Path("specs/mail.probata")
-methods = Path("specs/testing.probata")
-methods.write_text("component testing;\nmethod unit;\nmethod cli;\n")
-original = '''component mail;
-rule "  Open inbox --- 42?!  " {
-  when: "A new message arrives"
-  then: "Open the inbox"
-  verify: [unit, cli]
-}
+Path("specs/mail").mkdir(parents=True)
+spec = Path("specs/mail/mail.feature")
+methods = Path("specs/probata.toml")
+METHODS = "[method.unit]\n[method.cli]\n"
+methods.write_text(METHODS)
+original = '''@unit @cli
+Feature: Mail
+
+  Scenario:   Open inbox --- 42?!  
+    When A new message arrives
+    Then Open the inbox
 '''
 spec.write_text(original)
 ref = "mail/open-inbox-42"
@@ -48,27 +49,27 @@ for title, slug in [("007", "007"), ("V2Beta42", "v2beta42")]:
 spec.write_text(original)
 
 # spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/duplicate-names-identify-both-declarations [cli]
-duplicate = Path("specs/second.probata")
+Path("specs/second").mkdir()
+duplicate = Path("specs/second/second.feature")
 duplicate.write_text(original.replace("  Open inbox --- 42?!  ", "Open inbox 42"))
 message = run(1, "check")
 assert "error[P070]" in message and ref in message, message
-assert "second.probata:2:" in message and "mail.probata:2" in message, message
+assert "second.feature:4:" in message and "mail.feature:4" in message, message
 duplicate.unlink()
-
-# spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/report-errors-after-a-missing-colon [cli]
-spec.write_text(original.replace("when:", "when").replace('"Open the inbox"', "42"))
-message = run(1, "check")
-for line, code in [(3, "P110"), (4, "P114")]:
-    assert any(f"mail.probata:{line}:" in s and f"error[{code}]" in s for s in message.splitlines()), message
+Path("specs/second").rmdir()
 
 # spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/resolve-methods-across-files [cli]
-for names in ("[unit, unit]", "[unknown]"):
-    spec.write_text(original.replace("[unit, cli]", names))
+machine = Path("specs/mail/mail.toml")
+for names in ('["unit", "unit"]', '["unknown"]'):
+    machine.write_text(f'[machine.Inbox]\nverify = {names}\nstates = ["open*", "read!"]\ntransitions = [{{ event = "read", from = "open", to = "read" }}]\n')
     assert "error[P119]" in run(1, "check")
-spec.write_text(original)
+machine.unlink()
 run(0, "check")
-methods.rename("specs/first.probata")
+# Where the methods are declared does not matter: any `probata.toml` under the specs counts.
+Path("specs/declarations").mkdir()
+methods.rename("specs/declarations/probata.toml")
 run(0, "check")
+methods = Path("specs/declarations/probata.toml")
 
 
 def missing():
@@ -78,15 +79,17 @@ def missing():
 
 
 # spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/prefer-the-project-specs [cli]
-demo = Path("demo.probata")
-demo.write_text("not a component;\n")
+Path("demo").mkdir()
+demo = Path("demo/demo.feature")
+demo.write_text("not gherkin\n")
 assert missing() == {"unit", "cli"}
-assert "demo.probata" in run(2, "validate", "--list", str(demo))
+assert "demo.feature" in run(2, "validate", "--list", "demo")
 # Invert the fixture to distinguish selecting a path from loading both trees.
-demo.write_text(original.replace("component mail;", "component demo;\nmethod unit;\nmethod cli;"))
-spec.write_text("invalid project rule;\n")
-assert "mail.probata" in run(2, "validate", "--list")
-selected = json.loads(run(1, "validate", "--list", str(demo), "--json"))
+Path("demo/probata.toml").write_text(METHODS)
+demo.write_text(original.replace("Feature: Mail", "Feature: Demo"))
+spec.write_text("not gherkin\n")
+assert "mail.feature" in run(2, "validate", "--list")
+selected = json.loads(run(1, "validate", "--list", "demo", "--json"))
 assert sorted((i["subject"], i["method"]) for i in selected["items"]) == [
     ("demo/open-inbox-42", "cli"), ("demo/open-inbox-42", "unit")
 ], selected

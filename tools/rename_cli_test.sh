@@ -7,27 +7,26 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{specs,tests}
 cd "$work"
-cat > specs/shop.probata <<'SPEC'
-component shop {
-  depends on pay
-}
-
-method unit;
-
-rule "Receipt" {
-  when: "a basket is paid, see [[price]]"
-  then: "a receipt names the charge of [[pay/price]]"
-  verify: [unit]
-}
+mkdir -p specs/shop specs/pay
+cat > specs/probata.toml <<'SPEC'
+[method.unit]
 SPEC
-cat > specs/pay.probata <<'SPEC'
-component pay;
+cat > specs/shop/shop.feature <<'SPEC'
+@unit
+Feature: Shop
 
-rule "Price" {
-  when: "a basket is checked out"
-  then: "shipping is charged"
-  verify: [unit]
-}
+  Scenario: Receipt
+    When a basket is paid, see [[price]]
+    Then a receipt names the charge of [[pay/price]]
+SPEC
+printf 'depends = ["pay"]\n' > specs/shop/shop.toml
+cat > specs/pay/pay.feature <<'SPEC'
+@unit
+Feature: Pay
+
+  Scenario: Price
+    When a basket is checked out
+    Then shipping is charged
 SPEC
 printf '// %s shop/price [unit]\n' 'spec:' > tests/price.rs
 
@@ -36,7 +35,7 @@ grep -q 'P093' check.out
 
 "$probata" rename shop/price --to pay/price > rename.out
 grep -q 'shop/price -> pay/price' rename.out
-grep -q 'see \[\[pay/price\]\]' specs/shop.probata
+grep -q 'see \[\[pay/price\]\]' specs/shop/shop.feature
 grep -q '^// [s]pec: pay/price \[unit\]$' tests/price.rs
 "$probata" check
 

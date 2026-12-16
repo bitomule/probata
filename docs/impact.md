@@ -1,26 +1,33 @@
 # Incremental verification in 0.2
 
-In your project, write the following in `specs/orders.probata`.
+In your project, write the following in `specs/orders.feature`.
 
-```probata
-component orders {
-  exempt "config/orders.json"
-}
+```gherkin
+@unit
+Feature: Orders
 
-method unit;
+  Rule: Buyers can change an order
 
-rule "Buyers can change an order" {
-  rule "Cancel before dispatch" {
-    when: "A buyer cancels a paid order before dispatch"
-    then: "Cancel the order and refund the payment."
-    verify: [unit]
-  }
-}
+    Scenario: Cancel before dispatch
+      When a buyer cancels a paid order before dispatch
+      Then cancel the order and refund the payment
+```
+
+Beside it, `specs/orders.toml` lists what the component leaves out, and `specs/probata.toml`
+declares the method.
+
+```toml
+# specs/orders.toml
+exempt = ["config/orders.json"]
+```
+
+```toml
+# specs/probata.toml
+[method.unit]
 ```
 
 A path is relative to the project root. Remove the example `exempt` if your
-project has no such file. Keep runner setup in another
-file in the same specs directory if needed. A project can start with bare
+project has no such file. Keep runner setup in `probata.toml` if needed. A project can start with bare
 methods and add a runner or installed capability later.
 
 Put an implementation mark on its own comment line in the production file.

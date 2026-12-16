@@ -1,12 +1,12 @@
 // implements: language
-//! Rules: `rule "Title" { when: "…" then: "…" verify: [method] }`. A rule's title is the rule;
-//! its methods say what proves it. Property values are text, numbers, true/false, names or lists.
+//! Rules: a scenario with its `When` and `Then` steps and the tags that name the methods that
+//! verify it. A rule's title is the rule; its methods say what proves it. Property values are
+//! text, numbers, true/false, names or lists.
 
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::diag::{Diagnostic, Pos};
-use crate::lexer::{Tok, Token};
 use crate::model::{Component, Loc, Model, Rule};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -222,7 +222,7 @@ fn check_steps(r: &Rule, out: &mut Vec<Diagnostic>) {
                 }
             }
         }
-        Some(_) => err(out, file, line("given"), "P120", "`given` is a list of steps: `given: [\"…\", \"…\"]`".into()),
+        Some(_) => err(out, file, line("given"), "P120", "`Given` steps are a list of texts, each with an optional data table".into()),
     }
     for key in ["when", "then"] {
         match prop(r, key) {
@@ -243,12 +243,12 @@ fn check_steps(r: &Rule, out: &mut Vec<Diagnostic>) {
                 rows[0].clone()
             }
             _ => {
-                err(out, file, line("examples"), "P121", "`examples` is a table: a header row and at least one more, each `| a | b |`".into());
+                err(out, file, line("examples"), "P121", "`Examples:` is a table: a header row and at least one more, each `| a | b |`".into());
                 vec![]
             }
         },
         Some(_) => {
-            err(out, file, line("examples"), "P121", "`examples` is a table between triple quotes".into());
+            err(out, file, line("examples"), "P121", "`Examples:` is a table of rows `| a | b |`".into());
             vec![]
         }
     };
@@ -259,48 +259,6 @@ fn check_steps(r: &Rule, out: &mut Vec<Diagnostic>) {
     for name in used.into_iter().filter(|name| !columns.iter().any(|c| c == name)) {
         err(out, file, line("examples"), "P122", format!("`<{name}>` names no column of the rule's `examples`"));
     }
-}
-
-/// A bare name: letters, digits, `-` and `_`, starting with a letter.
-fn is_name(w: &str) -> bool {
-    w.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// The tokens of one value → the value. `None` when it is not one.
-pub fn parse_value(tokens: &[Token]) -> Option<PValue> {
-    fn one(t: &[Token], i: &mut usize) -> Option<PValue> {
-        let tok = &t.get(*i)?.tok;
-        *i += 1;
-        match tok {
-            Tok::Str(s) | Tok::Raw(s) => Some(PValue::Text(s.clone())),
-            Tok::Word(w) if w == "true" => Some(PValue::Bool(true)),
-            Tok::Word(w) if w == "false" => Some(PValue::Bool(false)),
-            Tok::Word(w) if w.parse::<i64>().is_ok() => Some(PValue::Int(w.parse().unwrap())),
-            Tok::Word(w) if is_name(w) => Some(PValue::Name(w.clone())),
-            Tok::Punct("[") => {
-                let mut items = vec![];
-                if t.get(*i).map(|x| &x.tok) == Some(&Tok::Punct("]")) {
-                    *i += 1;
-                    return Some(PValue::List(items));
-                }
-                loop {
-                    items.push(one(t, i)?);
-                    match &t.get(*i)?.tok {
-                        Tok::Punct(",") => *i += 1,
-                        Tok::Punct("]") => {
-                            *i += 1;
-                            return Some(PValue::List(items));
-                        }
-                        _ => return None,
-                    }
-                }
-            }
-            _ => None,
-        }
-    }
-    let mut i = 0;
-    let v = one(tokens, &mut i)?;
-    (i == tokens.len()).then_some(v)
 }
 
 /// Checks every rule's properties and methods, every machine's methods and every runner.
@@ -318,10 +276,10 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         }
         for m in &comp.machines {
             if m.verify.is_empty() {
-                err(&mut out, &m.loc.file, m.loc.line, "P113", format!("machine `{}` needs `verify: [method];`: the methods that prove its events", m.id));
+                err(&mut out, &m.loc.file, m.loc.line, "P113", format!("machine `{}` needs `verify = [...]`: the methods that prove its events", m.id));
             }
             for n in m.verify.iter().filter(|n| !model.methods.contains_key(*n)) {
-                err(&mut out, &m.loc.file, m.verify_line, "P119", format!("unknown verification method `{n}`: declare `method {n};`"));
+                err(&mut out, &m.loc.file, m.verify_line, "P119", format!("unknown verification method `{n}`: declare `[method.{n}]` in probata.toml"));
             }
             for n in m.verify.iter().filter(|n| model.judged.contains_key(*n)) {
                 err(&mut out, &m.loc.file, m.verify_line, "P119", format!("`{n}` is a judgment method: a machine's events are proved by tests"));
@@ -402,7 +360,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
     if r.has_children && r.props.iter().all(|p| p.name == "given") { return; }
     for key in ["when", "then", "verify"] {
         if !r.props.iter().any(|p| p.name == key) {
-            err(out, file, r.loc.line, "P113", format!("rule `{}` needs `{key}`", r.id));
+            err(out, file, r.loc.line, "P113", if key == "verify" { format!("rule `{}` needs a method: tag its scenario with a declared method, such as `@unit`", r.id) } else { format!("rule `{}` needs a `{}`", r.id, key) });
         }
     }
     for p in &r.props {
@@ -428,7 +386,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
                 let mut seen = std::collections::BTreeSet::new();
                 for name in names {
                     let message = match name {
-                        PValue::Name(n) if !model.methods.contains_key(n) => format!("unknown verification method `{n}`: declare `method {n};`"),
+                        PValue::Name(n) if !model.methods.contains_key(n) => format!("unknown verification method `{n}`: declare `[method.{n}]` in probata.toml"),
                         PValue::Name(n) if !seen.insert(n) => format!("repeated verification method `{n}`"),
                         PValue::Name(_) => continue,
                         _ => "verify expects unquoted method names".into(),
@@ -469,33 +427,20 @@ mod tests {
         assert_eq!(slug("買い物"), "");
     }
 
-    const STEPS: &str = r#"component shop;
-method unit;
+    /// The project file of the specs below: the method `unit`.
+    const UNIT: &str = "[method.unit]\n";
 
-rule "Shipping" {
-  given: ["a basket", """
-    | item | kg |
-    | lamp | 31 |
-  """, "the buyer lives abroad"]
+    fn analyze(files: &[(&str, &str)]) -> (crate::model::Model, Vec<crate::diag::Diagnostic>) {
+        let sources: Vec<(String, String)> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
+        crate::analyze(&sources)
+    }
 
-  rule "Heavy" {
-    given: ["the parcel weighs <kg> kg"]
-    when: "it is checked out"
-    then: "shipping costs <price>"
-    verify: [unit]
-    examples: """
-      | kg | price |
-      | 31 | 12 €  |
-      | 45 | 18 €  |
-    """
-  }
-}
-"#;
+    const STEPS: &str = "Feature: Shop\n\n  Rule: Shipping\n    Background:\n      Given a basket\n        | item | kg |\n        | lamp | 31 |\n      And the buyer lives abroad\n\n    @unit\n    Scenario Outline: Heavy\n      Given the parcel weighs <kg> kg\n      When it is checked out\n      Then shipping costs <price>\n\n      Examples:\n        | kg | price |\n        | 31 | 12 €  |\n        | 45 | 18 €  |\n";
 
     // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [unit]
     #[test]
     fn steps_keep_their_order_and_tables_and_parents_give_the_background() {
-        let (model, diags) = crate::analyze(&[("shop.probata".into(), STEPS.into())]);
+        let (model, diags) = analyze(&[("probata.toml", UNIT), ("shop.feature", STEPS)]);
         assert!(diags.is_empty(), "{diags:?}");
         let c = &model.components["shop"];
         let (parent, heavy) = (&c.rules[0], &c.rules[1]);
@@ -515,55 +460,65 @@ rule "Shipping" {
 
     // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [unit]
     #[test]
-    fn misplaced_tables_uneven_rows_and_unknown_placeholders_are_reported() {
+    fn uneven_rows_and_unknown_placeholders_are_reported() {
         let codes = |src: String| -> Vec<String> {
-            let (_, diags) = crate::analyze(&[("shop.probata".into(), src)]);
+            let (_, diags) = analyze(&[("probata.toml", UNIT), ("shop.feature", &src)]);
             diags.iter().map(|d| format!("{}@{}", d.code, d.pos.line)).collect()
         };
         let edit = |from: &str, to: &str| codes(STEPS.replacen(from, to, 1));
-        assert_eq!(edit(r#"given: ["a basket", ""#, r#"given: [""#), ["P120@5"]);
-        assert_eq!(edit("| lamp | 31 |", "| lamp | 31 | x |"), ["P121@5"]);
-        assert_eq!(edit("| 45 | 18 €  |", "| 45 |"), ["P121@15"]);
-        assert_eq!(edit("<price>", "<cost>"), ["P122@15"]);
-        assert_eq!(edit("      | 31 | 12 €  |\n      | 45 | 18 €  |\n", ""), ["P121@15", "P122@15", "P122@15"]);
-        assert_eq!(edit("given: [\"the parcel", "given: [5, \"the parcel"), ["P120@11"]);
+        // The Gherkin reader refuses a row shorter than the header before the rules see it.
+        for short in [edit("| lamp | 31 |", "| lamp |"), edit("| 45 | 18 €  |", "| 45 |")] {
+            assert!(short.len() == 1 && short[0].starts_with("G001@"), "{short:?}");
+        }
+        assert_eq!(edit("<price>", "<cost>"), ["P122@16"]);
+        assert_eq!(edit("        | 31 | 12 €  |\n        | 45 | 18 €  |\n", ""), ["P121@16", "P122@16", "P122@16"]);
         let plain: Vec<String> = vec![];
-        assert_eq!(edit("    examples: \"\"\"\n      | kg | price |\n      | 31 | 12 €  |\n      | 45 | 18 €  |\n    \"\"\"\n", ""), plain);
+        assert_eq!(edit("\n      Examples:\n        | kg | price |\n        | 31 | 12 €  |\n        | 45 | 18 €  |\n", ""), plain);
     }
 
     // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [unit]
     #[test]
     fn a_parent_s_steps_are_part_of_what_its_children_mean() {
-        use crate::rename::tests::{SHOP, fingerprints};
-        let with = |steps: &str| SHOP.replace("rule \"Price\" {\n", &format!("rule \"Price\" {{\n  given: [\"{steps}\"]\n"));
-        let root = crate::verify::tests::repo("background", &[("specs/shop.probata", &with("a basket")), ("run.sh", "#!/bin/sh\n"), ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n")]);
+        use crate::rename::tests::{PROJECT, SHOP, fingerprints};
+        let with = |steps: &str| SHOP.replace("    Scenario: Heavy", &format!("    Background:\n      Given {steps}\n\n    Scenario: Heavy"));
+        let root = crate::verify::tests::repo("background", &[("specs/probata.toml", PROJECT), ("specs/shop.feature", &with("a basket")), ("run.sh", "#!/bin/sh\n"), ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n")]);
         let specs = vec![root.join("specs")];
         let before = fingerprints(&root, &specs, "shop/price/heavy");
-        std::fs::write(root.join("specs/shop.probata"), with("an empty basket")).unwrap();
+        std::fs::write(root.join("specs/shop.feature"), with("an empty basket")).unwrap();
         assert_ne!(fingerprints(&root, &specs, "shop/price/heavy"), before);
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_machine_names_the_methods_of_its_events() {
-        let src = "component x;\nmethod unit;\n\nmachine Order {\n  verify: [unit, e2e];\n  states placed*, paid!;\n  pay: placed -> paid;\n}\n\nmachine Cart {\n  states open*, closed!;\n  close: open -> closed;\n}\n";
-        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        let toml = "[machine.Order]\nverify = [\"unit\", \"e2e\"]\nstates = [\"placed*\", \"paid!\"]\ntransitions = [{ event = \"pay\", from = \"placed\", to = \"paid\" }]\n\n[machine.Cart]\nstates = [\"open*\", \"closed!\"]\ntransitions = [{ event = \"close\", from = \"open\", to = \"closed\" }]\n";
+        let (model, diags) = analyze(&[("probata.toml", UNIT), ("x.feature", "Feature: X\n"), ("x.toml", toml)]);
         assert_eq!(model.components["x"].machines[0].verify, ["unit", "e2e"]);
         let got: Vec<String> = diags.iter().map(|d| format!("{}@{}", d.code, d.pos.line)).collect();
-        assert_eq!(got, ["P119@5", "P113@10"]);
+        assert_eq!(got, ["P119@2", "P113@6"]);
     }
 
-    const JUDGED: &str = "component x;\nmethod unit;\nmethod look judged capture;\nmethod film judged video by person;\nmethod read judged agent;\nmethod ask judged person;\n";
+    const JUDGED: &str = "[method.unit]\n\n[method.look]\njudged = \"capture\"\n\n[method.film]\njudged = \"video\"\nby = \"person\"\n\n[method.read]\njudged = \"agent\"\n\n[method.ask]\njudged = \"person\"\n";
 
-    fn codes(src: &str) -> Vec<String> {
-        let (_, diags) = crate::analyze(&[("x.probata".into(), format!("{JUDGED}{src}"))]);
-        diags.iter().map(|d| format!("{}@{}", d.code, d.pos.line)).collect()
+    /// The diagnostics of the feature `x` with `JUDGED` and `project` as `probata.toml`, and
+    /// `toml` as the file beside the feature.
+    fn codes_in(project: &str, feature: &str, toml: &str) -> Vec<String> {
+        let project = format!("{JUDGED}{project}");
+        let mut files = vec![("probata.toml", project.as_str()), ("x.feature", feature)];
+        if !toml.is_empty() {
+            files.push(("x.toml", toml));
+        }
+        analyze(&files).1.iter().map(|d| format!("{}@{}", d.code, d.pos.line)).collect()
+    }
+
+    fn codes(feature: &str) -> Vec<String> {
+        codes_in("", feature, "")
     }
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/declare-judgment-methods [unit]
     #[test]
     fn judgment_methods_name_what_they_look_at_and_their_judge() {
-        let (model, diags) = crate::analyze(&[("x.probata".into(), JUDGED.into())]);
+        let (model, diags) = analyze(&[("probata.toml", JUDGED)]);
         assert!(diags.is_empty(), "{diags:?}");
         let got: Vec<(&str, &str, &str, bool)> = model.judged.iter()
             .map(|(m, j)| (m.as_str(), j.kind.as_str(), j.by.as_str(), j.looks_at_files())).collect();
@@ -573,55 +528,67 @@ rule "Shipping" {
             ("look", "capture", "agent", true),
             ("read", "agent", "agent", false),
         ]);
-        for wrong in ["method m judged;", "method m judged capture by;", "method m judged person by agent;", "method m judged capture uses bazel/test;", "method manual judged agent;"] {
-            assert_eq!(codes(wrong), ["P119@7"], "{wrong}");
+        let line = JUDGED.lines().count() + 2;
+        for wrong in ["[method.m]\njudged = \"bogus\"\n", "[method.m]\njudged = \"capture\"\nby = \"\"\n", "[method.m]\njudged = \"person\"\nby = \"agent\"\n", "[method.m]\njudged = \"capture\"\nuses = \"bazel/test\"\n", "[method.manual]\njudged = \"agent\"\n"] {
+            let got = codes_in(&format!("\n{wrong}"), "Feature: X\n", "");
+            assert_eq!(got, [format!("P119@{line}")], "{wrong}");
         }
-        assert_eq!(codes("machine M {\n  verify: [unit, look];\n  states a*, b!;\n  go: a -> b;\n}\n"), ["P119@8"]);
+        let toml = "[machine.M]\nverify = [\"unit\", \"look\"]\nstates = [\"a*\", \"b!\"]\ntransitions = [{ event = \"go\", from = \"a\", to = \"b\" }]\n";
+        assert_eq!(codes_in("", "Feature: X\n", toml), ["P119@2"]);
     }
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/rules-say-what-is-judged-and-on-what [unit]
     #[test]
     fn judged_rules_say_what_is_judged_and_on_what() {
-        let rule = |verify: &str, extra: &str| format!("rule \"R\" {{\n  when: \"w\"\n  then: \"t\"\n  verify: [{verify}]\n{extra}}}\n");
-        let criteria = "  criteria: [\"c\"]\n";
-        let evidence = "  evidence: [\"shots/*.png\"]\n";
+        let rule = |verify: &str, extra: &str| {
+            let tags: Vec<String> = verify.split(", ").map(|m| format!("@{m}")).collect();
+            format!("Feature: X\n\n  {}\n  Scenario: R\n{extra}    When w\n    Then t\n", tags.join(" "))
+        };
+        let criteria = "    Criteria: c\n";
+        let evidence = "    Evidence: shots/*.png\n";
         assert!(codes(&rule("unit, look", &format!("{criteria}{evidence}"))).is_empty());
         assert!(codes(&rule("ask", criteria)).is_empty());
-        assert_eq!(codes(&rule("read", "")), ["P123@7"]);
-        assert_eq!(codes(&rule("film", criteria)), ["P124@7"]);
-        assert_eq!(codes(&rule("unit", &format!("{criteria}{evidence}"))), ["P123@11", "P124@12"]);
-        assert_eq!(codes(&rule("read", &format!("{criteria}{evidence}"))), ["P124@12"]);
-        assert_eq!(codes(&rule("read", "  criteria: []\n")), ["P123@11"]);
-        assert_eq!(codes(&rule("look", &format!("{criteria}  evidence: [\"../x.png\", \"/y.png\"]\n"))), ["P124@12", "P124@12"]);
+        assert_eq!(codes(&rule("read", "")), ["P123@4"]);
+        assert_eq!(codes(&rule("film", criteria)), ["P124@4"]);
+        assert_eq!(codes(&rule("unit", &format!("{criteria}{evidence}"))), ["P123@5", "P124@6"]);
+        assert_eq!(codes(&rule("read", &format!("{criteria}{evidence}"))), ["P124@6"]);
+        assert_eq!(codes(&rule("look", &format!("{criteria}    Evidence: ../x.png\n    Evidence: /y.png\n"))), ["P124@6", "P124@6"]);
     }
 
     // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/rules-rest-on-approved-assets [unit]
     #[test]
     fn assets_are_paths_inside_the_root() {
-        let rule = |assets: &str| format!("rule \"R\" {{\n  when: \"w\"\n  then: \"t\"\n  verify: [unit]\n  assets: {assets}\n}}\n");
-        assert!(codes(&rule("[\"design/r.png\", \"design/**/*.svg\"]")).is_empty());
-        for wrong in ["[]", "[\"\"]", "[\"../r.png\"]", "[\"/r.png\"]", "\"design/r.png\"", "[design]"] {
-            assert_eq!(codes(&rule(wrong)), ["P126@11"], "{wrong}");
+        let rule = |assets: &str| format!("Feature: X\n\n  @unit\n  Scenario: R\n{assets}    When w\n    Then t\n");
+        assert!(codes(&rule("    Assets: design/r.png\n    Assets: design/**/*.svg\n")).is_empty());
+        for wrong in ["../r.png", "/r.png"] {
+            assert_eq!(codes(&rule(&format!("    Assets: {wrong}\n"))), ["P126@5"], "{wrong}");
         }
     }
 
     #[test]
     fn units_whose_ledger_paths_differ_only_by_case_are_refused() {
-        let spec = |machine: &str| format!("component x;\n\nmethod unit;\n\nrule \"Order\" {{\n  when: \"w\"\n  then: \"t\"\n  verify: [unit]\n\n  rule \"Pay\" {{\n    when: \"w\"\n    then: \"t\"\n    verify: [unit]\n  }}\n}}\n\nmachine {machine} {{\n  verify: [unit];\n  states a*, b;\n  pay: a -> b;\n}}\n");
-        let found = |machine: &str| crate::analyze(&[("x.probata".into(), spec(machine))]).1.iter().filter(|d| d.code == "P127").map(|d| format!("{}@{}", d.code, d.pos.line)).collect::<Vec<_>>();
-        assert_eq!(found("Order"), ["P127@17"]);
+        let feature = "Feature: X\n\n  @unit\n  Rule: Order\n    When w\n    Then t\n\n    Scenario: Pay\n      When w\n      Then t\n";
+        let toml = |machine: &str| format!("[machine.{machine}]\nverify = [\"unit\"]\nstates = [\"a*\", \"b\"]\ntransitions = [{{ event = \"pay\", from = \"a\", to = \"b\" }}]\n");
+        let found = |machine: &str| codes_in("", feature, &toml(machine)).into_iter().filter(|c| c.starts_with("P127")).collect::<Vec<_>>();
+        assert_eq!(found("Order"), ["P127@1"]);
         assert!(found("Basket").is_empty());
+    }
+
+    // spec: language/a-typo-in-a-tag-or-a-key-is-a-warning [unit]
+    #[test]
+    fn a_key_one_typo_away_from_a_description_key_is_a_warning() {
+        let feature = "Feature: X\n\n  @unit\n  Scenario: R\n    Evidnce: shots/a.png\n    When w\n    Then t\n";
+        assert_eq!(codes(feature), ["W116@5"]);
+        assert!(codes(&feature.replace("Evidnce", "Prose")).is_empty(), "any other line is prose");
     }
 
     // spec: language/a-rule-s-when-and-then-may-be-lists-of-steps [unit]
     #[test]
     fn when_and_then_may_be_lists_of_steps() {
-        let rule = |when: &str, then: &str| format!("component x;\n\nmethod unit;\n\nrule \"R\" {{\n  given: [\"a basket\"]\n  when: {when}\n  then: {then}\n  verify: [unit]\n  examples: \"\"\"\n    | kg |\n    | 31 |\n  \"\"\"\n}}\n");
-        let codes = |src: String| crate::analyze(&[("x.probata".into(), src)]).1.iter().map(|d| format!("{}@{}", d.code, d.pos.line)).collect::<Vec<_>>();
-        assert_eq!(codes(rule("[\"it weighs <kg> kg\", \"it is boxed\"]", "[\"shipping costs 12\", \"a label is printed\"]")), Vec::<String>::new());
-        assert_eq!(codes(rule("[]", "\"x\"")), ["P114@7"]);
-        assert_eq!(codes(rule("[\"a\", \"\"]", "\"x\"")), ["P114@7"]);
-        assert_eq!(codes(rule("[\"a\", 3]", "\"x\"")), ["P114@7"]);
-        assert_eq!(codes(rule("[\"it weighs <kilos> kg\"]", "\"x\"")), ["P122@10"]);
+        let rule = |when: &str, then: &str| format!("Feature: X\n\n  @unit\n  Scenario Outline: R\n    Given a basket\n{when}{then}\n    Examples:\n      | kg |\n      | 31 |\n");
+        let ok_when = "    When it weighs <kg> kg\n    And it is boxed\n";
+        let ok_then = "    Then shipping costs 12\n    And a label is printed\n";
+        assert_eq!(codes(&rule(ok_when, ok_then)), Vec::<String>::new());
+        assert_eq!(codes(&rule("    When it weighs <kilos> kg\n", ok_then)), ["P122@10"]);
     }
 }

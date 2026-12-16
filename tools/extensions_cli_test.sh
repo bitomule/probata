@@ -19,31 +19,31 @@ import unittest
 PROBATA = sys.argv.pop()
 EXTENSIONS = Path(sys.argv.pop())
 
-SPEC = '''component billing;
+PROJECT = '''[method.surface]
+uses = "contract/snapshot"
 
-method surface uses contract/snapshot;
-method cli;
+[method.cli]
 
-runner surface "extensions/contract/probata-contract" {
-  contracts: [["contracts/surface.txt", ["python3", "src/surface.py"]]]
-  inputs: ["src/surface.py"]
-}
+[runner.surface]
+path = "extensions/contract/probata-contract"
+contracts = [["contracts/surface.txt", ["python3", "src/surface.py"]]]
+inputs = ["src/surface.py"]
 
-runner cli "tools/run-tests" {
-  command: ["python3", "run_tests.py"]
-}
+[runner.cli]
+path = "tools/run-tests"
+command = ["python3", "run_tests.py"]
+'''
+FEATURE = '''Feature: Billing
 
-rule "The surface is the contract" {
-  when: "A program uses the billing library"
-  then: "It finds the functions the contract lists, with their signatures"
-  verify: [surface]
-}
+  @surface
+  Scenario: The surface is the contract
+    When A program uses the billing library
+    Then It finds the functions the contract lists, with their signatures
 
-rule "Refunds are paid" {
-  when: "A buyer asks for a refund"
-  then: "The refund is paid"
-  verify: [cli]
-}
+  @cli
+  Scenario: Refunds are paid
+    When A buyer asks for a refund
+    Then The refund is paid
 '''
 SURFACE = "fn refund(order: OrderId) -> Refund\nstruct Refund { amount: Money }\n"
 CONTRACT = "# " + "spec: billing/the-surface-is-the-contract [surface]\n" + SURFACE
@@ -75,8 +75,11 @@ class Extensions(unittest.TestCase):
         (self.root / "src").mkdir(parents=True)
         (self.root / "specs").mkdir()
         (self.root / "contracts").mkdir()
-        (self.root / "specs" / "billing.probata").write_text(SPEC)
-        (self.root / "specs" / "extensions.probata").write_text("component extensions;\n")
+        (self.root / "specs" / "billing").mkdir()
+        (self.root / "specs" / "extensions").mkdir()
+        (self.root / "specs" / "probata.toml").write_text(PROJECT)
+        (self.root / "specs" / "billing" / "billing.feature").write_text(FEATURE)
+        (self.root / "specs" / "extensions" / "extensions.feature").write_text("Feature: Extensions\n")
         (self.root / "src" / "surface.py").write_text(f"print({SURFACE!r}, end='')\n")
         (self.root / "contracts" / "surface.txt").write_text(CONTRACT)
         (self.root / "tools").mkdir()
@@ -208,8 +211,8 @@ class Extensions(unittest.TestCase):
     def test_a_runner_configures_the_capability_its_method_uses(self):
         self.install_all()
         self.cli(0, "check")
-        spec = self.root / "specs" / "billing.probata"
-        spec.write_text(SPEC.replace('runner surface "extensions/contract/probata-contract"', 'runner surface "tools/other"'))
+        spec = self.root / "specs" / "probata.toml"
+        spec.write_text(PROJECT.replace('path = "extensions/contract/probata-contract"', 'path = "tools/other"'))
         self.assertIn("its runner must be \"extensions/contract/probata-contract\"", self.cli(1, "check"))
 
     # spec: extensions/validation-runs-what-a-runner-can-and-lists-the-rest [cli]
@@ -243,14 +246,14 @@ class Extensions(unittest.TestCase):
     # spec: extensions/validation-runs-what-a-runner-can-and-lists-the-rest [cli]
     def test_a_report_of_another_command_is_not_imported(self):
         self.install_all()
-        spec = self.root / "specs" / "billing.probata"
-        spec.write_text(SPEC.replace('["python3", "run_tests.py"]', '["python3", "run_tests.py", "pass"]'))
+        spec = self.root / "specs" / "probata.toml"
+        spec.write_text(PROJECT.replace('["python3", "run_tests.py"]', '["python3", "run_tests.py", "pass"]'))
         (self.root / "run_tests.py").write_text("# " + "spec: billing/refunds-are-paid [cli]\nimport sys\nsys.exit(0 if sys.argv[1] == 'pass' else 1)\n")
         shutil.copytree(self.root, self.tmp / "other", symlinks=True)
         report = self.tmp / "result.json"
         self.cli(0, "validate", "--report", str(report))
         other = self.tmp / "other"
-        (other / "specs" / "billing.probata").write_text(spec.read_text().replace('"pass"]', '"fail"]'))
+        (other / "specs" / "probata.toml").write_text(spec.read_text().replace('"pass"]', '"fail"]'))
         before = subprocess.run([PROBATA, "validate", "--list", "--json"], cwd=other, capture_output=True, text=True).stdout
         refused = subprocess.run([PROBATA, "validate", "--import", str(report)], cwd=other, capture_output=True, text=True)
         self.assertNotEqual(refused.returncode, 0, refused.stdout)

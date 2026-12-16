@@ -40,6 +40,9 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
     let to = match target {
         Target::Title(title) => {
             let rule = crate::verify::find_rule(model, from).ok_or_else(|| format!("there is no rule `{from}`"))?;
+            if title.contains(['\n', '\r']) {
+                return Err("a title is one line".into());
+            }
             let slug = crate::rules::slug(&title);
             if slug.is_empty() {
                 return Err(format!("\"{title}\" has no letter or digit to make a reference of"));
@@ -48,16 +51,16 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
                 Some(parent) => format!("{parent}/{slug}"),
                 None => format!("{comp}/{slug}"),
             };
-            if to != from && crate::verify::find_rule(model, &to).is_some() {
+            let tagged = std::fs::read_to_string(&rule.loc.file).is_ok_and(|text| has_id_tag(&text, rule.loc.line));
+            if !tagged && to != from && crate::verify::find_rule(model, &to).is_some() {
                 return Err(format!("`{to}` is already a rule"));
             }
             let file = Path::new(&rule.loc.file);
-            if crate::Kind::of(&rule.loc.file) != crate::Kind::Probata {
-                return Err(format!("`{from}` is written in {}: retitle it there, then give the new reference without --title", rule.loc.file));
-            }
             let text = writes.read(file)?;
+            let tagged = has_id_tag(&text, rule.loc.line);
             writes.put(file, file.display().to_string(), retitled(&text, file, rule.loc.line, &title)?);
-            to
+            // An `@id:` or `@spec:` tag is the id: the new title leaves the reference where it was.
+            if tagged { from.to_string() } else { to }
         }
         Target::Reference(to) => {
             if crate::verify::find_rule(model, &to).is_none() {
@@ -73,10 +76,9 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
     let mut moves = vec![];
     if to != from {
         moves = ledger_moves(root, from, &to)?;
-        // The references in `.feature` and TOML files are not rewritten: they are not `.probata`.
-        for spec in specs.iter().filter(|s| crate::Kind::of(&s.to_string_lossy()) == crate::Kind::Probata) {
+        for spec in specs {
             let text = writes.read(spec)?;
-            let here = component_of(&text);
+            let here = component_of(model, spec);
             let new = rewrite_references(&text, here.as_deref(), from, &to);
             if new != text {
                 writes.put(spec, spec.display().to_string(), new);
@@ -96,6 +98,8 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
                 }
                 Err(_) => continue,
             };
+            // A TOML or Markdown spec file may already have had its references rewritten.
+            let text = writes.read(&path).unwrap_or(text);
             let new = rewrite_marks(&text, from, &to);
             if new != text {
                 writes.put(&path, f.clone(), new);
@@ -145,32 +149,28 @@ impl Writes {
     }
 }
 
-/// `text` with `title` as the title of the rule declared at `line` of `file`.
+/// Whether the rule written at `line` has an `@id:` tag, or is a feature with a `@spec:` tag: its
+/// reference does not follow its title.
+fn has_id_tag(text: &str, line: u32) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    lines[..(line as usize - 1).min(lines.len())].iter().rev().map(|l| l.trim()).take_while(|l| l.is_empty() || l.starts_with('@') || l.starts_with('#')).any(|l| l.split_whitespace().any(|t| t.starts_with("@id:") || t.starts_with("@spec:")))
+}
+
+/// `text` with `title` as the title of the `Scenario`, `Rule` or `Feature` written at `line` of `file`.
 fn retitled(text: &str, file: &Path, line: u32, title: &str) -> Result<String, String> {
     let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
     let at = line as usize - 1;
     let old = lines.get(at).ok_or_else(|| format!("{}:{line}: no such line", file.display()))?;
-    let start = old.find("rule").and_then(|r| old[r..].find('"').map(|q| r + q)).ok_or_else(|| format!("{}:{line}: no rule title here", file.display()))?;
-    let mut end = start + 1;
-    let bytes = old.as_bytes();
-    while end < bytes.len() && bytes[end] != b'"' {
-        end += if bytes[end] == b'\\' { 2 } else { 1 };
-    }
-    if end >= bytes.len() {
-        return Err(format!("{}:{line}: the title is not closed", file.display()));
-    }
-    let quoted = format!("\"{}\"", title.replace('\\', "\\\\").replace('"', "\\\""));
-    let new = format!("{}{quoted}{}", &old[..start], &old[end + 1..]);
+    let colon = old.find(':').ok_or_else(|| format!("{}:{line}: no rule title here", file.display()))?;
+    let ending = if old.ends_with("\r\n") { "\r\n" } else if old.ends_with('\n') { "\n" } else { "" };
+    let new = format!("{} {title}{ending}", &old[..=colon]);
     lines[at] = &new;
     Ok(lines.concat())
 }
 
-/// The component a spec file declares on its first statement.
-fn component_of(text: &str) -> Option<String> {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))?;
-    let rest = line.strip_prefix("component")?.trim_start();
-    let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
-    (!id.is_empty()).then_some(id)
+/// The component a spec file is, from the model.
+fn component_of(model: &Model, file: &Path) -> Option<String> {
+    model.components.values().find(|c| c.files.iter().any(|f| Path::new(f) == file)).map(|c| c.id.clone())
 }
 
 /// Every `[[reference]]` to the rule or its children, written in full or, inside its component,
@@ -245,21 +245,23 @@ pub mod tests {
 
     #[test]
     fn references_follow_the_rule_and_its_children() {
-        let spec = "component shop;\n\nrule \"Price\" {\n  when: \"see [[price]], [[price/heavy]], [[prices]] and [[shop/price/heavy]]\"\n  then: \"x\"\n  verify: [unit]\n}\n";
+        let spec = "Feature: Shop\n\n  Scenario: Receipt\n    When a basket is paid, see [[price]], [[price/heavy]], [[prices]] and [[shop/price/heavy]]\n    Then x\n";
         let got = rewrite_references(spec, Some("shop"), "shop/price", "shop/cost");
         assert!(got.contains("see [[cost]], [[cost/heavy]], [[prices]] and [[shop/cost/heavy]]"), "{got}");
-        let elsewhere = rewrite_references("component other;\n# [[price]] [[shop/price]]\n", Some("other"), "shop/price", "shop/cost");
-        assert_eq!(elsewhere, "component other;\n# [[price]] [[shop/cost]]\n");
+        let elsewhere = rewrite_references("Feature: Other\n  # [[price]] [[shop/price]]\n", Some("other"), "shop/price", "shop/cost");
+        assert_eq!(elsewhere, "Feature: Other\n  # [[price]] [[shop/cost]]\n");
+        let toml = "[term.plan]\nsays = \"see [[shop/price]]\"\n";
+        assert_eq!(rewrite_references(toml, None, "shop/price", "shop/cost"), "[term.plan]\nsays = \"see [[shop/cost]]\"\n");
     }
 
     #[test]
     fn a_short_reference_names_the_component_when_the_rule_moves_to_another() {
-        let spec = "component shop;\n# see [[price]] and [[price/heavy]] and [[shop/price]]\n";
+        let spec = "Feature: Shop\n  # see [[price]] and [[price/heavy]] and [[shop/price]]\n";
         assert_eq!(
             rewrite_references(spec, Some("shop"), "shop/price", "pay/price"),
-            "component shop;\n# see [[pay/price]] and [[pay/price/heavy]] and [[pay/price]]\n"
+            "Feature: Shop\n  # see [[pay/price]] and [[pay/price/heavy]] and [[pay/price]]\n"
         );
-        assert_eq!(rewrite_references("component pay;\n# [[shop/price]]\n", Some("pay"), "shop/price", "pay/price"), "component pay;\n# [[pay/price]]\n");
+        assert_eq!(rewrite_references("Feature: Pay\n  # [[shop/price]]\n", Some("pay"), "shop/price", "pay/price"), "Feature: Pay\n  # [[pay/price]]\n");
     }
 
     #[test]
@@ -273,11 +275,18 @@ pub mod tests {
 
     #[test]
     fn titles_are_rewritten_in_place() {
-        let text = "component shop;\nrule \"Old \\\"one\\\"\" { # kept\n";
-        assert_eq!(retitled(text, Path::new("shop.probata"), 2, "New \"two\"").unwrap(), "component shop;\nrule \"New \\\"two\\\"\" { # kept\n");
+        let text = "Feature: Shop\n\n  @unit\n  Scenario Outline: Old one\n    When a\n";
+        assert_eq!(retitled(text, Path::new("shop.feature"), 4, "New two").unwrap(), "Feature: Shop\n\n  @unit\n  Scenario Outline: New two\n    When a\n");
+        assert_eq!(retitled("Feature: Shop\r\n\r\n  Rule: Old\r\n", Path::new("shop.feature"), 3, "New").unwrap(), "Feature: Shop\r\n\r\n  Rule: New\r\n");
+        assert_eq!(retitled("@spec:shop.price\nFeature: Old", Path::new("shop.feature"), 2, "New").unwrap(), "@spec:shop.price\nFeature: New");
+        assert!(retitled("Feature: Shop\n", Path::new("shop.feature"), 5, "New").is_err());
     }
 
-    pub const SHOP: &str = "component shop;\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n\n  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n";
+    /// The methods a fixture declares.
+    pub const PROJECT: &str = "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n";
+
+    /// A component with a parent rule and one child.
+    pub const SHOP: &str = "@unit\nFeature: Shop\n\n  Rule: Price\n    When: a basket is checked out\n    Then: shipping is charged\n\n    Scenario: Heavy\n      When the parcel weighs over 30 kg\n      Then shipping costs 12 €\n";
 
     const LEDGER: &str = "{\"format\":1,\"entries\":[]}";
 
@@ -302,7 +311,8 @@ pub mod tests {
     #[test]
     fn a_rename_keeps_fingerprints_and_moves_the_ledger() {
         let root = crate::verify::tests::repo("rename-keeps", &[
-            ("specs/shop.probata", SHOP),
+            ("specs/probata.toml", PROJECT),
+            ("specs/shop.feature", SHOP),
             ("run.sh", "#!/bin/sh\n"),
             ("src/price.rs", "// implements: shop/price\nfn price() {}\n"),
             ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n#[test] fn heavy() {}\n"),
@@ -317,7 +327,7 @@ pub mod tests {
         assert_eq!(report.to, "shop/shipping-cost");
         assert_eq!(std::fs::read_to_string(root.join("tests/heavy.rs")).unwrap(), "// spe\x63: shop/shipping-cost/heavy [unit]\n#[test] fn heavy() {}\n");
         assert_eq!(std::fs::read_to_string(root.join("src/price.rs")).unwrap(), "// implements: shop/shipping-cost\nfn price() {}\n");
-        assert!(std::fs::read_to_string(root.join("specs/shop.probata")).unwrap().contains("rule \"Shipping cost\" {"));
+        assert!(std::fs::read_to_string(root.join("specs/shop.feature")).unwrap().contains("  Rule: Shipping cost\n"));
         assert!(root.join(".probata/ledger/shop/methods/shipping-cost/heavy/unit.json").is_file());
         assert!(!root.join(".probata/ledger/shop/methods/price").exists());
         assert_eq!(fingerprints(&root, &specs, "shop/shipping-cost/heavy"), before);
@@ -331,10 +341,65 @@ pub mod tests {
 
     // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/renaming-keeps-marks-and-results [unit]
     #[test]
+    fn a_rule_with_an_id_tag_keeps_its_reference_when_it_is_retitled() {
+        let feature = "@unit\nFeature: Shop\n\n  @id:price\n  Scenario: Price\n    When a basket is checked out\n    Then shipping is charged\n\n  Scenario: Receipt\n    When a basket is paid, see [[price]]\n    Then a receipt is sent\n";
+        let root = crate::verify::tests::repo("rename-id-tag", &[
+            ("specs/probata.toml", PROJECT),
+            ("specs/shop.feature", feature),
+            ("run.sh", "#!/bin/sh\n"),
+            ("tests/price.rs", "// spe\x63: shop/price [unit]\n"),
+            (".probata/ledger/shop/methods/price/unit.json", LEDGER),
+        ]);
+        let specs = vec![root.join("specs")];
+        let before = fingerprints(&root, &specs, "shop/price");
+        let receipt = fingerprints(&root, &specs, "shop/receipt");
+        let ws = crate::load(&specs, &root);
+        let files = crate::folder::files(&root).unwrap();
+        let report = rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Shipping cost".into())).unwrap();
+        assert_eq!((report.from.as_str(), report.to.as_str()), ("shop/price", "shop/price"));
+        assert!(report.moved.is_empty(), "{report:?}");
+        assert_eq!(std::fs::read_to_string(root.join("specs/shop.feature")).unwrap(), feature.replace("Scenario: Price", "Scenario: Shipping cost"));
+        assert_eq!(std::fs::read_to_string(root.join("tests/price.rs")).unwrap(), "// spe\x63: shop/price [unit]\n");
+        assert!(root.join(".probata/ledger/shop/methods/price/unit.json").is_file());
+        assert_eq!(fingerprints(&root, &specs, "shop/price"), before);
+        assert_eq!(fingerprints(&root, &specs, "shop/receipt"), receipt);
+        // Another scenario titled like the new one is no collision: the id does not follow the title.
+        let ws = crate::load(&specs, &root);
+        rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Receipt".into())).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/renaming-keeps-marks-and-results [unit]
+    #[test]
+    fn a_feature_with_a_spec_tag_is_retitled_and_keeps_its_reference() {
+        let feature = "@spec:shop.price\n@unit\nFeature: Price\n  When: a basket is checked out\n  Then: shipping is charged\n\n  Scenario: Heavy\n    When the parcel weighs over 30 kg\n    Then shipping costs 12 €\n";
+        let root = crate::verify::tests::repo("rename-spec-tag", &[
+            ("specs/probata.toml", PROJECT),
+            ("specs/price.feature", feature),
+            ("run.sh", "#!/bin/sh\n"),
+            ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n"),
+            (".probata/ledger/shop/methods/price/heavy/unit.json", LEDGER),
+        ]);
+        let specs = vec![root.join("specs")];
+        let before = fingerprints(&root, &specs, "shop/price/heavy");
+        let ws = crate::load(&specs, &root);
+        let files = crate::folder::files(&root).unwrap();
+        let report = rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Shipping cost".into())).unwrap();
+        assert_eq!(report.to, "shop/price");
+        assert_eq!(std::fs::read_to_string(root.join("specs/price.feature")).unwrap(), feature.replace("Feature: Price", "Feature: Shipping cost"));
+        assert_eq!(std::fs::read_to_string(root.join("tests/heavy.rs")).unwrap(), "// spe\x63: shop/price/heavy [unit]\n");
+        assert!(root.join(".probata/ledger/shop/methods/price/heavy/unit.json").is_file());
+        assert_eq!(fingerprints(&root, &specs, "shop/price/heavy"), before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/renaming-keeps-marks-and-results [unit]
+    #[test]
     fn a_moved_rule_is_relinked_by_reference() {
-        let moved = SHOP.replace("  rule \"Heavy\" {\n    when: \"the parcel weighs over 30 kg\"\n    then: \"shipping costs 12 €\"\n    verify: [unit]\n  }\n}\n", "}\n\nrule \"Heavy\" {\n  when: \"the parcel weighs over 30 kg\"\n  then: \"shipping costs 12 €\"\n  verify: [unit]\n}\n");
+        let moved = "@unit\nFeature: Shop\n\n  Scenario: Heavy\n    When the parcel weighs over 30 kg\n    Then shipping costs 12 €\n\n  Rule: Price\n    When: a basket is checked out\n    Then: shipping is charged\n";
         let root = crate::verify::tests::repo("rename-moved", &[
-            ("specs/shop.probata", moved.as_str()),
+            ("specs/probata.toml", PROJECT),
+            ("specs/shop.feature", moved),
             ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n"),
         ]);
         let specs = vec![root.join("specs")];
@@ -347,11 +412,12 @@ pub mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    const GUARD: &str = "component new;\n\nmethod unit;\n\nrule \"Safe\" {\n  when: \"a caller asks whether an action is allowed\"\n  then: \"nothing is allowed\"\n  verify: [unit]\n}\n";
+    const GUARD: &str = "@unit\nFeature: New\n\n  Scenario: Safe\n    When a caller asks whether an action is allowed\n    Then nothing is allowed\n";
 
     fn guard(name: &str, extra: &[(&str, &str)]) -> PathBuf {
         let mut files = vec![
-            ("specs/guard.probata", GUARD),
+            ("specs/probata.toml", PROJECT),
+            ("specs/guard.feature", GUARD),
             ("src/safe.rs", "// implements: old/safe\nfn allowed() -> bool { false }\n"),
             ("tests/safe.rs", "// spe\x63: old/safe [unit]\n"),
             (".probata/ledger/old/methods/safe/unit.json", LEDGER),
@@ -421,7 +487,8 @@ pub mod tests {
         assert_eq!(tree(&root), before);
         std::fs::remove_dir_all(&root).unwrap();
         let root = crate::verify::tests::repo("rename-title-collision", &[
-            ("specs/shop.probata", SHOP),
+            ("specs/probata.toml", PROJECT),
+            ("specs/shop.feature", SHOP),
             ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n"),
             (".probata/ledger/shop/methods/price/heavy/unit.json", LEDGER),
             (".probata/ledger/shop/methods/cost/heavy/unit.json", LEDGER),
@@ -436,13 +503,16 @@ pub mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    const CITING: &str = "component shop;\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Price\" {\n  when: \"a basket is checked out\"\n  then: \"shipping is charged\"\n  verify: [unit]\n}\n\nrule \"Receipt\" {\n  when: \"a basket is paid, see [[price]]\"\n  then: \"a receipt names the charge of [[shop/price]]\"\n  verify: [unit]\n}\n";
+    const CITING: &str = "@unit\nFeature: Shop\n\n  Scenario: Price\n    When a basket is checked out\n    Then shipping is charged\n\n  Scenario: Receipt\n    When a basket is paid, see [[price]]\n    Then a receipt names the charge of [[shop/price]]\n";
 
     // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/renaming-keeps-marks-and-results [unit]
     #[test]
     fn rewriting_a_reference_to_a_renamed_rule_keeps_the_meaning_of_the_rule_that_cites_it() {
         let root = crate::verify::tests::repo("rename-citing", &[
-            ("specs/shop.probata", CITING),
+            ("specs/probata.toml", PROJECT),
+            ("specs/shop.feature", CITING),
+            ("specs/shop.toml", "[term.charge]\nsays = \"What [[price]] gives.\"\n"),
+            ("specs/pay/pay.feature", "@unit\nFeature: Pay\n\n  Scenario: Charge\n    When the card is charged as in [[shop/price]]\n    Then it is charged once, not as [[price]]\n"),
             ("run.sh", "#!/bin/sh\n"),
             ("tests/receipt.rs", "// spe\x63: shop/receipt [unit]\n#[test] fn receipt() {}\n"),
         ]);
@@ -450,9 +520,14 @@ pub mod tests {
         let before = fingerprints(&root, &specs, "shop/receipt");
         let ws = crate::load(&specs, &root);
         let files = crate::folder::files(&root).unwrap();
-        rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Shipping cost".into())).unwrap();
-        let spec = std::fs::read_to_string(root.join("specs/shop.probata")).unwrap();
+        let report = rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Shipping cost".into())).unwrap();
+        let spec = std::fs::read_to_string(root.join("specs/shop.feature")).unwrap();
         assert!(spec.contains("see [[shipping-cost]]") && spec.contains("charge of [[shop/shipping-cost]]"), "{spec}");
+        let toml = std::fs::read_to_string(root.join("specs/shop.toml")).unwrap();
+        assert_eq!(toml, "[term.charge]\nsays = \"What [[shipping-cost]] gives.\"\n");
+        let pay = std::fs::read_to_string(root.join("specs/pay/pay.feature")).unwrap();
+        assert!(pay.contains("as in [[shop/shipping-cost]]") && pay.contains("not as [[price]]"), "{pay}");
+        assert_eq!(report.rewritten.len(), 3, "{report:?}");
         assert_eq!(fingerprints(&root, &specs, "shop/receipt"), before);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -460,9 +535,10 @@ pub mod tests {
     // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/renaming-keeps-marks-and-results [unit]
     #[test]
     fn a_sample_in_an_exempt_file_keeps_its_reference_and_a_file_that_is_not_utf8_refuses_the_rename() {
-        let spec = CITING.replace("component shop;\n", "component shop {\n  exempt \"docs/\"\n}\n");
         let root = crate::verify::tests::repo("rename-exempt", &[
-            ("specs/shop.probata", spec.as_str()),
+            ("specs/probata.toml", PROJECT),
+            ("specs/shop.feature", CITING),
+            ("specs/shop.toml", "exempt = [\"docs/\"]\n"),
             ("docs/guide.md", "// spe\x63: shop/price [unit]\n"),
             ("tests/price.rs", "// spe\x63: shop/price [unit]\n"),
         ]);
@@ -474,7 +550,7 @@ pub mod tests {
         assert_eq!(std::fs::read_to_string(root.join("tests/price.rs")).unwrap(), "// spe\x63: shop/shipping-cost [unit]\n");
         std::fs::remove_dir_all(&root).unwrap();
 
-        let root = crate::verify::tests::repo("rename-latin1", &[("specs/shop.probata", CITING)]);
+        let root = crate::verify::tests::repo("rename-latin1", &[("specs/probata.toml", PROJECT), ("specs/shop.feature", CITING)]);
         std::fs::write(root.join("tests.c"), b"/* spe\x63: shop/price [unit] caf\xe9 */\n").unwrap();
         let specs = vec![root.join("specs")];
         let ws = crate::load(&specs, &root);

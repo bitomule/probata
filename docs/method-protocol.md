@@ -1,22 +1,26 @@
 # Project methods · probata.methods/1
 
-This is the draft wire contract for [the protocol rules](../specs/protocol.probata).
+This is the draft wire contract for [the protocol rules](../specs/protocol/protocol.feature).
 The host owns references, discovery, pending work, persistence and review.
 A runner maps checks to tasks and executes those tasks. Any executable language
 works.
 
 ## Starting without code
 
-```probata
-component orders;
-method unit;
-method flow;
+```toml
+# probata.toml
+[method.unit]
 
-rule "Protect checkout" {
-  when: "A visitor opens checkout without a session"
-  then: "Require sign in and return to the same cart afterwards."
-  verify: [unit, flow]
-}
+[method.flow]
+```
+
+```gherkin
+Feature: Orders
+
+  @unit @flow
+  Scenario: Protect checkout
+    When a visitor opens checkout without a session
+    Then require sign in and return to the same cart afterwards
 ```
 
 `check` must accept this project without an installed runner. Only projects
@@ -25,13 +29,13 @@ runner. Each other method can have one runner in the loaded project. It can
 live in a separate spec. For example, a project that already has a Makefile
 can write a small executable of its own that speaks this protocol and runs it.
 
-```probata
-component testing;
-runner unit "tools/probata-make" {
-  command: ["make", "test-unit"]
-  inputs: ["Makefile", "src/**"]
-  timeout: "10min"
-}
+```toml
+# probata.toml
+[runner.unit]
+path = "tools/probata-make"
+command = ["make", "test-unit"]
+inputs = ["Makefile", "src/**"]
+timeout = "10min"
 ```
 
 The author of a test links the rule and method in a comment. A bare
@@ -202,11 +206,15 @@ leaves no complete report. No upload, retention policy or media copy is implicit
 
 ## Installed capabilities
 
-```probata
-component testing;
-method unit uses bazel/test;
-method cli uses bazel/test;
-method manual;
+```toml
+# probata.toml
+[method.unit]
+uses = "bazel/test"
+
+[method.cli]
+uses = "bazel/test"
+
+[method.manual]
 ```
 
 A binding selects a package capability by name. See
@@ -224,19 +232,22 @@ The host sends the same task and checks to the evidence operation with this
 value. Only its validated results may be credited. Validation of identifiers,
 files and current fingerprints remains with the host. A package's version,
 descriptor and commands are part of the fingerprint. Discovery uses a conservative
-scope of tracked project files outside .probata/ and excludes .probata specs,
-whose rule meanings are tracked separately. The optional selectors in the
+scope of tracked project files outside .probata/ and excludes the spec files
+(`.feature` and their TOML and Markdown companions), whose rule meanings are tracked separately. The optional selectors in the
 descriptor name build inputs that also reopen the checks of the method. A descriptor and
 each capability may carry a `description`, which `probata extensions` shows.
 
 A `runner` for a method that uses a capability gives that capability its
 settings; it must name the capability's run command (`P119` otherwise):
 
-```probata
-method unit uses bazel/test;
-runner unit "extensions/bazel/probata-bazel" {
-  timeout: "20min"
-}
+```toml
+# probata.toml
+[method.unit]
+uses = "bazel/test"
+
+[runner.unit]
+path = "extensions/bazel/probata-bazel"
+timeout = "20min"
 ```
 
 A `runner` for a method without `uses` names any executable that speaks the

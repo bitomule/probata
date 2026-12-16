@@ -10,32 +10,19 @@
 //! - `adr/<id>.md` is an ADR: Markdown with front matter (`title`, optionally `supersedes` and
 //!   `component`).
 //!
-//! The order of the tables is the order of the model, as in a `.probata` file.
+//! The order of the tables is the order of the model.
 
 use toml::{Table, Value};
 
 use crate::diag::Pos;
-use crate::lexer::{Tok, Token};
 use crate::model::{Builder, Component, Decision, Loc, Machine, State, Transition, is_kebab, is_type_name};
-use crate::syntax::{Item, Stmt};
+use crate::rules::{PValue, Prop};
 
 /// The name of the project's file for methods and runners.
 pub const PROJECT: &str = "probata.toml";
 
 fn at(line: u32) -> Pos {
     Pos { line, col: 1 }
-}
-
-fn token(tok: Tok, line: u32) -> Token {
-    Token { tok, pos: at(line) }
-}
-
-fn word(w: &str, line: u32) -> Token {
-    token(Tok::Word(w.to_string()), line)
-}
-
-fn stmt(head: Vec<Token>, line: u32) -> Stmt {
-    Stmt { head, body: None, leading: vec![], trailing: None, pos: at(line), end_line: line, blank_before: false, props: None, bare: false }
 }
 
 /// The line of a table or a key, as written in the file; the first line when it cannot be found.
@@ -65,44 +52,27 @@ fn strings(v: &Value) -> Option<Vec<String>> {
     }
 }
 
-/// A scalar or a list of scalars as the tokens of a property value.
-fn value_tokens(v: &Value, line: u32, names: bool) -> Option<Vec<Token>> {
+/// A scalar or a list of scalars as a property value. With `names`, a text is a bare name, and
+/// `{ outside = "…" }` is the text of an outside party.
+fn value(v: &Value, names: bool) -> Option<PValue> {
     let scalar = |v: &Value| match v {
-        Value::String(s) if names => Some(token(Tok::Word(s.clone()), line)),
-        Value::String(s) => Some(token(Tok::Str(s.clone()), line)),
-        Value::Integer(n) => Some(word(&n.to_string(), line)),
-        Value::Boolean(x) => Some(word(&x.to_string(), line)),
-        // `{ outside = "an outside consumer" }` is a text where the others are names.
-        Value::Table(t) if names && t.len() == 1 => t.get("outside").and_then(Value::as_str).map(|s| token(Tok::Str(s.to_string()), line)),
+        Value::String(s) if names => Some(PValue::Name(s.clone())),
+        Value::String(s) => Some(PValue::Text(s.clone())),
+        Value::Integer(n) => Some(PValue::Int(*n)),
+        Value::Boolean(x) => Some(PValue::Bool(*x)),
+        Value::Table(t) if names && t.len() == 1 => t.get("outside").and_then(Value::as_str).map(|s| PValue::Text(s.to_string())),
         _ => None,
     };
     match v {
-        Value::Array(items) => {
-            let mut out = vec![token(Tok::Punct("["), line)];
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(token(Tok::Punct(","), line));
-                }
-                out.push(scalar(item)?);
-            }
-            out.push(token(Tok::Punct("]"), line));
-            Some(out)
-        }
-        other => scalar(other).map(|t| vec![t]),
+        Value::Array(items) => items.iter().map(|i| if i.is_array() { value(i, names) } else { scalar(i) }).collect::<Option<Vec<_>>>().map(PValue::List),
+        other => scalar(other),
     }
-}
-
-fn item(name: &str, value: Vec<Token>, line: u32) -> Item {
-    Item { name: name.to_string(), pos: at(line), value, leading: vec![], trailing: None, end_line: line, blank_before: false }
 }
 
 /// `probata.toml`: the project's methods and runners.
 pub fn project(b: &mut Builder, src: &str) {
     b.model.project_files.push(b.file.clone());
     let Some(table) = parse(b, src) else { return };
-    // The facts go to no component: `top` only needs one to carry the `depends` and `exempt` that
-    // this file does not hold.
-    let mut holder = Component::default();
     for (key, value) in &table {
         let line = line_of(src, &[key]);
         let Some(entries) = value.as_table().filter(|_| matches!(key.as_str(), "method" | "runner")) else {
@@ -115,46 +85,36 @@ pub fn project(b: &mut Builder, src: &str) {
                 b.err(at(line), "G011", format!("`{key}.{name}` is a table"));
                 continue;
             };
-            let s = if key == "method" { method(b, name, entry, line) } else { runner(b, name, entry, line) };
-            if let Some(s) = s {
-                b.top(&mut holder, &s);
+            if key == "method" {
+                method(b, name, entry, line);
+            } else {
+                runner(b, name, entry, line);
             }
         }
     }
 }
 
-fn method(b: &mut Builder, name: &str, entry: &Table, line: u32) -> Option<Stmt> {
+fn method(b: &mut Builder, name: &str, entry: &Table, line: u32) {
     let get = |key: &str| entry.get(key).and_then(Value::as_str);
     let known = entry.keys().all(|k| matches!(k.as_str(), "uses" | "judged" | "by")) && entry.keys().all(|k| get(k).is_some());
-    if !known || (entry.contains_key("by") && !entry.contains_key("judged")) {
-        b.err(at(line), "G011", format!("`method.{name}` holds `uses = \"package/capability\"`, or `judged = \"agent\" | \"person\" | \"capture\" | \"video\"` with an optional `by`"));
-        return None;
+    if !known {
+        return b.err(at(line), "G011", format!("`method.{name}` holds `uses = \"package/capability\"`, or `judged = \"agent\" | \"person\" | \"capture\" | \"video\"` with an optional `by`"));
     }
-    let mut head = vec![word("method", line), word(name, line)];
-    for key in ["uses", "judged", "by"] {
-        if let Some(value) = get(key) {
-            head.extend([word(key, line), word(value, line)]);
-        }
-    }
-    Some(stmt(head, line))
+    b.method(name, get("uses"), get("judged"), get("by"), line);
 }
 
-fn runner(b: &mut Builder, name: &str, entry: &Table, line: u32) -> Option<Stmt> {
+fn runner(b: &mut Builder, name: &str, entry: &Table, line: u32) {
     let Some(path) = entry.get("path").and_then(Value::as_str) else {
-        b.err(at(line), "G011", format!("`runner.{name}` needs `path = \"<its executable, relative to the root>\"`"));
-        return None;
+        return b.err(at(line), "G011", format!("`runner.{name}` needs `path = \"<its executable, relative to the root>\"`"));
     };
-    let mut s = stmt(vec![word("runner", line), word(name, line), token(Tok::Str(path.to_string()), line)], line);
-    s.bare = true;
-    let mut items = vec![];
-    for (key, value) in entry.iter().filter(|(k, _)| *k != "path") {
-        match value_tokens(value, line, false) {
-            Some(tokens) => items.push(item(key, tokens, line)),
+    let mut settings = vec![];
+    for (key, v) in entry.iter().filter(|(k, _)| *k != "path") {
+        match value(v, false) {
+            Some(value) => settings.push(Prop { name: key.clone(), value, line }),
             None => b.err(at(line), "G011", format!("`runner.{name}.{key}` is a text, a number, true or false, or a list of them")),
         }
     }
-    s.props = Some(items);
-    Some(s)
+    b.runner(name, path, settings, line);
 }
 
 /// `<name>.toml`: what the component of `<name>.feature` has beside its rules.
@@ -167,12 +127,11 @@ pub fn component(b: &mut Builder, id: &str, src: &str) {
             "depends" | "exempt" => match strings(value) {
                 Some(items) => {
                     for text in items {
-                        let head = if key == "depends" {
-                            vec![word("depends", line), word("on", line), word(&text, line)]
+                        if key == "depends" {
+                            b.depends(&mut comp, &text, line);
                         } else {
-                            vec![word("exempt", line), token(Tok::Str(text), line)]
-                        };
-                        b.top(&mut comp, &stmt(head, line));
+                            b.exempt(&mut comp, &text, line);
+                        }
                     }
                 }
                 None => b.err(at(line), "G011", format!("`{key}` is a list of texts")),
@@ -184,7 +143,7 @@ pub fn component(b: &mut Builder, id: &str, src: &str) {
                         match entry.as_table() {
                             Some(entry) => match key.as_str() {
                                 "term" => term(b, &mut comp, name, entry, line),
-                                "boundary" => boundary(b, &mut comp, name, entry, line),
+                                "boundary" => boundary(b, &mut comp, name, entry, line, src),
                                 _ => machine(b, &mut comp, name, entry, line, src),
                             },
                             None => b.err(at(line), "G011", format!("`{key}.{name}` is a table")),
@@ -200,29 +159,23 @@ pub fn component(b: &mut Builder, id: &str, src: &str) {
 }
 
 fn term(b: &mut Builder, comp: &mut Component, id: &str, entry: &Table, line: u32) {
-    let mut says = stmt(vec![word("says", line)], line);
     match entry.get("says").and_then(Value::as_str).filter(|_| entry.len() == 1) {
-        Some(text) => says.head.push(token(Tok::Str(text.to_string()), line)),
-        None => return b.err(at(line), "G011", format!("`term.{id}` holds `says = \"…\"` and nothing else")),
+        Some(says) => b.term(comp, id, says, line),
+        None => b.err(at(line), "G011", format!("`term.{id}` holds `says = \"…\"` and nothing else")),
     }
-    let mut s = stmt(vec![word("term", line), word(id, line)], line);
-    s.body = Some(vec![says]);
-    b.top(comp, &s);
 }
 
-fn boundary(b: &mut Builder, comp: &mut Component, id: &str, entry: &Table, line: u32) {
-    let mut s = stmt(vec![word("boundary", line), word(id, line)], line);
-    s.bare = true;
-    let mut items = vec![];
-    for (key, value) in entry {
+fn boundary(b: &mut Builder, comp: &mut Component, id: &str, entry: &Table, line: u32, src: &str) {
+    let mut props = vec![];
+    for (key, v) in entry {
         let names = matches!(key.as_str(), "consumers" | "writers" | "operations" | "events" | "data");
-        match value_tokens(value, line, names) {
-            Some(tokens) => items.push(item(key, tokens, line)),
+        let found = src.lines().enumerate().skip(line as usize).find(|(_, l)| l.trim_start().strip_prefix(key.as_str()).is_some_and(|r| r.trim_start().starts_with('='))).map_or(line, |(i, _)| i as u32 + 1);
+        match value(v, names) {
+            Some(value) => props.push(Prop { name: key.clone(), value, line: found }),
             None => b.err(at(line), "G011", format!("`boundary.{id}.{key}` is a text or a list; an outside consumer is `{{ outside = \"…\" }}`")),
         }
     }
-    s.props = Some(items);
-    b.top(comp, &s);
+    b.boundary(comp, id, props, line);
 }
 
 fn machine(b: &mut Builder, comp: &mut Component, id: &str, entry: &Table, line: u32, src: &str) {
@@ -310,8 +263,11 @@ pub struct Adr {
 }
 
 /// The text of an ADR file. The body is kept with a line break on each side, as the `"""` of a
-/// `.probata` ADR keeps it, so the same ADR in both has the same fingerprint.
+/// `"""` of a decision keeps it, so a decision's body is the same text in every file form.
 pub fn read_adr(b: &mut Builder, src: &str) -> Option<Adr> {
+    if src.lines().next().map(str::trim_end) == Some("+++") {
+        return read_toml_adr(b, src);
+    }
     let mut lines = src.lines().enumerate();
     if lines.next().map(|(_, l)| l.trim_end()) != Some("---") {
         b.err(at(1), "G012", "an ADR starts with front matter: a `---` line, `title: …`, and a `---` line");
@@ -348,6 +304,45 @@ pub fn read_adr(b: &mut Builder, src: &str) -> Option<Adr> {
         return None;
     };
     let text: Vec<&str> = src.lines().skip(closed).collect();
+    let body = format!("\n{}\n", text.join("\n").trim_matches('\n'));
+    Some(Adr { title: title.unwrap_or_default(), supersedes, component, body })
+}
+
+/// An ADR whose header is TOML between `+++` lines: `title`, `supersedes` (a text or a list of one),
+/// `component`. Its `id`, `status`, `date` and `superseded_by` are not read: the id is the file's
+/// name and the status follows from what supersedes what.
+fn read_toml_adr(b: &mut Builder, src: &str) -> Option<Adr> {
+    let mut closed = None;
+    for (i, l) in src.lines().enumerate().skip(1) {
+        if l.trim_end() == "+++" {
+            closed = Some(i);
+            break;
+        }
+    }
+    let Some(closed) = closed else {
+        b.err(at(1), "G012", "the header is never closed with a `+++` line");
+        return None;
+    };
+    let header: String = src.lines().skip(1).take(closed - 1).collect::<Vec<_>>().join("\n");
+    let table = parse(b, &header).map(|t| t.into_iter().collect::<Vec<_>>())?;
+    let (mut title, mut supersedes, mut component) = (None, None, None);
+    for (key, value) in &table {
+        let line = line_of(&header, &[key]) + 1;
+        match (key.as_str(), value) {
+            ("title", Value::String(t)) => title = Some(t.clone()),
+            ("component", Value::String(c)) => component = Some(c.clone()),
+            ("supersedes", Value::String(t)) if !t.is_empty() => supersedes = Some((t.clone(), line)),
+            ("supersedes", Value::Array(items)) if items.len() <= 1 => {
+                if let Some(Value::String(t)) = items.first() {
+                    supersedes = Some((t.clone(), line));
+                }
+            }
+            ("supersedes", _) => b.err(at(line), "G012", "an ADR supersedes at most one decision"),
+            ("id" | "status" | "date" | "superseded_by", _) => {}
+            (other, _) => b.err(at(line), "G012", format!("header `{other}`: an ADR holds `title`, `supersedes` and `component`")),
+        }
+    }
+    let text: Vec<&str> = src.lines().skip(closed + 1).collect();
     let body = format!("\n{}\n", text.join("\n").trim_matches('\n'));
     Some(Adr { title: title.unwrap_or_default(), supersedes, component, body })
 }
@@ -463,5 +458,15 @@ mod tests {
         assert_eq!(crate::specs_among(&all), [true, true, false, true, false, false, true, true, true]);
         assert!(crate::selects(&[std::path::PathBuf::from("a")], std::path::Path::new("a/adr/x.md")));
         assert!(!crate::selects(&[std::path::PathBuf::from("a")], std::path::Path::new("a/notes/x.md")));
+    }
+
+    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]
+    #[test]
+    fn an_adr_may_have_a_toml_header() {
+        let adr = "+++\nid = \"hold\"\ntitle = \"Hold the payment\"\nstatus = \"accepted\"\ndate = \"2026-11-28\"\nsupersedes = []\nsuperseded_by = \"\"\n+++\n\n## Context\n\nWhy.\n";
+        let (model, diags) = read(&[("specs/probata.toml", PROJECT), ("specs/shop.feature", FEATURE), ("specs/adr/hold.md", adr)]);
+        assert!(diags.is_empty(), "{diags:?}");
+        let hold = &model.components["shop"].decisions[0];
+        assert_eq!((hold.title.as_str(), hold.body.as_str()), ("Hold the payment", "\n## Context\n\nWhy.\n"));
     }
 }

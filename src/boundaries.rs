@@ -146,7 +146,7 @@ fn check_boundary(model: &Model, c: &Component, b: &Boundary, out: &mut Vec<Diag
     for (kind, name) in crossings(b) {
         if !crossed.contains_key(&format!("{}/{}/{name}", c.id, b.id)) {
             let mut d = Diagnostic::warning(Pos { line: b.loc.line, col: 1 }, "W111", format!(
-                "boundary `{}` declares {} `{name}`, but no rule crosses it: add `crosses: [\"{}/{name}\"]` to the rule that promises it",
+                "boundary `{}` declares {} `{name}`, but no rule crosses it: add `Crosses: {}/{name}` to the description of the scenario that promises it",
                 b.id, kind.trim_end_matches('s'), b.id
             ));
             d.file = b.loc.file.clone();
@@ -228,41 +228,33 @@ pub fn json(model: &Model, c: &Component, b: &Boundary) -> Value {
 mod tests {
     use super::*;
 
-    pub const SPEC: &str = r#"component host;
+    /// The project file: the methods the specs below use.
+    pub const PROJECT: &str = "[method.unit]\n\n[method.cli]\n";
 
-method unit;
+    pub const SPEC: &str = "Feature: Host\n\n  @unit\n  Scenario: Resolve\n    Crosses: method-execution/resolve\n    Crosses: method-execution/run\n    Crosses: method-execution/result-reported\n    When the host asks a runner to resolve checks\n    Then each check is assigned once\n";
 
-boundary method-execution {
-  title: "Method execution"
-  consumers: [runners, "any compatible runner"]
-  operations: [resolve, run]
-  events: [result-reported]
-  data: [ledger]
-  writers: [host]
-  contract: "docs/protocol.md"
-  compatibility: "Fields are only added; a runner of version 1 keeps working"
-}
+    pub const SPEC_TOML: &str = "[boundary.method-execution]\ntitle = \"Method execution\"\nconsumers = [\"runners\", { outside = \"any compatible runner\" }]\noperations = [\"resolve\", \"run\"]\nevents = [\"result-reported\"]\ndata = [\"ledger\"]\nwriters = [\"host\"]\ncontract = \"docs/protocol.md\"\ncompatibility = \"Fields are only added; a runner of version 1 keeps working\"\n";
 
-rule "Resolve" {
-  when: "the host asks a runner to resolve checks"
-  then: "each check is assigned once"
-  verify: [unit]
-  crosses: ["method-execution/resolve", "method-execution/run", "method-execution/result-reported"]
-}
-"#;
+    pub const RUNNERS: &str = "Feature: Runners\n";
 
-    pub const RUNNERS: &str = "component runners;\n";
+    /// The files of `host` and `runners`, with `toml` for the boundary of `host`.
+    fn files<'a>(toml: &'a str, spec: &'a str) -> [(&'static str, &'a str); 4] {
+        [("probata.toml", PROJECT), ("host.feature", spec), ("host.toml", toml), ("runners.feature", RUNNERS)]
+    }
+
+    fn analyze(files: &[(&str, &str)]) -> (crate::model::Model, Vec<Diagnostic>) {
+        let inputs: Vec<(String, String)> = files.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        crate::analyze(&inputs)
+    }
 
     fn codes(files: &[(&str, &str)]) -> Vec<String> {
-        let inputs: Vec<(String, String)> = files.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-        let (_, diags) = crate::analyze(&inputs);
-        diags.iter().map(|d| format!("{}@{}:{}", d.code, d.file, d.pos.line)).collect()
+        analyze(files).1.iter().map(|d| format!("{}@{}:{}", d.code, d.file, d.pos.line)).collect()
     }
 
     // spec: boundaries/components-say-what-crosses-their-boundaries/declare-a-boundary [unit]
     #[test]
     fn a_boundary_names_its_parties_crossings_contract_and_compatibility() {
-        let (model, diags) = crate::analyze(&[("host.probata".into(), SPEC.replace("  writers: [host]\n", "").into()), ("runners.probata".into(), RUNNERS.into())]);
+        let (model, diags) = analyze(&files(&SPEC_TOML.replace("writers = [\"host\"]\n", ""), SPEC));
         let real: Vec<_> = diags.iter().filter(|d| d.code != "W111").collect();
         assert!(real.is_empty(), "{diags:?}");
         let c = &model.components["host"];
@@ -271,42 +263,49 @@ rule "Resolve" {
         assert_eq!(b["writers"], json!(["host"]));
         assert_eq!(b["operations"][0], json!({ "name": "resolve", "crossed_by": ["host/resolve"] }));
         assert_eq!((b["contract"].as_str(), b["provider"].as_str()), (Some("docs/protocol.md"), Some("host")));
-        let runners = ("runners.probata", RUNNERS);
+        let consumers = "[\"runners\", { outside = \"any compatible runner\" }]";
         for (from, to, code) in [
-            ("  title: \"Method execution\"\n", "", "P140@host.probata:5"),
-            ("  compatibility: \"Fields are only added; a runner of version 1 keeps working\"\n", "", "P140@host.probata:5"),
-            ("[runners, \"any compatible runner\"]", "[]", "P140@host.probata:7"),
-            ("[runners, \"any compatible runner\"]", "[nobody]", "P141@host.probata:7"),
-            ("[host]", "[nobody]", "P141@host.probata:11"),
-            ("[ledger]", "[ledger, ledger]", "P140@host.probata:10"),
-            ("[ledger]", "[\"Ledger\"]", "P140@host.probata:10"),
-            ("\"docs/protocol.md\"", "\"../protocol.md\"", "P140@host.probata:12"),
-            ("  contract: \"docs/protocol.md\"\n", "  colour: \"red\"\n", "P140@host.probata:12"),
+            ("title = \"Method execution\"\n", "", "P140@host.toml:1"),
+            ("compatibility = \"Fields are only added; a runner of version 1 keeps working\"\n", "", "P140@host.toml:1"),
+            (consumers, "[]", "P140@host.toml:3"),
+            (consumers, "[\"nobody\"]", "P141@host.toml:3"),
+            ("[\"host\"]", "[\"nobody\"]", "P141@host.toml:7"),
+            ("[\"ledger\"]", "[\"ledger\", \"ledger\"]", "P140@host.toml:6"),
+            ("[\"ledger\"]", "[\"Ledger\"]", "P140@host.toml:6"),
+            ("\"docs/protocol.md\"", "\"../protocol.md\"", "P140@host.toml:8"),
+            ("contract = \"docs/protocol.md\"\n", "colour = \"red\"\n", "P140@host.toml:8"),
         ] {
-            let spec = SPEC.replace(from, to);
-            let got: Vec<String> = codes(&[("host.probata", &spec), runners]).into_iter().filter(|c| !c.starts_with("W111")).collect();
+            let toml = SPEC_TOML.replace(from, to);
+            let got: Vec<String> = codes(&files(&toml, SPEC)).into_iter().filter(|c| !c.starts_with("W111")).collect();
             assert_eq!(got, [code], "{to}");
         }
-        let none = SPEC.replace("  operations: [resolve, run]\n  events: [result-reported]\n  data: [ledger]\n", "").replace("  writers: [host]\n", "").replace("  crosses: [\"method-execution/resolve\", \"method-execution/run\", \"method-execution/result-reported\"]\n", "");
-        assert_eq!(codes(&[("host.probata", &none), runners]), ["P140@host.probata:5"]);
-        let writers = SPEC.replace("  data: [ledger]\n", "");
-        assert_eq!(codes(&[("host.probata", &writers), runners]), ["P140@host.probata:10"]);
+        let none = SPEC_TOML.replace("operations = [\"resolve\", \"run\"]\nevents = [\"result-reported\"]\ndata = [\"ledger\"]\n", "").replace("writers = [\"host\"]\n", "");
+        let uncrossed = SPEC.replace("    Crosses: method-execution/resolve\n    Crosses: method-execution/run\n    Crosses: method-execution/result-reported\n", "");
+        assert_eq!(codes(&files(&none, &uncrossed)), ["P140@host.toml:1"]);
+        let writers = SPEC_TOML.replace("data = [\"ledger\"]\n", "");
+        assert_eq!(codes(&files(&writers, SPEC)), ["P140@host.toml:6"]);
     }
 
     // spec: boundaries/components-say-what-crosses-their-boundaries/rules-say-which-crossings-they-promise [unit]
     #[test]
     fn rules_cross_named_crossings_and_depend_on_other_providers() {
-        let runners = |crosses: &str, depends: &str| format!("component runners {{\n{depends}}}\n\nmethod cli;\n\nrule \"Answer\" {{\n  when: \"asked\"\n  then: \"answers\"\n  verify: [cli]\n  crosses: [{crosses}]\n}}\n");
-        let ok = runners("\"host/method-execution/run\"", "  depends on host\n");
-        let base: Vec<String> = codes(&[("host.probata", SPEC), ("runners.probata", &ok)]);
-        assert_eq!(base, ["W111@host.probata:5"]);
+        let runners = |crosses: &str| format!("Feature: Runners\n\n  @cli\n  Scenario: Answer\n    Crosses: {crosses}\n    When asked\n    Then answers\n");
+        let depends = "depends = [\"host\"]\n";
+        let all = |crosses: &str, depends: &str| {
+            let feature = runners(crosses);
+            let mut sources: Vec<(String, String)> = vec![("probata.toml".into(), PROJECT.into()), ("host.feature".into(), SPEC.into()), ("host.toml".into(), SPEC_TOML.into()), ("runners.feature".into(), feature)];
+            sources.push(("runners.toml".into(), depends.into()));
+            let (_, diags) = crate::analyze(&sources);
+            diags.iter().map(|d| format!("{}@{}:{}", d.code, d.file, d.pos.line)).collect::<Vec<_>>()
+        };
+        assert_eq!(all("host/method-execution/run", depends), ["W111@host.toml:1"]);
         for (crosses, depends, code) in [
-            ("\"host/method-execution/run\"", "", "P091@runners.probata:10"),
-            ("\"host/method-execution/fly\"", "  depends on host\n", "P142@runners.probata:11"),
-            ("\"method-execution/run\"", "  depends on host\n", "P142@runners.probata:11"),
-            ("run", "  depends on host\n", "P142@runners.probata:11"),
+            ("host/method-execution/run", "", "P091@runners.feature:5"),
+            ("host/method-execution/fly", depends, "P142@runners.feature:5"),
+            ("method-execution/run", depends, "P142@runners.feature:5"),
+            ("run", depends, "P142@runners.feature:5"),
         ] {
-            let got: Vec<String> = codes(&[("host.probata", SPEC), ("runners.probata", &runners(crosses, depends))]).into_iter().filter(|c| !c.starts_with('W')).collect();
+            let got: Vec<String> = all(crosses, depends).into_iter().filter(|c| !c.starts_with('W')).collect();
             assert_eq!(got, [code], "{crosses}");
         }
     }
@@ -314,7 +313,7 @@ rule "Resolve" {
     // spec: boundaries/components-say-what-crosses-their-boundaries/a-crossing-without-a-rule-is-a-warning [unit]
     #[test]
     fn every_crossing_needs_a_rule() {
-        let (_, diags) = crate::analyze(&[("host.probata".into(), SPEC.into()), ("runners.probata".into(), RUNNERS.into())]);
+        let (_, diags) = analyze(&files(SPEC_TOML, SPEC));
         let warnings: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("declares data `ledger`") && warnings[0].contains("method-execution/ledger"), "{warnings:?}");
@@ -323,8 +322,8 @@ rule "Resolve" {
     // spec: boundaries/components-say-what-crosses-their-boundaries/approval-diffs-name-the-boundary-that-changed [unit]
     #[test]
     fn a_renamed_boundary_changes_its_component() {
-        let analyze = |spec: &str| crate::analyze(&[("host.probata".into(), spec.into()), ("runners.probata".into(), RUNNERS.into())]).0;
-        let (before, after) = (analyze(SPEC), analyze(&SPEC.replace("method-execution", "new-boundary")));
+        let model = |spec: &str, toml: &str| analyze(&files(toml, spec)).0;
+        let (before, after) = (model(SPEC, SPEC_TOML), model(&SPEC.replace("method-execution", "new-boundary"), &SPEC_TOML.replace("method-execution", "new-boundary")));
         let (change, was) = crate::changes::component_mark(&before, &after, "host");
         assert_eq!(change, "changed");
         let was = was.unwrap();

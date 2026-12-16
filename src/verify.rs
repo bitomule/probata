@@ -2,7 +2,7 @@
 //! Verification, without declaring what to run:
 //!
 //! - What a test proves is a **unit**: a rule, or an event of a state machine. A rule lists the
-//!   methods that prove it (`verify: [unit]`), and a machine lists those of its events.
+//!   methods that prove it (a `@unit` tag), and a machine lists those of its events.
 //! - A test cites the unit and the method it proves (`spec: component/rule [unit]`). The runner of
 //!   that method knows how to run it and read whether it passed. `probata validate` runs the pending
 //!   checks and writes a pass per check at its fingerprint. Nobody types "pass".
@@ -518,19 +518,27 @@ pub mod tests {
         assert!(ok, "git {args:?}");
     }
 
-    const CHECKS: &str = "component checks;\n\nmethod unit;\nmethod manual;\n";
+    /// The project file of the monorepo: its two methods.
+    const CHECKS: &str = "[method.unit]\n\n[method.manual]\n";
 
-    const MONO_SHOP: &str = "component shop;\n\nadr hold-payments {\n  title: \"Hold the payment until the buyer confirms\"\n  body: \"Buyers trust a shop that can give the money back.\"\n}\n\nrule \"Hold\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held until the buyer confirms\"\n  verify: [unit]\n  rests on: [\"hold-payments\"]\n}\n\nrule \"Refund\" {\n  when: \"a buyer asks for a refund\"\n  then: \"it is paid within 48 hours\"\n  verify: [unit, manual]\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid, shipped!;\n  pay: placed -> paid;\n  ship: paid -> shipped;\n}\n";
+    const MONO_SHOP: &str = "Feature: Shop\n\n  @unit\n  Scenario: Hold\n    Rests on: hold-payments\n    When a buyer pays\n    Then the payment is held until the buyer confirms\n\n  @unit @manual\n  Scenario: Refund\n    When a buyer asks for a refund\n    Then it is paid within 48 hours\n";
 
-    const MONO_PAY: &str = "component pay;\n\nrule \"Charge\" {\n  when: \"an order is paid\"\n  then: \"the card is charged once\"\n  verify: [unit]\n}\n";
+    /// What the shop has beside its feature: the state machine of an order.
+    const MONO_SHOP_TOML: &str = "[machine.Order]\nverify = [\"unit\"]\nstates = [\"placed*\", \"paid\", \"shipped!\"]\ntransitions = [\n  { event = \"pay\", from = \"placed\", to = \"paid\" },\n  { event = \"ship\", from = \"paid\", to = \"shipped\" },\n]\n";
+
+    const MONO_SHOP_ADR: &str = "---\ntitle: Hold the payment until the buyer confirms\n---\n\nBuyers trust a shop that can give the money back.\n";
+
+    const MONO_PAY: &str = "Feature: Pay\n\n  @unit\n  Scenario: Charge\n    When an order is paid\n    Then the card is charged once\n";
 
     /// Three components with hundreds of files, tests that cite across components, a mark with no
     /// space, one in a symlink, one in a binary file, one in production code and one naming nothing.
     pub fn monorepo(name: &str) -> PathBuf {
         let mut files: Vec<(String, String)> = vec![
-            ("specs/checks.probata".into(), CHECKS.into()),
-            ("specs/shop.probata".into(), MONO_SHOP.into()),
-            ("specs/pay.probata".into(), MONO_PAY.into()),
+            ("specs/probata.toml".into(), CHECKS.into()),
+            ("specs/shop/shop.feature".into(), MONO_SHOP.into()),
+            ("specs/shop/shop.toml".into(), MONO_SHOP_TOML.into()),
+            ("specs/shop/adr/hold-payments.md".into(), MONO_SHOP_ADR.into()),
+            ("specs/pay/pay.feature".into(), MONO_PAY.into()),
             ("src/shop/gen/api.rs".into(), "// generated\n".into()),
             ("src/pay/cites.rs".into(), concat!("// ", "spec: shop/hold [unit]\nfn cites() {}\n").into()),
             ("app/routes.rs".into(), "routes\n".into()),
@@ -575,7 +583,7 @@ pub mod tests {
         let before = event_hash(order, "pay");
         let edited = crate::load(&[root.join("specs")], &root);
         assert_eq!(event_hash(&edited.model.components["shop"].machines[0], "pay"), before);
-        std::fs::write(root.join("specs/shop.probata"), MONO_SHOP.replace("verify: [unit];", "verify: [unit, manual];")).unwrap();
+        std::fs::write(root.join("specs/shop/shop.toml"), MONO_SHOP_TOML.replace("verify = [\"unit\"]", "verify = [\"unit\", \"manual\"]")).unwrap();
         let edited = crate::load(&[root.join("specs")], &root);
         assert_ne!(event_hash(&edited.model.components["shop"].machines[0], "pay"), before);
         let _ = std::fs::remove_dir_all(&root);
@@ -594,7 +602,9 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const JUDGED: &str = "component x;\n\nmethod look judged capture;\nmethod read judged agent;\n\nrule \"Badge\" {\n  when: \"an order ships\"\n  then: \"the badge says shipped\"\n  verify: [look, read]\n  criteria: [\"The badge reads shipped\"]\n  evidence: [\"shots/*.png\"]\n}\n";
+    const JUDGED_METHODS: &str = "[method.look]\njudged = \"capture\"\n\n[method.read]\njudged = \"agent\"\n";
+
+    const JUDGED: &str = "Feature: X\n\n  @look @read\n  Scenario: Badge\n    Criteria: The badge reads shipped\n    Evidence: shots/*.png\n    When an order ships\n    Then the badge says shipped\n";
 
     fn judgment_fingerprints(root: &Path) -> Vec<String> {
         let ws = crate::load(&[root.join("specs")], root);
@@ -606,7 +616,7 @@ pub mod tests {
     // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
     #[test]
     fn a_judgment_rests_on_its_meaning_criteria_judge_and_evidence() {
-        let root = repo("judgment", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n")), ("notes.txt", "n")]);
+        let root = repo("judgment", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n")), ("notes.txt", "n")]);
         let [look, read] = <[String; 2]>::try_from(judgment_fingerprints(&root)).unwrap();
         std::fs::write(root.join("notes.txt"), "changed").unwrap();
         assert_eq!(judgment_fingerprints(&root), [look.clone(), read.clone()]);
@@ -619,11 +629,12 @@ pub mod tests {
         let after = judgment_fingerprints(&root);
         assert_ne!(after[0], look);
         assert_eq!(after[1], read);
-        for (from, to) in [("reads shipped", "reads sent"), ("look judged capture", "look judged capture by person")] {
-            std::fs::write(root.join("specs/x.probata"), JUDGED.replace(from, to)).unwrap();
-            assert_ne!(judgment_fingerprints(&root)[0], after[0], "{to}");
-        }
-        std::fs::write(root.join("specs/x.probata"), JUDGED).unwrap();
+        std::fs::write(root.join("specs/x.feature"), JUDGED.replace("reads shipped", "reads sent")).unwrap();
+        assert_ne!(judgment_fingerprints(&root)[0], after[0], "reads sent");
+        std::fs::write(root.join("specs/x.feature"), JUDGED).unwrap();
+        std::fs::write(root.join("specs/probata.toml"), JUDGED_METHODS.replace("judged = \"capture\"", "judged = \"capture\"\nby = \"person\"")).unwrap();
+        assert_ne!(judgment_fingerprints(&root)[0], after[0], "by person");
+        std::fs::write(root.join("specs/probata.toml"), JUDGED_METHODS).unwrap();
         let ws = crate::load(&[root.join("specs")], &root);
         let cx = context(&ws.model, &root).unwrap();
         let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()) };
@@ -641,7 +652,7 @@ pub mod tests {
     // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
     #[test]
     fn a_judgment_is_recorded_at_the_fingerprint_of_the_files_as_they_are_when_it_is_recorded() {
-        let root = repo("judge-now", &[("specs/x.probata", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
+        let root = repo("judge-now", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
         let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()) };
         let judged = |root: &Path| {
             let ws = crate::load(&[root.join("specs")], root);
@@ -663,8 +674,8 @@ pub mod tests {
     // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
     #[test]
     fn an_incomplete_verdict_in_a_judged_file_stops_the_command_that_reads_it() {
-        let spec = "component x;\n\nmethod unit;\n\nrule \"Parent\" {\n  rule \"Child\" {\n    when: \"a\"\n    then: \"b\"\n    verify: [unit]\n  }\n}\n";
-        let root = repo("incomplete-judged", &[("specs/x.probata", spec)]);
+        let spec = "Feature: X\n\n  Rule: Parent\n\n    @unit\n    Scenario: Child\n      When a\n      Then b\n";
+        let root = repo("incomplete-judged", &[("specs/probata.toml", "[method.unit]\n"), ("specs/x.feature", spec)]);
         let ws = crate::load(&[root.join("specs")], &root);
         let cx = context(&ws.model, &root).unwrap();
         let parent = find_rule(&ws.model, "x/parent").unwrap();
@@ -678,14 +689,17 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const CODE_JUDGED: &str = "component x;\n\nmethod read judged agent;\n\nrule \"Safe\" {\n  when: \"a request arrives\"\n  then: \"it is refused\"\n  verify: [read]\n  criteria: [\"Nothing is allowed\"]\n}\n";
+    const READ_METHOD: &str = "[method.read]\njudged = \"agent\"\n";
+
+    const CODE_JUDGED: &str = "Feature: X\n\n  @read\n  Scenario: Safe\n    Criteria: Nothing is allowed\n    When a request arrives\n    Then it is refused\n";
 
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-rests-on-the-code-it-reads [unit]
     #[test]
     fn a_code_judgment_rests_on_the_code_it_reads() {
         let linked = concat!("// ", "implements: x/safe\nfn allowed() -> bool { false }\n");
         let root = repo("code-judgment", &[
-            ("specs/x.probata", CODE_JUDGED),
+            ("specs/probata.toml", READ_METHOD),
+            ("specs/x.feature", CODE_JUDGED),
             ("src/safe.rs", linked),
             ("src/other.rs", "fn other() {}\n"),
             ("lib/z.rs", "fn z() {}\n"),
@@ -714,7 +728,9 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const NO_CODE: &str = "component sample;\n\nmethod review judged agent;\n\nrule \"Check\" {\n  when: \"starting\"\n  then: \"Inspect the code\"\n  verify: [review]\n  criteria: [\"the check is implemented\"]\n}\n";
+    const NO_CODE: &str = "Feature: Sample\n\n  @review\n  Scenario: Check\n    Criteria: the check is implemented\n    When starting\n    Then Inspect the code\n";
+
+    const REVIEW_METHOD: &str = "[method.review]\njudged = \"agent\"\n";
 
     /// What validate lists for `sample/check`, and what judging it `met` answers.
     fn review_of_check(root: &Path) -> (Vec<(&'static str, Vec<String>)>, Result<PathBuf, String>) {
@@ -730,7 +746,7 @@ pub mod tests {
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
     #[test]
     fn a_code_judgment_is_refused_once_the_file_it_reads_is_gone_from_disk() {
-        let root = repo("code-gone", &[("specs/sample.probata", NO_CODE), ("src/file.rs", concat!("// ", "implements: sample/check\nfn check() {}\n"))]);
+        let root = repo("code-gone", &[("specs/probata.toml", REVIEW_METHOD), ("specs/sample.feature", NO_CODE), ("src/file.rs", concat!("// ", "implements: sample/check\nfn check() {}\n"))]);
         let moved = root.with_extension("file.rs");
         std::fs::rename(root.join("src/file.rs"), &moved).unwrap();
         let why = "no code to read: no file says `implements:` this rule, its parent or its component";
@@ -745,7 +761,7 @@ pub mod tests {
     // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
     #[test]
     fn a_code_judgment_is_refused_without_code_to_read() {
-        let root = repo("no-code", &[("specs/sample.probata", NO_CODE)]);
+        let root = repo("no-code", &[("specs/probata.toml", REVIEW_METHOD), ("specs/sample.feature", NO_CODE)]);
         let ws = crate::load(&[root.join("specs")], &root);
         assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
         let why = "no code to read: no file says `implements:` this rule, its parent or its component";
@@ -761,8 +777,8 @@ pub mod tests {
     // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/rules-rest-on-approved-assets [unit]
     #[test]
     fn a_new_version_of_an_asset_reopens_the_rule() {
-        let spec = JUDGED.replace("  evidence:", "  assets: [\"design/*.png\"]\n  evidence:");
-        let root = repo("assets", &[("specs/x.probata", &spec), ("shots/a.png", "shot"), ("design/badge.png", "v1"), ("design/notes.txt", "n"), ("src/x.rs", "fn x() {}\n")]);
+        let spec = JUDGED.replace("    Evidence:", "    Assets: design/*.png\n    Evidence:");
+        let root = repo("assets", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", &spec), ("shots/a.png", "shot"), ("design/badge.png", "v1"), ("design/notes.txt", "n"), ("src/x.rs", "fn x() {}\n")]);
         let before = judgment_fingerprints(&root);
         std::fs::write(root.join("design/notes.txt"), "changed").unwrap();
         assert_eq!(judgment_fingerprints(&root), before);
@@ -774,7 +790,7 @@ pub mod tests {
         let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
         let look = e.judgments.iter().find(|j| j.method == "look").unwrap();
         assert!(look.read.iter().any(|l| l == "[look] asset design/badge.png"), "{:?}", look.read);
-        std::fs::write(root.join("specs/x.probata"), spec.replace("design/*.png", "design/*.jpg")).unwrap();
+        std::fs::write(root.join("specs/x.feature"), spec.replace("design/*.png", "design/*.jpg")).unwrap();
         let ws = crate::load(&[root.join("specs")], &root);
         let cx = context(&ws.model, &root).unwrap();
         let error = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).err().unwrap();
@@ -782,7 +798,9 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const ON_DEMAND: &str = "component x;\n\nmethod unit;\nrunner unit \"run.sh\"\n\nrule \"Pay\" {\n  when: \"a buyer pays\"\n  then: \"the payment is held\"\n  verify: [unit]\n}\n";
+    const ON_DEMAND_PROJECT: &str = "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n";
+
+    const ON_DEMAND: &str = "Feature: X\n\n  @unit\n  Scenario: Pay\n    When a buyer pays\n    Then the payment is held\n";
 
     /// Every file below `root` but git's own, with its bytes.
     fn files_of(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -808,7 +826,8 @@ pub mod tests {
     fn an_adequate_review_is_printed_never_recorded_and_never_waited_for() {
         let old = r#"{"format":1,"entries":[{"fingerprint":"f","verdict":"met","evidence":[]}]}"#;
         let root = repo("adequate-on-demand", &[
-            ("specs/x.probata", ON_DEMAND),
+            ("specs/probata.toml", ON_DEMAND_PROJECT),
+            ("specs/x.feature", ON_DEMAND),
             ("run.sh", "#!/bin/sh\n"),
             ("tests/pay.rs", concat!("// ", "spec: x/pay [unit]\n")),
             (".probata/ledger/x/adequate/pay.json", old),

@@ -13,37 +13,40 @@ import sys
 import tempfile
 
 binary = Path(sys.argv[1]).absolute()
-spec = '''component shop;
-depends on testing;
-method unit;
+spec = '''@unit
+Feature: Shop
 
-rule "Price" {
-  when: "see { [[testing/device]] and [[Order/pay]] and [[price/heavy]]"  # }
-  then: "shipping is priced"
-  verify: [unit]
+  Scenario: Receipt
+    When an order is paid
+    Then Show the total.
 
-  rule "Heavy" {
-    when: "over 30 kg"
-    then: "charge 12 €"
-    verify: [unit]
-  }
-}
-rule "Receipt" {
-  when: "an order is paid"
-  then: "Show the total."
-  verify: [unit]
-}
-machine Order {
-  verify: [unit];
-  states placed*, paid!;
-  pay: placed -> paid [payment cleared];
-}
+  Rule: Price
+    When: see { [[testing/device]] and [[Order/pay]] and [[price/heavy]]
+    Then: shipping is priced
+
+    Scenario: Heavy
+      When over 30 kg
+      Then charge 12 €
 '''
-vocabulary = '''component testing;
+shop_toml = '''depends = ["testing"]
 
-term device {
-  says "A handset.";
-}
+[machine.Order]
+verify = ["unit"]
+states = ["placed*", "paid!"]
+transitions = [{ event = "pay", from = "placed", to = "paid", guard = "payment cleared" }]
+'''
+project = "[method.unit]\n"
+vocabulary = '''Feature: Testing
+'''
+vocabulary_toml = '''[term.device]
+says = "A handset."
+'''
+alternate_feature = '''@unit
+Feature: Testing
+
+  Scenario: Pairing
+    When a [[device]] pairs
+    Then it is listed
 '''
 
 
@@ -87,16 +90,28 @@ def position(prefix):
 def session(root):
     main = root / "main"
     nested = main / "other"
-    nested.mkdir(parents=True)
-    shop = main / "shop.probata"
+    (main / "shop").mkdir(parents=True)
+    (main / "two words").mkdir()
+    (nested / "testing").mkdir(parents=True)
+    (main / "probata.toml").write_text(project)
+    shop = main / "shop" / "shop.feature"
     shop.write_text(spec)
-    terms = main / "two words.probata"
-    terms.write_text(vocabulary)
-    alternate = nested / "types.probata"
-    alternate.write_text(vocabulary.replace("A handset.", "A tablet."))
-    draft = root / "draft é.probata"
-    neighbour = root / "words.probata"
-    neighbour.write_text(vocabulary.replace("A handset.", "A laptop."))
+    shop_config = main / "shop" / "shop.toml"
+    shop_config.write_text(shop_toml)
+    (main / "two words" / "two words.feature").write_text(vocabulary)
+    terms = main / "two words" / "two words.toml"
+    terms.write_text(vocabulary_toml)
+    (nested / "probata.toml").write_text(project)
+    alternate = nested / "testing" / "testing.feature"
+    alternate.write_text(alternate_feature)
+    alternate_terms = nested / "testing" / "testing.toml"
+    alternate_terms.write_text(vocabulary_toml.replace("A handset.", "A tablet.") + '\n[term.spare]\nsays = "Unused."\n')
+    draft = root / "draft é.feature"
+    draft_config = root / "draft é.toml"
+    (root / "probata.toml").write_text(project)
+    (root / "words.feature").write_text(vocabulary)
+    neighbour = root / "words.toml"
+    neighbour.write_text(vocabulary_toml.replace("A handset.", "A laptop."))
     messages = []
 
     def send(method, params=None, key=None):
@@ -116,42 +131,42 @@ def session(root):
             document["version"] = 2
         send("textDocument/" + method, {"textDocument": document, **extra})
 
-    broken = 'component shop;\nterm x { says "bad'
+    broken = 'Feature: Shop\n  Scenario: x\n    When a\n    not gherkin 😀'
 
     def opened(path, text=broken):
         send("textDocument/didOpen", {"textDocument": {"uri": path.as_uri(),
-             "version": 1, "languageId": "probata", "text": text}})
+             "version": 1, "languageId": "feature", "text": text}})
 
     send("initialize", {"capabilities": {}, "rootUri": nested.as_uri(),
          "workspaceFolders": [{"uri": root.as_uri(), "name": "demo"}],
          "initializationOptions": {"roots": ["main", "main/other"]}}, "start")
     send("initialized", {})
     query("term", "hover", "testing/dev")
-    query("nested", "hover", "term dev", alternate, vocabulary)
+    query("nested", "hover", "[[dev", alternate, alternate_feature)
     query("location", "definition", "testing/dev")
     query("pay", "hover", "Order/pa")
     query("price/heavy", "hover", "[[price/hea")
     query("unknown", "definition", "the tot")
     query("unsupported", "references")
-    for key, prefix in {
-        "top": "", "states": "pay: ", "refs": "[[", "depends": "depends on ",
-        "machineVerify": "Order {\n  verify: [",
-    }.items():
+    query("formatting", "formatting")
+    for key, prefix in {"tags": "@", "keys": "Rule: Price\n    ", "refs": "[["}.items():
         query(key, "completion", prefix)
     opened(shop)
-    query("broken", "formatting")
-    notify("didChange", contentChanges=[{"text": "broken"}, {"text": 'component  shop ;\nterm receipt { says "ok"; }\n'}])
-    query("fixed", "formatting")
+    query("broken", "hover")
+    notify("didChange", contentChanges=[{"text": "broken"}, {"text": spec}])
+    query("fixed", "hover", "testing/dev")
     notify("didSave")
-    query("saved", "formatting")
+    query("saved", "hover", "testing/dev")
     notify("didClose")
     query("closed", "hover", "testing/dev")
     opened(draft, spec)
+    opened(draft_config, shop_toml)
     query("local", "definition", "testing/dev", draft)
     query("neighbour", "hover", "testing/dev", draft)
     notify("didChange", draft, contentChanges=[{"text": broken}])
-    query("outside", "formatting", path=draft)
+    query("outside", "hover", path=draft)
     notify("didClose", draft)
+    notify("didClose", draft_config)
     query("cleared", "hover")
     send("workspace/didChangeWatchedFiles", {"changes": [{"type": 2, "uri": shop.as_uri()}]})
     query("watched", "hover")
@@ -162,12 +177,15 @@ def session(root):
     # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/language-server-session [cli]
     caps = result["start"]["capabilities"]
     assert caps["textDocumentSync"] == {"change": 1, "openClose": True, "save": True}
-    assert all(caps[x + "Provider"] for x in ["hover", "definition", "documentFormatting"])
-    assert set(caps["completionProvider"]["triggerCharacters"]) == set(" :|/[,")
-    assert result["unsupported"] is None and result["shutdown"] is None
+    assert all(caps[x + "Provider"] for x in ["hover", "definition"])
+    assert "documentFormattingProvider" not in caps
+    assert set(caps["completionProvider"]["triggerCharacters"]) == set("@: [/")
+    assert result["unsupported"] is None and result["formatting"] is None and result["shutdown"] is None
 
     # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/independent-spec-workspaces [cli]
-    assert set(diags["term"]) == {p.as_uri() for p in (shop, terms, alternate)}, diags["term"]
+    assert set(diags["term"]) == {p.as_uri() for p in (shop, shop_config, terms, alternate, alternate_terms,
+                                                       main / "two words" / "two words.feature",
+                                                       main / "probata.toml", nested / "probata.toml")}, diags["term"]
     assert "A tablet." in result["nested"]["contents"]["value"]
     assert "A handset." in result["term"]["contents"]["value"]
     assert result["closed"] == result["term"]
@@ -178,26 +196,21 @@ def session(root):
 
     # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/fresh-diagnostics [cli]
     assert any(d["severity"] == 2 and d["code"] == "W107"
-               for d in diags["term"][alternate.as_uri()]), diags["term"]
+               for d in diags["term"][alternate_terms.as_uri()]), diags["term"]
     for key, path in [("broken", shop), ("outside", draft)]:
         problems = diags[key][path.as_uri()]
         error = next(d for d in problems if d["severity"] == 1)
-        assert error["source"] == "probata" and error["code"].startswith("P") and error["message"], error
+        assert error["source"] == "probata" and error["code"] == "G001" and error["message"], error
         start, end = [error["range"][part] for part in ("start", "end")]
-        assert start["line"] == end["line"] == 1 and start["character"] < end["character"], error
+        # The Gherkin reader puts its parse error on the offending line or the one after it.
+        assert start["line"] == end["line"] and start["line"] in (3, 4) and start["character"] < end["character"], error
     assert diags["cleared"][draft.as_uri()] == []
     for key in ["fixed", "saved", "watched"]:
         assert not any(d["severity"] == 1 for d in diags[key][shop.as_uri()]), diags[key]
-
-    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/editor-formatting [cli]
-    assert result["broken"] is None
-    edit, = result["fixed"]
-    assert edit["newText"] == 'component shop;\n\nterm receipt {\n  says "ok";\n}\n', edit
-    assert edit["range"]["start"] == position("") and edit["range"]["end"]["line"] >= 2
-    assert result["saved"] == result["fixed"] and shop.read_text() == spec
+    assert shop.read_text() == spec
 
     # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/navigate-symbols [cli]
-    point = {"line": 2, "character": 0}
+    point = {"line": 0, "character": 0}
     assert result["location"] == {"uri": terms.as_uri(), "range": {"start": point, "end": point}}
     assert result["unknown"] is None
     for key, fragments in {"term": ["testing/device"], "pay": ["placed -> paid", "payment cleared"],
@@ -211,54 +224,37 @@ def session(root):
         return {x["label"]: (x["kind"], x["detail"]) for x in reply["items"]}
 
     # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion [cli]
-    assert suggestions("top")["rule"] == (14, "keyword")
+    assert suggestions("tags")["decision:"] == (14, "keyword") and suggestions("tags")["unit"][1] == "verification method"
+    assert set(suggestions("keys")) == {"Rests on:", "Criteria:", "Crosses:", "Assets:", "Evidence:", "When:", "Then:"}
     assert {"price/heavy", "Order/pay", "testing/device"} <= suggestions("refs").keys()
-    assert set(suggestions("depends")) == {"testing"}
-    assert set(suggestions("states")) == {"placed", "paid"}
-    assert set(suggestions("machineVerify")) == {"unit"}
 
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     session(root)
-    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/method-rules-in-the-editor [cli]
-    standalone = root / "titled"
-    standalone.mkdir()
-    target = standalone / "rule.probata"
-    target.write_text('component demo;\nmethod cli;\nrule "Show help" {\nwhen: "Requested"\nthen: "Show help"\nverify: [cli]\n}\n')
-    doc = {"uri": target.as_uri()}
-    result, diags = rpc(root, [
-        {"id": 0, "method": "initialize", "params": {"capabilities": {}, "rootUri": standalone.as_uri()}},
-        {"method": "initialized", "params": {}},
-        {"id": 1, "method": "textDocument/formatting", "params": {"textDocument": doc, "options": {"tabSize": 2, "insertSpaces": True}}},
-        {"id": 2, "method": "shutdown"},
-        {"method": "exit"},
-    ])
-    assert diags[1] == {target.as_uri(): []}, diags
-    assert '  when: "Requested"\n  then: "Show help"\n  verify: [cli]' in result[1][0]["newText"]
-
-
     # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/complete-project-methods [cli]
-    declarations = standalone / "methods.probata"
-    declarations.write_text("component tools;\nmethod cli;\nmethod snapshot;\nmethod manual;\n"
-                            'adr track { title: "Keep records" body: "Trace results." }\n')
-    titled = '''component demo;
-depends on tools;
-rule "Show help" {
-  when: "👁 Requested { #"
-  then: "Offer help"
-  verify: [cli, snapshot, manual]
-  rests on: ["next", "tools/track"]
-}
-adr first { title: "Use tools" body: "Tools help." }
-adr next {
-  title: "Use new tools"
-  body: """
-Markdown { # a body
-"""
-  supersedes: "first"
-}
-term cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
+    standalone = root / "titled"
+    for folder in ("tools/adr", "demo/adr"):
+        (standalone / folder).mkdir(parents=True)
+    declarations = standalone / "probata.toml"
+    declarations.write_text("[method.cli]\n\n[method.snapshot]\n\n[method.manual]\n")
+    (standalone / "tools/tools.feature").write_text("Feature: Tools\n")
+    (standalone / "tools/adr/track.md").write_text("---\ntitle: Keep records\n---\nTrace results.\n")
+    (standalone / "demo/demo.toml").write_text('depends = ["tools"]\n')
+    (standalone / "demo/adr/first.md").write_text("---\ntitle: Use tools\n---\nTools help.\n")
+    adr_next = standalone / "demo/adr/next.md"
+    adr_next.write_text("---\ntitle: Use new tools\nsupersedes: first\n---\nMarkdown { # a body\n")
+    target = standalone / "demo/demo.feature"
+    doc = {"uri": target.as_uri()}
+    titled = '''@cli @snapshot @manual
+Feature: Demo
+
+  Scenario: Show help
+    Rests on: next
+    Rests on: tools/track
+    When 👁 Requested { #
+    Then Offer help 👁 see [[show-help]]
+'''
     target.write_text(titled)
 
     def at(key, method, prefix):
@@ -270,29 +266,21 @@ term cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
         return {"method": "textDocument/didChange", "params": {
             "textDocument": {**doc, "version": version}, "contentChanges": [{"text": text}]}}
 
-    bad = 'component demo;\nterm x { says "😀"; } }'
+    bad = 'Feature: Demo\n  Scenario: x\n    When a\n    😀 not gherkin\n    😀 nor this'
     result, diags = rpc(root, [
         {"id": 0, "method": "initialize", "params": {"capabilities": {}, "rootUri": standalone.as_uri()}},
         {"method": "initialized", "params": {}},
-        {"method": "textDocument/didOpen", "params": {"textDocument": {**doc, "version": 1, "languageId": "probata", "text": titled}}},
-        at("standing", "completion", "rests on: ["),
-        at("support", "definition", 'rests on: ["ne'),
-        at("done", "completion", '"tools/track"]'),
-        at("adr", "completion", "adr next {"),
-        at("replacement", "completion", "  supersed"),
-        at("adrJump", "definition", 'supersedes: "fir'),
-        at("keys", "completion", 'rule "Show help" {\n  '),
-        at("left", "completion", "  ver"),
-        at("choices", "completion", "verify: ["),
-        at("more", "completion", "verify: [cli, "),
-        at("method", "definition", "verify: [cl"),
-        at("manual", "hover", "snapshot, manu"),
-        at("title", "hover", 'rule "Show'),
+        {"method": "textDocument/didOpen", "params": {"textDocument": {**doc, "version": 1, "languageId": "feature", "text": titled}}},
+        at("standing", "completion", "Rests on: "),
+        at("support", "definition", "Rests on: ne"),
+        at("keys", "completion", "Scenario: Show help\n    "),
+        at("tags", "completion", "@cli @"),
+        at("method", "definition", "@cl"),
+        at("manual", "hover", "@snapshot @manu"),
         at("ref", "hover", "[[show"),
         at("refs", "completion", "[["),
-        {"id": "layout", "method": "textDocument/formatting", "params": {"textDocument": doc}},
         change(2, bad),
-        {"id": "bad", "method": "textDocument/formatting", "params": {"textDocument": doc}},
+        {"id": "bad", "method": "textDocument/hover", "params": {"textDocument": doc, "position": {"line": 0, "character": 0}}},
         {"id": 2, "method": "shutdown"},
         {"method": "exit"},
     ])
@@ -300,53 +288,39 @@ term cli { says "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 [[show-help]]"; }'''
     def labels(key):
         return {x["label"] for x in result[key]["items"]}
 
-    assert labels("keys") == {"given:", "when:", "then:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "crosses:", "rests on:"}, labels("keys")
-    assert labels("left") == {"given:", "examples:", "verify:", "criteria:", "evidence:", "assets:", "crosses:", "rests on:"}, labels("left")
-    assert labels("choices") == {"cli", "snapshot", "manual"}
-    assert labels("more") == {"snapshot", "manual"}
+    assert labels("keys") == {"Rests on:", "Criteria:", "Crosses:", "Assets:", "Evidence:"}, labels("keys")
+    assert {"cli", "snapshot", "manual"} <= labels("tags") and {"decision:", "id:", "spec:"} <= labels("tags")
     assert result["method"]["uri"] == declarations.as_uri()
-    assert result["method"]["range"]["start"] == {"line": 1, "character": 0}
+    assert result["method"]["range"]["start"] == {"line": 0, "character": 0}
     assert "reminder" in result["manual"]["contents"]["value"].lower()
-    hover = result["title"]["contents"]["value"]
+    hover = result["ref"]["contents"]["value"]
     assert all(t in hover for t in ["Show help", "Requested", "Offer help", "cli, snapshot, manual"]), hover
     # spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/read-architecture-decisions [cli]
-    assert labels("standing") == {'"next"', '"tools/track"'}, labels("standing")
-    assert result["support"]["range"]["start"] == {"line": 9, "character": 0}
-    assert labels("done") == {"given:", "examples:", "criteria:", "evidence:", "assets:", "crosses:"}, labels("done")
-    assert labels("adr") == {"title:", "body:", "supersedes:"}
-    assert labels("replacement") == {"supersedes:"}
-    assert result["adrJump"]["range"]["start"] == {"line": 8, "character": 0}
+    assert labels("standing") == {"next", "tools/track"}, labels("standing")
+    assert result["support"]["uri"] == adr_next.as_uri()
+    assert result["support"]["range"]["start"] == {"line": 0, "character": 0}
     exported = json.loads(subprocess.check_output([binary, "view"], cwd=standalone))
     # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/utf16-editor-positions [cli]
-    assert result["ref"] == result["title"] and "show-help" in labels("refs")
-    assert result["layout"][0]["range"]["end"] == position(titled)
-    issue = next(e for e in diags["bad"][target.as_uri()] if e["code"] == "P002")
-    assert issue["range"] == {"start": position(bad[:-1]), "end": position(bad)}, issue
+    assert "show-help" in labels("refs")
+    issue = next(e for e in diags["bad"][target.as_uri()] if e["code"] == "G001")
+    line = issue["range"]["start"]["line"]
+    assert line in (3, 4) and issue["range"]["start"]["character"] == 0, issue
+    assert issue["range"]["end"] == position(bad.split("\n")[line][:0] + "\n" * line + bad.split("\n")[line]), issue
 
 
 # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/editor-registration [cli]
 editor = Path("editors/vscode")
 package = json.loads((editor / "package.json").read_text())
-assert "onLanguage:probata" in package["activationEvents"]
+assert package["activationEvents"] == ["workspaceContains:**/*.feature"]
 assert (editor / package["main"]).is_file()
 assert "vscode-languageclient" in package["dependencies"]
 contrib = package["contributes"]
-language = next(x for x in contrib["languages"] if x["id"] == "probata")
-assert ".probata" in language["extensions"]
+assert "languages" not in contrib and "grammars" not in contrib and "configurationDefaults" not in contrib
 options = contrib["configuration"]["properties"]
 assert options["probata.path"]["default"] == ""
 assert options["probata.roots"]["default"] == [] and options["probata.roots"]["items"]["type"] == "string"
-defaults = contrib["configurationDefaults"]["[probata]"]
-assert defaults["editor.tabSize"] == 2 and defaults["editor.insertSpaces"] and defaults["editor.formatOnSave"]
-config = json.loads((editor / language["configuration"]).read_text())
-assert config["comments"]["lineComment"] == "#"
-assert all(pair in config["brackets"] for pair in [["{", "}"], ["[", "]"]])
-entry = next(g for g in contrib["grammars"] if g["language"] == "probata")
-grammar = json.loads((editor / entry["path"]).read_text())
-assert entry["scopeName"] == grammar["scopeName"] == "source.probata"
-assert all(item["include"][1:] in grammar["repository"] for item in grammar["patterns"])
-assert re.match(grammar["repository"]["comment"]["match"], "# Title")
-assert re.fullmatch(config["wordPattern"], "payments/charge-card")
+assert '"**/*.feature"' in (editor / package["main"]).read_text()
+assert not (editor / "syntaxes").exists() and not (editor / "language-configuration.json").exists()
 
 # spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/offline-renderer-inputs [cli]
 web = Path("renderers/web")
@@ -363,15 +337,6 @@ tests = {t["file"] for t in graph["tests"]}
 assert all(r["component"] in components and set(r["tests"]) <= tests for r in graph["rules"])
 assert any(r["change"] == "changed" and r["was"] for r in graph["rules"])
 assert {"tests", "judgements"} <= graph["against"]["reopens"].keys()
-
-# spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/highlight-method-rules [cli]
-patterns = grammar["repository"]["method"]["patterns"]
-for token in ["method cli", "runner screenshots", "adr use-shots", 'rule "Show help"', "when:", "then:", "rests on:", "body:"]:
-    assert any("match" in x and re.fullmatch(x["match"], token) for x in patterns), token
-verify = next(x for x in patterns if "begin" in x)
-assert re.fullmatch(verify["begin"], "verify: [") and re.fullmatch(verify["end"], "]")
-assert any("match" in x and re.fullmatch(x["match"], "ios-snapshot") for x in verify["patterns"])
-assert grammar["repository"]["raw"]["begin"] == grammar["repository"]["raw"]["end"] == '"""'
 
 # spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/read-method-contracts [cli]
 # spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/inspect-method-evidence [cli]

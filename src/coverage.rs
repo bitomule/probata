@@ -526,8 +526,8 @@ mod tests {
 
     #[test]
     fn transitions_are_cited_by_event_and_ambiguous_events_are_refused() {
-        let src = "component x;\nmethod unit;\n\nmachine Phase {\n  verify: [unit];\n  states a*, b, done!, gone!;\n  go: a -> b;\n  drained: b -> done [to complete];\n  drained: b -> gone [to cancel];\n}\n";
-        let (model, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+        let toml = "[machine.Phase]\nverify = [\"unit\"]\nstates = [\"a*\", \"b\", \"done!\", \"gone!\"]\ntransitions = [\n  { event = \"go\", from = \"a\", to = \"b\" },\n  { event = \"drained\", from = \"b\", to = \"done\", guard = \"to complete\" },\n  { event = \"drained\", from = \"b\", to = \"gone\", guard = \"to cancel\" },\n]\n";
+        let (model, diags) = crate::analyze(&[("probata.toml".into(), "[method.unit]\n".into()), ("x.feature".into(), "Feature: X\n".into()), ("x.toml".into(), toml.into())]);
         assert!(diags.is_empty(), "{diags:?}");
         assert_eq!(resolve(&model, "x/Phase/go"), Ok(()));
         assert!(resolve(&model, "x/Phase/drained").unwrap_err().contains("different guards"));
@@ -572,5 +572,26 @@ mod tests {
         for none in ["a/b", "a/b [unit", "a/b [unit, Cli]", "a/b [unit,]", "a/b []", "a/b unit"] {
             assert_eq!(methods(format!("// {spec} {none}")), [None], "{none}");
         }
+    }
+
+    // spec: language/the-files-of-a-component-are-specs-and-not-code-a-spec-must-answer-for [unit]
+    #[test]
+    fn the_files_of_a_component_are_specs_and_not_code_a_spec_must_answer_for() {
+        use crate::{Source, read};
+        let root = crate::verify::tests::repo("spec-files-coverage", &[
+            ("specs/probata.toml", "[method.unit]\n"),
+            ("specs/shop.feature", "@unit\nFeature: Shop\n\n  Scenario: Pay\n    When a buyer pays\n    Then the order is paid\n"),
+            ("specs/shop.toml", "exempt = [\"docs/\"]\n"),
+            ("specs/adr/hold.md", "---\ntitle: Hold\n---\nHold it.\n"),
+            ("docs/notes.md", "notes\n"),
+            ("src/pay.rs", "// implements: shop\nfn pay() {}\n"),
+            ("tests/pay_test.rs", concat!("// ", "spec: shop/pay [unit]\n")),
+        ]);
+        let ws = read(&Source::Folder, &[root.join("specs")], &root).unwrap();
+        assert!(ws.diags.iter().all(|d| d.code.starts_with('W')), "{:?}", ws.diags);
+        let report = report(&ws.model, &root).unwrap();
+        let counted: Vec<&str> = report.files.iter().map(|f| f.file.as_str()).collect();
+        assert_eq!(counted, ["docs/notes.md", "src/pay.rs", "tests/pay_test.rs"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -150,7 +150,7 @@ fn check_dependencies(model: &Model, comp: &Component, out: &mut Vec<Diagnostic>
     for (name, file, line) in &refs {
         let other = name.split('/').next().unwrap_or_default();
         if other != comp.id && !comp.depends.iter().any(|d| d.component == other) {
-            err(file, *line, "P091", format!("`{name}` belongs to `{other}`: add `depends on {other};` to `{}`", comp.id), false);
+            err(file, *line, "P091", format!("`{name}` belongs to `{other}`: add `{other}` to `depends` in the component's TOML file ({})", comp.id), false);
         }
     }
     for d in &comp.depends {
@@ -302,27 +302,34 @@ fn unused(model: &Model) -> Vec<Diagnostic> {
 mod tests {
     use super::*;
 
-    fn diags(src: &str) -> Vec<String> {
-        let (_, diags) = crate::analyze(&[("x.probata".into(), src.into())]);
+    /// What the files of one component `x` give, with the method `unit` declared.
+    fn diags(files: &[(&str, &str)]) -> Vec<String> {
+        let mut sources: Vec<(String, String)> = vec![("probata.toml".into(), "[method.unit]\n".into())];
+        sources.extend(files.iter().map(|(n, t)| (n.to_string(), t.to_string())));
+        let (_, diags) = crate::analyze(&sources);
         diags.iter().map(|d| format!("{}@{}: {}", d.code, d.pos.line, d.message)).collect()
     }
 
     #[test]
     fn references_in_text_are_checked() {
-        let src = "component veto;\n\nmethod unit;\n\nmachine Gate {\n  verify: [unit];\n  states open*, shut!;\n  close: open -> shut;\n}\n\nrule \"Never\" {\n  when: \"w\"\n  then: \"refuse\"\n  verify: [unit]\n}\n\nrule \"Monitor\" {\n  when: \"w\"\n  then: \"refuse like [[never]], [[Gate/close]] and [[veto/never]], not like [[never/nope]]\"\n  verify: [unit]\n}\n";
-        assert_eq!(diags(src), ["P093@19: `[[never/nope]]` names nothing declared in `veto`"]);
+        let feature = "Feature: Veto\n\n  @unit\n  Scenario: Never\n    When w\n    Then refuse\n\n  @unit\n  Scenario: Monitor\n    When w\n    Then refuse like [[never]], [[Gate/close]] and [[veto/never]], not like [[never/nope]]\n";
+        let toml = "[machine.Gate]\nverify = [\"unit\"]\nstates = [\"open*\", \"shut!\"]\ntransitions = [{ event = \"close\", from = \"open\", to = \"shut\" }]\n";
+        assert_eq!(diags(&[("veto.feature", feature), ("veto.toml", toml)]), ["P093@11: `[[never/nope]]` names nothing declared in `veto`"]);
     }
 
     #[test]
     fn rules_rest_on_the_decisions_that_stand() {
-        let src = "component x;\n\nmethod unit;\n\nadr old-way {\n  title: \"Pay at once\"\n  body: \"Simple.\"\n}\n\nadr new-way {\n  title: \"Hold the payment\"\n  body: \"Trust.\"\n  supersedes: \"old-way\"\n}\n\nrule \"R\" {\n  when: \"w\"\n  then: \"hold\"\n  verify: [unit]\n  rests on: [\"new-way\"]\n}\n";
-        assert_eq!(diags(src), Vec::<String>::new());
-        let bad = src.replace("rests on: [\"new-way\"]", "rests on: [\"old-way\", \"nope\"]");
+        let feature = "Feature: X\n\n  @unit\n  Scenario: R\n    Rests on: new-way\n    When w\n    Then hold\n";
+        let old = "---\ntitle: Pay at once\n---\nSimple.\n";
+        let new = "---\ntitle: Hold the payment\nsupersedes: old-way\n---\nTrust.\n";
+        let files = [("x.feature", feature), ("adr/old-way.md", old), ("adr/new-way.md", new)];
+        assert_eq!(diags(&files), Vec::<String>::new());
+        let bad = feature.replace("Rests on: new-way", "Rests on: old-way\n    Rests on: nope");
         assert_eq!(
-            diags(&bad),
+            diags(&[("x.feature", &bad), files[1], files[2]]),
             [
-                "W110@20: rule `r` rests on `x/old-way`, which is superseded: rest on `x/new-way` instead",
-                "P096@20: `rests on x/nope` names no decision",
+                "W110@5: rule `r` rests on `x/old-way`, which is superseded: rest on `x/new-way` instead",
+                "P096@5: `rests on x/nope` names no decision",
             ]
         );
     }
@@ -352,7 +359,8 @@ mod tests {
 
     #[test]
     fn a_term_no_text_cites_is_reported() {
-        let src = "component x;\n\nmethod unit;\n\nterm plan {\n  says \"A plan.\";\n}\n\nterm unused {\n  says \"Nothing cites it.\";\n}\n\nrule \"R\" {\n  when: \"w\"\n  then: \"make a [[plan]]\"\n  verify: [unit]\n}\n";
-        assert_eq!(diags(src), ["W107@9: term `unused` is cited by no `[[unused]]`: say where it applies, or drop it"]);
+        let feature = "Feature: X\n\n  @unit\n  Scenario: R\n    When w\n    Then make a [[plan]]\n";
+        let toml = "[term.plan]\nsays = \"A plan.\"\n\n[term.unused]\nsays = \"Nothing cites it.\"\n";
+        assert_eq!(diags(&[("x.feature", feature), ("x.toml", toml)]), ["W107@4: term `unused` is cited by no `[[unused]]`: say where it applies, or drop it"]);
     }
 }

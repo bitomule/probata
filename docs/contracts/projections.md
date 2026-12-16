@@ -6,7 +6,7 @@ four queries read the same model. Coverage answers a separate inventory
 question, including broken references that the other commands discard.
 
 Start with [the executable examples](../../tools/projections_contract_test.sh)
-and [the rules](../../specs/projections.probata). The [language reference](../reference.md)
+and [the rules](../../specs/projections/projections.feature). The [language reference](../reference.md)
 specifies the full JSON shapes in §§12, 13, 16 and 17. The [context protocol](../context.md)
 defines field order within lists, scope and text output. The additions below
 cover project methods. JSON object key order is immaterial.
@@ -30,7 +30,7 @@ repository. Only what compares revisions (`--against`, `--changed`) needs git.
 ## Coverage
 
 1. List the files that count under the root (see the runtime contract). Count them all in `counted_files`.
-   Inspect the bytes on disk. Omit spec files,
+   Inspect the bytes on disk. Omit spec files (`.feature` files and the TOML and Markdown files of a component),
    unreadable text, NUL-containing files and files over 4 MiB from the line
    inventory. Count a final unterminated line.
 2. Apply each component's ownership patterns minus its exclusions. Preserve

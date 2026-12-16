@@ -12,9 +12,9 @@ current evidence. The client owns the surrounding workflow and access to models.
 Use the [survival inventory](../principles.md#what-survives-deletion) and
 [boundary definition](../boundaries.md). Record the input manifest, including
 all referenced normative assets, before starting. Report a run with external
-contracts separately from a run using only .probata files. For Probata itself,
-declare any bootstrap grammar given to the implementer. Count any product
-requirement learned from that grammar as external input.
+contracts separately from a run using only the spec files (`.feature`, TOML and Markdown). For Probata itself,
+declare any bootstrap reader or grammar given to the implementer. Count any product
+requirement learned from it as external input.
 
 1. Give the implementer a clean directory containing only the declared inputs.
    Keep the checkout, Git history, old tests, binaries, build files and reviews
@@ -45,7 +45,7 @@ interaction details only when explicitly declared in the input manifest.
 
 | Deliverable | Behaviour and compatibility | Acceptance |
 |---|---|---|
-| Input, model and canonical writer | [Language](language.md), [reference](../reference.md), language, formatting and discovery specs | fmt_contract, language_contract_test, dogfood_test, methods_test |
+| Input and model | [Language](language.md), [reference](../reference.md), language and discovery specs | language_contract_test, dogfood_test, methods_test |
 | Command engine and storage | [Runtime](runtime.md), runtime, ledger and verification specs | runtime_contract_test, ledger_merge_test, method_safety_test |
 | External tools | [Method wire format](../method-protocol.md), [catalogue](../../extensions/README.md), adapters and protocol specs | protocol_test, extensions_test and the test_*.py modules |
 | Client data | [Projections](projections.md), [context](../context.md), projections specs | projections_contract_test, changed and unchanged Git fixtures |
@@ -64,8 +64,8 @@ the working tree. Expose data fixtures as runfiles. Do not make any acceptance
 test call validate on the outer checkout from inside a Bazel test.
 
 The layout under src/ is part of this repository's own verification inputs. Under
-src/ provide the CLI and timing, lexer, syntax, diagnostics, model, rules,
-formatter, rendering, discovery, verification, ledger, methods, reviews, views,
+src/ provide the CLI and timing, the readers of Gherkin, TOML and Markdown, diagnostics, model, rules,
+discovery, verification, ledger, methods, reviews, views,
 graph, context, changes and LSP. Keep each domain independently
 testable. A new implementation may move boundaries if it updates the `implements:` marks and
 test mapping explicitly. Recreate unit tests for every [unit] obligation, linked
@@ -94,7 +94,7 @@ The LSP, editor, two offline HTML clients and validation skill are deliverables.
    the replacement binary. Then run the adapters against independent fixtures,
    package the editor, and run all targets. Compare graph and view JSON by data
    and ordered arrays. Test failure and invalidation as well as clean startup.
-4. Initialize a fresh Git index. Run check, fmt --check specs, coverage --json,
+4. Initialize a fresh Git index. Run check, coverage --json,
    validate --list --json and validate. No implicit ledger import. Review each combined
    set of tests against the wording and record a justified verdict. Validate again
    to observe reuse. Change a rule, linked test and production dependency in turn.

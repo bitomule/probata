@@ -49,14 +49,8 @@
         "BUILD.bazel"
       ],
       "id": "checkout",
-      "owns": [
-        "src/checkout/"
-      ],
-      "owns_not": [
-        "src/checkout/generated/"
-      ],
       "source": {
-        "file": "specs/checkout.probata",
+        "file": "specs/checkout.feature",
         "line": 1
       }
     }
@@ -73,8 +67,8 @@
         "checkout/refund-window"
       ],
       "source": {
-        "file": "specs/checkout.probata",
-        "line": 10
+        "file": "specs/adr/hold-payments.md",
+        "line": 1
       },
       "status": "accepted",
       "superseded_by": null,
@@ -169,8 +163,8 @@
       "id": "Order",
       "ref": "checkout/Order",
       "source": {
-        "file": "specs/checkout.probata",
-        "line": 37
+        "file": "specs/checkout.toml",
+        "line": 3
       },
       "states": [
         {
@@ -208,8 +202,69 @@
     {
       "change": "unchanged",
       "component": "checkout",
+      "implementation_files": [
+        "src/checkout/order.rs",
+        "src/checkout/shipping.rs"
+      ],
+      "properties": {
+        "rests on": [
+          "hold-payments"
+        ],
+        "then": "the transaction closes and the held payment reaches the seller within one day",
+        "verify": [
+          "manual"
+        ],
+        "when": "the buyer confirms the item arrived as described"
+      },
+      "ref": "checkout/buyer-completes-purchase",
+      "rests_on": [
+        "checkout/hold-payments"
+      ],
+      "source": {
+        "file": "specs/checkout.feature",
+        "line": 4
+      },
+      "state": "manual",
+      "tests": [],
+      "title": "Buyer completes purchase",
+      "why": "manual manual advice"
+    },
+    {
+      "change": "unchanged",
+      "component": "checkout",
+      "implementation_files": [
+        "src/checkout/order.rs",
+        "src/checkout/shipping.rs"
+      ],
+      "properties": {
+        "rests on": [
+          "hold-payments"
+        ],
+        "then": "the refund is granted, because the payment has not reached the seller yet",
+        "verify": [
+          "unit"
+        ],
+        "when": "the buyer asks for a refund within 48 hours of delivery"
+      },
+      "ref": "checkout/refund-window",
+      "rests_on": [
+        "checkout/hold-payments"
+      ],
+      "source": {
+        "file": "specs/checkout.feature",
+        "line": 10
+      },
+      "state": "not-verified",
+      "tests": [],
+      "title": "Refund window",
+      "why": "unit untested missing"
+    },
+    {
+      "change": "unchanged",
+      "component": "checkout",
       "composition": "missing",
       "implementation_files": [
+        "src/checkout/order.rs",
         "src/checkout/shipping.rs"
       ],
       "properties": {
@@ -222,8 +277,8 @@
       "ref": "checkout/shipping-price",
       "rests_on": [],
       "source": {
-        "file": "specs/checkout.probata",
-        "line": 19
+        "file": "specs/checkout.feature",
+        "line": 16
       },
       "state": "not-verified",
       "tests": [],
@@ -234,6 +289,7 @@
       "change": "changed",
       "component": "checkout",
       "implementation_files": [
+        "src/checkout/order.rs",
         "src/checkout/shipping.rs"
       ],
       "parent": "checkout/shipping-price",
@@ -247,8 +303,8 @@
       "ref": "checkout/shipping-price/heavy-parcels",
       "rests_on": [],
       "source": {
-        "file": "specs/checkout.probata",
-        "line": 24
+        "file": "specs/checkout.feature",
+        "line": 20
       },
       "state": "not-verified",
       "tests": [
@@ -270,6 +326,7 @@
       "change": "unchanged",
       "component": "checkout",
       "implementation_files": [
+        "src/checkout/order.rs",
         "src/checkout/shipping.rs"
       ],
       "parent": "checkout/shipping-price",
@@ -283,64 +340,12 @@
       "ref": "checkout/shipping-price/free-over-50",
       "rests_on": [],
       "source": {
-        "file": "specs/checkout.probata",
-        "line": 30
+        "file": "specs/checkout.feature",
+        "line": 24
       },
       "state": "not-verified",
       "tests": [],
       "title": "Free over 50",
-      "why": "unit untested missing"
-    },
-    {
-      "change": "unchanged",
-      "component": "checkout",
-      "properties": {
-        "rests on": [
-          "hold-payments"
-        ],
-        "then": "the transaction closes and the held payment reaches the seller within one day",
-        "verify": [
-          "manual"
-        ],
-        "when": "the buyer confirms the item arrived as described"
-      },
-      "ref": "checkout/buyer-completes-purchase",
-      "rests_on": [
-        "checkout/hold-payments"
-      ],
-      "source": {
-        "file": "specs/checkout.probata",
-        "line": 46
-      },
-      "state": "manual",
-      "tests": [],
-      "title": "Buyer completes purchase",
-      "why": "manual manual advice"
-    },
-    {
-      "change": "unchanged",
-      "component": "checkout",
-      "properties": {
-        "rests on": [
-          "hold-payments"
-        ],
-        "then": "the refund is granted, because the payment has not reached the seller yet",
-        "verify": [
-          "unit"
-        ],
-        "when": "the buyer asks for a refund within 48 hours of delivery"
-      },
-      "ref": "checkout/refund-window",
-      "rests_on": [
-        "checkout/hold-payments"
-      ],
-      "source": {
-        "file": "specs/checkout.probata",
-        "line": 53
-      },
-      "state": "not-verified",
-      "tests": [],
-      "title": "Refund window",
       "why": "unit untested missing"
     }
   ],

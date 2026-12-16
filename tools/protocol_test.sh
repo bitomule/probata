@@ -17,13 +17,30 @@ def tree():
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
     subprocess.run(['git','init','-q'],check=True)
-    P('spec.probata').write_text('''component cart;
-method unit;
-method flow;
-runner unit "bridge" { inputs: ["cfg"] timeout: "10min" selector: "fast" }
-runner flow "bridge" { selector: "slow" }
-rule "Buy" { when: "Pay" then: "Deliver" verify: [unit, flow] }
-rule "Return" { when: "Return" then: "Refund" verify: [flow] }
+    P('probata.toml').write_text('''[method.unit]
+[method.flow]
+
+[runner.unit]
+path = "bridge"
+inputs = ["cfg"]
+timeout = "10min"
+selector = "fast"
+
+[runner.flow]
+path = "bridge"
+selector = "slow"
+''')
+    P('spec.feature').write_text('''Feature: Cart
+
+  @unit @flow
+  Scenario: Buy
+    When Pay
+    Then Deliver
+
+  @flow
+  Scenario: Return
+    When Return
+    Then Refund
 ''')
     for f,marks in [('a',['buy [unit]']),('b',['buy [flow]','return [flow]'])]:
         P(f).write_text(''.join('# '+'spec: cart/'+x+'\n' for x in marks))
@@ -63,7 +80,7 @@ print(json.dumps(reply))
     P('empty').write_bytes(b'')
     P('proof').write_bytes(b'abc')
     P('escape').symlink_to(binary)
-    subprocess.run(['git','add','a','b','cfg','bridge','spec.probata'],check=True)
+    subprocess.run(['git','add','a','b','cfg','bridge','spec.feature','probata.toml'],check=True)
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/partition-checks-before-running [cli]
     for mode in ('duplicate','omit','wrong','input'):
         P('mode').write_text(mode)
@@ -186,9 +203,15 @@ print(json.dumps(reply))
     assert P('.probata/.gitignore').read_text()=='custom/\n'
     assert subprocess.run(['git','check-ignore','-q','.probata/runs/artifacts/example.json']).returncode==0
     # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/bind-methods-to-installed-capabilities [cli]
-    P('spec.probata').write_text('''component cart;
-method unit uses sample/test;
-rule "Buy" { when: "Pay" then: "Deliver" verify: [unit] }
+    P('probata.toml').write_text('''[method.unit]
+uses = "sample/test"
+''')
+    P('spec.feature').write_text('''@unit
+Feature: Cart
+
+  Scenario: Buy
+    When Pay
+    Then Deliver
 ''')
     assert pending()[0]['kind']=='unrun'
     pkg=P('extensions/sample')

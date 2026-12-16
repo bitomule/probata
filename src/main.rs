@@ -6,18 +6,17 @@ use std::process::ExitCode;
 mod lsp;
 
 use probata::diag::{self, Diagnostic, Severity};
-use probata::model::{self, Builder, Model};
-use probata::{changes, context, coverage, ledger, links, rename, syntax, timing, verify};
-use probata::{Validation, Workspace, default_specs, load, spec_files};
+use probata::model;
+use probata::{changes, context, coverage, ledger, links, rename, timing, verify};
+use probata::{Validation, Workspace, default_specs, load};
 
 const USAGE: &str = "\
-probata — an open spec language
+probata — specs as Gherkin, linked to the tests that prove them
 
 usage:
   probata check [paths…] [--root dir] [--against git-rev]
-                                parse and lint every .probata file (default: specs/ or .); paths start at
+                                parse and lint every .feature, probata.toml, <name>.toml and adr/*.md file (default: specs/ or .); paths start at
                                 --root: the one folder given, or .
-  probata fmt [--check] [paths…] rewrite files in the canonical layout; --check only lists them
   probata view [paths…] [--ref component[/id]] [--against git-rev] [--root dir]
                                 print the views of the model as JSON (probata.views/0); clients draw them.
                                 --against marks every item new, changed, removed or unchanged since git-rev
@@ -52,7 +51,7 @@ usage:
                                 is proven and its state, the decisions they rest on, the contracts they depend
                                 on, and what a change to those files reopens. --changed: the files changed in
                                 the working tree and since the merge-base with <base-rev> (default: upstream,
-                                else main). Specs are the .probata files given, or --specs dir (default: specs/ or --root).
+                                else main). Specs are the .feature files given, or --specs dir (default: specs/ or --root).
                                 JSON: probata.context/0 (docs/context.md)
   probata extensions [--root dir] [--json]
                                 the installed extensions under extensions/: each capability, what it says it
@@ -63,7 +62,7 @@ usage:
                                 git merge driver for ledger files: join the two versions into <ours>
   probata register-merge-driver [program] [--root dir]
                                 route .probata/ledger through `probata merge-ledger` in this repo
-  probata lsp                   language server over stdio (diagnostics, formatting, completion, hover,
+  probata lsp                   language server over stdio for .feature files (diagnostics, completion, hover,
                                 go to definition), for VS Code or any LSP editor
   probata version               print the version (also --version)
 
@@ -116,15 +115,10 @@ fn cmd_check(args: &[String]) -> ExitCode {
             Err(e) => { eprintln!("{e}"); return ExitCode::from(2); }
         };
         // A historical declaration must never start a historical executable.
-        let mut old = Model::default();
-        for (file, text) in sources {
-            let parsed = syntax::parse(&text);
-            let mut builder = Builder::new(&mut old, &file);
-            builder.file(&parsed);
-            if !parsed.errors.is_empty() || builder.diags.iter().any(|d| d.severity == Severity::Error) {
-                eprintln!("cannot compare ADRs with malformed baseline {file}");
-                return ExitCode::from(2);
-            }
+        let (mut old, declared) = probata::declarations(&sources);
+        if let Some(bad) = declared.iter().find(|d| d.severity == Severity::Error) {
+            eprintln!("cannot compare ADRs with malformed baseline {}", bad.file);
+            return ExitCode::from(2);
         }
         links::resolve_adrs(&mut old);
         for c in old.components.values() {
@@ -142,7 +136,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         }
     }
     if ws.files.is_empty() && !ws.diags.iter().any(|d| d.code=="P125") {
-        eprintln!("no .probata files found");
+        eprintln!("no spec files found");
         return ExitCode::from(2);
     }
     let diags = ws.check();
@@ -164,44 +158,6 @@ fn cmd_check(args: &[String]) -> ExitCode {
         warnings
     );
     if errors > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
-}
-
-fn cmd_fmt(args: &[String]) -> ExitCode {
-    let check = args.iter().any(|a| a == "--check");
-    let rest: Vec<PathBuf> = args.iter().filter(|a| *a != "--check").map(PathBuf::from).collect();
-    let rest = if rest.is_empty() { vec![default_specs(Path::new("."))] } else { rest };
-    let (mut changed, mut failed) = (0, 0);
-    for f in spec_files(&rest).into_iter().filter(|f| probata::Kind::of(&f.to_string_lossy()) == probata::Kind::Probata) {
-        let Ok(src) = std::fs::read_to_string(&f) else {
-            eprintln!("{}: cannot read", f.display());
-            failed += 1;
-            continue;
-        };
-        let out = match probata::format(&src) {
-            Ok(out) => out,
-            Err(errors) => {
-                for mut d in errors {
-                    d.file = f.display().to_string();
-                    eprintln!("{d}");
-                }
-                eprintln!("{}: not formatted, fix the syntax first", f.display());
-                failed += 1;
-                continue;
-            }
-        };
-        if out != src {
-            changed += 1;
-            if check {
-                println!("{}", f.display());
-            } else if let Err(e) = std::fs::write(&f, out) {
-                eprintln!("{}: cannot write: {e}", f.display());
-                failed += 1;
-            } else {
-                println!("formatted {}", f.display());
-            }
-        }
-    }
-    if failed > 0 || (check && changed > 0) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
 fn cmd_view(args: &[String]) -> ExitCode {
@@ -316,7 +272,7 @@ fn load_tolerating(specs: &[PathBuf], root: &Path, tolerated: &[&str]) -> Option
     if ws.files.is_empty() {
         // Nothing to verify is not "everything verified": give each spec folder as its own argument.
         let given: Vec<String> = specs.iter().map(|p| format!("`{}`", p.display())).collect();
-        eprintln!("no .probata files found in {}", given.join(", "));
+        eprintln!("no spec files found in {}", given.join(", "));
         return None;
     }
     let errors: Vec<_> = ws.diags.iter().filter(|d| d.severity == Severity::Error && !tolerated.contains(&d.code)).collect();
@@ -536,7 +492,7 @@ fn cmd_context(args: &[String]) -> ExitCode {
             "--json" => json = true,
             "--component" => component = it.next().cloned(),
             "--changed" => changed = Some(it.next_if(|n| !n.starts_with("--")).cloned()),
-            p if p.ends_with(".probata") && Path::new(p).is_file() => specs.push(PathBuf::from(p)),
+            p if p.ends_with(".feature") && Path::new(p).is_file() => specs.push(PathBuf::from(p)),
             p => paths.push(p.to_string()),
         }
     }
@@ -723,7 +679,6 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("check") => cmd_check(&args[1..]),
-        Some("fmt") => cmd_fmt(&args[1..]),
         Some("view") => cmd_view(&args[1..]),
         Some("coverage") => cmd_coverage(&args[1..]),
         Some("graph") => cmd_graph(&args[1..]),

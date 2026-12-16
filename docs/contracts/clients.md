@@ -1,6 +1,6 @@
 # Probata clients
 
-The products here are a stdio language server, a VS Code extension, two local HTML pages and an independent reviewer skill. Keep parsing, diagnostics and formatting in the server. The pages read versioned exports without needing a running project. The skill is a client of the CLI and does not prescribe how a project assigns implementation work.
+The products here are a stdio language server, a VS Code extension, two local HTML pages and an independent reviewer skill. Keep reading the specs and diagnostics in the server. The pages read versioned exports without needing a running project. The skill is a client of the CLI and does not prescribe how a project assigns implementation work.
 
 ## Language server
 
@@ -13,8 +13,7 @@ Launch `probata lsp` from the repository root. Read and write LSP JSON-RPC 2.0 m
 ```json
 {
   "textDocumentSync": {"openClose": true, "change": 1, "save": true},
-  "documentFormattingProvider": true,
-  "completionProvider": {"triggerCharacters": [" ", ":", "|", "/", "[", ","]},
+  "completionProvider": {"triggerCharacters": ["@", ":", " ", "[", "/"]},
   "hoverProvider": true,
   "definitionProvider": true
 }
@@ -24,7 +23,7 @@ Launch `probata lsp` from the repository root. Read and write LSP JSON-RPC 2.0 m
 
 Read `workspaceFolders[0].uri` or fall back to `rootUri`. Decode percent-encoded UTF-8 file paths. Encode outgoing `file://` URIs leaving letters, digits, slash, dot, underscore, tilde and hyphen unchanged. Other URI schemes cannot identify a disk file. Resolve each string in `initializationOptions.roots` relative to the workspace. An absent or empty list selects the whole workspace. For example, with `["specs","specs/demo"]` a term declared in both roots must resolve independently.
 
-For each document use the deepest configured ancestor, or the document's parent for a buffer outside the configured roots. Rebuild a separate model per active root from recursively discovered `.probata` files. Skip hidden directories, dependency trees named `node_modules`, build directories named `target` and directory symlinks. Partition the discovered paths by root before analysis. Include open specs that have never been saved. Overlay open text by path and use disk text for the rest. Use the same parse and lint checks as the CLI.
+For each document use the deepest configured ancestor, or the document's parent for a buffer outside the configured roots. Rebuild a separate model per active root from the recursively discovered spec files (`.feature`, `probata.toml`, `<name>.toml` beside a feature and `adr/*.md`). Skip hidden directories, dependency trees named `node_modules`, build directories named `target` and directory symlinks. Partition the discovered paths by root before analysis. Include open specs that have never been saved. Overlay open text by path and use disk text for the rest. Use the same reading and lint checks as the CLI. An open buffer of any spec file, TOML and Markdown included, replaces its file on disk.
 
 | Notification | Action before rebuilding and publishing |
 | --- | --- |
@@ -34,44 +33,42 @@ For each document use the deepest configured ancestor, or the document's parent 
 | `textDocument/didClose` | Remove overlay. Read disk again or forget a draft with no file. |
 | `workspace/didChangeWatchedFiles` | Refresh disk sources including additions and deletions. |
 
-Send `textDocument/publishDiagnostics` with `{uri, diagnostics}` for every current file. Send an empty array even for a disappeared file if it previously had diagnostics. Include `source: "probata"`, stable diagnostic `code`, `message`, severity 1 for errors or 2 for warnings, and `range` with zero-based `start` and `end` positions. Subtract one from the parser line and column, then measure the line prefix and range in UTF-16 code units. A non-BMP character counts as two units on the wire and one Unicode scalar in the parser. At column zero underline the line, elsewhere use the word length. Give the range at least one character on that line.
+Send `textDocument/publishDiagnostics` with `{uri, diagnostics}` for every current file. Send an empty array even for a disappeared file if it previously had diagnostics. Include `source: "probata"`, stable diagnostic `code`, `message`, severity 1 for errors or 2 for warnings, and `range` with zero-based `start` and `end` positions. Subtract one from the reported line and column, then measure the line prefix and range in UTF-16 code units. A non-BMP character counts as two units on the wire and one Unicode scalar in the reader. At column zero underline the line, elsewhere use the word length. Give the range at least one character on that line.
 
 ### Document requests
 
-All use `params.textDocument.uri`. Hover, definition and completion also take `params.position` as `{line, character}`. Map the incoming UTF-16 offset to a Unicode scalar index, rounding down inside a surrogate pair and clamping to the line length. Use the current buffer, falling back to disk. Select the contiguous word touching the cursor, including ASCII letters, digits, hyphens, underscores and slashes. Derive the component from the leading declaration.
+All use `params.textDocument.uri`. Hover, definition and completion also take `params.position` as `{line, character}`. Map the incoming UTF-16 offset to a Unicode scalar index, rounding down inside a surrogate pair and clamping to the line length. Use the current buffer, falling back to disk. Derive the component from the feature the document is, from the `@spec:` tag when it has one, or, for a TOML or Markdown file, from the feature it belongs to. The server offers no formatting: Probata does not format Gherkin, TOML or Markdown.
 
-* `textDocument/formatting` returns null on parse errors. Otherwise return one edit `{range, newText}` covering the complete document, even if unchanged. End at the last line and its exact UTF-16 length, including an empty final line after a trailing newline. Canonical formatting overrides client indentation options. Never write the file.
-* `textDocument/hover` returns `{contents:{kind:"markdown",value:description}}`. `textDocument/definition` returns a single `{uri,range}` at column zero of the declaration line, with identical start and end. Unknown names return null.
+* `textDocument/hover` returns `{contents:{kind:"markdown",value:description}}`. `textDocument/definition` returns a single `{uri,range}` at column zero of the declaration line, with identical start and end. Unknown names return null. A definition may be in a feature, a `probata.toml`, a `<name>.toml` or an `adr/<id>.md` file.
+* In a `.feature` file, hover and definition answer on three things under the cursor. A tag: a method name resolves to its declaration in `probata.toml` (the runner path if configured, a missing runner otherwise, a manual reminder for `manual`, and the kind and judge for a judgment method); `@decision:<id>` to the ADR; `@spec:<component>.<name>` to that rule. A `Rests on:` value: the ADR. A `[[reference]]` in a text: the term, rule, ADR, machine or event it names.
 * Resolve local names in the document component and `component/name` in the specified component. Treat a two-part name whose first segment is not a component as a local machine event. Also accept full three-part event references.
 
-In `method` and `runner` declarations and inside `verify: […]`, look up the method in the project-wide declarations, including other files. Resolve to that declaration even when the same name identifies a rule. Describe the runner path if configured, a missing runner otherwise, and a manual reminder for `manual`. A titled method rule can be inspected on its quoted title or by reference. Show the title, condition, outcome and ordered methods. A decision name shows status and summary. Follow an ADR's `supersedes` target to the older declaration.
-
-Hover starts with the declaration category in bold and identifier in code font. Terms include their explanation and machines show states with `*` initial and `!` final. Resolve a bare state to the first containing machine in its component. For events show every matching transition with source alternatives, destination and optional guard, and jump to the first one.
+Hover starts with the declaration category in bold and identifier in code font. A decision shows its status and title. Terms include their explanation and machines show states with `*` initial and `!` final. For events show every matching transition with source alternatives, destination and optional guard, and jump to the first one.
 
 ### Completion vocabulary
 
-Return `{isIncomplete:false,items:[{label,detail,kind}]}` from `textDocument/completion`. Keyword kind is 14, value and state kind 20, other names 7. Use details for the category, declaration summary or field name. Return an empty list for an unsupported slot.
+Return `{isIncomplete:false,items:[{label,detail,kind}]}` from `textDocument/completion` in `.feature` files. Use details for the category, declaration summary or field name. Return an empty list for an unsupported slot, such as a step or a title.
 
-Read the prefix through the cursor. Disregard hash comments and quoted contents including escaped quotes when tracking syntax. Push the declaration head on opening braces, pop on closing braces and start a fresh fact after a brace or semicolon. Treat a partial last word as the slot being completed. An unmatched `[[` on the current raw line takes precedence even inside a string. Offer local names bare and external names qualified for rules, terms, machines and events.
+Read the line up to the cursor and the lines above it. A line starting with `#`, `|` or a step keyword is not a slot. An unmatched `[[` on the current line takes precedence. A tag line is a tag slot. A description is the text between a title and its first step; in it, the start of a line is a key slot and the text after `Key:` is a value slot.
 
 | Context | Suggestions |
 | --- | --- |
-| File | component, depends, term, rule, machine, adr, method, runner, exempt |
-| Component block | exempt, depends |
-| Machine | verify, states, then machine state names in transition slots after a colon |
-| Term | says |
-| After depends / depends on | on / other component ids |
-
-For `rule "Title" { … }` offer `when:`, `then:` and `verify:` once each. Offer `rests on:` when a local component or a declared dependency has a proposed or accepted decision. Within this list suggest quoted ids, qualifying external decisions and excluding superseded or rejected ones. For `adr id { … }` use `title:`, `body:` and `supersedes:`. Detect preceding fields without relying on semicolons. Ignore delimiters in triple-quoted bodies across lines. Inside the verification list, including immediately after `[` or a comma, offer project method names excluding earlier selections. Do not invent built-in names from runners.
+| After `@` | The project's declared methods, and the keywords `decision:`, `id:` and `spec:`. |
+| After `@decision:` | The accepted ADRs of the component, bare, and of the components it depends on, qualified. |
+| After `@spec:` | The components, each followed by a dot. |
+| Start of a line in a description | `Rests on:`, `Criteria:`, `Crosses:`, `Assets:`, `Evidence:`, and `When:` and `Then:` in the description of a `Rule`. |
+| After `Rests on:` | The same accepted ADRs, with their titles. |
+| After `Crosses:` | The operations, events and data of the component's boundaries, and of those of the components it depends on, qualified. |
+| After `[[` | Everything a reference can name: local names bare and external names qualified for rules, terms, machines and events. |
 
 ## VS Code walkthrough
 
-Distribute `editors/vscode` as a VSIX with the manifest, JavaScript entry point, language configuration, TextMate grammar and `vscode-languageclient` runtime. Register language id `probata`, extension `.probata`, scope `source.probata` and activation `onLanguage:probata`. The entry point starts one language client for file-scheme Probata documents, invokes the same executable with argument `lsp` for run and debug, passes the configured roots in initialization options, watches `**/*.probata` and stops on disposal or deactivation.
+Distribute `editors/vscode` as a VSIX with the manifest, JavaScript entry point and `vscode-languageclient` runtime. The extension registers no language and no grammar: Gherkin is coloured by a Cucumber extension, and Probata does not format files. The entry point starts one language client for file-scheme documents matching `**/*.feature`, invokes the same executable with argument `lsp` for run and debug, passes the configured roots in initialization options, re-reads the workspace when a `.feature`, `.toml` or `.md` file changes and stops on disposal or deactivation. It activates when the workspace contains a `.feature` file.
 
-1. Install the packaged extension and reload. Open a spec. Resolve nonempty string setting `probata.path` first, then the first workspace folder containing `.bazel-links/bazel-bin/probata`, then `~/.local/bin/probata`, then `probata` on PATH. With an invalid explicit path display the failed command and error, the build instruction `bazelisk build //:probata` and the setting to fix. Restore the executable and reload.
-2. Set `probata.roots` to two independent relative folders. Defaults are an empty array and an empty path. Put the same component in each. Check isolation, open a reference in one folder, edit the definition in another file of that folder and inspect the changed hover before saving. Delete a closing delimiter and restore it to see diagnostics appear and clear. Check go to definition, contextual completion and an external disk edit while the target file is closed.
-3. Write a titled rule, method declaration, runner and ADR. Check distinct TextMate scopes for declarations, property keys, methods in a verification list and triple-quoted bodies. Check method navigation across files and inspect the rule title. After an emoji, place the cursor at a reference and confirm hover identifies the intended name.
-4. Check two-space indentation, spaces and format on save. Pair braces, brackets and quotes, skipping quote auto-close inside comments and strings. Support hash line comments, brace folding and indentation and slash-qualified hyphenated word selection. Distinguish declaration names, type names, comments, escaped quotes, explanatory strings with inline code, exact strings, guards, outcomes, paths, units, percentages, times, states, arrows and separators.
+1. Install the packaged extension and reload. Open a feature. Resolve nonempty string setting `probata.path` first, then the first workspace folder containing `.bazel-links/bazel-bin/probata`, then `~/.local/bin/probata`, then `probata` on PATH. With an invalid explicit path display the failed command and error, the build instruction `bazelisk build //:probata` and the setting to fix. Restore the executable and reload.
+2. Set `probata.roots` to two independent relative folders. Defaults are an empty array and an empty path. Put the same component in each. Check isolation, open a reference in one folder, edit the definition in another file of that folder and inspect the changed hover before saving. Break a tag, a description key or a `[[reference]]` and restore it to see diagnostics appear and clear. Check go to definition, contextual completion and an external disk edit to `probata.toml`, a component's `.toml` or an ADR while the target file is closed.
+3. Write a scenario with a method tag, a `Rests on:` line and a `Crosses:` line. Check method navigation from a tag to its declaration in `probata.toml` and from a decision to its `adr/<id>.md`. After an emoji, place the cursor at a reference and confirm hover identifies the intended name.
+4. Type `@unti` above a scenario whose method is `unit`. Check the typo warning (W115) and that completion after `@` offers the declared methods.
 
 ## Offline pages
 
@@ -103,19 +100,27 @@ Open `renderers/web/index.html` and drop the output of `probata view examples/sh
 * Open checkout. Read the shipping rules, their `when` and `then` texts, the required methods and source file and line. Read the child rules of the shipping rule beneath it.
 * Read the decision card for `hold-payments`: title, status, body and the rules that rest on it.
 * Follow the order state diagram. Place states in columns, drawing adjacent edges directly, long edges below and backward edges above. Label arrows with events and guards. Initial states have thick borders and final states have double borders.
-* To exercise the glossary cards too, export this separate file via `probata view <file>` and check the term definition.
+* To exercise the glossary cards too, export this separate project via `probata view <folder>` and check the term definition.
 
-```text
-component shop;
-method unit;
-term basket {
-  says "A list of selected goods.";
-}
-rule "Cart" {
-  when: "a buyer opens the cart"
-  then: "the [[basket]] is shown"
-  verify: [unit]
-}
+```toml
+# specs/probata.toml
+[method.unit]
+```
+
+```toml
+# specs/shop.toml
+[term.basket]
+says = "A list of selected goods."
+```
+
+```gherkin
+# specs/shop.feature
+Feature: Shop
+
+  @unit
+  Scenario: Cart
+    When a buyer opens the cart
+    Then the [[basket]] is shown
 ```
 
 ### Review walkthrough

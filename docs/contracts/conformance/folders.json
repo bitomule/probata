@@ -72,17 +72,17 @@
   {
     "name": "probata-state-and-git-are-not-project-files-at-any-depth",
     "files": {
+      ".git/config": "",
       ".probata/ledger/a/adequate/r.json": "{}",
       ".probata/runs/results.json": "{}",
       "examples/shop/.probata/ledger/shop/methods/r/unit.json": "{}",
-      ".git/config": "",
-      "sub/.git": "gitdir: ../.git/modules/sub",
-      "specs/a.probata": "component a;\n",
-      "examples/shop/src/b.rs": ""
+      "examples/shop/src/b.rs": "",
+      "specs/a.feature": "Feature: A\n",
+      "sub/.git": "gitdir: ../.git/modules/sub"
     },
     "counted": [
       "examples/shop/src/b.rs",
-      "specs/a.probata"
+      "specs/a.feature"
     ]
   },
   {

@@ -1,26 +1,15 @@
 {
   "name": "probata",
   "displayName": "Probata",
-  "description": "Probata spec language: highlighting, diagnostics, completion, hover, go to definition and formatting through `probata lsp`.",
+  "description": "Probata specs written as Gherkin: diagnostics, completion, hover and go to definition in `.feature` files through `probata lsp`.",
   "version": "0.4.3",
   "publisher": "probata",
   "license": "(MIT OR Apache-2.0)",
   "engines": { "vscode": "^1.90.0" },
-  "categories": ["Programming Languages", "Formatters", "Linters"],
+  "categories": ["Linters"],
   "main": "./extension.js",
-  "activationEvents": ["onLanguage:probata", "workspaceContains:**/*.feature"],
+  "activationEvents": ["workspaceContains:**/*.feature"],
   "contributes": {
-    "languages": [
-      {
-        "id": "probata",
-        "aliases": ["Probata", "probata"],
-        "extensions": [".probata"],
-        "configuration": "./language-configuration.json"
-      }
-    ],
-    "grammars": [
-      { "language": "probata", "scopeName": "source.probata", "path": "./syntaxes/probata.tmLanguage.json" }
-    ],
     "configuration": {
       "title": "Probata",
       "properties": {
@@ -36,9 +25,6 @@
           "description": "Path to the probata binary. Empty: the workspace's .bazel-links/bazel-bin/probata, then `probata` on PATH."
         }
       }
-    },
-    "configurationDefaults": {
-      "[probata]": { "editor.formatOnSave": true, "editor.tabSize": 2, "editor.insertSpaces": true }
     }
   },
   "dependencies": {

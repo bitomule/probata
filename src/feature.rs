@@ -1,5 +1,5 @@
 // implements: language
-//! `.feature` files: Gherkin read as the same model a `.probata` file gives.
+//! `.feature` files: Gherkin read into the model.
 //!
 //! - The `Feature` is the component, and its id is the slug of its title.
 //! - A `Scenario`, `Example` or `Scenario Outline` is a rule, and its id is the slug of its title.
@@ -34,7 +34,7 @@ fn pos(line: usize) -> Pos {
     Pos { line: line as u32, col: 1 }
 }
 
-/// A table as the text a `.probata` file holds between triple quotes: one `| a | b |` row per line.
+/// A table as the text a rule keeps: one `| a | b |` row per line.
 fn table_text(rows: &[Vec<String>]) -> String {
     rows.iter().map(|row| format!("| {} |", row.join(" | "))).collect::<Vec<_>>().join("\n")
 }
@@ -70,6 +70,18 @@ fn distance(a: &str, b: &str) -> usize {
 /// An id a tag gives: lowercase letters, digits, dots and hyphens.
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-')) && !id.starts_with(['.', '-'])
+}
+
+/// A parent rule as written: a `Rule`, or a feature that is one rule of a component.
+struct Node<'a> {
+    id: String,
+    name: &'a str,
+    tags: &'a Vec<String>,
+    line: usize,
+    background: &'a Option<gherkin::Background>,
+    description: &'a Option<String>,
+    scenarios: &'a [Scenario],
+    rules: &'a [gherkin::Rule],
 }
 
 struct Reader<'a, 'b> {
@@ -120,28 +132,11 @@ pub fn read(b: &mut Builder, src: &str) -> Option<String> {
     let mut r = Reader { b, lines: src.lines().collect(), component: id.clone() };
     r.lint_tags(&feature.tags, line);
     match parent_id {
-        // `@spec:<component>.<name>`: the feature is one rule of the component, and its scenarios
-        // are the rules under it. Its background is that rule's `given`.
+        // `@spec:<component>.<name>`: the feature is one rule of the component, its scenarios and
+        // its `Rule`s the rules under it. Its background is that rule's `given`.
         Some(parent_id) => {
-            let mut props: Vec<Prop> = vec![];
-            if let Some(background) = &feature.background {
-                let (given, when, then, line_given, ..) = r.steps(&background.steps);
-                if !when.is_empty() || !then.is_empty() {
-                    r.b.err(pos(background.position.line), "G008", "a background holds `Given` steps only: they are the `given` of the parent rule");
-                }
-                if !given.is_empty() {
-                    props.push(Prop { name: "given".into(), value: PValue::List(given), line: line_given });
-                }
-            }
-            let loc = Loc { file: r.b.file.clone(), line: line as u32 };
-            let parent = r.b.rule(&id, parent_id.clone(), feature.name.clone(), props, !feature.scenarios.is_empty(), loc);
-            comp.rules.push(parent);
-            for sc in &feature.scenarios {
-                r.scenario(&mut comp, Some(&parent_id), &[&feature.tags], sc);
-            }
-            for rule in &feature.rules {
-                r.b.err(pos(rule.position.line), "G015", "a feature with `@spec:` is already a rule, and has no room for a `Rule` inside it: a rule has two levels");
-            }
+            let node = Node { id: parent_id, name: &feature.name, tags: &feature.tags, line, background: &feature.background, description: &feature.description, scenarios: &feature.scenarios, rules: &feature.rules };
+            r.node(&mut comp, None, &[], node);
         }
         None => {
             if let Some(background) = &feature.background {
@@ -152,7 +147,7 @@ pub fn read(b: &mut Builder, src: &str) -> Option<String> {
                 r.scenario(&mut comp, None, &[&feature.tags], sc);
             }
             for rule in &feature.rules {
-                r.rule(&mut comp, &feature.tags, rule);
+                r.rule(&mut comp, None, &feature.tags, rule);
             }
         }
     }
@@ -283,7 +278,8 @@ impl Reader<'_, '_> {
         (given, when, then, line_given, line_when, line_then)
     }
 
-    fn rule(&mut self, comp: &mut Component, inherited: &[String], rule: &gherkin::Rule) {
+    /// A `Rule` of a feature that is a component: a parent rule, with its scenarios under it.
+    fn rule(&mut self, comp: &mut Component, outer: Option<&str>, inherited: &[String], rule: &gherkin::Rule) {
         let line = rule.position.line;
         self.lint_tags(&rule.tags, line);
         let id = match self.id_of(&rule.tags, line) {
@@ -293,8 +289,16 @@ impl Reader<'_, '_> {
         if id.is_empty() {
             return self.b.err(pos(line), "G013", format!("rule \"{}\" needs a title with letters or digits: its id is the title's slug", rule.name));
         }
+        let node = Node { id, name: &rule.name, tags: &rule.tags, line, background: &rule.background, description: &rule.description, scenarios: &rule.scenarios, rules: &[] };
+        self.node(comp, outer, inherited, node);
+    }
+
+    /// A parent rule and the rules under it: a `Rule`, or a feature that is one rule of a component.
+    /// A feature's `Rule`s are parents too, one level below it.
+    fn node(&mut self, comp: &mut Component, outer: Option<&str>, inherited: &[String], n: Node) {
+        let line = n.line;
         let mut props: Vec<Prop> = vec![];
-        if let Some(background) = &rule.background {
+        if let Some(background) = n.background {
             let (given, when, then, line_given, ..) = self.steps(&background.steps);
             if !when.is_empty() || !then.is_empty() {
                 self.b.err(pos(background.position.line), "G008", "a background holds `Given` steps only: they are the `given` of the parent rule");
@@ -303,11 +307,11 @@ impl Reader<'_, '_> {
                 props.push(Prop { name: "given".into(), value: PValue::List(given), line: line_given });
             }
         }
-        let mut keys = self.keys(&rule.description, line, &RULE_KEYS);
+        let mut keys = self.keys(n.description, line, &RULE_KEYS);
         let contract = keys.iter().any(|(k, ..)| k == "when" || k == "then");
-        let verify = if contract { self.verify(&[&inherited.to_vec(), &rule.tags]) } else { vec![] };
+        let tags_of = [&inherited.to_vec(), n.tags];
         if contract {
-            let decisions = tag_values(&[&inherited.to_vec(), &rule.tags], "decision");
+            let decisions = tag_values(&tags_of, "decision");
             keys.splice(0..0, decisions.into_iter().map(|d| ("rests on".to_string(), d, line)));
         }
         let (own, rest): (Vec<_>, Vec<_>) = keys.into_iter().partition(|(k, ..)| k == "when" || k == "then");
@@ -317,17 +321,25 @@ impl Reader<'_, '_> {
             }
         }
         if contract {
+            let verify = self.verify(&tags_of);
             props.push(Prop { name: "verify".into(), line: line as u32, value: PValue::List(verify.into_iter().map(PValue::Name).collect()) });
         }
         props.extend(list_props(&rest));
-        let has_children = !rule.scenarios.is_empty();
-        let rule_id = id.clone();
+        let full = match outer {
+            Some(outer) => format!("{outer}/{}", n.id),
+            None => n.id.clone(),
+        };
         let loc = Loc { file: self.b.file.clone(), line: line as u32 };
-        let parent = self.b.rule(&self.component, id, rule.name.clone(), props, has_children, loc);
+        let has_children = !n.scenarios.is_empty() || !n.rules.is_empty();
+        let mut parent = self.b.rule(&self.component, full.clone(), n.name.to_string(), props, has_children, loc);
+        parent.parent = outer.map(|o| format!("{}/{o}", comp.id));
         comp.rules.push(parent);
-        let inherited_tags: Vec<String> = inherited.iter().chain(rule.tags.iter()).cloned().collect();
-        for sc in &rule.scenarios {
-            self.scenario(comp, Some(&rule_id), &[&inherited_tags], sc);
+        let inherited_tags: Vec<String> = inherited.iter().chain(n.tags.iter()).cloned().collect();
+        for sc in n.scenarios {
+            self.scenario(comp, Some(&full), &[&inherited_tags], sc);
+        }
+        for rule in n.rules {
+            self.rule(comp, Some(&full), &inherited_tags, rule);
         }
     }
 
@@ -417,7 +429,7 @@ mod tests {
         (model, diags.iter().map(|d| format!("{}@{}:{}", d.code, d.file, d.pos.line)).collect())
     }
 
-    const METHODS: (&str, &str) = ("methods.probata", "component methods;\n\nmethod unit;\nmethod cli;\nmethod review judged agent;\n");
+    const METHODS: (&str, &str) = ("probata.toml", "[method.unit]\n\n[method.cli]\n\n[method.review]\njudged = \"agent\"\n");
 
     fn rules(model: &Model, component: &str) -> Vec<String> {
         model.components[component].rules.iter().map(|r| r.id.clone()).collect()
@@ -573,14 +585,19 @@ mod tests {
 
     // spec: language/a-feature-can-be-one-rule-of-a-component-and-name-its-rules [unit]
     #[test]
-    fn a_spec_feature_has_no_room_for_a_rule_and_a_bad_id_or_spec_is_reported() {
-        let feature = "@spec:billing\n@unit\nFeature: A\n\n  @id:Bad_Id\n  Scenario: One\n    When a\n    Then b\n";
-        let (_, diags) = read_all(&[METHODS, ("a.feature", feature)]);
+    fn a_spec_feature_holds_rules_a_level_down_and_a_bad_id_or_spec_is_reported() {
+        let feature = "@spec:billing.a\n@unit\nFeature: A\n  When: a thing happens\n  Then: a thing follows\n\n  @id:one\n  Scenario: One\n    When a\n    Then b\n\n  Rule: Inner\n    Background:\n      Given a context\n\n    Scenario: Two\n      When a\n      Then b\n";
+        let (model, diags) = read_all(&[METHODS, ("a.feature", feature)]);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(rules(&model, "billing"), ["a", "a/one", "a/inner", "a/inner/two"]);
+        let c = &model.components["billing"];
+        assert_eq!(c.rules[3].parent.as_deref(), Some("billing/a/inner"));
+        assert_eq!(crate::rules::props_json(&c.rules[0].props), serde_json::json!({ "when": "a thing happens", "then": "a thing follows", "verify": ["unit"] }));
+        assert_eq!(crate::rules::background(c, &c.rules[3]), [serde_json::json!({ "text": "a context" })]);
+        let (_, diags) = read_all(&[METHODS, ("a.feature", "@spec:billing\n@unit\nFeature: A\n")]);
         assert_eq!(diags, ["G015@a.feature:3"]);
-        let feature = "@spec:billing.a\n@unit\nFeature: A\n\n  @id:Bad_Id\n  Scenario: One\n    When a\n    Then b\n\n  Rule: Inner\n    Scenario: Two\n      When a\n      Then b\n";
-        let (_, diags) = read_all(&[METHODS, ("a.feature", feature)]);
-        assert_eq!(diags, ["G016@a.feature:6", "G015@a.feature:10", "P113@a.feature:6"].map(String::from).iter().filter(|d| diags.contains(d)).cloned().collect::<Vec<_>>());
-        assert!(diags.iter().any(|d| d.starts_with("G016")) && diags.iter().any(|d| d.starts_with("G015")), "{diags:?}");
+        let (_, diags) = read_all(&[METHODS, ("a.feature", "@spec:billing.a\n@unit\nFeature: A\n\n  @id:Bad_Id\n  Scenario: One\n    When a\n    Then b\n")]);
+        assert_eq!(diags, ["G016@a.feature:6"]);
     }
 
     // spec: language/a-typo-in-a-tag-or-a-key-is-a-warning [unit]

@@ -4,7 +4,7 @@ name = "probata"
 version = "0.4.3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "An open spec language: rules with their reason, linked to the tests that prove them."
+description = "Specs as Gherkin: rules with their reason, linked to the tests that prove them."
 
 [lib]
 path = "src/lib.rs"

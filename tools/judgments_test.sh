@@ -14,23 +14,26 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-SPEC = '''component cart;
+PROJECT = '''[method.shots]
 
-method shots;
-method look judged capture;
-method review judged person;
+[method.look]
+judged = "capture"
 
-runner shots "runner" {
-  inputs: ["project.cfg"]
-}
+[method.review]
+judged = "person"
 
-rule "Total includes shipping" {
-  when: "A basket holds items that ship"
-  then: "The cart screen shows the total with shipping"
-  verify: [shots, look]
-  criteria: ["The total line says that shipping is included"]
-  evidence: ["captures/cart-*.png"]
-}
+[runner.shots]
+path = "runner"
+inputs = ["project.cfg"]
+'''
+SPEC = '''Feature: Cart
+
+  @shots @look
+  Scenario: Total includes shipping
+    Criteria: The total line says that shipping is included
+    Evidence: captures/cart-*.png
+    When A basket holds items that ship
+    Then The cart screen shows the total with shipping
 '''
 RUNNER = '''#!/usr/bin/env python3
 import json
@@ -54,8 +57,10 @@ class Judgments(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.spec = self.root / "cart.probata"
+        self.spec = self.root / "cart.feature"
         self.spec.write_text(SPEC)
+        self.project = self.root / "probata.toml"
+        self.project.write_text(PROJECT)
         runner = self.root / "runner"
         runner.write_text(RUNNER)
         runner.chmod(0o755)
@@ -89,32 +94,33 @@ class Judgments(unittest.TestCase):
     # spec: verification/people-and-agents-judge-what-tests-cannot/declare-judgment-methods [cli]
     def test_judgment_methods_say_what_they_look_at_and_who_judges(self):
         self.cli(0, "check")
-        for wrong in ["method look judged capture video;", "method look judged robot;",
-                      "method look judged agent by person;", "method look judged capture by robot;",
-                      "method look judged capture uses ui/shots;", "method manual judged person;"]:
-            self.spec.write_text(SPEC.replace("method look judged capture;", wrong))
+        for wrong in ['judged = "robot"', 'judged = "agent"\nby = "person"', 'judged = "capture"\nby = "robot"',
+                      'judged = "capture"\nuses = "ui/shots"']:
+            self.project.write_text(PROJECT.replace('judged = "capture"', wrong))
             self.assertIn("error[P119]", self.cli(1, "check"), wrong)
-        self.spec.write_text(SPEC + "\nmachine Basket {\n  verify: [look];\n  states open*, paid!;\n  pay: open -> paid;\n}\n")
+        self.project.write_text(PROJECT + '\n[method.manual]\njudged = "person"\n')
+        self.assertIn("error[P119]", self.cli(1, "check"))
+        self.project.write_text(PROJECT)
+        machine = self.root / "cart.toml"
+        machine.write_text('[machine.Basket]\nverify = ["look"]\nstates = ["open*", "paid!"]\ntransitions = [{ event = "pay", from = "open", to = "paid" }]\n')
         self.assertEqual(self.check("P119"), 1)
-        self.spec.write_text(SPEC.replace("method look judged capture;", "method look judged video by person;"))
+        machine.unlink()
+        self.project.write_text(PROJECT.replace('judged = "capture"', 'judged = "video"\nby = "person"'))
         self.cli(0, "check")
 
     # spec: verification/people-and-agents-judge-what-tests-cannot/rules-say-what-is-judged-and-on-what [cli]
     def test_judged_rules_give_criteria_and_evidence(self):
-        self.edit('  criteria: ["The total line says that shipping is included"]\n', "")
+        self.edit("    Criteria: The total line says that shipping is included\n", "")
         self.assertEqual(self.check("P123"), 1)
-        self.spec.write_text(SPEC.replace('  evidence: ["captures/cart-*.png"]\n', ""))
+        self.spec.write_text(SPEC.replace("    Evidence: captures/cart-*.png\n", ""))
         self.assertEqual(self.check("P124"), 1)
-        for value in ["[]", '[""]', "[look]", '"text"']:
-            self.spec.write_text(SPEC.replace('["The total line says that shipping is included"]', value))
-            self.assertEqual(self.check("P123"), 1, value)
-        for value in ["[]", '["/abs/cart.png"]', '["../cart.png"]']:
-            self.spec.write_text(SPEC.replace('["captures/cart-*.png"]', value))
+        for value in ["/abs/cart.png", "../cart.png"]:
+            self.spec.write_text(SPEC.replace("captures/cart-*.png", value))
             self.assertEqual(self.check("P124"), 1, value)
         # Criteria and evidence belong to rules a judge reads.
-        self.spec.write_text(SPEC.replace("verify: [shots, look]", "verify: [shots]"))
+        self.spec.write_text(SPEC.replace("@shots @look", "@shots"))
         self.assertEqual((self.check("P123"), self.check("P124")), (1, 1))
-        self.spec.write_text(SPEC.replace("verify: [shots, look]", "verify: [shots, review]"))
+        self.spec.write_text(SPEC.replace("@shots @look", "@shots @review"))
         self.assertEqual((self.check("P123"), self.check("P124")), (0, 1))
 
     # spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [cli]
@@ -143,7 +149,7 @@ class Judgments(unittest.TestCase):
         self.cli(0, "validate", "--list")
         self.edit("shipping is included", "shipping is included and named")
         self.assertEqual(self.judgments(), [("look", "stale")])
-        self.edit('["captures/cart-*.png"]', '["captures/cart-*.png", "captures/missing.png"]')
+        self.edit("    Evidence: captures/cart-*.png\n", "    Evidence: captures/cart-*.png\n    Evidence: captures/missing.png\n")
         self.assertEqual(self.judgments(), [("look", "missing")])
         self.assertIn("matches no file", self.cli(1, "judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING))
 
@@ -153,7 +159,7 @@ class Judgments(unittest.TestCase):
         design = self.root / "design" / "cart.png"
         design.write_bytes(b"\x89PNG approved")
         subprocess.run(["git", "add", "design"], cwd=self.root, check=True)
-        self.edit('  evidence:', '  assets: ["design/*.png"]\n  evidence:')
+        self.edit("    Evidence:", "    Assets: design/*.png\n    Evidence:")
         self.cli(0, "check")
         self.cli(1, "validate")
         self.cli(0, "judge", RULE, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", "A total without shipping")
@@ -164,22 +170,19 @@ class Judgments(unittest.TestCase):
         design.write_bytes(b"\x89PNG approved again")
         kinds = sorted((i["kind"], i["state"]) for i in json.loads(self.cli(1, "validate", "--list", "--json"))["items"])
         self.assertEqual(kinds, [("judgment", "stale"), ("test", "stale")])
-        self.edit('"design/*.png"', '"design/*.svg"')
+        self.edit("design/*.png", "design/*.svg")
         self.assertIn("asset `design/*.svg` of cart/total-includes-shipping matches no file", self.cli(2, "validate", "--list"))
-        self.edit('["design/*.svg"]', '["../design.png"]')
+        self.edit("design/*.svg", "../design.png")
         self.assertIn("error[P126]", self.cli(1, "check"))
 
 
-GUARD = '''component old;
+GUARD = '''@review
+Feature: Old
 
-method review judged agent;
-
-rule "Safe" {
-  when: "A caller asks whether an action is allowed"
-  then: "Nothing is allowed"
-  verify: [review]
-  criteria: ["allowed() never returns true"]
-}
+  Scenario: Safe
+    Criteria: allowed() never returns true
+    When A caller asks whether an action is allowed
+    Then Nothing is allowed
 '''
 
 
@@ -188,7 +191,8 @@ class CodeJudgments(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        (self.root / "old.probata").write_text(GUARD)
+        (self.root / "old.feature").write_text(GUARD)
+        (self.root / "probata.toml").write_text('[method.review]\njudged = "agent"\n')
         (self.root / "src").mkdir()
         self.code = self.root / "src" / "safe.rs"
         self.code.write_text("// " + "implements: old/safe\nfn allowed() -> bool {false}\n")
@@ -218,18 +222,13 @@ class CodeJudgments(unittest.TestCase):
         self.assertEqual(self.judgments(), [("review", "stale")])
 
 
-ORCHARD = '''component orchard;
+ORCHARD = '''@banana @kiwi @unit
+Feature: Orchard
 
-method banana;
-method kiwi judged person;
-method unit;
-
-rule "Ripe fruit is sold first" {
-  when: "A crate holds ripe and unripe fruit"
-  then: "The ripe fruit is offered first"
-  verify: [banana, kiwi, unit]
-  criteria: ["The shelf shows the ripe fruit before the rest"]
-}
+  Scenario: Ripe fruit is sold first
+    Criteria: The shelf shows the ripe fruit before the rest
+    When A crate holds ripe and unripe fruit
+    Then The ripe fruit is offered first
 '''
 
 
@@ -238,7 +237,8 @@ class ProjectMethods(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        (self.root / "orchard.probata").write_text(ORCHARD)
+        (self.root / "orchard.feature").write_text(ORCHARD)
+        (self.root / "probata.toml").write_text('[method.banana]\n\n[method.kiwi]\njudged = "person"\n\n[method.unit]\n')
         (self.root / "src").mkdir()
         (self.root / "src" / "orchard.py").write_text("# " + "implements: orchard\nripe = True\n")
         (self.root / "orchard_test.py").write_text("# " + "spe" + "c: orchard/ripe-fruit-is-sold-first [unit]\n")

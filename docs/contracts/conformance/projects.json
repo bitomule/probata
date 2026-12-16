@@ -3,15 +3,15 @@
     "about": "The worked example of the runtime contract: a parent with a given table, a decision, an event, a judged child, a test file with a helper and two functions.",
     "entries": [
       {
-        "fingerprint": "6a6f507f561a81a49adca74f42e304bf",
+        "fingerprint": "a1778aa5953db24f02aed55437da5689",
         "inputs": [
           {
-            "digest": "5b21d604d520abd1dbf86671eb36d80c0b6cf422271ef3784147e4990aa07025",
+            "digest": "f1330acbeb29321c40984afe44d79276f1cb2188868573ed734257a7bff09278",
             "id": "shop/buy/refund",
             "role": "child"
           },
           {
-            "digest": "85a3cbe1d6ee7a28aee34f4f99af36f427c3a82c7ecf562135f4a64512937ed1",
+            "digest": "055c7cc85c713771aa4c8505eb03aae116eb338b6a505d1e749d3cddaac9b439",
             "id": "rule",
             "role": "parent"
           }
@@ -50,7 +50,7 @@
         "ledger": "shop/methods/Order/pay/unit.json"
       },
       {
-        "fingerprint": "e0a00206d855909d3882b52ede19be86",
+        "fingerprint": "22ac73e53725b8f896efb3f3d657a43c",
         "inputs": [
           {
             "digest": "67fb4415ae0f187e3b522162a8d12f5c",
@@ -63,7 +63,7 @@
             "role": "criteria"
           },
           {
-            "digest": "82415f4176f4f8b3385781eaf3f5daeb",
+            "digest": "44d30253720b376d7b6382005e71961f",
             "id": "rule",
             "role": "meaning"
           },
@@ -76,7 +76,7 @@
         "ledger": "shop/methods/buy/refund/review.json"
       },
       {
-        "fingerprint": "cfa7d6d5cdd4a08ed5b02a2161136b50",
+        "fingerprint": "ccc3a7c2e03f5922fd838fcd1bfd5f41",
         "inputs": [
           {
             "digest": "67fb4415ae0f187e3b522162a8d12f5c",
@@ -84,7 +84,7 @@
             "role": "implementation"
           },
           {
-            "digest": "f1086840f65344517df5d9bdf899719d",
+            "digest": "aac1b08ec14918208c446459c08c810a",
             "id": "rule",
             "role": "meaning"
           },
@@ -110,7 +110,10 @@
     "name": "shop",
     "project": {
       "run.sh": "#!/bin/sh\n",
-      "specs/shop.probata": "component shop;\n\nadr trust {\n  title: \"Deliver fast\"\n  body: \"Buyers come back.\"\n}\n\nmethod unit;\nmethod review judged agent;\nrunner unit \"run.sh\" { timeout: \"10min\" filter: \"fast\" }\n\nrule \"Buy\" {\n  given: [\"A basket\", \"\"\"\n    | sku | quantity |\n    | pen | 2        |\n  \"\"\"]\n  when: \"Pay\"\n  then: \"Deliver\"\n  verify: [unit]\n  rests on: [\"trust\"]\n\n  rule \"Refund\" {\n    given: [\"A paid order\"]\n    when: \"Return\"\n    then: \"Pay back\"\n    verify: [review]\n    criteria: [\"Once\"]\n  }\n}\n\nmachine Order {\n  verify: [unit];\n  states placed*, paid!;\n  pay: placed -> paid;\n}\n",
+      "specs/probata.toml": "[method.unit]\n\n[method.review]\njudged = \"agent\"\n\n[runner.unit]\npath = \"run.sh\"\ntimeout = \"10min\"\nfilter = \"fast\"\n",
+      "specs/shop/adr/trust.md": "---\ntitle: Deliver fast\n---\nBuyers come back.\n",
+      "specs/shop/shop.feature": "Feature: Shop\n\n  @unit\n  Rule: Buy\n    Rests on: trust\n    When: Pay\n    Then: Deliver\n\n    Background:\n      Given A basket\n        | sku | quantity |\n        | pen | 2 |\n\n    @review\n    Scenario: Refund\n      Criteria: Once\n      Given A paid order\n      When Return\n      Then Pay back\n",
+      "specs/shop/shop.toml": "[machine.Order]\nverify = [\"unit\"]\nstates = [\"placed*\", \"paid!\"]\ntransitions = [{ event = \"pay\", from = \"placed\", to = \"paid\" }]\n",
       "src/buy.rs": "// implement\u0073: shop\npub fn buy() -> u32 { 1 }\n",
       "tests/buy.rs": "use shop::buy;\n\nfn assert_bought(n: u32) {\n    assert_eq!(n, 1);\n}\n\n// spe\u0063: shop/buy [unit]\n#[test]\nfn buys() {\n    assert_bought(buy());\n}\n\n#[test]\nfn buys_nothing_twice() {\n    assert_eq!(buy() + buy(), 2);\n}\n\n// spe\u0063: shop/Order/pay [unit]\n#[test]\nfn pays() {\n    assert!(true);\n}\n"
     }
@@ -119,7 +122,7 @@
     "about": "The given steps of the parents come first in the meaning of a child, the farthest first, each text with the table written after it.",
     "entries": [
       {
-        "fingerprint": "6383bb28a6743d7d42ecf9f2483cef78",
+        "fingerprint": "eb6c546cc04a05d199e5e84a8acdb774",
         "inputs": [
           {
             "digest": "3464620389608109a2f4f9d717ce953d03fea820af272ac8ee5bb666e4b18562",
@@ -127,7 +130,7 @@
             "role": "child"
           },
           {
-            "digest": "b369e3cc88ab5e78b60a8087f3d234f56f646cabb270573b8b696aa18a49e7cd",
+            "digest": "ecffe3ff4c05f010e17bc1671fd68516d4b476d336edb5fd04923b59968a444f",
             "id": "rule",
             "role": "parent"
           }
@@ -135,10 +138,10 @@
         "ledger": "steps/composition/grand.json"
       },
       {
-        "fingerprint": "434c22a98308e13744c256a2d12965cc",
+        "fingerprint": "1a536c85a09a2a0885b65b78f3782477",
         "inputs": [
           {
-            "digest": "a90e70d2cc312443f54743b7821234405e229e50c996a14d6f11bd62ca31be6f",
+            "digest": "20c3da976b9518d9dd5345a77ef44138cdb63ad15cbe676c6b6acfaa1f903e1c",
             "id": "steps/grand/parent/child",
             "role": "child"
           },
@@ -151,7 +154,7 @@
         "ledger": "steps/composition/grand/parent.json"
       },
       {
-        "fingerprint": "b0606d8fb7599935e339eab936d7b7e3",
+        "fingerprint": "487805f38efd56db7d0aa11378e1d029",
         "inputs": [
           {
             "digest": "38ccd4312683fd1907bb75dbcdea823f",
@@ -159,7 +162,7 @@
             "role": "implementation"
           },
           {
-            "digest": "637d2c48d6a01ac7bd446d084621121d",
+            "digest": "e6149a018abdbeb3e5aed4537ce47ecf",
             "id": "rule",
             "role": "meaning"
           },
@@ -185,7 +188,8 @@
     "name": "steps",
     "project": {
       "run.sh": "#!/bin/sh\n",
-      "specs/steps.probata": "component steps;\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Grand\" {\n  given: [\"First\", \"\"\"\n    | a | b |\n    | 1 | 2 |\n  \"\"\", \"Second\"]\n\n  rule \"Parent\" {\n    given: [\"Third\"]\n\n    rule \"Child\" {\n      given: [\"Fourth\", \"\"\"\n        | x |\n        | y |\n      \"\"\"]\n      when: \"w\"\n      then: \"t\"\n      verify: [unit]\n    }\n  }\n}\n",
+      "specs/probata.toml": "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n",
+      "specs/steps/grand.feature": "@spe\u0063:steps.grand\nFeature: Grand\n\n  Background:\n    Given First\n      | a | b |\n      | 1 | 2 |\n    And Second\n\n  Rule: Parent\n    Background:\n      Given Third\n\n    @unit\n    Scenario: Child\n      Given Fourth\n        | x |\n        | y |\n      When w\n      Then t\n",
       "src/a.rs": "// implement\u0073: steps\nfn a() {}\n",
       "tests/child.rs": "// spe\u0063: steps/grand/parent/child [unit]\n#[test]\nfn child() {}\n"
     }
@@ -194,7 +198,7 @@
     "about": "Decisions a rule rests on, assets it must match, implementation marks, exempt samples, and a runner that names inputs and selectors.",
     "entries": [
       {
-        "fingerprint": "707dde92e262859bc79711d2b9d07365",
+        "fingerprint": "c2a40d4c9f5d93a0261653ac7fd5bd7b",
         "inputs": [
           {
             "digest": "20248d76e2f07f0750a14179e486dd88",
@@ -202,7 +206,7 @@
             "role": "implementation"
           },
           {
-            "digest": "6b500b960b1d32637b31e51f96d02e6b",
+            "digest": "323d19607881ae9cfb626f634a542241",
             "id": "rule",
             "role": "meaning"
           },
@@ -251,7 +255,11 @@
       "design/b.svg": "<svg>b</svg>\n",
       "docs/guide.md": "// spe\u0063: design/logo [unit]\n",
       "run.sh": "#!/bin/sh\n",
-      "specs/design.probata": "component design {\n  exempt \"docs/\"\n}\n\nadr one {\n  title: \"One\"\n  body: \"First\"\n}\n\nadr two {\n  title: \"Two\"\n  body: \"Second\"\n  supersedes: \"one\"\n}\n\nmethod unit;\nrunner unit \"run.sh\" { inputs: [\"data/*.txt\"] selectors: [\"checks/\"] }\n\nrule \"Logo\" {\n  when: \"A logo is shown\"\n  then: \"It is the approved one\"\n  verify: [unit]\n  rests on: [\"two\"]\n  assets: [\"design/*.svg\"]\n}\n",
+      "specs/design/adr/one.md": "---\ntitle: One\n---\nFirst\n",
+      "specs/design/adr/two.md": "---\ntitle: Two\nsupersedes: one\n---\nSecond\n",
+      "specs/design/design.feature": "Feature: Design\n\n  @unit @decision:two\n  Scenario: Logo\n    Assets: design/*.svg\n    When A logo is shown\n    Then It is the approved one\n",
+      "specs/design/design.toml": "exempt = [\"docs/\"]\n",
+      "specs/probata.toml": "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\ninputs = [\"data/*.txt\"]\nselectors = [\"checks/\"]\n",
       "src/gen/api.rs": "fn generated() {}\n",
       "src/logo.rs": "// implement\u0073: design/logo\nfn logo() {}\n",
       "tests/logo.rs": "// spe\u0063: design/logo [unit]\n#[test]\nfn logo() {}\n"
@@ -306,8 +314,11 @@
     "project": {
       "docs/answer.md": "# The answer\n",
       "run.sh": "#!/bin/sh\n",
-      "specs/app.probata": "component app {\n  depends on lib\n}\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Use\" {\n  when: \"The app calls the library\"\n  then: \"It gets an answer\"\n  verify: [unit]\n}\n",
-      "specs/lib.probata": "component lib;\n\nboundary answer {\n  title: \"The answer\"\n  consumers: [app]\n  operations: [ask]\n  contract: \"docs/answer.md\"\n  compatibility: \"Fields are only added\"\n}\n",
+      "specs/app.feature": "Feature: App\n\n  @unit\n  Scenario: Use\n    When The app calls the library\n    Then It gets an answer\n",
+      "specs/app.toml": "depends = [\"lib\"]\n",
+      "specs/lib.feature": "Feature: Lib\n",
+      "specs/lib.toml": "[boundary.answer]\ntitle = \"The answer\"\nconsumers = [\"app\"]\noperations = [\"ask\"]\ncontract = \"docs/answer.md\"\ncompatibility = \"Fields are only added\"\n",
+      "specs/probata.toml": "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n",
       "src/app/main.rs": "// implement\u0073: app\nfn main() {}\n",
       "src/lib/answer.rs": "// implement\u0073: lib\nfn answer() -> u32 { 42 }\n",
       "tests/use.rs": "// spe\u0063: app/use [unit]\n#[test]\nfn uses() {}\n"
@@ -372,7 +383,8 @@
     "name": "judgments",
     "project": {
       "captures/page.png": "png\n",
-      "specs/judged.probata": "component judged;\n\nmethod review judged agent;\nmethod look judged capture;\n\nrule \"Safe\" {\n  when: \"A caller asks\"\n  then: \"Nothing is allowed\"\n  verify: [review]\n  criteria: [\"Reads the guard\", \"Never allows\"]\n}\n\nrule \"Pretty\" {\n  when: \"A page is shown\"\n  then: \"It looks right\"\n  verify: [look]\n  criteria: [\"Aligned\"]\n  evidence: [\"captures/*.png\"]\n}\n",
+      "specs/judged.feature": "Feature: Judged\n\n  @review\n  Scenario: Safe\n    Criteria: Reads the guard\n    Criteria: Never allows\n    When A caller asks\n    Then Nothing is allowed\n\n  @look\n  Scenario: Pretty\n    Criteria: Aligned\n    Evidence: captures/*.png\n    When A page is shown\n    Then It looks right\n",
+      "specs/probata.toml": "[method.review]\njudged = \"agent\"\n\n[method.look]\njudged = \"capture\"\n",
       "src/safe.rs": "// implement\u0073: judged/safe\nfn allowed() -> bool { false }\n"
     }
   },
@@ -476,7 +488,9 @@
     "name": "machine",
     "project": {
       "run.sh": "#!/bin/sh\n",
-      "specs/door.probata": "component door;\n\nmethod unit;\nrunner unit \"run.sh\";\n\nmachine Door {\n  verify: [unit];\n  states shut*, open, locked!;\n  open: shut -> open;\n  close: open -> shut;\n  lock: shut -> locked [has key];\n}\n",
+      "specs/door.feature": "Feature: Door\n",
+      "specs/door.toml": "[machine.Door]\nverify = [\"unit\"]\nstates = [\"shut*\", \"open\", \"locked!\"]\ntransitions = [\n  { event = \"open\", from = \"shut\", to = \"open\" },\n  { event = \"close\", from = \"open\", to = \"shut\" },\n  { event = \"lock\", from = \"shut\", to = \"locked\", guard = \"has key\" },\n]\n",
+      "specs/probata.toml": "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n",
       "src/door.rs": "// implement\u0073: door\nfn door() {}\n",
       "tests/door.rs": "// spe\u0063: door/Door/open [unit]\n// spe\u0063: door/Door/close [unit]\n// spe\u0063: door/Door/lock [unit]\n#[test]\nfn doors() {}\n"
     }
@@ -618,8 +632,9 @@
       "lib/free.rs": "fn free() {}\n",
       "lib/second.rs": "// implement\u0073: app/second\nfn second() {}\n",
       "lib/works.rs": "// implement\u0073: app/works\nfn works() {}\n",
-      "specs/app.probata": "component app;\n\nmethod unit uses pk/test;\nrunner unit \"extensions/pk/run\" {\n  command: [\"make\", \"test\"]\n}\n\nrule \"Works\" {\n  when: \"The app runs\"\n  then: \"It works\"\n  verify: [unit]\n}\n\nrule \"Second\" {\n  when: \"The app runs again\"\n  then: \"It still works\"\n  verify: [unit]\n}\n",
-      "specs/other.probata": "component other;\n",
+      "specs/app.feature": "Feature: App\n\n  @unit\n  Scenario: Works\n    When The app runs\n    Then It works\n\n  @unit\n  Scenario: Second\n    When The app runs again\n    Then It still works\n",
+      "specs/other.feature": "Feature: Other\n",
+      "specs/probata.toml": "[method.unit]\nuses = \"pk/test\"\n\n[runner.unit]\npath = \"extensions/pk/run\"\ncommand = [\"make\", \"test\"]\n",
       "src/app/a.rs": "// implement\u0073: app\nfn a() {}\n",
       "src/other/b.rs": "// implement\u0073: other\nfn b() {}\n",
       "tests/app.rs": "// spe\u0063: app/works [unit]\n#[test]\nfn works() {}\n\n// spe\u0063: app/second [unit]\n#[test]\nfn second() {}\n"
@@ -675,8 +690,11 @@
       "docs/answer.md": "# The answer\n",
       "other/notes.txt": "notes\n",
       "run.sh": "#!/bin/sh\n",
-      "specs/app.probata": "component app {\n  depends on lib\n}\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Use\" {\n  when: \"The app calls the library\"\n  then: \"It gets an answer\"\n  verify: [unit]\n}\n",
-      "specs/lib.probata": "component lib;\n\nboundary answer {\n  title: \"The answer\"\n  consumers: [app]\n  operations: [ask]\n  contract: \"docs/answer.md\"\n  compatibility: \"Fields are only added\"\n}\n",
+      "specs/app.feature": "Feature: App\n\n  @unit\n  Scenario: Use\n    When The app calls the library\n    Then It gets an answer\n",
+      "specs/app.toml": "depends = [\"lib\"]\n",
+      "specs/lib.feature": "Feature: Lib\n",
+      "specs/lib.toml": "[boundary.answer]\ntitle = \"The answer\"\nconsumers = [\"app\"]\noperations = [\"ask\"]\ncontract = \"docs/answer.md\"\ncompatibility = \"Fields are only added\"\n",
+      "specs/probata.toml": "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n",
       "src/app/main.rs": "// implement\u0073: app\nfn main() {}\n",
       "src/lib/answer.rs": "// implement\u0073: lib\nfn answer() -> u32 { 42 }\n",
       "tests/use.rs": "// spe\u0063: app/use [unit]\n#[test]\nfn uses() {}\n"
@@ -736,7 +754,8 @@
     "name": "given-references",
     "project": {
       "run.sh": "#!/bin/sh\n",
-      "specs/refs.probata": "component refs;\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"Parent\" {\n  given: [\"The basket of [[refs/parent/child]] is empty\"]\n\n  rule \"Child\" {\n    when: \"See [[refs/parent]]\"\n    then: \"It is shown\"\n    verify: [unit]\n  }\n}\n",
+      "specs/probata.toml": "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n",
+      "specs/refs.feature": "Feature: Refs\n\n  Rule: Parent\n    Background:\n      Given The basket of [[refs/parent/child]] is empty\n\n    @unit\n    Scenario: Child\n      When See [[refs/parent]]\n      Then It is shown\n",
       "src/a.rs": "// implement\u0073: refs\nfn a() {}\n",
       "tests/child.rs": "// spe\u0063: refs/parent/child [unit]\n#[test]\nfn child() {}\n"
     }
@@ -785,7 +804,8 @@
     "project": {
       "checks/data.bin": "a\u0000b\n",
       "run.sh": "#!/bin/sh\n",
-      "specs/whole.probata": "component whole;\n\nmethod unit;\nrunner unit \"run.sh\" { selectors: [\"checks/\"] }\n\nrule \"Whole\" {\n  when: \"Braces never balance\"\n  then: \"The file counts whole\"\n  verify: [unit]\n}\n",
+      "specs/probata.toml": "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\nselectors = [\"checks/\"]\n",
+      "specs/whole.feature": "Feature: Whole\n\n  @unit\n  Scenario: Whole\n    When Braces never balance\n    Then The file counts whole\n",
       "src/a.rs": "// implement\u0073: whole\nfn a() {}\n",
       "tests/whole.rs": "// spe\u0063: whole/whole [unit]\n#[test]\nfn whole() {\n    let open = \"{\";\n    let more = '{';\n"
     }
@@ -864,7 +884,8 @@
     "name": "implementations",
     "project": {
       "run.sh": "#!/bin/sh\n",
-      "specs/impl.probata": "component impl;\n\nmethod unit;\nrunner unit \"run.sh\";\n\nrule \"One\" {\n  when: \"One runs\"\n  then: \"It passes\"\n  verify: [unit]\n}\n\nrule \"Two\" {\n  when: \"Two runs\"\n  then: \"It passes\"\n  verify: [unit]\n}\n",
+      "specs/impl.feature": "Feature: Impl\n\n  @unit\n  Scenario: One\n    When One runs\n    Then It passes\n\n  @unit\n  Scenario: Two\n    When Two runs\n    Then It passes\n",
+      "specs/probata.toml": "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n",
       "src/x.rs": "/* implement\u0073:  impl/one   impl/two */\nfn x() {}\n",
       "src/y.rs": "// implement\u0073: impl/one\n// spe\u0063: impl/two [unit]\nfn y() {}\n",
       "tests/t.rs": "// spe\u0063: impl/one [unit]\n#[test]\nfn one() {}\n"
@@ -920,7 +941,8 @@
       "in/data.txt": "data\n",
       "run.sh": "#!/bin/sh\n",
       "sel/check.rs": "fn check() {}\n",
-      "specs/settings.probata": "component settings;\n\nmethod unit;\nrunner unit \"run.sh\" {\n  inputs: [\"in/\"]\n  selectors: [\"sel/\"]\n  timeout: \"30s\"\n  hang: \"10s\"\n  args: [\"--fast\"]\n}\n\nrule \"Settings\" {\n  when: \"A runner has settings\"\n  then: \"The method rests on them as written, and the review on what its selection does not hold back\"\n  verify: [unit]\n}\n",
+      "specs/probata.toml": "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\ninputs = [\"in/\"]\nselectors = [\"sel/\"]\ntimeout = \"30s\"\nhang = \"10s\"\nargs = [\"--fast\"]\n",
+      "specs/settings.feature": "Feature: Settings\n\n  @unit\n  Scenario: Settings\n    When A runner has settings\n    Then The method rests on them as written, and the review on what its selection does not hold back\n",
       "src/a.rs": "// implement\u0073: settings\nfn a() {}\n",
       "tests/s.rs": "// spe\u0063: settings/settings [unit]\n#[test]\nfn settings() {}\n"
     }

@@ -14,40 +14,37 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-HOST = '''component host;
+PROJECT = '''[method.unit]
 
-method unit;
-
-runner unit "runner" {
-  inputs: ["project.cfg"]
-}
-
-boundary method-execution {
-  title: "Method execution"
-  consumers: [runners, "any compatible runner"]
-  operations: [resolve]
-  data: [ledger]
-  contract: "docs/protocol.md"
-  compatibility: "Fields are only added"
-}
-
-rule "Resolve" {
-  when: "the host asks a runner to resolve checks"
-  then: "each check is assigned once"
-  verify: [unit]
-  crosses: ["method-execution/resolve"]
-}
+[runner.unit]
+path = "runner"
+inputs = ["project.cfg"]
 '''
-RUNNERS = '''component runners {
-  depends on host
-}
+HOST = '''@unit
+Feature: Host
 
-rule "Keep the ledger" {
-  when: "a runner reports"
-  then: "the ledger keeps the result"
-  verify: [unit]
-  crosses: ["host/method-execution/ledger"]
-}
+  Scenario: Resolve
+    Crosses: method-execution/resolve
+    When the host asks a runner to resolve checks
+    Then each check is assigned once
+'''
+HOST_TOML = '''[boundary.method-execution]
+title = "Method execution"
+consumers = ["runners", { outside = "any compatible runner" }]
+operations = ["resolve"]
+data = ["ledger"]
+contract = "docs/protocol.md"
+compatibility = "Fields are only added"
+'''
+RUNNERS = '''@unit
+Feature: Runners
+
+  Scenario: Keep the ledger
+    Crosses: host/method-execution/ledger
+    When a runner reports
+    Then the ledger keeps the result
+'''
+RUNNERS_TOML = '''depends = ["host"]
 '''
 RUNNER = '''#!/usr/bin/env python3
 import json
@@ -71,8 +68,11 @@ class Boundaries(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         files = {
-            "specs/host.probata": HOST,
-            "specs/runners.probata": RUNNERS,
+            "specs/probata.toml": PROJECT,
+            "specs/host/host.feature": HOST,
+            "specs/host/host.toml": HOST_TOML,
+            "specs/runners/runners.feature": RUNNERS,
+            "specs/runners/runners.toml": RUNNERS_TOML,
             "runner": RUNNER,
             "project.cfg": "fixture",
             "docs/protocol.md": "# Protocol\n",
@@ -107,24 +107,23 @@ class Boundaries(unittest.TestCase):
     # spec: boundaries/components-say-what-crosses-their-boundaries/declare-a-boundary [cli]
     def test_a_boundary_is_declared_and_checked(self):
         self.cli(0, "check")
-        self.cli(0, "fmt", "--check")
-        self.edit("host.probata", '  compatibility: "Fields are only added"\n', "")
+        self.edit("host/host.toml", 'compatibility = "Fields are only added"\n', "")
         self.assertIn("error[P140]", self.cli(1, "check"))
-        self.edit("host.probata", '[runners, "any compatible runner"]', "[nobody]")
+        self.edit("host/host.toml", '["runners", { outside = "any compatible runner" }]', '["nobody"]')
         self.assertIn("error[P141]", self.cli(1, "check"))
 
     # spec: boundaries/components-say-what-crosses-their-boundaries/rules-say-which-crossings-they-promise [cli]
     def test_rules_cross_what_a_boundary_declares(self):
-        self.edit("runners.probata", "method-execution/ledger", "method-execution/archive")
+        self.edit("runners/runners.feature", "method-execution/ledger", "method-execution/archive")
         self.assertIn("error[P142]", self.cli(1, "check"))
-        self.edit("runners.probata", "method-execution/archive", "method-execution/ledger")
-        self.edit("runners.probata", "  depends on host\n", "")
+        self.edit("runners/runners.feature", "method-execution/archive", "method-execution/ledger")
+        self.edit("runners/runners.toml", 'depends = ["host"]\n', "")
         self.assertIn("error[P091]", self.cli(1, "check"))
 
     # spec: boundaries/components-say-what-crosses-their-boundaries/a-crossing-without-a-rule-is-a-warning [cli]
     def test_a_crossing_without_a_rule_is_a_warning(self):
-        self.edit("runners.probata", '  crosses: ["host/method-execution/ledger"]\n', "")
-        self.edit("runners.probata", "  depends on host\n", "")
+        self.edit("runners/runners.feature", "    Crosses: host/method-execution/ledger\n", "")
+        self.edit("runners/runners.toml", 'depends = ["host"]\n', "")
         out = self.cli(0, "check")
         self.assertIn("warning[W111]", out)
         self.assertIn("data `ledger`", out)
@@ -138,7 +137,7 @@ class Boundaries(unittest.TestCase):
             "events": [],
             "data": [{"name": "ledger", "crossed_by": ["runners/keep-the-ledger"]}],
             "writers": ["host"], "contract": "docs/protocol.md", "compatibility": "Fields are only added",
-            "source": {"file": "./specs/host.probata", "line": 9},
+            "source": {"file": "./specs/host/host.toml", "line": 1},
         }
         components = json.loads(self.cli(0, "view"))["components"]
         host = next(c for c in components if c["id"] == "host")
@@ -148,7 +147,7 @@ class Boundaries(unittest.TestCase):
 
     # spec: boundaries/a-contract-is-a-real-file [cli]
     def test_a_contract_is_a_real_file(self):
-        self.edit("host.probata", '"docs/protocol.md"', '"docs/missing.md"')
+        self.edit("host/host.toml", '"docs/protocol.md"', '"docs/missing.md"')
         self.assertIn("error[C014]", self.cli(1, "coverage"))
 
     def test_a_file_belongs_to_the_component_it_implements(self):
