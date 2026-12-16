@@ -124,7 +124,7 @@ own state also depends on the joint review.
 ```
 
 For context, intersect the selected paths with each configured method
-check's actual hashed inputs, even when a shared input lies outside all
+check's actual hashed inputs, even when an input lies outside all
 owners. Report each match as a `run` with subject `component/rule[method]`
 and the matching files under `because`. For a reviewable rule, report a
 single `adequate` item if the paths touch a linked test or executable.
@@ -133,7 +133,7 @@ An extra input alone affects execution. A change to a rule's meaning in
 one joint review. Manual reminders introduce no automated run.
 
 Changes to runner settings alone reopen the tests mapped to the changed
-method, even when the rule's wording is unchanged. Timeout and shared
+method, even when the rule's wording is unchanged. Timeout and
 input settings alone preserve review. Selection changes reopen the joint
 review. Changes to a linked ADR reopen both execution and review.
 

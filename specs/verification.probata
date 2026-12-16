@@ -85,7 +85,13 @@ rule "Results say what they rest on" {
 
   rule "Other components count through their contracts" {
     when: "A rule's component depends on another component"
-    then: "A change to the other component's boundaries or the contract files they name reopens the rule's checks; a change to its code does not. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For an extension method, files no other component marks `implements:` and the files that select its tests still count."
+    then: "A change to the other component's boundaries or the contract files they name reopens the rule's checks; a change to its code does not. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For an extension method, the package's own files and the files its selectors match count as well."
+    verify: [cli]
+  }
+
+  rule "A file nobody claims changes no check" {
+    when: "A file marks no rule, no `implements:` mark names it, and no runner pattern, package or package selector matches it"
+    then: "It is in no entry, for a direct runner and for an extension method alike: adding, editing or removing it reopens no check, judgment or review. A check rests only on what is declared to matter to it."
     verify: [cli]
   }
 

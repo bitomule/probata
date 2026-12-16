@@ -209,10 +209,10 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
   * The digest of each file, by role: `test` (marks the unit for this method; a mark in a file the
     component exempts is a sample and marks nothing), `implementation` (a file that says `implements:` the unit, one of its parents or its component),
     `runner-input` (matches `inputs` or `selectors`) and `runner` (the executable). For a package also
-    `package` (its files) and `shared` (files other than specs that match the package's selectors, or that no
-    other component's `implements:` marks name; when the unit has `implements:` marks, only those no unit's
-    marks assign). An input or an asset that matches no file, a contract that is not a file that counts, and a
-    file that cannot be read are errors that stop the command (exit 2).
+    `package` (its files) and `selector` (files other than specs that match the package's selectors). A
+    file that no role names is not an input: a file that nobody claims changes no check. An input or an asset
+    that matches no file, a contract that is not a file that counts, and a file that cannot be read are errors
+    that stop the command (exit 2).
   * For each component this one `depends on`: `boundary` `<component>/<boundary>`, H(J) of the boundary's
     properties as an object, and `contract`, the digest of the contract file it names.
 * A **judgment** (the same file, for a `judged` method): `meaning` `rule`; `method` `<method>`,
