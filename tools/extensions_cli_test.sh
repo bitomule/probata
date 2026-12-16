@@ -26,6 +26,7 @@ method cli uses suite/command;
 
 runner surface "extensions/contract/probata-contract" {
   contracts: [["contracts/surface.txt", ["python3", "src/surface.py"]]]
+  inputs: ["src/surface.py"]
 }
 
 runner cli "extensions/suite/probata-suite" {
