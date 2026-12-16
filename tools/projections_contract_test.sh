@@ -132,6 +132,19 @@ class Projections(unittest.TestCase):
         self.assertIsNone(rows["src/generated/api"]["component"])
         self.assertIs(rows["src/generated/api"]["exempt"], True)
 
+    # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/keep-the-text-report-short-in-a-large-project [cli]
+    def test_a_large_project_names_ten_files_per_tier(self):
+        for n in range(30):
+            self.write(f"module{n:02}/source.swift", "let x = 1\n")
+        p = subprocess.run([PROBATA, "coverage"], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        [tier] = [line for line in p.stdout.splitlines() if "no spec at all" in line]
+        self.assertIn("31 files", tier)
+        self.assertIn("module09/source.swift, and 21 more (--json lists every file)", tier)
+        self.assertNotIn("module10/", tier)
+        report = self.cli("coverage", "--json")
+        self.assertEqual(sum(1 for f in report["files"] if f["file"].startswith("module")), 30)
+
     # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/trace-the-exact-citation [cli]
     def test_citations(self):
         extra = ["bank/fees", "bank/fees/large", "bank/Bill/pay"]

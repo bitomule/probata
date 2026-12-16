@@ -418,6 +418,16 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
     Ok(Report { root: root.display().to_string(), counted_files: files.len(), rules, machines, files: file_rows, problems, marks })
 }
 
+/// The files a text report names in one tier: a large project lists the rest only in `--json`.
+pub const LISTED_FILES: usize = 10;
+
+fn sample(files: &[&str]) -> String {
+    if files.len() <= LISTED_FILES {
+        return files.join(", ");
+    }
+    format!("{}, and {} more (--json lists every file)", files[..LISTED_FILES].join(", "), files.len() - LISTED_FILES)
+}
+
 pub fn print(rep: &Report) {
     println!("Coverage of {} ({} counted files)\n", rep.root, rep.counted_files);
     println!("Rules");
@@ -453,7 +463,7 @@ pub fn print(rep: &Report) {
             })
             .map(|f| f.file.as_str())
             .collect();
-        let shown = if i == 0 || list.is_empty() { String::new() } else { format!("   {}", list.join(", ")) };
+        let shown = if i == 0 || list.is_empty() { String::new() } else { format!("   {}", sample(&list)) };
         let files = format!("{} file{}", t[i].0, if t[i].0 == 1 { "" } else { "s" });
         println!("  {name:22} {files:>9} {:>6} lines{shown}", t[i].1);
     }
@@ -485,6 +495,14 @@ mod tests {
         assert!(path_matches("src/caf?.rs", "src/café.rs"));
         assert!(path_matches("src/?.rs", "src/é.rs"));
         assert!(!path_matches("src/??.rs", "src/é.rs"));
+    }
+
+    #[test]
+    fn a_tier_names_at_most_ten_files() {
+        let files: Vec<String> = (0..25).map(|n| format!("f{n}")).collect();
+        let refs: Vec<&str> = files.iter().map(String::as_str).collect();
+        assert_eq!(sample(&refs[..3]), "f0, f1, f2");
+        assert_eq!(sample(&refs), format!("{}, and 15 more (--json lists every file)", refs[..10].join(", ")));
     }
 
     #[test]
