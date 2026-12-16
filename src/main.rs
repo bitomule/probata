@@ -401,10 +401,10 @@ fn cmd_validate(args: &[String]) -> ExitCode {
     // person, an agent or a test that does not exist yet.
     let how = match (import, all || report.is_some()) {
         (Some(path), _) => Validation::Import(path),
-        (None, true) => Validation::Run { all, report },
+        (None, true) => Validation::Run { all, component: None, report },
         (None, false) if list || ws.model.runners.is_empty() => Validation::List,
         (None, false) => match ws.validate(&root, Validation::List) {
-            Ok(v) if v.items.iter().any(|i| i.kind == "test") => Validation::Run { all: false, report: None },
+            Ok(v) if v.items.iter().any(|i| i.kind == "test") => Validation::Run { all: false, component: None, report: None },
             _ => Validation::List,
         },
     };

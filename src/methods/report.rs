@@ -141,7 +141,7 @@ struct Outcome {
 
 fn current(cx: &Context) -> Result<BTreeMap<String, Check>, String> {
     cx.memoize_hashes();
-    let checks: BTreeMap<_, _> = evaluations(cx)?
+    let checks: BTreeMap<_, _> = evaluations(cx, None)?
         .into_iter()
         .flat_map(|e| e.checks)
         .map(|(_, c, _)| (c.id.clone(), c))
