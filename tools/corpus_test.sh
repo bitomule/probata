@@ -126,8 +126,8 @@ class Corpus(unittest.TestCase):
         # The approved specs, validated: nothing is left.
         self.cli(0, "validate")
         self.cli(0, "validate", "--list")
-        self.git("add", ".")
-        self.commit("validated")
+        # The results are in refs/probata/ledger: the work tree has nothing to commit.
+        self.assertEqual(self.status(), "")
         # Proposal: its difference with the approved specs and what it reopens.
         shutil.copy(self.root / "proposal" / "billing.probata", self.root / "specs" / "billing.probata")
         graph = json.loads(self.cli(0, "graph", "--against", "HEAD", stdout=True))
@@ -186,11 +186,16 @@ class Corpus(unittest.TestCase):
         self.cli(0, "validate", "--all")
         self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test",
                                        "//tests:shipping_test"])
-        # Delivery is allowed: validate finds nothing left and the ledger is committed with the work.
+        # Delivery is allowed: validate finds nothing left, and the work is committed without any
+        # ledger file: the results stay valid in the commit.
         self.cli(0, "validate", "--list")
         self.git("add", ".")
         self.commit("deliver")
+        self.assertNotIn(".probata", self.status())
         self.cli(0, "validate", "--list")
+
+    def status(self):
+        return subprocess.run(["git", "status", "--porcelain"], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
 
     def commit(self, message):
         self.git("-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-qm", message)

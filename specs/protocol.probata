@@ -73,8 +73,8 @@ rule "Teams can reuse CI results and combine verification history" {
   }
 
   rule "Merge parallel work" {
-    when: "Two Git branches have updated the same pass history"
-    then: "Register the merge driver locally and route ledger files through it. Keep passes from both sides and surface a Git conflict for unreadable entries."
+    when: "Two clones have updated the same pass history"
+    then: "Join them in the ref refs/probata/ledger as each write shares it, with no conflict to resolve. Keep passes from both sides."
     verify: [cli]
   }
 }

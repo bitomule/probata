@@ -63,6 +63,6 @@ probata judge <component/rule|component/Machine/event> <met|unmet> --kind adequa
 
 ## Close the round
 
-Run `probata validate` again. Report unresolved items by reference with findings and next steps for the author. List manual reminders separately. A clean result says nothing about whether someone has performed them. Keep the generated `.probata/ledger/` with the reviewed change according to the project's workflow. Keep local reasoning in `.probata/runs/judgements.jsonl` out of version control.
+Run `probata validate` again. Report unresolved items by reference with findings and next steps for the author. List manual reminders separately. A clean result says nothing about whether someone has performed them. The ledger needs no commit: in a git project Probata keeps it in `refs/probata/ledger` and shares it as it writes. Keep local reasoning in `.probata/runs/judgements.jsonl` out of version control.
 
 <!-- implements: clients -->

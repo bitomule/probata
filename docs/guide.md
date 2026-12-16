@@ -739,33 +739,36 @@ Nothing stays green by inertia.
 
 ### The ledger and merges
 
-The ledger is a few small files under `.probata/ledger/`, committed with the code:
+The ledger is a few small files, one per check and per judgement:
 
 ```text
-.probata/ledger/checkout/methods/heavy-parcels/unit.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
-.probata/ledger/checkout/methods/Order/pay/unit.json       {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
-.probata/ledger/checkout/composition/shipping-price.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
+checkout/methods/heavy-parcels/unit.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
+checkout/methods/Order/pay/unit.json       {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
+checkout/composition/shipping-price.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 ```
 
-The files hold fingerprints only: no dates, no names, no free text. Who ran what, and when, is in
-the commit. Each file keeps its last 8 fingerprints, newest first, so two branches that verify in
-parallel add to each other instead of overwriting.
+The files hold fingerprints only: no dates, no names, no free text. Each keeps its last 32
+fingerprints, newest first, so branches that verify in parallel add to each other instead of
+overwriting.
 
-When two branches both touch the same ledger file, git needs Probata to join them. Register the
-merge driver **once per clone**:
+In a git project they live in the ref `refs/probata/ledger`, not in your branch. A pass rests on
+the content of the files, not on a commit, so it holds in any commit with the same content: after
+a squash, a rebase or `git clean -fdx`, nothing runs again. Nothing of the ledger is committed,
+ignored or shown in a pull request, and there is nothing to set up:
 
-```sh
-probata register-merge-driver
-```
+- `status`, `context`, `graph` and `validate --list` read the ledger without the network: your ref
+  joined with the copy of the remote's that `git fetch` brings.
+- `validate`, `judge` and `rename` share what they write: they fetch the remote's ledger, join it
+  with yours file by file (the newest of each side in turn, each fingerprint once and, when the
+  same fingerprint was recorded both ways, `unmet` wins) and push it. If someone pushed in
+  between, they join and push again. There is never a conflict.
+- Offline, in a fork or with a read-only token, a write says so, keeps the result in your clone and
+  shares it with the next write. `--offline` or `PROBATA_OFFLINE=1` keeps it local on purpose.
+  `status` says how many files are not shared yet.
+- In CI, run `probata validate`: with `contents: write` it shares its passes, without it only reads
+  them.
 
-It records the driver in the clone's git configuration and adds
-`.probata/ledger/** merge=probata-ledger` to `.gitattributes`; commit that file. From then on,
-`git merge` joins ledger files itself: the newest of each side in turn, each fingerprint once,
-and, when the same fingerprint was recorded both ways, `unmet` wins. A side that is not a ledger
-file Probata can read is not joined, and git reports the conflict.
-
-A merge done on GitHub does not run git merge drivers. When you update a pull request branch, do
-it locally (merge or rebase) so the driver joins the ledger.
+A project outside git keeps the ledger in the folder `.probata/ledger/`, with the same files.
 
 ## In the editor
 
@@ -805,7 +808,7 @@ probata context src/checkout/       # what applies to some code before working o
   every block unfolded even when it holds one fact, no aligned columns. Comments are kept.
 - Before a pull request whose specs or code changed, have someone who did not write it run a
   round (`validate`, `judge`; the skill `skills/probata-validation/SKILL.md` guides an
-  agent through it), and commit `.probata/ledger/` with the code it verified.
+  agent through it). Its results reach the remote's ledger by themselves.
 - `view`, `coverage`, `validate`, `judge` and `status` refuse to run while `check` finds
   errors.
 - In this repository, `bazelisk test //...` runs the unit tests and checks that the example

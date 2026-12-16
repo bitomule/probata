@@ -28,24 +28,27 @@ usage:
   probata coverage [specs…] [--root dir] [--json]
                                 which artifacts cite which rules, and the deletion test over the files
                                 that count under --root (default: .)
-  probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json]
+  probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline]
                                 run the pending checks a runner can do and write a pass to the ledger for each
                                 that passes, then list every item still not valid: checks that failed or have
                                 no test, rules to judge (0 clean, 1 pending or failed, 2 unreadable); --list
                                 runs nothing, --all runs every check; --report and --import exchange method
-                                results with CI, never judgements or media
-  probata rename <c/rule> (--title TEXT | --to <c/rule>) [specs…] [--root dir]
+                                results with CI, never judgements or media. In git the ledger is the ref
+                                refs/probata/ledger: a write fetches the remote's, joins it and pushes, and
+                                --offline (or PROBATA_OFFLINE=1) keeps it in this clone
+  probata rename <c/rule> (--title TEXT | --to <c/rule>) [specs…] [--root dir] [--offline]
                                 give a rule a new title, or, after moving it in its spec, its new reference;
                                 rewrites the marks and [[references]] to it and its children and moves their
                                 ledger files, so what passed stays passed
-  probata judge <c/rule> <met|unmet> --kind composition --reasoning TEXT --nearest-wrong TEXT [--json]
-  probata judge <c/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json]
+  probata judge <c/rule> <met|unmet> --kind composition --reasoning TEXT --nearest-wrong TEXT [--json] [--offline]
+  probata judge <c/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--offline]
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata judge <c/rule> <met|unmet> --kind adequate --reasoning TEXT --nearest-wrong TEXT [--json]
                                 check on demand that a rule's passing tests really check it: prints the verdict,
                                 its fingerprint and what was read, records nothing (exit 1 when unmet)
   probata status [specs…] [--root dir] [--json] [--strict]
-                                every rule as passed, failed, stale or not verified, from the ledger
+                                every rule as passed, failed, stale or not verified, from the ledger; never
+                                uses the network, and says on stderr what is not shared yet
   probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
                                 what applies to some code before working on it: the components the
                                 paths implement (and rules of others that cite them), their rules with how each
@@ -59,10 +62,6 @@ usage:
                                 does and the methods that use it; reads descriptors, runs nothing
   probata install <folder> [--root dir] [--replace]
                                 check an extension's descriptor and copy it to extensions/<name>; runs nothing
-  probata merge-ledger <base> <ours> <theirs> [path]
-                                git merge driver for ledger files: join the two versions into <ours>
-  probata register-merge-driver [program] [--root dir]
-                                route .probata/ledger through `probata merge-ledger` in this repo
   probata lsp                   language server over stdio (diagnostics, formatting, completion, hover,
                                 go to definition), for VS Code or any LSP editor
   probata version               print the version (also --version)
@@ -338,6 +337,13 @@ fn verification(ws: &Workspace, root: &Path) -> Result<(), ExitCode> {
     })
 }
 
+/// `--offline`: what this command writes stays in this clone.
+fn offline(on: &[String]) {
+    if on.iter().any(|o| o == "--offline") {
+        ledger::store::set_offline(true);
+    }
+}
+
 fn root_and_specs(opts: &[(String, String)], pos: &[String]) -> (PathBuf, Vec<PathBuf>) {
     let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
     let specs = if pos.is_empty() { vec![default_specs(&root)] } else { pos.iter().map(PathBuf::from).collect() };
@@ -345,7 +351,8 @@ fn root_and_specs(opts: &[(String, String)], pos: &[String]) -> (PathBuf, Vec<Pa
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &["--json"]);
+    let (opts, on, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &["--json", "--offline"]);
+    offline(&on);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
         eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method <name> --by agent|person) --reasoning \"…\" [--json] [--root dir] [specs…]");
@@ -370,7 +377,7 @@ fn cmd_judge(args: &[String]) -> ExitCode {
             if on.iter().any(|o| o == "--json") {
                 println!("{}", serde_json::json!(j));
             } else if let Some(p) = &j.recorded {
-                println!("judged {reference} {} {verdict}: {}", a.kind, p.display());
+                println!("judged {reference} {} {verdict}: {p}", a.kind);
             } else {
                 println!("judged {reference} adequate {verdict} at {} (on demand: nothing recorded)", j.fingerprint);
                 for r in &j.read { println!("  read {r}"); }
@@ -386,7 +393,8 @@ fn cmd_judge(args: &[String]) -> ExitCode {
 }
 
 fn cmd_validate(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--report", "--import"], &["--json", "--why", "--list", "--all"]);
+    let (opts, on, pos) = options(args, &["--root", "--report", "--import"], &["--json", "--why", "--list", "--all", "--offline"]);
+    offline(&on);
     let why = on.iter().any(|o| o == "--why");
     let json = on.iter().any(|o| o == "--json");
     let list = on.iter().any(|o| o == "--list");
@@ -407,6 +415,16 @@ fn cmd_validate(args: &[String]) -> ExitCode {
     let Some(ws) = load_checked(&specs, &root) else { return ExitCode::from(2) };
     if let Err(code) = verification(&ws, &root) {
         return code;
+    }
+    if !list {
+        // What a teammate already passed is not pending here.
+        match ledger::fetch(&root) {
+            Ok(notes) => notes.iter().for_each(|n| eprintln!("ledger: {n}")),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        }
     }
     // Unless told otherwise, the checks a runner can do run first: what is left is what needs a
     // person, an agent or a test that does not exist yet.
@@ -499,6 +517,9 @@ fn cmd_status(args: &[String]) -> ExitCode {
     } else {
         verify::print_status(&rows);
     }
+    for note in ledger::sharing(&root).unwrap_or_default() {
+        eprintln!("ledger: {note}");
+    }
     let failed = rows.iter().any(|r| r.state == verify::State::Failed);
     let incomplete = rows.iter().any(|r| !matches!(r.state, verify::State::Passed | verify::State::Manual));
     if failed || (on.iter().any(|o| o == "--strict") && incomplete) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
@@ -588,18 +609,9 @@ fn cmd_context(args: &[String]) -> ExitCode {
     }
 }
 
-fn cmd_merge_ledger(args: &[String]) -> ExitCode {
-    match ledger::merge_driver(args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("probata merge-ledger: {e}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
 fn cmd_rename(args: &[String]) -> ExitCode {
-    let (opts, _, pos) = options(args, &["--root", "--title", "--to"], &[]);
+    let (opts, on, pos) = options(args, &["--root", "--title", "--to"], &["--offline"]);
+    offline(&on);
     let value = |flag: &str| opts.iter().find(|(f, _)| f == flag).map(|(_, v)| v.clone());
     let target = match (value("--title"), value("--to")) {
         (Some(title), None) => rename::Target::Title(title),
@@ -679,22 +691,6 @@ fn cmd_install(args: &[String]) -> ExitCode {
     }
 }
 
-fn cmd_register(args: &[String]) -> ExitCode {
-    let (opts, _, pos) = options(args, &["--root"], &[]);
-    let root = PathBuf::from(opts.iter().find(|(f, _)| f == "--root").map(|(_, v)| v.clone()).unwrap_or_else(|| ".".into()));
-    let program = pos.first().cloned().or_else(|| std::env::current_exe().ok().map(|p| p.display().to_string())).unwrap_or_default();
-    match ledger::register(&root, &program) {
-        Ok(msg) => {
-            println!("{msg}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("not registered: {e}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
 fn main() -> ExitCode {
     // Under `bazel run`, paths are the user's: run from where they typed the command.
     if let Ok(dir) = std::env::var("BUILD_WORKING_DIRECTORY") {
@@ -736,8 +732,6 @@ fn main() -> ExitCode {
             eprintln!("probata verify is now probata validate: it runs the pending checks and lists what is left");
             ExitCode::from(2)
         }
-        Some("merge-ledger") => cmd_merge_ledger(&args[1..]),
-        Some("register-merge-driver") => cmd_register(&args[1..]),
         Some("extensions") => cmd_extensions(&args[1..]),
         Some("install") => cmd_install(&args[1..]),
         Some("lsp") => match lsp::run() {
