@@ -14,8 +14,7 @@ import subprocess
 import sys
 
 COMMANDS = ["check", "view", "graph", "coverage", "validate", "rename", "judge",
-            "status", "context", "extensions", "install", "merge-ledger", "register-merge-driver",
-            "lsp", "version"]
+            "status", "context", "extensions", "install", "lsp", "version"]
 
 
 def run(*args):
@@ -29,8 +28,6 @@ def tree():
 
 Path("specs").mkdir()
 Path("specs/mail.feature").write_text('Feature: Mail\n')
-for name in ["base", "ours", "theirs"]:
-    Path(name).write_text(name)
 before = tree()
 failures = []
 
@@ -50,8 +47,7 @@ for flag in ["--help", "-h"]:
             failures.append(f"probata {command} {flag}: exit {result.returncode}, "
                             f"{(result.stdout + result.stderr)[:80]!r}")
 
-for args in [["check", "specs", "--help"], ["merge-ledger", "base", "ours", "theirs", "-h"],
-             ["install", "specs", "--help"], ["register-merge-driver", "--root", ".", "--help"]]:
+for args in [["install", "specs", "--help"], ["validate", "--offline", "-h"]]:
     result = run(*args)
     if result.returncode != 0 or not result.stdout.startswith("usage:\n"):
         failures.append(f"probata {' '.join(args)}: exit {result.returncode}")

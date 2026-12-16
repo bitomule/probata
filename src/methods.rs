@@ -112,13 +112,12 @@ struct Check {
 }
 
 fn read_entry(path: &Path) -> Result<JudgedEntry, String> {
-    if !path.try_exists().map_err(|e| e.to_string())? {
+    let Some(text) = ledger::read_text(path)? else {
         return Ok(JudgedEntry::default());
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let entry: JudgedEntry = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    };
+    let entry: JudgedEntry = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", ledger::shown(path)))?;
     if ledger::check(&entry).is_err() {
-        return Err(format!("invalid method ledger: {}", path.display()));
+        return Err(format!("invalid method ledger: {}", ledger::shown(path)));
     }
     Ok(entry)
 }
@@ -368,7 +367,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 missing.clone_from(&gone);
             }
             let fp = ji.fingerprint();
-            let path = cx.root.join(".probata/ledger").join(&c.id).join("methods").join(&ledger_id).join(format!("{method}.json"));
+            let path = ledger::address(&cx.root, &format!("{}/methods/{ledger_id}/{method}.json", c.id));
             item.read.extend(criteria.iter().map(|t| format!("[{method}] criterion: {t}")));
             item.read.extend(files.keys().map(|f| format!("[{method}] evidence {f}")));
             if j.looks_at_files() {
@@ -478,13 +477,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         let fp = fpi.fingerprint();
         selection.insert(method, json!([d.path, settings(d)?.0, cx.file_hash(&d.path)]));
         read.push(format!("[{method}] runner {}:{}", d.loc.file, d.loc.line));
-        let path = cx
-            .root
-            .join(".probata/ledger")
-            .join(&c.id)
-            .join("methods")
-            .join(&ledger_id)
-            .join(format!("{method}.json"));
+        let path = ledger::address(&cx.root, &format!("{}/methods/{ledger_id}/{method}.json", c.id));
         let (current, changed) = state_of(&path, &fp, &fpi)?;
         if current != "valid" {
             item.kind = "test";
@@ -678,7 +671,7 @@ fn record(c: &Check, verdict: &str, evidence: Vec<String>) -> Result<(), String>
             inputs: c.fingerprint_inputs.clone(),
         },
     );
-    ledger::write(&c.path, &entry)
+    ledger::write_entry(&c.path, &entry)
 }
 
 fn run(cx: &Context, d: &RunnerDecl, checks: &[Check], task: &Task, ws: &crate::Workspace) -> Result<Vec<FileRun>, String> {
@@ -767,6 +760,8 @@ fn execute_pass(cx: &Context, all: bool, only: Option<&str>, ws: &crate::Workspa
                 record(c, "incomplete", vec![])?;
             }
         }
+        // Saved before and after each task: an interrupted run leaves what it recorded.
+        save(cx)?;
         let tasks = match plan(cx, d, &checks) {
             Ok(t) => t,
             Err(e) => {
@@ -788,7 +783,17 @@ fn execute_pass(cx: &Context, all: bool, only: Option<&str>, ws: &crate::Workspa
                     detail: e,
                 }),
             }
+            save(cx)?;
         }
     }
     Ok(out)
+}
+
+/// Makes what was recorded durable in this clone (a commit of the ledger's ref); sharing it waits
+/// for the end of the command.
+fn save(cx: &Context) -> Result<(), String> {
+    for note in ledger::store::open(&cx.root)?.save()? {
+        eprintln!("ledger: {note}");
+    }
+    Ok(())
 }

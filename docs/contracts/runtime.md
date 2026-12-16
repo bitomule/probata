@@ -50,7 +50,7 @@ for graph, context and revision comparisons.
    at that moment, not from what the judge read: if a code, test or evidence file changed in between, the
    judgment still counts for the new content. A recording whose specs changed since they were read is
    refused (`specs changed during verification`). A unit that is stale or has no entry is judged like any
-   other: the entry is added at the front and the older ones stay (up to eight), and only the new
+   other: the entry is added at the front and the older ones stay (up to thirty-two), and only the new
    fingerprint is met. A `composition` judgment does not ask for the state of the children.
 4. `validate --json` returns an object with status clean or pending, the checks
    it ran and items, each carrying kind, subject, state, read and method when
@@ -270,7 +270,12 @@ composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb
 
 ### The ledger files
 
-* Under `.probata/ledger/<component>/` use `methods/<rule>/<method>.json`, and
+* In a git work tree the files live in the tree of the ref `refs/probata/ledger`, below the root's
+  path in the work tree; anywhere else under `<root>/.probata/ledger/`. Reading joins the local ref
+  with the remote's copy `refs/probata/remotes/<remote>/ledger` without the network; a write commits
+  with plumbing and a compare-and-swap of the ref, then fetches, joins file by file against the
+  common base and pushes fast-forward, up to 3 more times, never forced (reference §14).
+* Below `<component>/` use `methods/<rule>/<method>.json`, and
   `composition/<rule>.json` for a parent rule; for an event, `<Machine>/<event>`
   takes the place of `<rule>`. Each document is `{"format": 1, "entries": [...]}`: any other field,
   another format or a document that is not JSON is not a ledger file, and the command that reads it fails.
@@ -284,8 +289,8 @@ composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb
     the fingerprint was computed from, in role and id order with the real ids. Only the newest entry keeps
     it; an older one drops it, and a writer leaves the field out when the list is empty.
 
-  Entries are newest first. Replace a same-fingerprint verdict locally. Write via a sibling temporary
-  file and rename. Retain up to eight distinct fingerprints. Merge alternating
+  Entries are newest first. Replace a same-fingerprint verdict locally. In a folder, write via a sibling temporary
+  file and rename. Retain up to thirty-two distinct fingerprints. Join a file changed on both sides alternating
   newest first from ours then theirs. Keep `inputs` on the first entry of the result only, and give it the `inputs` of the first entry of
   that fingerprint from ours, then from theirs, that has some; a reader reads the `inputs` of the first entry of a file
   only, whatever the other entries hold. For equal
@@ -293,11 +298,12 @@ composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb
   judgment file refuses `incomplete` as it refuses any other verdict that is not allowed there: `validate`,
   `status` and `judge` stop with an error that names the file (exit 2 for the commands that read, exit 1
   for `judge`), and the entry is never read as `unmet`, `stale` or `missing`; it is fixed by hand, by removing
-  the entry; a merge,
-  which does not know what kind of file it joins, accepts all three verdicts. Never resolve an unreadable side by erasing it.
+  the entry; a join,
+  which does not know what kind of file it joins, accepts all three verdicts. Never resolve an unreadable side by erasing it:
+  keep this clone's version and the other in the history of the ref.
   Two units whose ledger paths differ only by letter case would share a file on some systems:
   `check` refuses them (`P127`).
-  See [ledger rules](../../specs/ledger/ledger.feature) and the Git integration test.
+  See [ledger rules](../../specs/ledger/ledger.feature) and `tools/ledger_sync_test.sh`.
 * A previous completed method result is marked incomplete before forced resolution.
   Verify the enumerated spec paths and their content before and after the task.
   Rebuild links and input digests before recording results. This guards against

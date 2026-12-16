@@ -53,5 +53,5 @@ Feature: Protocol
 
     @cli
     Scenario: Merge parallel work
-      When Two Git branches have updated the same pass history
-      Then Register the merge driver locally and route ledger files through it. Keep passes from both sides and surface a Git conflict for unreadable entries.
+      When Two clones have updated the same pass history
+      Then Join them in the ref refs/probata/ledger as each write shares it, with no conflict to resolve. Keep passes from both sides.

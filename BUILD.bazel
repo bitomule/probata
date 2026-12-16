@@ -86,11 +86,12 @@ sh_test(
     data = [":extensions"],
 )
 
-# Two branches verifying in parallel merge through `probata merge-ledger` with no conflict.
+# Two clones of one bare remote share the ledger in refs/probata/ledger: concurrent writes join,
+# unmet wins, and no branch shows it.
 sh_test(
-    name = "ledger_merge_test",
+    name = "ledger_sync_test",
     size = "small",
-    srcs = ["tools/ledger_merge_test.sh"],
+    srcs = ["tools/ledger_sync_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
 )

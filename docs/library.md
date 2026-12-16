@@ -46,7 +46,7 @@ out with `git worktree add` and validate that folder.
 | `probata::baseline(&source, &spec_paths, "main")` and `ws.diff(&root, &base)` | What changed by meaning: new, changed, renamed, moved, removed and unchanged, and what it reopens. |
 | `ws.context(&root, &scope)` | `probata.context/0` for some paths, a component or what changed. |
 | `ws.rename(&root, "c/rule", target)` | Renames a rule, rewriting its marks and moving its ledger files. |
-| `probata::merge_ledger(ours, theirs)` | The join of two versions of one ledger file. |
+| `probata::ledger::sharing(&root)` | What `status` says about the ledger: files not shared yet, a remote not read yet. `validate`, `judge` and `rename` share what they write by themselves; `probata::ledger::store::set_offline(true)` keeps it in the clone. |
 
 `validate` (unless `Validation::List`), `judge` and `rename` write to the project; the others only read.
 

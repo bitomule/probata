@@ -14,6 +14,12 @@ def pending(code=1):
     return json.loads(cli(code,'validate','--list','--json'))['items']
 def tree():
     return {str(p):p.read_bytes() for p in sorted(P('.probata').rglob('*')) if p.is_file()}
+# In git the ledger is the ref refs/probata/ledger, never files of the work tree.
+def ledger_files():
+    r=subprocess.run(['git','ls-tree','-r','--name-only','refs/probata/ledger'],text=True,capture_output=True)
+    return [f for f in r.stdout.split() if not f.startswith('.')] if r.returncode==0 else []
+def ledger(key):
+    return subprocess.run(['git','show','refs/probata/ledger:'+key],text=True,capture_output=True,check=True).stdout
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
     subprocess.run(['git','init','-q'],check=True)
@@ -97,18 +103,15 @@ print(json.dumps(reply))
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/exchange-checks-with-independent-tools [cli]
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/combine-the-evidence [cli]
     # spec: verification/adequacy-is-judged-on-demand [cli]
-    P('.probata/ledger/cart/adequate').mkdir(parents=True,exist_ok=True)
-    P('.probata/ledger/cart/adequate/buy.json').write_text('{"format":1,"entries":[]}')
-    cli(1,'validate','--list')
-    assert P('.probata/ledger/cart/adequate/buy.json').exists(), 'a list writes nothing'
     P('mode').write_text('fail')
     P('log').write_text('')
-    r=subprocess.run([binary,'validate'],text=True,capture_output=True)
-    assert r.returncode==1 and 'removed .probata/ledger/cart/adequate' in r.stderr,(r.stdout,r.stderr)
-    assert not P('.probata/ledger/cart/adequate').exists()
+    cli(1,'validate')
     log=P('log').read_text().splitlines()
     assert len(log)==5 and len([l for l in log if l.startswith('run flow ')])==2,log
-    entry=json.loads(P('.probata/ledger/cart/methods/buy/flow.json').read_text())['entries'][0]
+    entry=json.loads(ledger('cart/methods/buy/flow.json'))['entries'][0]
+    status=subprocess.run(['git','status','--porcelain','--untracked-files=all'],text=True,capture_output=True).stdout
+    assert not P('.probata/ledger').exists(),list(P('.probata').rglob('*'))
+    assert not [l for l in status.splitlines() if l[3:].startswith('.probata/')],status
     assert entry['evidence']==['blake3:6437b3ac38465133ffb63b75273a8db5','blake3:af1349b9f5f9a1a6a0404dea36dcc949'],entry
     judge=['judge','cart/buy','met','--kind','adequate','--reasoning','paid delivery','--nearest-wrong','unpaid delivery']
     assert [(i['kind'],i['method']) for i in pending() if i['subject']=='cart/buy']==[('test','unit')]
@@ -160,14 +163,15 @@ print(json.dumps(reply))
     for p in P('.probata').rglob('*'):
         if p.is_file():
             assert recording[:128] not in p.read_bytes(),p
-            if 'ledger' in p.parts:
-                assert b'"proof"' not in p.read_bytes()
+    for f in ledger_files():
+        assert '"proof"' not in ledger(f) and recording[:128].decode() not in ledger(f),f
     # spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/reject-incompatible-reports [cli]
     P('protected').write_text('preserve me')
     cli(1,'validate','--report','protected')
     assert P('protected').read_text()=='preserve me'
     import shutil, copy
     shutil.move('.probata','baseline')
+    subprocess.run(['git','update-ref','-d','refs/probata/ledger'],check=True)
     P('proof').unlink()
     P('.probata').mkdir()
     P('.probata/.gitignore').write_text('custom/\n')
@@ -184,10 +188,10 @@ print(json.dumps(reply))
         change(bad)
         P('bad.json').write_text(json.dumps(bad))
         cli(1,'validate','--import','bad.json')
-        assert not list(P('.probata/ledger').rglob('*.json'))
+        assert not ledger_files()
     P('cfg').write_text('v2')
     cli(1,'validate','--import','ci.json')
-    assert not list(P('.probata/ledger').rglob('*.json'))
+    assert not ledger_files()
     P('cfg').write_text('v1')
     # spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/reuse-a-trusted-ci-run [cli]
     cli(1,'validate','--import','ci.json')
@@ -199,7 +203,7 @@ print(json.dumps(reply))
     assert not artifact()['available'] and artifact()['path']=='proof'
     P('proof').write_bytes(recording)
     assert artifact()['available']
-    assert not list(P('.probata/ledger').rglob('adequate/*.json'))
+    assert not [f for f in ledger_files() if '/adequate/' in f]
     assert P('.probata/.gitignore').read_text()=='custom/\n'
     assert subprocess.run(['git','check-ignore','-q','.probata/runs/artifacts/example.json']).returncode==0
     # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/bind-methods-to-installed-capabilities [cli]

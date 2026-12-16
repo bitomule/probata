@@ -5,19 +5,51 @@ Feature: Ledger
     When Two programs record and read the same ledger, and another dependency of one of them turns on serde_json's `preserve_order` feature
     Then Both compute the same fingerprints and write the same ledger bytes, so what one records as valid the other reads as valid: every fingerprint digests JSON with the keys of each object sorted at every depth and arrays in their order
 
+  Rule: The ledger lives outside the branches
+
+    @unit @cli
+    Scenario: Results never touch the branch
+      When A project in a Git work tree records a result
+      Then Write it with a commit of its own to the ref refs/probata/ledger, whose tree holds the ledger files below the root's path, and never to the work tree, the index, HEAD or a branch, so no pull request shows it.
+
+    @cli
+    Scenario: Writing shares the ledger
+      When A command that records results ends in a clone with a remote, and another clone pushed to the same ledger in between
+      Then Fetch the remote's ledger, join it file by file against their common base, commit with a compare-and-swap of the local ref and push fast-forward. When the remote moved again, fetch, join and push again, three times at most, never forced. Before it runs checks, validate reads the remote's ledger, so what a teammate passed does not run again.
+
+    @cli
+    Scenario: A write without the network keeps its result
+      When The remote cannot be reached or refuses the push, or the command runs with --offline or PROBATA_OFFLINE=1
+      Then Say so on stderr, keep the commit in this clone and share it with the next write. The command does not fail for it.
+
+    @cli
+    Scenario: Reading needs no network
+      When status, context, graph or validate --list read the ledger
+      Then Join the local ref with the remote's copy that a plain git fetch brings once Probata has written in the clone, without the network. status says on stderr how many files are not shared yet, and that the remote's ledger has not been read in a clone that never wrote.
+
+    @cli
+    Scenario: A pass survives squash, rebase and clean
+      When A branch is squashed or rebased, or the work tree is cleaned with git clean -fdx
+      Then Keep every result: a pass holds for any commit whose content gives the same fingerprint, so nothing runs again.
+
+    @unit
+    Scenario: A project outside Git keeps its folder
+      When The project is not in a Git work tree
+      Then Keep the ledger in the folder .probata/ledger with the same files, behind the same interface: read, write, move a prefix.
+
   Rule: Merging branches keeps recent passes and preserves objections
 
     @unit @cli
     Scenario: Keep recent passes from both branches
-      When Git merges two histories of passing tests
-      Then Alternate entries from the two histories, starting with ours and reading each newest first. Keep the first eight distinct fingerprints at most.
+      When Two clones recorded passes in the same ledger file since their common base
+      Then Alternate entries from the two histories, starting with ours and reading each newest first. Keep the first thirty-two distinct fingerprints at most, so the passes of many branches do not push out the one of the main branch.
 
     @unit @cli
     Scenario: A rejection survives a conflicting approval
-      When One branch accepts the evidence and another rejects it for the same fingerprint
-      Then Keep one unmet verdict and preserve evidence from both branches, regardless of merge direction.
+      When One clone accepts the evidence and another rejects it for the same fingerprint
+      Then Keep one unmet verdict and preserve evidence from both clones, regardless of which shared first.
 
-    @unit @cli
+    @unit
     Scenario: Refuse unknown ledger fields
-      When Either side of a ledger merge contains an unrecognised field, another format or a verdict Probata does not know
-      Then Refuse the merge and leave our file untouched so the developer can resolve the conflict.
+      When Either side of a ledger file to join contains an unrecognised field, another format or a verdict Probata does not know
+      Then Do not join them: keep this clone's version, say which file was not joined, and keep the other in the history of the ref.

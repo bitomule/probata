@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::verify::tests::{repo, stage};
-use crate::{Source, Workspace, baseline, merge_ledger, read};
+use crate::{Source, Workspace, baseline, read};
 
 const BILLING: &str = "# Refunds, in plain words: «reembolso» is a refund.\nFeature: Billing\n\n  @unit\n  Scenario: Reembolso rápido\n    When un comprador pide el reembolso\n    Then se paga en 48 horas — sin excepciones\n";
 
@@ -179,8 +179,9 @@ print(json.dumps(reply))
     assert!(!validated.runs.is_empty() && validated.runs.iter().all(|r| r.passed), "{:?}", validated.runs.iter().map(|r| (&r.file, r.passed, &r.detail)).collect::<Vec<_>>());
     let asked = std::fs::read_to_string(root.join("asked.txt")).unwrap();
     assert!(asked.lines().all(|id| id.starts_with("billing/")), "{asked}");
-    assert!(root.join(".probata/ledger/billing").exists());
-    assert!(!root.join(".probata/ledger/shipping").exists(), "shipping's check reached the ledger");
+    let ledger = crate::ledger::store::open(&root).unwrap();
+    assert!(ledger.exists("billing").unwrap());
+    assert!(!ledger.exists("shipping").unwrap(), "shipping's check reached the ledger");
     let left: Vec<_> = validated.items.iter().filter(|i| i.method.as_deref() == Some("unit")).map(|i| i.subject.as_str()).collect();
     assert_eq!(left, ["shipping/label"]);
 
@@ -211,10 +212,7 @@ fn every_operation_runs_from_the_library() {
     let context = ws.context(&root, &crate::context::Scope::Component("billing".into())).unwrap();
     assert_eq!(context["schema"], json!("probata.context/0"));
 
-    let entry = |fingerprint: &str| json!({ "format": 1, "entries": [ { "fingerprint": fingerprint, "verdict": "met" } ] }).to_string();
-    let joined: Value = serde_json::from_str(&merge_ledger(&entry("a"), &entry("b")).unwrap()).unwrap();
-    assert_eq!(joined["entries"].as_array().unwrap().len(), 2, "{joined}");
-    assert!(merge_ledger("{", &entry("b")).unwrap_err().starts_with("invalid_ledger"));
+    assert!(crate::ledger::sharing(&root).unwrap().is_empty(), "a clone without a remote has nothing to share");
     assert!(!root.join("ran").exists(), "nothing ran but what was asked");
     let _ = std::fs::remove_dir_all(&root);
 }

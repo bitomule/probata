@@ -125,42 +125,4 @@ Path(".probataignore").unlink()
 assert missing() == {"cli"}
 
 
-def merge(ours, theirs, expected=0):
-    left, right = Path("ours.json"), Path("theirs.json")
-    left.write_text(json.dumps(ours))
-    right.write_text(json.dumps(theirs))
-    before = left.read_bytes()
-    run(expected, "merge-ledger", "base.json", str(left), str(right))
-    if expected:
-        assert left.read_bytes() == before
-    return json.loads(left.read_text())
-
-
-# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [cli]
-def passes(*fingerprints):
-    return {"format": 1, "entries": [{"fingerprint": f, "verdict": "met", "evidence": []} for f in fingerprints]}
-
-
-first = passes("a", "common", "b", "c", "d", "e")
-second = passes("x", "common", "y", "z", "w", "v")
-joined = [e["fingerprint"] for e in merge(first, second)["entries"]]
-assert joined == ["a", "x", "common", "b", "y", "c", "z", "d"], joined
-
-# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval [cli]
-accepted = {"format": 1, "entries": [{"fingerprint": "f", "verdict": "met", "evidence": ["a", "b"]}]}
-rejected = {"format": 1, "entries": [{"fingerprint": "f", "verdict": "unmet", "evidence": ["b", "c"]}]}
-for left, right in [(accepted, rejected), (rejected, accepted)]:
-    [entry] = merge(left, right)["entries"]
-    assert entry["verdict"] == "unmet" and entry["fingerprint"] == "f", entry
-    assert sorted(entry["evidence"]) == ["a", "b", "c"], entry
-
-# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [cli]
-for valid in [first, accepted]:
-    invalid = dict(valid, unexpected="preserve this")
-    merge(valid, invalid, expected=1)
-    merge(invalid, valid, expected=1)
-unexpected_entry = dict(accepted["entries"][0], unexpected="preserve this")
-invalid = dict(accepted, entries=[unexpected_entry])
-merge(accepted, invalid, expected=1)
-merge(invalid, accepted, expected=1)
 PY

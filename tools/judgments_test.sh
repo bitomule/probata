@@ -135,7 +135,10 @@ class Judgments(unittest.TestCase):
         self.assertIn("no judgment method `shots`", self.cli(1, "judge", RULE, "met", "--method", "shots", "--by", "agent", *REASONING))
         self.cli(1, "judge", RULE, "met", "--method", "look", "--by", "agent")
         self.cli(0, "judge", RULE, "met", "--method", "look", "--by", "agent", *REASONING)
-        entry = json.loads((self.root / ".probata/ledger/cart/methods/total-includes-shipping/look.json").read_text())
+        # In git the ledger is the ref refs/probata/ledger, not files of the work tree.
+        shown = subprocess.run(["git", "show", "refs/probata/ledger:cart/methods/total-includes-shipping/look.json"],
+                               cwd=self.root, capture_output=True, text=True, check=True)
+        entry = json.loads(shown.stdout)
         self.assertEqual([e.split(" ")[0] for e in entry["entries"][0]["evidence"]], ["captures/cart-light.png"])
         record = json.loads((self.root / ".probata/runs/judgements.jsonl").read_text().splitlines()[-1])
         self.assertEqual((record["kind"], record["method"], record["by"]), ("judgment", "look", "agent"))

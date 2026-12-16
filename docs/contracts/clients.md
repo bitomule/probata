@@ -142,7 +142,7 @@ Use a sample project with a single rule requiring unit and end-to-end checks, pl
 2. Run pending `test` items together with `probata validate`. Read individual outcomes. Revalidate, even after success, because older runners can leave judgements pending.
 3. When asked to check the rule, review its adequacy on demand: inspect all cited assertions and runner selection together and give one verdict for the rule after all automated methods pass. In this example the verdict is `unmet` because free shipping for every order would pass. The command prints it, exits 1 and records nothing; report it. Use `probata judge <reference> <verdict> --kind adequate --reasoning <findings> --nearest-wrong <counterexample>`. Reassess after the author adds checks at and below the boundary. For events inspect all transitions and guards. A parent rule also gets a `composition` judgement of its direct children's contracts, recorded with `--kind composition`.
 4. A `manual` item is advice to relay without a judgement or ledger pass.
-5. Revalidate. Report unresolved work, manual reminders and evidence limitations separately. Keep the generated ledger with reviewed work and local reasoning under `.probata/runs/`. Adequacy is never a validation item.
+5. Revalidate. Report unresolved work, manual reminders and evidence limitations separately. The ledger is shared by Probata as it writes, outside the branch; local reasoning stays under `.probata/runs/`. Adequacy is never a validation item.
 
 ## Reproduction and limits
 

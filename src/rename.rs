@@ -19,7 +19,7 @@ pub struct Report {
     pub to: String,
     /// Files whose marks or references were rewritten.
     pub rewritten: Vec<String>,
-    /// Ledger files and folders moved, `from -> to` below `.probata/ledger`.
+    /// Ledger files and folders moved, `from -> to` below the ledger.
     pub moved: Vec<String>,
 }
 
@@ -110,13 +110,10 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
         std::fs::write(&path, text).map_err(|e| format!("{shown}: {e}"))?;
         report.rewritten.push(shown);
     }
-    let short = |p: &Path| p.strip_prefix(root.join(".probata/ledger")).unwrap_or(p).display().to_string();
+    let store = crate::ledger::store::open(root)?;
     for (src, dst) in moves {
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        std::fs::rename(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
-        report.moved.push(format!("{} -> {}", short(&src), short(&dst)));
+        store.move_prefix(&src, &dst)?;
+        report.moved.push(format!("{src} -> {dst}"));
     }
     Ok(report)
 }
@@ -219,22 +216,23 @@ fn rewrite_marks(text: &str, from: &str, to: &str) -> String {
 /// The ledger files of the rule and of its children, each with where it goes: below the ledger of
 /// the source's component and of the destination's, which differ when the rule moves between
 /// components. Refused, before anything is written, when any destination already exists.
-fn ledger_moves(root: &Path, from: &str, to: &str) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let ledger = root.join(".probata/ledger");
+fn ledger_moves(root: &Path, from: &str, to: &str) -> Result<Vec<(String, String)>, String> {
+    let store = crate::ledger::store::open(root)?;
     let (from_comp, old) = from.split_once('/').expect("component/rule");
     let (to_comp, new) = to.split_once('/').ok_or_else(|| format!("`{to}` is not a rule reference"))?;
     let mut moves = vec![];
     for kind in ["methods", "composition"] {
-        let (src, dst) = (ledger.join(from_comp).join(kind), ledger.join(to_comp).join(kind));
         for (a, b) in [(old.to_string(), new.to_string()), (format!("{old}.json"), format!("{new}.json"))] {
-            let (src, dst) = (src.join(a), dst.join(b));
-            if src.exists() {
+            let (src, dst) = (format!("{from_comp}/{kind}/{a}"), format!("{to_comp}/{kind}/{b}"));
+            if store.exists(&src)? {
                 moves.push((src, dst));
             }
         }
     }
-    if let Some((_, dst)) = moves.iter().find(|(_, dst)| dst.exists()) {
-        return Err(format!("{} already exists", dst.display()));
+    for (_, dst) in &moves {
+        if store.exists(dst)? {
+            return Err(format!("{} already exists", store.shown(dst)));
+        }
     }
     Ok(moves)
 }
@@ -328,8 +326,9 @@ pub mod tests {
         assert_eq!(std::fs::read_to_string(root.join("tests/heavy.rs")).unwrap(), "// spe\x63: shop/shipping-cost/heavy [unit]\n#[test] fn heavy() {}\n");
         assert_eq!(std::fs::read_to_string(root.join("src/price.rs")).unwrap(), "// implements: shop/shipping-cost\nfn price() {}\n");
         assert!(std::fs::read_to_string(root.join("specs/shop.feature")).unwrap().contains("  Rule: Shipping cost\n"));
-        assert!(root.join(".probata/ledger/shop/methods/shipping-cost/heavy/unit.json").is_file());
-        assert!(!root.join(".probata/ledger/shop/methods/price").exists());
+        let ledger = crate::ledger::store::open(&root).unwrap();
+        assert!(ledger.read("shop/methods/shipping-cost/heavy/unit.json").unwrap().is_some());
+        assert!(!ledger.exists("shop/methods/price").unwrap());
         assert_eq!(fingerprints(&root, &specs, "shop/shipping-cost/heavy"), before);
         assert_eq!(composition(&root, &specs, "shop/shipping-cost"), composed, "the parent was renamed");
         let ws = crate::load(&specs, &root);
@@ -360,7 +359,7 @@ pub mod tests {
         assert!(report.moved.is_empty(), "{report:?}");
         assert_eq!(std::fs::read_to_string(root.join("specs/shop.feature")).unwrap(), feature.replace("Scenario: Price", "Scenario: Shipping cost"));
         assert_eq!(std::fs::read_to_string(root.join("tests/price.rs")).unwrap(), "// spe\x63: shop/price [unit]\n");
-        assert!(root.join(".probata/ledger/shop/methods/price/unit.json").is_file());
+        assert!(crate::ledger::store::open(&root).unwrap().read("shop/methods/price/unit.json").unwrap().is_some());
         assert_eq!(fingerprints(&root, &specs, "shop/price"), before);
         assert_eq!(fingerprints(&root, &specs, "shop/receipt"), receipt);
         // Another scenario titled like the new one is no collision: the id does not follow the title.
@@ -388,7 +387,7 @@ pub mod tests {
         assert_eq!(report.to, "shop/price");
         assert_eq!(std::fs::read_to_string(root.join("specs/price.feature")).unwrap(), feature.replace("Feature: Price", "Feature: Shipping cost"));
         assert_eq!(std::fs::read_to_string(root.join("tests/heavy.rs")).unwrap(), "// spe\x63: shop/price/heavy [unit]\n");
-        assert!(root.join(".probata/ledger/shop/methods/price/heavy/unit.json").is_file());
+        assert!(crate::ledger::store::open(&root).unwrap().read("shop/methods/price/heavy/unit.json").unwrap().is_some());
         assert_eq!(fingerprints(&root, &specs, "shop/price/heavy"), before);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -456,8 +455,9 @@ pub mod tests {
         assert_eq!(report.moved, ["old/methods/safe -> new/methods/safe"]);
         assert_eq!(std::fs::read_to_string(root.join("tests/safe.rs")).unwrap(), "// spe\x63: new/safe [unit]\n");
         assert_eq!(std::fs::read_to_string(root.join("src/safe.rs")).unwrap(), "// implements: new/safe\nfn allowed() -> bool { false }\n");
-        assert!(root.join(".probata/ledger/new/methods/safe/unit.json").is_file());
-        assert!(!root.join(".probata/ledger/old/methods/safe").exists());
+        let ledger = crate::ledger::store::open(&root).unwrap();
+        assert!(ledger.read("new/methods/safe/unit.json").unwrap().is_some());
+        assert!(!ledger.exists("old/methods/safe").unwrap());
         std::fs::remove_dir_all(root).unwrap();
     }
 

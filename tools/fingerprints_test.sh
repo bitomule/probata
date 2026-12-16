@@ -8,6 +8,7 @@ unset BUILD_WORKING_DIRECTORY GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 python3 -I - "$probata" <<'PY'
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -224,11 +225,28 @@ class Fingerprints(unittest.TestCase):
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
     def test_a_repository_makes_no_difference(self):
-        before = self.cli(0, "validate", "--list")
-        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
-        self.assertEqual(self.cli(0, "validate", "--list"), before)
-        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
-        self.assertEqual(self.cli(0, "validate", "--list"), before)
+        # The same project in a git repository records the same entries, byte for byte, in its
+        # ref refs/probata/ledger that this one records in .probata/ledger.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        other = Path(tmp.name) / "repo"
+        shutil.copytree(self.root, other, ignore=shutil.ignore_patterns(".probata"))
+        run = lambda expected, *args: self.assertEqual(
+            subprocess.run([PROBATA, *args], cwd=other, capture_output=True, text=True).returncode, expected, args)
+        subprocess.run(["git", "init", "-q"], cwd=other, check=True)
+        subprocess.run(["git", "add", "."], cwd=other, check=True)
+        run(1, "validate")
+        run(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
+        self.assertEqual(self.cli(0, "validate", "--list"),
+                         subprocess.run([PROBATA, "validate", "--list"], cwd=other, capture_output=True, text=True).stdout)
+        folder = self.root / ".probata/ledger"
+        here = {str(p.relative_to(folder)): p.read_text() for p in sorted(folder.rglob("*.json"))}
+        keys = subprocess.run(["git", "ls-tree", "-r", "--name-only", "refs/probata/ledger"], cwd=other,
+                              capture_output=True, text=True, check=True).stdout.split()
+        there = {k: subprocess.run(["git", "show", f"refs/probata/ledger:{k}"], cwd=other, capture_output=True,
+                                   text=True, check=True).stdout for k in keys}
+        self.assertEqual(here, there)
+        self.assertFalse((other / ".probata/ledger").exists())
 
 
 PACKAGED_PROJECT = '''[method.unit]
