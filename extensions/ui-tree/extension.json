@@ -1,0 +1,14 @@
+{
+  "name": "ui-tree",
+  "version": "1.0.0",
+  "description": "Proves a screen change with the accessibility tree of the screen before and after it.",
+  "protocol": "probata.methods/1",
+  "capabilities": {
+    "diff": {
+      "description": "A .uitree file that carries the mark lists the nodes that appear, disappear or stay on a screen between the base commit and the branch.",
+      "resolve": "probata-ui-tree",
+      "run": "probata-ui-tree",
+      "evidence": "probata-ui-tree"
+    }
+  }
+}

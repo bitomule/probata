@@ -220,6 +220,18 @@ sh_test(
     data = [":probata"],
 )
 
+# The ui-tree extension through the CLI, in a throwaway git repository.
+sh_test(
+    name = "ui_tree_cli_test",
+    size = "small",
+    srcs = ["tools/ui_tree_cli_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [
+        ":extensions",
+        ":probata",
+    ],
+)
+
 sh_test(
     name = "language_contract_test",
     size = "medium",

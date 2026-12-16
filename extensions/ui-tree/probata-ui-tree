@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""Prove a screen change with the accessibility tree of the screen before and after it.
+
+The project's capture command writes `<screen>.tree` for each screen it is asked for. This runner
+captures at the commit the branch starts from and at the branch, in the same work tree, and checks
+the lines a rule expects: `+` appears on the branch, `-` disappears, `=` is in both."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+
+PROTOCOL = "probata.methods/1"
+MEDIA = Path(".probata/runs/media/ui-tree")
+KEEP = 20
+SUFFIX = ".uitree"
+LIMIT = 4 * 1024 * 1024
+
+ROLES = (
+    "alert", "app", "button", "cell", "checkbox", "dialog", "field", "grid", "group", "heading",
+    "image", "link", "list", "menu", "menuitem", "navbar", "picker", "popup", "progress", "radio",
+    "row", "screen", "scroll", "searchfield", "securefield", "sheet", "slider", "stepper", "switch",
+    "tab", "tabbar", "table", "text", "toolbar", "webview", "window",
+)
+STATES = (
+    "busy", "checked", "collapsed", "disabled", "expanded", "focused", "invalid", "mixed",
+    "readonly", "required", "selected", "unchecked",
+)
+SCREEN = re.compile(r"[a-z0-9][a-z0-9._-]*")
+NODE = re.compile(
+    r'(?P<role>[a-z]+)'
+    r'(?: "(?P<label>(?:[^"\\]|\\.)*)")?'
+    r'(?: #(?P<id>[^\s"\[\]#]+))?'
+    r'(?: \[(?P<states>[^\]]*)\])?'
+    r'(?: -> (?P<to>\S+))?')
+ESCAPES = {'"': '"', "\\": "\\", "n": "\n", "t": "\t"}
+COMMENT = re.compile(r"^\s*(?:#|//)")
+
+
+class Stopped(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def node(text):
+    """One node line without indentation, as a dict of the fields it gives; ValueError names the fault."""
+    m = NODE.fullmatch(text)
+    require(m, f"expected `<role> \"<label>\" #<id> [states] -> <screen>`, got {text!r}")
+    role = m["role"]
+    require(role in ROLES, f"unknown role `{role}`; the roles are {', '.join(ROLES)}")
+    out = {"role": role}
+    if m["label"] is not None:
+        label, i = [], 0
+        raw = m["label"]
+        while i < len(raw):
+            if raw[i] == "\\":
+                require(raw[i + 1] in ESCAPES, f"unknown escape `\\{raw[i + 1]}` in a label")
+                label.append(ESCAPES[raw[i + 1]])
+                i += 2
+            else:
+                label.append(raw[i])
+                i += 1
+        out["label"] = "".join(label)
+    if m["id"] is not None:
+        out["id"] = m["id"]
+    if m["states"] is not None:
+        states = [s.strip() for s in m["states"].split(",")] if m["states"].strip() else []
+        for s in states:
+            require(s in STATES, f"unknown state `{s}`; the states are {', '.join(STATES)}")
+        require(len(set(states)) == len(states), "a state is listed twice")
+        out["states"] = sorted(states)
+    if m["to"] is not None:
+        require(SCREEN.fullmatch(m["to"]), f"`{m['to']}` is not a screen id: lowercase letters, digits, `.`, `_` and `-`")
+        out["to"] = m["to"]
+    return out
+
+
+def tree(text):
+    """The nodes of a `.tree` file, each with its depth; ValueError names the line at fault."""
+    nodes, depth = [], -1
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            body = line.lstrip(" ")
+            indent = len(line) - len(body)
+            require("\t" not in line[:indent + 1], "indent with spaces, two per level")
+            require(indent % 2 == 0, "indent with spaces, two per level")
+            require(indent // 2 <= depth + 1, "a node is indented more than one level below the one before")
+            depth = indent // 2
+            nodes.append({"states": [], **node(body.rstrip()), "depth": depth})
+        except ValueError as fault:
+            raise ValueError(f"line {number}: {fault}") from None
+    require(nodes, "the tree is empty")
+    return nodes
+
+
+def expectation(path):
+    """The screens of an expectation file, each with its expected lines in order."""
+    screens, current = {}, None
+    text = Path(path).read_text(encoding="utf-8")
+    for number, line in enumerate(text.splitlines(), 1):
+        where = f"{path}:{number}"
+        stripped = line.strip()
+        if not stripped or COMMENT.match(line):
+            continue
+        if stripped.startswith("screen:"):
+            current = stripped[len("screen:"):].strip()
+            require(SCREEN.fullmatch(current), f"{where}: `{current}` is not a screen id: lowercase letters, digits, `.`, `_` and `-`")
+            require(current not in screens, f"{where}: screen `{current}` is listed twice; keep its lines together")
+            screens[current] = []
+            continue
+        require(current is not None, f"{where}: name the screen first with `screen: <id>`")
+        require(len(stripped) > 2 and stripped[0] in "+-=" and stripped[1] == " ",
+                f"{where}: a line starts with `+ ` (appears), `- ` (disappears) or `= ` (stays)")
+        try:
+            expected = node(stripped[2:].strip())
+        except ValueError as fault:
+            raise ValueError(f"{where}: {fault}") from None
+        entry = {"sign": stripped[0], "node": expected, "text": stripped}
+        require(all(e["node"] != expected for e in screens[current]),
+                f"{where}: `{stripped[2:].strip()}` is already expected on screen `{current}`")
+        screens[current].append(entry)
+    require(screens, f"{path}: no screen; start with `screen: <id>` and the lines expected on it")
+    for screen, lines in screens.items():
+        require(lines, f"{path}: screen `{screen}` expects nothing")
+    return screens
+
+
+def settings(cfg):
+    require(isinstance(cfg, dict) and set(cfg) <= {"command", "base"} and "command" in cfg,
+            "ui-tree settings are `command` (the capture program and its arguments) and `base`")
+    command, base = cfg["command"], cfg.get("base", "origin/main")
+    require(isinstance(command, list) and command and all(isinstance(a, str) and a for a in command),
+            "`command` is a non-empty list of the program and its arguments")
+    require(isinstance(base, str) and base and not base.startswith("-"), "`base` is a git revision, such as origin/main")
+    return command, base
+
+
+def resolve(req):
+    command, base = settings(req.get("config"))
+    method, checks = req.get("method"), req.get("checks")
+    require(isinstance(method, str) and method, "missing method")
+    require(isinstance(checks, list) and checks, "no checks")
+    by_check, screens = {}, set()
+    for check in checks:
+        require(isinstance(check, dict) and isinstance(check.get("id"), str), "each check needs an id")
+        key = check["id"]
+        require(key == f'{check.get("rule")}[{method}]' and key not in by_check, f"{key} does not match the rule and method")
+        files = check.get("files")
+        require(isinstance(files, list) and files, f"{key}: no expectation file")
+        for path in files:
+            require(isinstance(path, str) and path.endswith(SUFFIX), f"{key}: {path} is not a `{SUFFIX}` expectation file")
+            require(not Path(path).is_absolute() and ".." not in Path(path).parts and Path(path).is_file(),
+                    f"{key}: expected a project file, got {path}")
+            screens |= set(expectation(path))
+        by_check[key] = sorted(files)
+    payload = {"command": command, "base": base, "screens": sorted(screens), "checks": dict(sorted(by_check.items()))}
+    return {"id": f"ui-tree-{method}", "satisfies": sorted(by_check), "inputs": [], "payload": payload}
+
+
+def git(*args):
+    done = subprocess.run(["git", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    require(done.returncode == 0, f"git {' '.join(args)} exited {done.returncode}: {done.stderr.strip()[-512:]}")
+    return done.stdout.strip()
+
+
+def key_of(command):
+    return hashlib.sha256(json.dumps(command).encode()).hexdigest()[:12]
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def prune(folder):
+    kept = sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in kept[KEEP:]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def capture(command, commit, side, screens, folder):
+    """Run the capture command into a fresh folder and describe what it wrote."""
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    env = {**os.environ, "PROBATA_UI_TREE_OUT": str(folder.absolute()), "PROBATA_UI_TREE_SCREENS": " ".join(screens),
+           "PROBATA_UI_TREE_COMMIT": commit, "PROBATA_UI_TREE_SIDE": side}
+    try:
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, env=env)
+        code, tail = done.returncode, done.stderr.decode("utf-8", "replace").strip()[-1024:]
+        sys.stderr.write(tail + "\n" if tail else "")
+    except OSError as fault:
+        code, tail = 127, str(fault)
+    seen = {}
+    for screen in screens:
+        tree_file, png = folder / f"{screen}.tree", folder / f"{screen}.png"
+        seen[screen] = {
+            "tree": tree_file.as_posix() if tree_file.is_file() else None,
+            "digest": digest(tree_file) if tree_file.is_file() else None,
+            "png": png.as_posix() if png.is_file() else None,
+        }
+    return {"commit": commit, "command": command, "requested": screens, "exit": code,
+            "error": None if code == 0 else (tail or f"exited {code}"), "screens": seen}
+
+
+def cached(folder, command, commit, screens):
+    try:
+        manifest = json.loads((folder / "manifest.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if manifest.get("exit") != 0 or manifest.get("commit") != commit or manifest.get("command") != command:
+        return None
+    if not set(screens) <= set(manifest.get("requested", [])):
+        return None
+    for screen in screens:
+        s = manifest["screens"].get(screen)
+        if s is None or s["tree"] and (not Path(s["tree"]).is_file() or digest(s["tree"]) != s["digest"]):
+            return None
+    os.utime(folder)
+    return manifest
+
+
+def clean():
+    changed = git("status", "--porcelain", "--untracked-files=all", "--", ":/", ":(exclude,glob,top)**/.probata/**")
+    require(not changed, "the work tree has changes that are not committed; commit them first, because the "
+                         f"capture checks out the base commit in this work tree:\n{changed[:512]}")
+
+
+def stop(signum, _frame):
+    raise Stopped(f"stopped by signal {signum}")
+
+
+def run(task):
+    payload = task["payload"]
+    command, screens = payload["command"], payload["screens"]
+    clean()
+    head = git("rev-parse", "HEAD")
+    branch = subprocess.run(["git", "symbolic-ref", "-q", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    base = git("merge-base", "HEAD", payload["base"])
+    key = key_of(command)
+    for side in ("base", "head"):
+        (MEDIA / side).mkdir(parents=True, exist_ok=True)
+    (MEDIA / ".gitignore").write_text("*\n")
+    head_folder = MEDIA / "head" / f"{head}-{key}"
+    sides = {"head": capture(command, head, "head", screens, head_folder)}
+    base_folder = MEDIA / "base" / f"{base}-{key}"
+    if base == head:
+        sides["base"] = sides["head"]
+    else:
+        found = cached(base_folder, command, base, screens)
+        if found is None:
+            previous = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGHUP)}
+            try:
+                git("-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", base)
+                found = capture(command, base, "base", screens, base_folder)
+            finally:
+                git("checkout", "--quiet", branch or head, "--")
+                require(git("rev-parse", "HEAD") == head, f"could not return to {branch or head}")
+                for s, handler in previous.items():
+                    signal.signal(s, handler)
+            if found["exit"] == 0:
+                (base_folder / "manifest.json").write_text(json.dumps(found))
+        sides["base"] = found
+    prune(MEDIA / "base")
+    prune(MEDIA / "head")
+    return {"base": base, "head": head, "sides": sides}
+
+
+def read_side(side, screen):
+    """The nodes of a screen on one side, or why there are none."""
+    if side["exit"] != 0:
+        return None, f"the capture command exited {side['exit']} at {side['commit'][:7]}: {side['error']}"
+    s = side["screens"][screen]
+    if s["tree"] is None:
+        return None, f"no `{screen}.tree` at {side['commit'][:7]}"
+    data = Path(s["tree"]).read_bytes()
+    require(hashlib.sha256(data).hexdigest() == s["digest"], f"{s['tree']} changed after the capture")
+    try:
+        require(len(data) <= LIMIT, "the tree is over 4 MiB")
+        return tree(data.decode("utf-8")), None
+    except (ValueError, UnicodeDecodeError) as fault:
+        return None, f"`{screen}.tree` at {side['commit'][:7]} cannot be read: {fault}"
+
+
+def matches(expected, nodes):
+    return any(all(n.get(k) == v for k, v in expected.items()) for n in nodes)
+
+
+def check_side(side):
+    require(isinstance(side, dict) and isinstance(side.get("screens"), dict) and type(side.get("exit")) is int
+            and isinstance(side.get("commit"), str), "invalid ui-tree evidence")
+    for s in side["screens"].values():
+        for field in ("tree", "png"):
+            path = s.get(field)
+            require(path is None or Path(path).is_relative_to(MEDIA) and ".." not in Path(path).parts,
+                    "invalid ui-tree evidence")
+
+
+def assess(task, observed):
+    payload = task["payload"]
+    require(isinstance(observed, dict) and isinstance(observed.get("sides"), dict), "invalid ui-tree evidence")
+    sides = observed["sides"]
+    for name in ("base", "head"):
+        check_side(sides.get(name))
+    base, head = sides["base"]["commit"], sides["head"]["commit"]
+    read = {}
+    for screen in payload["screens"]:
+        for name in ("base", "head"):
+            require(screen in sides[name]["screens"], f"no evidence for screen {screen}")
+            read[name, screen] = read_side(sides[name], screen)
+    results = []
+    for key, files in payload["checks"].items():
+        problems, artifacts, used = [], [], []
+        for path in files:
+            for screen, lines in expectation(path).items():
+                used.append(screen)
+                (before, base_fault), (after, head_fault) = read[("base", screen)], read[("head", screen)]
+                if head_fault:
+                    problems.append(f"{screen}: {head_fault}")
+                    continue
+                # A screen the base does not have is new: only lines that appear can hold.
+                new_screen = before is None and sides["base"]["exit"] == 0 and sides["base"]["screens"][screen]["tree"] is None
+                if base_fault and not (new_screen and all(e["sign"] == "+" for e in lines)):
+                    problems.append(f"{screen}: {base_fault}")
+                    continue
+                before = before or []
+                for e in lines:
+                    was, now = matches(e["node"], before), matches(e["node"], after)
+                    want = {"+": (False, True), "-": (True, False), "=": (True, True)}[e["sign"]]
+                    if (was, now) != want:
+                        where = "at base" if was else "not at base"
+                        where += ", at the branch" if now else ", not at the branch"
+                        problems.append(f"{screen}: `{e['text']}` is {where}")
+        for screen in sorted(set(used)):
+            for name in ("base", "head"):
+                s = sides[name]["screens"][screen]
+                artifacts += [p for p in (s["tree"], s["png"]) if p]
+        summary = f"base {base[:7]}, branch {head[:7]}"
+        results.append({"id": key, "passed": not problems, "artifacts": sorted(set(artifacts)),
+                        "detail": f"{summary}: " + ("; ".join(problems) if problems else
+                                                    "every expected line holds on " + ", ".join(sorted(set(used))))})
+    return results
+
+
+def main():
+    try:
+        req = json.load(sys.stdin)
+        require(isinstance(req, dict) and req.get("protocol") == PROTOCOL, f"expected {PROTOCOL}")
+        task = resolve(req)
+        if req.get("request") == "resolve":
+            reply = {"tasks": [task]}
+        elif req.get("request") == "run":
+            require(req.get("task") == task, "task differs from the current resolution")
+            observed = run(task)
+            reply = {"evidence": observed} if req.get("uses") else {"results": assess(task, observed)}
+        elif req.get("request") == "evidence":
+            require(req.get("task") == task, "evidence does not belong to this task")
+            reply = {"results": assess(task, req.get("evidence"))}
+        else:
+            raise ValueError("expected resolve, run or evidence")
+    except (ValueError, KeyError, TypeError, OSError, UnicodeDecodeError, Stopped) as error:
+        print(json.dumps({"protocol": PROTOCOL, "error": str(error)}))
+        return 1
+    print(json.dumps({"protocol": PROTOCOL, **reply}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
