@@ -24,10 +24,17 @@ The project chooses how to run each method. The rule stays readable before any c
 Read the [design principles](docs/principles.md), [boundaries](docs/boundaries.md)
 and [reconstruction procedure](docs/contracts/rebuild.md).
 
-## Try 0.4.0 in a project
+## Try 0.4.1 in a project
 
-Download the [release](https://github.com/bitomule/probata/releases/tag/v0.4.0)
-for Apple Silicon, or build from source with `cargo build --release --locked`.
+Download the [release](https://github.com/bitomule/probata/releases/tag/v0.4.1)
+for Apple Silicon, or build from source with `cargo build --release --locked`:
+
+```sh
+curl -fLO https://github.com/bitomule/probata/releases/download/v0.4.1/probata-darwin-arm64
+curl -fLO https://github.com/bitomule/probata/releases/download/v0.4.1/probata-darwin-arm64.sha256
+shasum -a 256 -c probata-darwin-arm64.sha256 && install -m 755 probata-darwin-arm64 ~/.local/bin/probata
+```
+
 Run the executable at the root of your project. Keep the spec files under
 `specs/`. Start with `probata check` and `probata validate`. Check the
 [implementation links guide](docs/impact.md) for a complete example.

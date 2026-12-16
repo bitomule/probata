@@ -7,6 +7,12 @@ rule "Developers can install a tested CLI with examples and editor support" {
     verify: [cli]
   }
 
+  rule "Attach a binary to each release" {
+    when: "A release whose tag starts with `v` is published"
+    then: "A workflow builds the CLI on macOS arm64 from the tag with `cargo build --release --locked` and attaches `probata-darwin-arm64` and `probata-darwin-arm64.sha256`, the `shasum -a 256` line of that file, to the release. It can be run again by hand for a tag."
+    verify: [cli]
+  }
+
   rule "Package the editor" {
     when: "An extension directory is packaged as a VSIX"
     then: "Include its nested assets below extension/, content types and a manifest identifying the package name, publisher and version."

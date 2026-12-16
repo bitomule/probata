@@ -55,7 +55,7 @@ class Extensions(unittest.TestCase):
         self.tmp = Path(tmp.name)
         # Runfiles are links: give install the plain folders a developer has.
         self.sources = self.tmp / "sources"
-        for name in ("contract", "suite"):
+        for name in ("contract", "suite", "mav"):
             shutil.copytree(EXTENSIONS / name, self.sources / name, symlinks=False)
         self.root = self.tmp / "project"
         (self.root / "src").mkdir(parents=True)
@@ -140,7 +140,7 @@ class Extensions(unittest.TestCase):
         self.cli(0, "install", str(self.sources / "suite"))
         newer = self.variant("newer", "2.0.0")
         self.assertIn("installed suite 2.0.0", self.cli(0, "install", str(newer), "--replace"))
-        self.assertEqual(self.tree(extensions / "suite"), self.tree(newer))
+        self.assertEqual(self.tree(extensions / "suite"), {k: v for k, v in self.tree(newer).items() if k != "test_suite.py"})
         self.assertTrue(os.access(extensions / "suite" / "probata-suite", os.X_OK))
         self.assertEqual(sorted(p.name for p in extensions.iterdir()), ["suite"])
         suite, = json.loads(self.cli(0, "extensions", "--json"))["extensions"]
@@ -158,6 +158,29 @@ class Extensions(unittest.TestCase):
         shutil.copytree(self.sources / "suite", self.root / "extensions" / "misnamed")
         listed = {e["folder"]: e for e in json.loads(self.cli(1, "extensions", "--json"))["extensions"]}
         self.assertIn("named `suite`", listed["misnamed"]["problem"])
+
+    # spec: extensions/projects-install-extensions-and-see-what-each-offers/leave-the-tests-of-the-package-out [cli]
+    def test_install_leaves_the_packages_own_tests_out(self):
+        self.install_all()
+        self.cli(0, "install", str(self.sources / "mav"))
+        for name in ("suite", "mav"):
+            installed = sorted(p.name for p in (self.root / "extensions" / name).iterdir())
+            self.assertNotIn(f"test_{name}.py", installed)
+            self.assertIn(f"probata-{name}", installed)
+            self.assertIn("README.md", installed)
+        self.cli(0, "coverage")
+        marked = self.variant("marked", "2.0.0")
+        (marked / "probata-suite").write_text((marked / "probata-suite").read_text() + "# " + "spec: other/rule [cli]\n")
+        self.cli(0, "install", str(marked), "--replace")
+        self.assertTrue((self.root / "extensions" / "suite" / "probata-suite").is_file(), "a command is always copied")
+
+    # spec: extensions/extensions-check-more-than-bazel-tests/run-a-mav-flow/resolve-a-flow-with-what-it-replays [cli]
+    def test_the_mav_extension_installs_with_its_flow_capability(self):
+        self.assertIn("installed mav 1.0.0 in extensions/mav", self.cli(0, "install", str(self.sources / "mav")))
+        mav, = json.loads(self.cli(0, "extensions", "--json"))["extensions"]
+        flow, = mav["capabilities"]
+        self.assertEqual((mav["problem"], flow["uses"]), (None, "mav/flow"))
+        self.assertTrue(os.access(self.root / "extensions" / "mav" / "probata-mav", os.X_OK))
 
     # spec: extensions/projects-install-extensions-and-see-what-each-offers/configure-an-installed-capability [cli]
     def test_a_runner_configures_the_capability_its_method_uses(self):

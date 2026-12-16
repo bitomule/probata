@@ -243,7 +243,7 @@ same protocol and answers `run` with its results directly, with no evidence
 operation.
 
 `probata install <folder>` checks a descriptor (name, version, protocol, every
-capability's commands and limits) and copies the folder to `extensions/<name>`;
+capability's commands and limits) and copies the folder to `extensions/<name>`, leaving out the files that carry spec marks (the package's own tests) unless they are commands;
 it refuses to replace an installed one without `--replace` and runs none of its
 commands. It checks the copy, staged beside its place, before swapping it in, so
 a link it refuses or a hidden command it leaves out installs nothing. `probata extensions` lists what is installed, each capability's

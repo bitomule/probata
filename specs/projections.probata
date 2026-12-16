@@ -7,6 +7,12 @@ rule "Developers can trace a file to its rules and tests" {
     verify: [cli]
   }
 
+  rule "Keep the text report short in a large project" {
+    when: "A developer asks for the text coverage of a project with thousands of files without a spec"
+    then: "Each tier of the deletion test names at most ten files and says how many more there are; `--json` still lists every file."
+    verify: [cli]
+  }
+
   rule "Trace the exact citation" {
     when: "A file that counts cites a method, a rule and a machine event"
     then: "Return the file, line, reference and optional method for each citation. Count only direct marks on each event. Ignore lookalikes outside comments."
