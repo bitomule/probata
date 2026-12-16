@@ -178,7 +178,13 @@ class Extensions(unittest.TestCase):
 
     # spec: extensions/projects-install-extensions-and-see-what-each-offers/leave-the-tests-of-the-package-out [cli]
     def test_install_leaves_the_packages_own_tests_out(self):
+        cache = self.sources / "mav" / "__pycache__"
+        cache.mkdir(exist_ok=True)
+        (cache / "probata-mavcpython-314.pyc").write_bytes(b"\0cache")
+        (self.sources / "mav" / "stray.pyc").write_bytes(b"\0cache")
         self.install_all()
+        installed = self.root / "extensions" / "mav"
+        self.assertFalse((installed / "__pycache__").exists() or (installed / "stray.pyc").exists(), "no Python cache is installed")
         for name in ("mav",):
             installed = sorted(p.name for p in (self.root / "extensions" / name).iterdir())
             self.assertNotIn(f"test_{name}.py", installed)

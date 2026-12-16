@@ -235,14 +235,15 @@ fn cites_rules(path: &Path) -> bool {
     })
 }
 
-/// Copies plain files and folders, hidden entries aside and the package's own tests (files with
-/// marks, except its commands) left out; a link is refused, so what is checked is what is copied.
+/// Copies plain files and folders, hidden entries, Python caches (`__pycache__/`, `*.pyc`) and the
+/// package's own tests (files with marks, except its commands) left out; a link is refused, so what is checked is what is copied.
 fn copy_tree(from: &Path, to: &Path, commands: &BTreeSet<PathBuf>) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
         let (src, dst) = (entry.path(), to.join(entry.file_name()));
         let kind = entry.file_type().map_err(|e| e.to_string())?;
-        if entry.file_name().to_string_lossy().starts_with('.') {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == "__pycache__" || (name.ends_with(".pyc") && !commands.contains(&src)) {
             continue;
         }
         if kind.is_symlink() {

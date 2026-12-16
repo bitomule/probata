@@ -15,7 +15,7 @@ rule "Projects install extensions and see what each offers" {
 
   rule "Leave the tests of the package out" {
     when: "The folder given to `probata install` holds files with spec marks, such as the package's own tests"
-    then: "Install leaves out every file that carries a mark, except the commands the descriptor declares, so the installing project gets no mark that names a component of the package's project and its coverage stays clean."
+    then: "Install leaves out every file that carries a mark, except the commands the descriptor declares, so the installing project gets no mark that names a component of the package's project and its coverage stays clean. It also leaves out Python caches, `__pycache__/` folders and `*.pyc` files."
     verify: [cli]
   }
 
