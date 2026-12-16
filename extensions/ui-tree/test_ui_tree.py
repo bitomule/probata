@@ -245,13 +245,14 @@ class UiTree(unittest.TestCase):
         for a in result["artifacts"]:
             self.assertTrue((self.root / a).is_file() and a.startswith(".probata/runs/media/ui-tree/"))
         self.assertEqual(self.validate(), result, "the same trees give the same verdict")
-        (self.root / "pay.uitree").write_text(EXPECT + '= button "Use a coupon"\n- heading "Checkout" []\n+ text "Loading" [busy]\n')
+        (self.root / "pay.uitree").write_text(EXPECT + '= button "Use a coupon"\n- heading "Checkout" []\n+ text "Loading" [busy]\n+ button "Pay" #pay -> receipt\n')
         self.commit("wrong expectations")
         result = self.validate()
         self.assertFalse(result["passed"])
         self.assertIn('checkout: `= button "Use a coupon"` is not at base, at the branch', result["detail"])
         self.assertIn('checkout: `- heading "Checkout" []` is at base, at the branch', result["detail"])
         self.assertIn('checkout: `+ text "Loading" [busy]` is at base, not at the branch', result["detail"])
+        self.assertIn('checkout: `+ button "Pay" #pay -> receipt` is at base, at the branch', result["detail"])
 
     # spec: extensions/extensions-check-more-than-bazel-tests/prove-a-screen-change-with-its-accessibility-tree/decide-from-the-trees-alone-again-on-a-new-base [cli]
     def test_a_missing_screen_or_failed_command_is_unmet_with_the_reason(self):
