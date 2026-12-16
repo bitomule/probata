@@ -263,6 +263,7 @@ sh_test(
     size = "small",
     srcs = ["tools/packaging_test.sh"],
     data = [
+        ".github/workflows/release.yml",
         "Cargo.toml",
         "docs/library.md",
         "editors/vscode/package.json",
