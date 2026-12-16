@@ -1,0 +1,92 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "6492700370a07012b4f4df63c16f2c7a",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": "src/canonical.rs",
+          "digest": "a0dbde65ce939c62591be8f27f4a076f"
+        },
+        {
+          "role": "implementation",
+          "id": "src/ledger.rs",
+          "digest": "28ce6808e59933f13446b67e31df9f05"
+        },
+        {
+          "role": "implementation",
+          "id": "src/ledger/store.rs",
+          "digest": "bcb1baf15cf2ff0b81a2311b708e4e26"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "431f504faf1dcf25e13ae360d98f2a3d"
+        },
+        {
+          "role": "method",
+          "id": "unit",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/extension.json",
+          "digest": "3b4f8d6e2347d50b60385f39998bd75c"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
+        },
+        {
+          "role": "selector",
+          "id": ".bazelignore",
+          "digest": "baa729fde44083bb15251a05d8df6913"
+        },
+        {
+          "role": "selector",
+          "id": ".bazelrc",
+          "digest": "c4012614d3d13534a01f8cf2cadaf792"
+        },
+        {
+          "role": "selector",
+          "id": ".bazelversion",
+          "digest": "026b821205f90f97817ce58292c3b4ef"
+        },
+        {
+          "role": "selector",
+          "id": "BUILD.bazel",
+          "digest": "e9a3201a1fa8fe4d6279b5c06f33d71f"
+        },
+        {
+          "role": "selector",
+          "id": "MODULE.bazel",
+          "digest": "83d62de33c3dad2d81a83c6a9940ea12"
+        },
+        {
+          "role": "selector",
+          "id": "MODULE.bazel.lock",
+          "digest": "7ce319c2fefa1e9510e881d5dfee76b9"
+        },
+        {
+          "role": "selector",
+          "id": "examples/shop/BUILD.bazel",
+          "digest": "c2f988f6ec20bb242feaf24d6d9ad45e"
+        },
+        {
+          "role": "test",
+          "id": "src/ledger/store.rs",
+          "digest": "bcb1baf15cf2ff0b81a2311b708e4e26"
+        }
+      ]
+    }
+  ]
+}
