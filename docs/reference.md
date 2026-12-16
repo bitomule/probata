@@ -1361,14 +1361,6 @@ squash, a rebase or `git clean -fdx` loses nothing.
 - Anyone who can push can write the ref, as anyone could commit the ledger before; branch
   protection rules do not cover it.
 
-**Moving from the committed folder.** A git project that still has `<root>/.probata/ledger/` reads
-it joined with the ref. The first write moves its files into the ref (adequate reviews, no longer
-recorded, are left out) and lists them in the ref's `.migrated`, so they are not read again; when
-git does not track the folder, it removes it, and while git tracks it, it says to run
-`git rm -r --cached .probata/ledger` and commit. The `merge.probata-ledger` driver is taken out of
-the clone's configuration, and a `.probata/ledger/** merge=probata-ledger` line in `.gitattributes`
-is named so it can be removed.
-
 ### Joining two versions
 
 Two versions of the ledger, the local ref and the remote's, are joined file by file against their
@@ -1385,7 +1377,7 @@ side and changed on the other keeps the change. A file changed on both sides is 
   is kept, the command says which file on stderr, and the other stays in the history of the ref
   (the join is a commit with both as parents).
 
-There is never a conflict to resolve, and no merge driver.
+There is never a conflict to resolve.
 
 ## 15. Diagnostics
 

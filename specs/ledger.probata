@@ -31,12 +31,6 @@ rule "The ledger lives outside the branches" {
     verify: [cli]
   }
 
-  rule "The committed folder moves into the ref" {
-    when: "A Git project still has the .probata/ledger folder an earlier version committed"
-    then: "Read it joined with the ref. The first write moves it into the ref, adequate reviews left out, and removes the folder; while Git still tracks it, it says to run git rm -r --cached .probata/ledger and does not read it again."
-    verify: [unit]
-  }
-
   rule "A project outside Git keeps its folder" {
     when: "The project is not in a Git work tree"
     then: "Keep the ledger in the folder .probata/ledger with the same files, behind the same interface: read, write, move a prefix."

@@ -86,15 +86,9 @@ print(json.dumps(reply))
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/exchange-checks-with-independent-tools [cli]
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/combine-the-evidence [cli]
     # spec: verification/adequacy-is-judged-on-demand [cli]
-    P('.probata/ledger/cart/adequate').mkdir(parents=True,exist_ok=True)
-    P('.probata/ledger/cart/adequate/buy.json').write_text('{"format":1,"entries":[]}')
-    cli(1,'validate','--list')
-    assert P('.probata/ledger/cart/adequate/buy.json').exists(), 'a list writes nothing'
     P('mode').write_text('fail')
     P('log').write_text('')
-    r=subprocess.run([binary,'validate'],text=True,capture_output=True)
-    assert r.returncode==1 and 'removed .probata/ledger/cart/adequate' in r.stderr,(r.stdout,r.stderr)
-    assert not P('.probata/ledger/cart/adequate').exists()
+    cli(1,'validate')
     log=P('log').read_text().splitlines()
     assert len(log)==5 and len([l for l in log if l.startswith('run flow ')])==2,log
     entry=json.loads(ledger('cart/methods/buy/flow.json'))['entries'][0]

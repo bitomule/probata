@@ -508,13 +508,21 @@ pub mod tests {
         let base = std::env::var("TEST_TMPDIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
         let root = base.join(format!("probata-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for (path, text) in files {
+        std::fs::create_dir_all(&root).unwrap();
+        let ledger = |path: &str| path.strip_prefix(".probata/ledger/").map(str::to_string);
+        for (path, text) in files.iter().filter(|(p, _)| ledger(p).is_none()) {
             let p = root.join(path);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         }
         stage(&root, &["init", "-q"]);
         stage(&root, &["add", "-A"]);
+        // A ledger file of the fixture is recorded where a git project keeps it: its ref.
+        let store = crate::ledger::store::open(&root).unwrap();
+        for (key, text) in files.iter().filter_map(|(p, t)| ledger(p).map(|k| (k, t))) {
+            store.write(&key, text).unwrap();
+        }
+        store.save().unwrap();
         root
     }
 
@@ -674,8 +682,8 @@ pub mod tests {
         let cx = context(&ws.model, &root).unwrap();
         let parent = find_rule(&ws.model, "x/parent").unwrap();
         let path = crate::reviews::composition(&cx, &ws.model.components["x"], parent).unwrap().path;
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, r#"{"format":1,"entries":[{"fingerprint":"f","verdict":"incomplete","evidence":[]}]}"#).unwrap();
+        crate::ledger::store::open(&root).unwrap().write("x/composition/parent.json", r#"{"format":1,"entries":[{"fingerprint":"f","verdict":"incomplete","evidence":[]}]}"#).unwrap();
+        assert_eq!(path, ledger::address(&root, "x/composition/parent.json"));
         let refused = "`incomplete` is a verdict of a method check only";
         assert!(crate::reviews::composition(&cx, &ws.model.components["x"], parent).err().unwrap().ends_with(refused));
         let args = JudgeArgs { reference: "x/parent".into(), kind: "composition".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None };
@@ -841,8 +849,9 @@ pub mod tests {
         assert_eq!(files_of(&root), before, "nothing is written: no ledger entry, no local record");
         assert!(validate(&cx).unwrap().is_empty());
 
-        assert_eq!(ledger::retire_adequate(&root).unwrap(), [".probata/ledger/x/adequate"]);
-        assert!(!root.join(".probata/ledger/x/adequate").exists() && ledger::read_text(&ledger::address(&root, "x/methods/pay/unit.json")).unwrap().is_some());
+        assert_eq!(ledger::retire_adequate(&root).unwrap(), ["refs/probata/ledger:x/adequate"]);
+        assert!(ledger::read_text(&ledger::address(&root, "x/adequate/pay.json")).unwrap().is_none());
+        assert!(ledger::read_text(&ledger::address(&root, "x/methods/pay/unit.json")).unwrap().is_some());
         assert!(ledger::retire_adequate(&root).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }

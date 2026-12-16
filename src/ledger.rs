@@ -183,17 +183,6 @@ pub fn retire_adequate(root: &Path) -> Result<Vec<String>, String> {
             retired.insert(s.shown(&format!("{component}/adequate")));
         }
     }
-    // A git project's old folder, which its first write moves into the ref without them.
-    let folder = root.join(store::FOLDER);
-    if let Ok(components) = std::fs::read_dir(&folder) {
-        for entry in components {
-            let dir = entry.map_err(|e| e.to_string())?.path().join("adequate");
-            if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                retired.insert(dir.strip_prefix(root).unwrap_or(&dir).display().to_string());
-            }
-        }
-    }
     Ok(retired.into_iter().collect())
 }
 

@@ -10,10 +10,7 @@
 //!   a compare-and-swap of the ref; sharing fetches the remote's, joins file by file against their
 //!   common base (`join_texts` where both sides changed one), and pushes fast-forward, again when
 //!   someone pushed in between, never forced.
-//! - Anywhere else it is the folder `.probata/ledger/` of the root, as before.
-//!
-//! A git project that still has the folder (the ledger it used to commit) reads it joined with the
-//! ref; its first write moves it into the ref.
+//! - Anywhere else it is the folder `.probata/ledger/` of the root.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -26,8 +23,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub const REF: &str = "refs/probata/ledger";
 /// The folder that holds the ledger of a project outside git, below its root.
 pub const FOLDER: &str = ".probata/ledger";
-/// The file of the ref, below the root's prefix, that lists what the old folder moved into it.
-const MIGRATED: &str = ".migrated";
 /// How many times sharing fetches, joins and pushes again when someone else pushed in between.
 pub const RETRIES: usize = 3;
 
@@ -447,7 +442,6 @@ impl Git {
 /// The ledger in `refs/probata/ledger`.
 pub struct GitRef {
     git: Git,
-    root: PathBuf,
     /// The root's path in the work tree, `""` or ending in `/`: what every key starts with.
     prefix: String,
     remote: Option<String>,
@@ -458,9 +452,6 @@ pub struct GitRef {
     view: View,
     /// Written since the last save.
     written: bool,
-    /// Files of the old folder the view holds and the ref does not, with their digests: the next
-    /// save moves them into the ref and lists them in `MIGRATED`.
-    legacy: Vec<(String, String)>,
     /// The remote was read in this process.
     fetched: bool,
 }
@@ -488,7 +479,7 @@ impl GitRef {
         let remotes = git.text(&["remote"])?;
         let remotes: Vec<&str> = remotes.lines().collect();
         let remote = if remotes.contains(&"origin") { Some("origin".to_string()) } else if remotes.len() == 1 { Some(remotes[0].to_string()) } else { None };
-        let mut g = GitRef { git, root: root.to_path_buf(), prefix, remote, local: None, tracking: None, view: View::default(), written: false, legacy: vec![], fetched: false };
+        let mut g = GitRef { git, prefix, remote, local: None, tracking: None, view: View::default(), written: false, fetched: false };
         g.reload()?;
         Ok(Some(g))
     }
@@ -509,7 +500,6 @@ impl GitRef {
         self.local = local;
         self.tracking = tracking;
         self.written = false;
-        self.legacy = self.import_folder()?;
         Ok(())
     }
 
@@ -541,7 +531,7 @@ impl GitRef {
                 y.map(entry)
             } else {
                 match (x, y) {
-                    // Changed on both sides: joined as a git merge driver would, unmet winning.
+                    // Changed on both sides: joined entry by entry, unmet winning.
                     // One Probata cannot read stays as this clone has it; both stay in the history.
                     (Some(x), Some(y)) => Some(match super::join_texts(&entry(x).text, &entry(y).text) {
                         Ok(text) => Entry { oid: None, text },
@@ -571,46 +561,6 @@ impl GitRef {
             (p, Entry { oid: Some(oid), text })
         }).collect();
         Ok(View { files, parents: vec![commit.to_string()], unjoined: vec![] })
-    }
-
-    fn folder(&self) -> PathBuf {
-        self.root.join(FOLDER)
-    }
-
-    /// Joins into the view the files of the old folder it has not moved into the ref yet, and
-    /// returns them. Adequate reviews stay out: they are no longer recorded.
-    fn import_folder(&mut self) -> Result<Vec<(String, String)>, String> {
-        let migrated = self.migrated();
-        let mut imported = vec![];
-        for key in walk(&self.folder())? {
-            if key.split('/').nth(1) == Some("adequate") {
-                continue;
-            }
-            let path = self.folder().join(&key);
-            let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let digest = blake3::hash(text.as_bytes()).to_hex().to_string();
-            if migrated.contains(&(digest.clone(), key.clone())) {
-                continue;
-            }
-            let full = format!("{}{key}", self.prefix);
-            let joined = match self.view.files.get(&full) {
-                Some(e) if e.text == text => None,
-                Some(e) => Some(super::join_texts(&e.text, &text).unwrap_or_else(|_| e.text.clone())),
-                None => Some(text),
-            };
-            if let Some(text) = joined {
-                self.view.files.insert(full, Entry { oid: None, text });
-            }
-            imported.push((key, digest));
-        }
-        Ok(imported)
-    }
-
-    /// The files of the old folder already moved into the ref, as `(digest, key)`: a folder git
-    /// still tracks is not read again, so what a rename moved does not come back.
-    fn migrated(&self) -> BTreeSet<(String, String)> {
-        let Some(e) = self.view.files.get(&format!("{}{MIGRATED}", self.prefix)) else { return BTreeSet::new() };
-        e.text.lines().filter_map(|l| l.split_once(' ')).map(|(d, k)| (d.to_string(), k.to_string())).collect()
     }
 
     /// Commits the view on its parents and swaps the local ref to it, joining again with whatever
@@ -706,26 +656,6 @@ impl GitRef {
         let ours = self.git.tree(local)?;
         Ok(ours.iter().filter(|(p, oid)| remote.get(*p) != Some(oid)).count())
     }
-
-    /// Once the old folder is in the ref: removes it when git does not track it, else says how.
-    fn retire_folder(&mut self) -> Result<Vec<String>, String> {
-        let mut notes = vec![];
-        let moved = !self.legacy.is_empty();
-        let tracked = self.git.text(&["ls-files", "--", FOLDER])?;
-        if tracked.is_empty() {
-            std::fs::remove_dir_all(self.folder()).map_err(|e| format!("{}: {e}", self.folder().display()))?;
-            notes.push(format!("moved {FOLDER} into {REF}: the ledger no longer lives in the work tree"));
-        } else if moved {
-            notes.push(format!("{FOLDER} is now in {REF}: take it out of the branch with `git rm -r --cached {FOLDER}` and commit"));
-        }
-        let _ = self.git.run(&["config", "--remove-section", "merge.probata-ledger"], None, &[]);
-        let attributes = std::fs::read_to_string(self.root.join(".gitattributes")).unwrap_or_default();
-        if attributes.lines().any(|l| l.trim().starts_with(".probata/ledger/") && l.contains("merge=probata-ledger")) {
-            notes.push("remove the `.probata/ledger/** merge=probata-ledger` line from .gitattributes: no merge driver is needed any more".into());
-        }
-        self.legacy.clear();
-        Ok(notes)
-    }
 }
 
 impl Backend for GitRef {
@@ -751,7 +681,7 @@ impl Backend for GitRef {
     }
 
     fn keys(&mut self) -> Result<Vec<String>, String> {
-        Ok(self.view.files.keys().filter_map(|k| k.strip_prefix(&self.prefix)).filter(|k| *k != MIGRATED).map(str::to_string).collect())
+        Ok(self.view.files.keys().filter_map(|k| k.strip_prefix(&self.prefix)).map(str::to_string).collect())
     }
 
     fn shown(&self, key: &str) -> String {
@@ -759,21 +689,10 @@ impl Backend for GitRef {
     }
 
     fn save(&mut self) -> Result<Vec<String>, String> {
-        let folder = self.folder().exists();
-        if !self.written && self.legacy.is_empty() && !folder {
-            return Ok(vec![]);
-        }
-        if !self.legacy.is_empty() {
-            let mut migrated = self.migrated();
-            migrated.extend(self.legacy.iter().map(|(k, d)| (d.clone(), k.clone())));
-            let text: String = migrated.iter().map(|(d, k)| format!("{d} {k}\n")).collect();
-            self.view.files.insert(format!("{}{MIGRATED}", self.prefix), Entry { oid: None, text });
-            self.written = true;
-        }
         if self.written {
             self.commit_view("probata: record results")?;
         }
-        if folder { self.retire_folder() } else { Ok(vec![]) }
+        Ok(vec![])
     }
 
     fn fetch(&mut self) -> Result<Vec<String>, String> {
@@ -856,9 +775,6 @@ impl Backend for GitRef {
             0 => {}
             n => notes.push(format!("{n} ledger files not shared with {remote} yet: the next write shares them")),
         }
-        if !self.legacy.is_empty() {
-            notes.push(format!("{FOLDER} is read with {REF}: the next write moves it into the ref"));
-        }
         Ok(notes)
     }
 
@@ -867,7 +783,7 @@ impl Backend for GitRef {
             return Ok(());
         }
         let (local, tracking) = self.current()?;
-        if local != self.local || tracking != self.tracking || self.folder().exists() || !self.legacy.is_empty() {
+        if local != self.local || tracking != self.tracking {
             self.reload()?;
         }
         Ok(())
@@ -970,34 +886,6 @@ mod tests {
         assert!(view.unjoined[0].starts_with("c/methods/r/unit.json: one side is not a ledger entry"), "{:?}", view.unjoined);
         let both = g.combine(Some(&commit(&entry("again"), Some(&base))), Some(&base)).unwrap();
         assert!(both.unjoined.is_empty() && both.parents.len() == 1, "a descendant is taken whole");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: ledger/the-ledger-lives-outside-the-branches/the-committed-folder-moves-into-the-ref [unit]
-    #[test]
-    fn the_first_write_moves_the_old_folder_into_the_ref() {
-        let root = dir("legacy");
-        git(&root, &["init", "-q", "-b", "main"]);
-        std::fs::create_dir_all(root.join(".probata/ledger/c/methods/r")).unwrap();
-        std::fs::create_dir_all(root.join(".probata/ledger/c/adequate")).unwrap();
-        std::fs::write(root.join(".probata/ledger/c/methods/r/unit.json"), ENTRY).unwrap();
-        std::fs::write(root.join(".probata/ledger/c/adequate/r.json"), ENTRY).unwrap();
-        git(&root, &["add", "-A"]);
-        let s = open(&root).unwrap();
-        assert_eq!(s.read("c/methods/r/unit.json").unwrap().as_deref(), Some(ENTRY), "read before it moves");
-        let notes = s.finish().unwrap();
-        assert!(notes.iter().any(|n| n.contains("git rm -r --cached .probata/ledger")), "{notes:?}");
-        assert_eq!(git(&root, &["ls-tree", "-r", "--name-only", REF]), ".migrated\nc/methods/r/unit.json", "adequate reviews stay out");
-        // What a rename moves away does not come back from the folder git still tracks.
-        s.move_prefix("c/methods/r", "c/methods/s").unwrap();
-        assert!(s.finish().unwrap().is_empty(), "said once");
-        let s = open(&root).unwrap();
-        assert_eq!(s.keys().unwrap(), ["c/methods/s/unit.json"]);
-        git(&root, &["rm", "-r", "-q", "--cached", ".probata/ledger"]);
-        let notes = s.finish().unwrap();
-        assert!(notes.iter().any(|n| n.starts_with("moved .probata/ledger")), "{notes:?}");
-        assert!(!root.join(".probata/ledger").exists());
-        assert_eq!(s.read("c/methods/s/unit.json").unwrap().as_deref(), Some(ENTRY));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -74,7 +74,7 @@ rule "Teams can reuse CI results and combine verification history" {
 
   rule "Merge parallel work" {
     when: "Two clones have updated the same pass history"
-    then: "Join them in the ref refs/probata/ledger as each write shares it: no merge driver, no .gitattributes line and no conflict to resolve. Keep passes from both sides."
+    then: "Join them in the ref refs/probata/ledger as each write shares it, with no conflict to resolve. Keep passes from both sides."
     verify: [cli]
   }
 }

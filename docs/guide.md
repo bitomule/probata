@@ -768,10 +768,7 @@ ignored or shown in a pull request, and there is nothing to set up:
 - In CI, run `probata validate`: with `contents: write` it shares its passes, without it only reads
   them.
 
-A project that committed `.probata/ledger/` with an earlier version keeps reading it; the first
-write moves it into the ref and tells you to run `git rm -r --cached .probata/ledger`. The merge
-driver and its `.gitattributes` line are no longer needed. A project outside git keeps the ledger in
-the folder `.probata/ledger/`.
+A project outside git keeps the ledger in the folder `.probata/ledger/`, with the same files.
 
 ## In the editor
 
