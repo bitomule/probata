@@ -2,7 +2,7 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "60068ac4e699a02372114e9ae98b1a50",
+      "fingerprint": "8942793e89c648b34af2845c218f0075",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -89,7 +89,7 @@
         {
           "role": "selector",
           "id": "BUILD.bazel",
-          "digest": "e9a3201a1fa8fe4d6279b5c06f33d71f"
+          "digest": "33a1dece8c201a85300d8073463d03bf"
         },
         {
           "role": "selector",
@@ -112,6 +112,11 @@
           "digest": "52b8073d8ac8d770b028ceadfbbacfb9"
         }
       ]
+    },
+    {
+      "fingerprint": "60068ac4e699a02372114e9ae98b1a50",
+      "verdict": "met",
+      "evidence": []
     }
   ]
 }

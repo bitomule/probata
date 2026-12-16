@@ -2,7 +2,7 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "5e14cb3b414248d93b6813187a625730",
+      "fingerprint": "78d1e2ac30ad504980ff3f8cbe81ba66",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -14,7 +14,7 @@
         {
           "role": "implementation",
           "id": "tools/extensions_test.sh",
-          "digest": "bddb959e3d72685ba63b3a0a3adc8a66"
+          "digest": "547512505ce2fce4f773dd92c5360a20"
         },
         {
           "role": "meaning",
@@ -59,7 +59,7 @@
         {
           "role": "selector",
           "id": "BUILD.bazel",
-          "digest": "e9a3201a1fa8fe4d6279b5c06f33d71f"
+          "digest": "33a1dece8c201a85300d8073463d03bf"
         },
         {
           "role": "selector",
@@ -82,6 +82,11 @@
           "digest": "59e13d443a96d282ef4afe51347c4994"
         }
       ]
+    },
+    {
+      "fingerprint": "5e14cb3b414248d93b6813187a625730",
+      "verdict": "met",
+      "evidence": []
     }
   ]
 }
