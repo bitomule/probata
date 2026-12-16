@@ -51,7 +51,9 @@ this guide calls the installed `probata`.
 1 files, 1 components: 5 rules, 1 machines, 0 terms — 0 errors, 0 warnings
 ```
 
-The repository ships one example, `examples/shop/`: it is its own workspace.
+The repository ships one example, `examples/shop/`: it is its own workspace. Its specs are written
+as Gherkin, TOML and Markdown files (see the [Gherkin pilot](gherkin-pilot.md)); this guide writes
+the same component in `.probata`, and both give the same model.
 
 ## A first component
 
@@ -512,28 +514,28 @@ probata validate --root examples/shop
 
 ```text
 untested missing checkout/shipping-price [unit]
-                 examples/shop/specs/checkout.probata:19
+                 examples/shop/specs/checkout.feature:16
 test     missing checkout/shipping-price/heavy-parcels [unit]
                  tests/shipping_test.rs:3
 untested missing checkout/shipping-price/free-over-50 [unit]
-                 examples/shop/specs/checkout.probata:30
+                 examples/shop/specs/checkout.feature:24
 manual   advice  checkout/buyer-completes-purchase [manual]
-                 examples/shop/specs/checkout.probata:46
+                 examples/shop/specs/checkout.feature:4
                  the transaction closes and the held payment reaches the seller within one day
 untested missing checkout/refund-window [unit]
-                 examples/shop/specs/checkout.probata:53
+                 examples/shop/specs/checkout.feature:10
 test     missing checkout/Order/pay [unit]
                  tests/order_test.rs:3
 untested missing checkout/Order/ship [unit]
-                 examples/shop/specs/checkout.probata:40
+                 examples/shop/specs/checkout.toml:8
 untested missing checkout/Order/deliver [unit]
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.toml:9
 untested missing checkout/Order/cancel [unit]
-                 examples/shop/specs/checkout.probata:42
+                 examples/shop/specs/checkout.toml:10
 composition missing checkout/shipping-price
-                 checkout/shipping-price examples/shop/specs/checkout.probata:19
-                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.probata:30
-                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
+                 checkout/shipping-price examples/shop/specs/checkout.feature:16
+                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.feature:24
+                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.feature:20
 1 parent rules to review against their children
 
 pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method)

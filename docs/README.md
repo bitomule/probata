@@ -28,10 +28,13 @@ hands views out as JSON; it never draws.
 - [Context](context.md): `probata.context/0`, normative: what `probata context` reports for some
   code (rules, how each is proven, states, decisions, contracts, what a change reopens) and how an
   agent tool, an editor panel or a CI comment uses it.
+- [Gherkin pilot](gherkin-pilot.md): specs written as `.feature`, TOML and Markdown files next to
+  `.probata` ones: what fits, what is missing and the options.
 - [Validation skill](../skills/probata-validation/SKILL.md): how an agent who did not write the
   work validates it against its specs.
 
-The example in `examples/shop/` passes `probata check` and is used throughout both documents;
+The example in `examples/shop/` passes `probata check` and is used throughout both documents (its specs
+are Gherkin; the guide writes the same component in `.probata`);
 `extensions/` holds generic extensions to copy into a project.
 
 <!-- implements: repository -->

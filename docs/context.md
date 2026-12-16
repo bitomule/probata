@@ -64,7 +64,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
       "id": "checkout",
       "in_scope_by": ["implements", "cites", "reopens"],
       "complete": true,
-      "source": { "file": "examples/shop/specs/checkout.probata", "line": 1 },
+      "source": { "file": "examples/shop/specs/checkout.feature", "line": 1 },
       "rules": [
         {
           "ref": "checkout/shipping-price/heavy-parcels",
@@ -77,7 +77,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
           "proof": { "evidence": ["tests/shipping_test.rs"], "by": ["shipping_test.rs"] },
           "state": "not-verified",
           "why": "shipping_test.rs has not passed yet",
-          "source": { "file": "examples/shop/specs/checkout.probata", "line": 24 }
+          "source": { "file": "examples/shop/specs/checkout.feature", "line": 20 }
         }
       ],
       "decisions": [],

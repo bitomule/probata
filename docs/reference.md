@@ -26,7 +26,8 @@ Contents:
 
 ## 1. Files and components
 
-- A spec file has the extension `.probata`.
+- A spec file has the extension `.probata`, or is one of the files of a component written as
+  Gherkin ([below](#gherkin-toml-and-markdown-files)).
 - Its first statement is `component <id>;`, or the block form `component <id> { … }` (§4), which
   also holds the component's ownership. Everything in the file belongs to that component.
   Another `component` statement later in the file is an error (`P021`); a file whose first
@@ -36,6 +37,108 @@ Contents:
 - When the tool is given a folder, it reads every `.probata` file under it, recursively, skipping
   folders whose name starts with `.`, folders named `target` or `node_modules`, and what the
   `.gitignore` and `.probataignore` files of the project ignore (see [Files and bytes](#files-and-bytes)).
+
+### Gherkin, TOML and Markdown files
+
+A component may be written as Gherkin instead of `.probata`. The two formats live in one project
+and give one model: a `.feature` file and its companions read as the rules, machines and decisions
+a `.probata` file would, with the same fingerprints. `fmt`, `rename --title` and the language
+server work on `.probata` files only; `rename --to` does not rewrite references in the other
+formats.
+
+| File | Is |
+|---|---|
+| `<name>.feature` | One component: the `Feature`, whose id is the slug of its title. |
+| `probata.toml` | The project's methods and runners. Read wherever it is under the specs. |
+| `<name>.toml` | Beside `<name>.feature`: that component's dependencies, exemptions, terms, boundaries and machines. A TOML file with no feature of its name beside it is not read. |
+| `adr/<id>.md` | An ADR of the feature in the folder above `adr/`; its id is the file's name. |
+
+**Feature.** A `Scenario`, `Example` or `Scenario Outline` is a rule whose id is the slug of its
+title. A `Rule:` is a parent rule: the scenarios under it are its children, and its `Background`
+is its `given`. `Given` steps are `given`, a data table following the step it belongs to; one
+`When` or `Then` step is the text of `when` or `then`, and several are a list (§5). An `Examples`
+table is `examples`. Cells are written between `|` with single spaces, as in `| kg | price |`:
+the text of a table is part of the rule's meaning, so a `.probata` table with aligned columns has
+another fingerprint than the same table in a `.feature`. The keywords come in the language of the
+`# language:` line (`Característica`, `Regla`, `Escenario`, `Dado`, `Cuando`, `Entonces`).
+
+Gherkin puts a feature's own scenarios before its `Rule`s, so a feature's rules are read in that
+order. A `Background` outside a `Rule` is `G004`: it has no rule to be the `given` of. Steps go
+`Given`, `When`, `Then` (`G003`); a doc string is `G005`; a table on `When` or `Then`, or a cell
+with `|`, is `G006`; a second `Examples` is `G007`.
+
+**Methods.** A tag that names a declared method is part of the scenario's `verify`, in the order
+of the tags of the `Feature`, the `Rule` and the scenario, each once. Other tags (`@wip`) are not
+Probata's. A `Rule`'s tags are inherited by its scenarios; the `Rule` itself is verified only when
+it has a contract of its own (below).
+
+**Description lines.** A line of a scenario's description written `Key: value` is one item of the
+list property of that name: `Rests on`, `Criteria`, `Crosses`, `Assets`, `Evidence`. A `Rule`'s
+description may also give `When:` and `Then:`, the contract of the parent rule itself, which Gherkin
+gives no steps. Keys are always English. Any other line is prose. A key with no value is `G009`.
+
+```gherkin
+@unit
+Feature: Checkout
+
+  @manual
+  Scenario: Buyer completes purchase
+    Rests on: hold-payments
+    When the buyer confirms the item arrived as described
+    Then the transaction closes and the held payment reaches the seller within one day
+
+  @unit
+  Rule: Shipping price
+    When: a basket is checked out
+    Then: shipping is charged by the parcel's weight and the basket's total
+
+    Scenario: Heavy parcels
+      When the parcel weighs more than 30 kg
+      Then shipping costs 12 €
+```
+
+**`probata.toml`.**
+
+```toml
+[method.unit]
+uses = "bazel/test"
+
+[method.review]
+judged = "agent"        # or "person", "capture", "video"; `by = "person"` for the last two
+
+[runner.unit]
+path = "tools/unit"     # every other key is a setting, as in `runner unit "…" { … }`
+```
+
+**`<name>.toml`.** `depends = ["pay"]` and `exempt = ["BUILD.bazel"]` are lists; `[term.<id>]`
+has `says`; `[boundary.<id>]` has the properties of §4, where a consumer that is not a component is
+`{ outside = "any client" }` and the other names are bare; `[machine.<Name>]` has `verify`, `states`
+(`"placed*"`, `"delivered!"`) and `transitions`, each `{ event, from, to, guard? }` with `from` a
+name or a list. Tables are read in the order written.
+
+```toml
+[machine.Order]
+verify = ["unit"]
+states = ["placed*", "paid", "cancelled!"]
+transitions = [
+  { event = "pay", from = "placed", to = "paid" },
+  { event = "cancel", from = ["placed", "paid"], to = "cancelled", guard = "before shipping" },
+]
+```
+
+**`adr/<id>.md`.** Front matter between `---` lines gives `title`, and optionally `supersedes` and
+`component` (needed when several features share the folder); the Markdown after it is the body.
+
+```markdown
+---
+title: Hold the buyer's payment until the item arrives
+---
+The shop holds the buyer's payment until the buyer confirms…
+```
+
+A file that is not Gherkin is `G001`; a TOML file that does not parse, `G010`; a key or table
+those files do not hold, `G011`; a bad ADR, `G012`; a feature with no usable title, `G002` or
+`G013`; a component's TOML file with no feature of its name, `G014`.
 
 When no spec paths are given, CLI commands use the project's `specs/` directory
 if it exists. Otherwise they search the project root. Explicit paths take precedence.
@@ -394,8 +497,8 @@ meaning.
 | Property | Value | Notes |
 |---|---|---|
 | `given` | a non-empty list of steps: texts, each optionally followed by a table | Optional. What holds before `when`, in order. A table belongs to the step before it (`P120`). |
-| `when` | non-blank text | The condition. Required (`P113`, `P114`). |
-| `then` | non-blank text | What must happen. Required. |
+| `when` | non-blank text, or a non-empty list of them, one per step | The condition. Required (`P113`, `P114`). |
+| `then` | non-blank text, or a non-empty list of them, one per step | What must happen. Required. |
 | `verify` | a non-empty list of distinct declared method names, unquoted: `[unit, flow]` | Every listed method is required. Required (`P113`, `P119`). |
 | `examples` | a table: a header row and at least one more | Optional. Each `<name>` in `when`, `then` or `given` names one of its columns (`P122`); the rule holds for every row. Without `examples`, `<name>` is plain text. |
 | `rests on` | a non-empty list of distinct quoted ADR ids, local or `component/id` | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends on` (`P091`). |
@@ -497,7 +600,7 @@ A property (§4 `runner` settings, §5 rules) is `<name>: <value>`. A value is o
 | List | `[a, b, …]` of any of these, nested or empty | `[unit, flow]`, `["hold-payments"]` |
 
 Anything else is `P110`. A value of the wrong kind for its property is `P114` for `when` and `then`,
-which take text, and `P119` for `verify`, which takes bare names: a quoted method name is not a name. Value kinds are never
+which take text or a list of texts, and `P119` for `verify`, which takes bare names: a quoted method name is not a name. Value kinds are never
 guessed: `"unit"` and `unit` are different values. There is no expression language.
 
 ## 8. Namespaces and resolution
@@ -733,28 +836,28 @@ before anything ran:
 
 ```text
 untested missing checkout/shipping-price [unit]
-                 examples/shop/specs/checkout.probata:19
+                 examples/shop/specs/checkout.feature:16
 test     missing checkout/shipping-price/heavy-parcels [unit]
                  tests/shipping_test.rs:3
 untested missing checkout/shipping-price/free-over-50 [unit]
-                 examples/shop/specs/checkout.probata:30
+                 examples/shop/specs/checkout.feature:24
 manual   advice  checkout/buyer-completes-purchase [manual]
-                 examples/shop/specs/checkout.probata:46
+                 examples/shop/specs/checkout.feature:4
                  the transaction closes and the held payment reaches the seller within one day
 untested missing checkout/refund-window [unit]
-                 examples/shop/specs/checkout.probata:53
+                 examples/shop/specs/checkout.feature:10
 test     missing checkout/Order/pay [unit]
                  tests/order_test.rs:3
 untested missing checkout/Order/ship [unit]
-                 examples/shop/specs/checkout.probata:40
+                 examples/shop/specs/checkout.toml:8
 untested missing checkout/Order/deliver [unit]
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.toml:9
 untested missing checkout/Order/cancel [unit]
-                 examples/shop/specs/checkout.probata:42
+                 examples/shop/specs/checkout.toml:10
 composition missing checkout/shipping-price
-                 checkout/shipping-price examples/shop/specs/checkout.probata:19
-                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.probata:30
-                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
+                 checkout/shipping-price examples/shop/specs/checkout.feature:16
+                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.feature:24
+                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.feature:20
 1 parent rules to review against their children
 
 pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method)
@@ -1141,7 +1244,7 @@ declaration, with the spec path as given on the command line.
   "schema": "probata.views/0",
   "components": [
     {
-      "id": "checkout", "files": ["…/checkout.probata"],
+      "id": "checkout", "files": ["…/checkout.feature", "…/checkout.toml"],
       "exempt": [ { "path": "BUILD.bazel", "source": { … } } ],
       "depends": ["app"],
       "rules": 4, "machines": 1, "decisions": 1
@@ -1432,6 +1535,25 @@ Codes are stable, and each appears once below. `P` codes are errors from `check`
 | `P141` | consumer or writer `x` of boundary `b` names no component | A consumer or writer given by name that is not a component; quote an outside consumer (§4). |
 | `P142` | `x` names no operation, event or data of a boundary | A `crosses` entry that names no crossing, or that is not a list of quoted references (§5). |
 
+### Gherkin and companion files (`G`)
+
+| Code | Meaning |
+|---|---|
+| `G001` | A `.feature` file is not Gherkin. |
+| `G002` | A feature's title has no letter or digit: its slug is the component's id. |
+| `G003` | Steps are not in the order `Given`, `When`, `Then`. |
+| `G004` | A `Background` outside a `Rule`. |
+| `G005` | A doc string in a step. |
+| `G006` | A table on a `When` or `Then`, with a cell that holds `|`, or an `Examples` with no table. |
+| `G007` | A scenario with more than one `Examples`. |
+| `G008` | A `Background` with `When` or `Then` steps. |
+| `G009` | A description line `Key: value` with no value. |
+| `G010` | A TOML file that does not parse. |
+| `G011` | A table or key `probata.toml` or a component's TOML file does not hold, or one with a bad value. |
+| `G012` | A bad ADR: no front matter, an unknown key, or no component to belong to. |
+| `G013` | A scenario or `Rule` whose title has no letter or digit. |
+| `G014` | A component's TOML file with no `.feature` of its name beside it, given to the reader directly. |
+
 ### Warnings (`W`)
 
 | Code | Message (abridged) | Meaning |
@@ -1475,7 +1597,7 @@ events, the tests that cite them and the runners that run those tests, with ever
   "components": [
     { "id": "checkout", "depends": [],
       "exempt": ["BUILD.bazel"],
-      "source": { "file": "examples/shop/specs/checkout.probata", "line": 1 } }
+      "source": { "file": "examples/shop/specs/checkout.feature", "line": 1 } }
   ],
   "rules": [
     {
@@ -1486,7 +1608,7 @@ events, the tests that cite them and the runners that run those tests, with ever
       "rests_on": [],
       "properties": { "when": "the parcel weighs more than 30 kg", "then": "shipping costs 12 €", "verify": ["unit"] },
       "implementation_files": ["src/checkout/shipping.rs"],
-      "source": { "file": "examples/shop/specs/checkout.probata", "line": 24 },
+      "source": { "file": "examples/shop/specs/checkout.feature", "line": 20 },
       "tests": ["tests/shipping_test.rs"],
       "state": "not-verified",                       // passed, failed, stale, not-verified, manual, or null
       "why": "unit test missing"

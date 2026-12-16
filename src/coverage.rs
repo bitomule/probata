@@ -291,7 +291,7 @@ fn resolve(model: &Model, r: &str) -> Result<(), String> {
 /// A counted file's text, where marks are looked for: not a spec, not binary, not over 4 MiB
 /// (not code a spec answers for), and readable.
 fn markable_text(root: &Path, f: &str) -> Option<String> {
-    if f.ends_with(".probata") {
+    if crate::is_spec_name(f) {
         return None;
     }
     let bytes = crate::folder::read(root, f).ok()?;
@@ -304,7 +304,7 @@ fn markable_text(root: &Path, f: &str) -> Option<String> {
 /// The marks of one counted file, unresolved, as `report` scans them; `None` when it cannot be
 /// read.
 fn scan_file(root: &Path, f: &str) -> Option<Vec<Mark>> {
-    if f.ends_with(".probata") {
+    if crate::is_spec_name(f) {
         return Some(vec![]);
     }
     let bytes = crate::folder::read(root, f).ok()?;
@@ -348,7 +348,13 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
     // Marks in every text file that counts except the specs themselves.
     let mut marks = vec![];
     let mut file_rows = vec![];
+    // The TOML and Markdown files of a component are specs too, though their names do not say so.
+    let spec_paths: std::collections::BTreeSet<std::path::PathBuf> = model.components.values().flat_map(|c| &c.files).chain(&model.project_files).filter_map(|f| Path::new(f).canonicalize().ok()).collect();
+    let is_companion = |f: &str| crate::candidate(Path::new(f)) && !crate::is_spec_name(f) && root.join(f).canonicalize().is_ok_and(|p| spec_paths.contains(&p));
     for f in &files {
+        if is_companion(f) {
+            continue;
+        }
         let Some(text) = markable_text(root, f) else { continue };
         // An exempt file answers to no spec, so it cites none either: its `spec:` lines are quoted
         // text (documentation, another workspace's tests, test fixtures), not marks.

@@ -45,6 +45,10 @@ A production file can carry a standalone comment such as
 what should be rechecked. Only the second can supply test evidence.
 Use `probata context --json path/to/file` to inspect impact.
 
+A component can also be written as Gherkin: a `.feature` file, with a `probata.toml` for methods
+and a `<name>.toml` for what a feature has no place for. Both formats live in one project and give
+one model; see the [Gherkin pilot](docs/gherkin-pilot.md).
+
 ## Validate Probata's own specs
 
 At the repository root run `probata validate`. It discovers [the specs](specs/),
@@ -77,28 +81,28 @@ probata validate --root examples/shop       # runs what a runner can, lists what
 
 ```text
 untested missing checkout/shipping-price [unit]
-                 examples/shop/specs/checkout.probata:19
+                 examples/shop/specs/checkout.feature:16
 test     missing checkout/shipping-price/heavy-parcels [unit]
                  tests/shipping_test.rs:3
 untested missing checkout/shipping-price/free-over-50 [unit]
-                 examples/shop/specs/checkout.probata:30
+                 examples/shop/specs/checkout.feature:24
 manual   advice  checkout/buyer-completes-purchase [manual]
-                 examples/shop/specs/checkout.probata:46
+                 examples/shop/specs/checkout.feature:4
                  the transaction closes and the held payment reaches the seller within one day
 untested missing checkout/refund-window [unit]
-                 examples/shop/specs/checkout.probata:53
+                 examples/shop/specs/checkout.feature:10
 test     missing checkout/Order/pay [unit]
                  tests/order_test.rs:3
 untested missing checkout/Order/ship [unit]
-                 examples/shop/specs/checkout.probata:40
+                 examples/shop/specs/checkout.toml:8
 untested missing checkout/Order/deliver [unit]
-                 examples/shop/specs/checkout.probata:41
+                 examples/shop/specs/checkout.toml:9
 untested missing checkout/Order/cancel [unit]
-                 examples/shop/specs/checkout.probata:42
+                 examples/shop/specs/checkout.toml:10
 composition missing checkout/shipping-price
-                 checkout/shipping-price examples/shop/specs/checkout.probata:19
-                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.probata:30
-                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
+                 checkout/shipping-price examples/shop/specs/checkout.feature:16
+                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.feature:24
+                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.feature:20
 1 parent rules to review against their children
 
 pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method)
@@ -152,11 +156,11 @@ recorded. What is left is the author's:
 
 ```text
 untested missing checkout/shipping-price [unit]
-                 examples/shop/specs/checkout.probata:19
+                 examples/shop/specs/checkout.feature:16
 untested missing checkout/refund-window [unit]
-                 examples/shop/specs/checkout.probata:53
+                 examples/shop/specs/checkout.feature:10
 untested missing checkout/Order/ship [unit]
-                 examples/shop/specs/checkout.probata:40
+                 examples/shop/specs/checkout.toml:8
 …
 ```
 
@@ -182,7 +186,7 @@ Now break something and watch:
   incremental. Run
   `validate`: the shipping checks fail and no pass is written for them. Put `12.0` back and
   `validate` lists only the untested items again, without running anything;
-- in VS Code, open `examples/shop/specs/checkout.probata` and type `verfy` instead of `verify`:
+- in VS Code, open `specs/language.probata` and type `verfy` instead of `verify`:
   it is underlined, and completion offers the properties of a rule;
 - hover a rule, Cmd+click a `[[reference]]`, save a messy file and see it formatted.
 

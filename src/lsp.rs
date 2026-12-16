@@ -219,7 +219,8 @@ fn describe(model: &Model, comp: &str, name: &str) -> Option<(String, Loc)> {
         md.push_str(&r.title);
         let props = probata::rules::props_json(&r.props);
         for key in ["when", "then"] {
-            if let Some(value) = props[key].as_str() {
+            let value = probata::rules::step_text(&props, key);
+            if !value.is_empty() {
                 md.push_str(&format!("\n\n**{key}** {value}"));
             }
         }

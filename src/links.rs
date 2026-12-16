@@ -335,7 +335,7 @@ mod tests {
             for (i, _) in text.match_indices('"') {
                 let code = text.get(i + 1..i + 5).unwrap_or_default();
                 let tail = text.get(i + 5..i + 6).unwrap_or_default();
-                if tail == "\"" && code.starts_with(['P', 'W', 'C']) && code[1..].chars().all(|c| c.is_ascii_digit()) {
+                if tail == "\"" && code.starts_with(['P', 'W', 'C', 'G']) && code[1..].chars().all(|c| c.is_ascii_digit()) {
                     in_src.insert(code.to_string());
                 }
             }

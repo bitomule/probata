@@ -46,6 +46,9 @@ pub struct Model {
     pub judged: BTreeMap<String, Judging>,
     #[serde(skip)]
     pub packages: BTreeMap<String,crate::methods::package::Package>,
+    /// The `probata.toml` files read: specs that belong to no component.
+    #[serde(skip)]
+    pub project_files: Vec<String>,
     pub components: BTreeMap<String, Component>,
 }
 
@@ -202,7 +205,7 @@ pub fn is_kebab(s: &str) -> bool {
         && !s.contains("--")
 }
 
-fn is_type_name(s: &str) -> bool {
+pub(crate) fn is_type_name(s: &str) -> bool {
     matches!(s.chars().next(), Some('A'..='Z')) && s.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
@@ -210,7 +213,7 @@ fn is_type_name(s: &str) -> bool {
 pub struct Builder<'a> {
     pub model: &'a mut Model,
     pub diags: Vec<Diagnostic>,
-    file: String,
+    pub(crate) file: String,
 }
 
 fn word(t: Option<&Token>) -> Option<&str> {
@@ -232,17 +235,17 @@ impl<'a> Builder<'a> {
         Self { model, diags: Vec::new(), file: file.to_string() }
     }
 
-    fn loc(&self, s: &Stmt) -> Loc {
+    pub(crate) fn loc(&self, s: &Stmt) -> Loc {
         Loc { file: self.file.clone(), line: s.pos.line }
     }
 
-    fn err(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>) {
+    pub(crate) fn err(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>) {
         let mut d = Diagnostic::error(pos, code, msg);
         d.file = self.file.clone();
         self.diags.push(d);
     }
 
-    fn warn(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>) {
+    pub(crate) fn warn(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>) {
         let mut d = Diagnostic::warning(pos, code, msg);
         d.file = self.file.clone();
         self.diags.push(d);
@@ -298,13 +301,7 @@ impl<'a> Builder<'a> {
                 return;
             }
         };
-        let file_name = self.file.clone();
-        let mut comp = std::mem::take(self.model.components.entry(comp_id.clone()).or_default());
-        if comp.loc.is_none() {
-            comp.loc = Some(Loc { file: file_name.clone(), line: first.pos.line });
-        }
-        comp.id = comp_id;
-        comp.files.push(file_name);
+        let mut comp = self.open_component(&comp_id, first.pos.line);
         // `component id { … }`: the block holds exemptions and dependencies.
         for s in first.body.iter().flatten() {
             match s.keyword() {
@@ -315,10 +312,27 @@ impl<'a> Builder<'a> {
         for s in stmts {
             self.top(&mut comp, s);
         }
+        self.close_component(comp);
+    }
+
+    /// Takes the component `id` out of the model to add this file's facts to it, as the first
+    /// declaration of its file at `line`. `close_component` puts it back.
+    pub(crate) fn open_component(&mut self, id: &str, line: u32) -> Component {
+        let file_name = self.file.clone();
+        let mut comp = std::mem::take(self.model.components.entry(id.to_string()).or_default());
+        if comp.loc.is_none() {
+            comp.loc = Some(Loc { file: file_name.clone(), line });
+        }
+        comp.id = id.to_string();
+        comp.files.push(file_name);
+        comp
+    }
+
+    pub(crate) fn close_component(&mut self, comp: Component) {
         self.model.components.insert(comp.id.clone(), comp);
     }
 
-    fn top(&mut self, comp: &mut Component, s: &Stmt) {
+    pub(crate) fn top(&mut self, comp: &mut Component, s: &Stmt) {
         match s.keyword() {
             Some("component") => self.err(s.pos, "P021", "one `component` per file, on its first line"),
             Some(k @ ("owns" | "scope" | "regenerates")) => self.err(s.pos, "P016", format!("`{k}` is gone: write `implements: <component>` in the files that implement it")),
@@ -432,7 +446,7 @@ impl<'a> Builder<'a> {
     }
 
     /// Property entries → properties (a typed rule's body, an extension's settings).
-    fn props(&mut self, items: &[syntax::Item], what: &str) -> Vec<crate::rules::Prop> {
+    pub(crate) fn props(&mut self, items: &[syntax::Item], what: &str) -> Vec<crate::rules::Prop> {
         use crate::rules::{Prop, parse_value};
         let mut out: Vec<Prop> = vec![];
         for it in items {
@@ -464,6 +478,12 @@ impl<'a> Builder<'a> {
             return None;
         }
         let props = self.props(s.props.as_deref().unwrap_or_default(), &format!("rule `{id}`"));
+        let has_children = s.body.iter().flatten().any(|x| x.keyword() == Some("rule"));
+        Some(self.rule(component, id, title.clone(), props, has_children, self.loc(s)))
+    }
+
+    /// A rule from its title's slug and its properties: reads its `rests on` links.
+    pub(crate) fn rule(&mut self, component: &str, id: String, title: String, props: Vec<crate::rules::Prop>, has_children: bool, loc: Loc) -> Rule {
         let mut rests_on: Vec<Link> = vec![];
         use crate::rules::PValue;
         for prop in props.iter().filter(|p| p.name == "rests on") {
@@ -486,15 +506,7 @@ impl<'a> Builder<'a> {
                 _ => self.err(pos, "P096", "rests on expects a nonempty list of quoted decision identifiers"),
             }
         }
-        Some(Rule {
-            parent: None,
-            has_children: s.body.iter().flatten().any(|x|x.keyword()==Some("rule")),
-            id,
-            rests_on,
-            title: title.clone(),
-            props,
-            loc: self.loc(s),
-        })
+        Rule { parent: None, has_children, id, rests_on, title, props, loc }
     }
 
     /// A rule and the rules inside it. A child's id is its parent's id, `/`, and its own slug.
@@ -561,10 +573,23 @@ impl<'a> Builder<'a> {
                 _ => self.err(item.pos, "P094", "an ADR holds title, body and optional supersedes as text"),
             }
         }
-        if d.title.trim().is_empty() || d.body.trim().is_empty() {
-            self.err(s.pos, "P094", format!("ADR `{id}` requires a nonblank title and body"));
-        }
+        self.check_decision(&d, s.pos);
         Some(d)
+    }
+
+    /// An ADR needs a nonblank title and body.
+    pub(crate) fn check_decision(&mut self, d: &Decision, pos: Pos) {
+        if d.title.trim().is_empty() || d.body.trim().is_empty() {
+            self.err(pos, "P094", format!("ADR `{}` requires a nonblank title and body", d.id));
+        }
+    }
+
+    /// A `supersedes` target: `decision` or `component/decision`, as `component/decision`.
+    pub(crate) fn supersedes_link(target: &str, component: &str, line: u32) -> Option<Link> {
+        (target.split('/').count() <= 2 && target.split('/').all(is_kebab)).then(|| {
+            let path = if target.contains('/') { target.to_string() } else { format!("{component}/{target}") };
+            Link { path, line }
+        })
     }
 
     fn machine(&mut self, s: &Stmt) -> Option<Machine> {
@@ -649,11 +674,16 @@ impl<'a> Builder<'a> {
                 _ => self.err(c.pos, "P062", "a transition is `event: from -> to;`"),
             }
         }
-        // Semantic checks.
-        let Some(sp) = states_pos else {
-            self.err(s.pos, "P064", format!("machine `{id}` needs `states …;`"));
-            return Some(m);
-        };
+        match states_pos {
+            Some(sp) => self.check_machine(&m, sp),
+            None => self.err(s.pos, "P064", format!("machine `{id}` needs `states …;`")),
+        }
+        Some(m)
+    }
+
+    /// The checks of a machine's states and transitions; `sp` is where its states are declared.
+    pub(crate) fn check_machine(&mut self, m: &Machine, sp: Pos) {
+        let id = &m.id;
         let known: BTreeSet<&str> = m.states.iter().map(|s| s.id.as_str()).collect();
         if !m.states.iter().any(|s| s.initial) {
             self.err(sp, "P065", format!("machine `{id}` has no initial state: mark one with `*`"));
@@ -705,7 +735,6 @@ impl<'a> Builder<'a> {
             let pos = Pos { line, col: 1 };
             if is_err { self.err(pos, code, msg) } else { self.warn(pos, code, msg) }
         }
-        Some(m)
     }
 }
 

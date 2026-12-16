@@ -86,15 +86,13 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>
     let listed = String::from_utf8_lossy(&listed);
     let mut wanted: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
     let mut specs: Vec<(PathBuf, String)> = vec![];
-    for full in listed.split('\0').filter(|n| n.ends_with(".probata")) {
+    for full in listed.split('\0').filter(|n| crate::candidate(Path::new(n))) {
         let Some((as_given, below)) = given.iter().find_map(|(p, inside)| Path::new(full).strip_prefix(inside).ok().map(|below| (p, below))) else { continue };
         wanted.insert(full.to_string(), None);
-        if full.ends_with(".probata") {
-            let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
-            if !skipped {
-                let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
-                specs.push((name, full.to_string()));
-            }
+        let skipped = below.parent().into_iter().flat_map(|d| d.components()).any(|c| crate::skipped_dir(c.as_os_str()));
+        if !skipped {
+            let name = if below.as_os_str().is_empty() { as_given.clone() } else { as_given.join(below) };
+            specs.push((name, full.to_string()));
         }
     }
     let request: String = wanted.keys().map(|n| format!("{commit}:{n}\n")).collect();

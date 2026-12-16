@@ -225,8 +225,13 @@ fn check_steps(r: &Rule, out: &mut Vec<Diagnostic>) {
         Some(_) => err(out, file, line("given"), "P120", "`given` is a list of steps: `given: [\"…\", \"…\"]`".into()),
     }
     for key in ["when", "then"] {
-        if let Some(PValue::Text(t)) = prop(r, key) {
-            texts.push(t);
+        match prop(r, key) {
+            Some(PValue::Text(t)) => texts.push(t),
+            Some(PValue::List(items)) => texts.extend(items.iter().filter_map(|i| match i {
+                PValue::Text(t) => Some(t.as_str()),
+                _ => None,
+            })),
+            _ => {}
         }
     }
     let columns: Vec<String> = match prop(r, "examples") {
@@ -371,6 +376,15 @@ pub fn texts(r: &Rule, name: &str) -> Vec<String> {
     }
 }
 
+/// A `when` or `then` as one text: the steps of a list, one per line.
+pub fn step_text(props: &Value, key: &str) -> String {
+    match &props[key] {
+        Value::String(s) => s.clone(),
+        Value::Array(steps) => steps.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
 impl Rule {
     /// The methods the rule lists in `verify`; none for a parent that only groups its children.
     pub fn methods(&self) -> Option<impl Iterator<Item = &str>> {
@@ -394,6 +408,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
     for p in &r.props {
         match (p.name.as_str(), &p.value) {
             ("when" | "then", PValue::Text(s)) if !s.trim().is_empty() => {}
+            ("when" | "then", PValue::List(steps)) if !steps.is_empty() && steps.iter().all(|i| matches!(i, PValue::Text(t) if !t.trim().is_empty())) => {}
             ("rests on" | "given" | "examples" | "crosses", _) => {}
             ("criteria" | "evidence", PValue::List(items)) if !items.is_empty() && items.iter().all(|i| matches!(i, PValue::Text(t) if !t.trim().is_empty())) => {
                 if p.name == "evidence" {
@@ -408,7 +423,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
             ("assets", _) => err(out, file, p.line, "P126", "assets needs a non-empty list of paths or globs relative to the root, without `..`".into()),
             ("criteria", _) => err(out, file, p.line, "P123", "criteria needs a non-empty list of texts: what the judge checks".into()),
             ("evidence", _) => err(out, file, p.line, "P124", "evidence needs a non-empty list of file paths or patterns relative to the root".into()),
-            ("when" | "then", _) => err(out, file, p.line, "P114", format!("`{}` needs non-empty text", p.name)),
+            ("when" | "then", _) => err(out, file, p.line, "P114", format!("`{}` needs non-empty text, or a list of them: one per step", p.name)),
             ("verify", PValue::List(names)) if !names.is_empty() => {
                 let mut seen = std::collections::BTreeSet::new();
                 for name in names {
@@ -596,5 +611,17 @@ rule "Shipping" {
         let found = |machine: &str| crate::analyze(&[("x.probata".into(), spec(machine))]).1.iter().filter(|d| d.code == "P127").map(|d| format!("{}@{}", d.code, d.pos.line)).collect::<Vec<_>>();
         assert_eq!(found("Order"), ["P127@17"]);
         assert!(found("Basket").is_empty());
+    }
+
+    // spec: language/a-rule-s-when-and-then-may-be-lists-of-steps [unit]
+    #[test]
+    fn when_and_then_may_be_lists_of_steps() {
+        let rule = |when: &str, then: &str| format!("component x;\n\nmethod unit;\n\nrule \"R\" {{\n  given: [\"a basket\"]\n  when: {when}\n  then: {then}\n  verify: [unit]\n  examples: \"\"\"\n    | kg |\n    | 31 |\n  \"\"\"\n}}\n");
+        let codes = |src: String| crate::analyze(&[("x.probata".into(), src)]).1.iter().map(|d| format!("{}@{}", d.code, d.pos.line)).collect::<Vec<_>>();
+        assert_eq!(codes(rule("[\"it weighs <kg> kg\", \"it is boxed\"]", "[\"shipping costs 12\", \"a label is printed\"]")), Vec::<String>::new());
+        assert_eq!(codes(rule("[]", "\"x\"")), ["P114@7"]);
+        assert_eq!(codes(rule("[\"a\", \"\"]", "\"x\"")), ["P114@7"]);
+        assert_eq!(codes(rule("[\"a\", 3]", "\"x\"")), ["P114@7"]);
+        assert_eq!(codes(rule("[\"it weighs <kilos> kg\"]", "\"x\"")), ["P122@10"]);
     }
 }

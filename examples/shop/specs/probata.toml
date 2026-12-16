@@ -1,0 +1,4 @@
+[method.unit]
+uses = "bazel/test"
+
+[method.manual]

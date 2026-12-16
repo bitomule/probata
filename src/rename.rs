@@ -52,6 +52,9 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
                 return Err(format!("`{to}` is already a rule"));
             }
             let file = Path::new(&rule.loc.file);
+            if crate::Kind::of(&rule.loc.file) != crate::Kind::Probata {
+                return Err(format!("`{from}` is written in {}: retitle it there, then give the new reference without --title", rule.loc.file));
+            }
             let text = writes.read(file)?;
             writes.put(file, file.display().to_string(), retitled(&text, file, rule.loc.line, &title)?);
             to
@@ -70,7 +73,8 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
     let mut moves = vec![];
     if to != from {
         moves = ledger_moves(root, from, &to)?;
-        for spec in specs {
+        // The references in `.feature` and TOML files are not rewritten: they are not `.probata`.
+        for spec in specs.iter().filter(|s| crate::Kind::of(&s.to_string_lossy()) == crate::Kind::Probata) {
             let text = writes.read(spec)?;
             let here = component_of(&text);
             let new = rewrite_references(&text, here.as_deref(), from, &to);
@@ -79,7 +83,7 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
             }
         }
         let exempt: Vec<_> = model.components.values().flat_map(|c| &c.exempt).collect();
-        for f in files.iter().filter(|f| !f.ends_with(".probata") && !exempt.iter().any(|e| crate::coverage::path_matches(&e.path, f))) {
+        for f in files.iter().filter(|f| !crate::is_spec_name(f) && !exempt.iter().any(|e| crate::coverage::path_matches(&e.path, f))) {
             let path = root.join(f);
             let Ok(bytes) = std::fs::read(&path) else { continue };
             if crate::folder::is_binary(&bytes) {

@@ -21,9 +21,11 @@ rust_library(
     version = "0.4.3",
     deps = [
         "@crates//:blake3",
+        "@crates//:gherkin",
         "@crates//:ignore",
         "@crates//:serde",
         "@crates//:serde_json",
+        "@crates//:toml",
     ],
 )
 
@@ -51,9 +53,9 @@ rust_binary(
 rust_test(
     name = "probata_test",
     size = "small",
-    compile_data = ["docs/reference.md"] + glob(["docs/contracts/conformance/*.json"]),
+    compile_data = ["docs/reference.md", "specs/ledger.feature", "specs/methods.probata", "//examples/shop:specs"] + glob(["docs/contracts/conformance/*.json", "corpus/gherkin-pilot/**"]),
     crate = ":lib",
-    data = glob(["examples/**/*.probata", "src/**/*.rs", "docs/contracts/conformance/*.json"], allow_empty = True) + [
+    data = glob(["examples/**/*.probata", "specs/*.probata", "corpus/gherkin-pilot/**", "src/**/*.rs", "docs/contracts/conformance/*.json"], allow_empty = True) + [
         "docs/contracts/runtime.md",
         "docs/reference.md",
         "//examples/shop:specs",

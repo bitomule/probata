@@ -43,3 +43,45 @@ rule "Authors can reuse methods across files and find naming mistakes" {
     verify: [cli]
   }
 }
+
+rule "A feature file is a component and its scenarios are rules" {
+  when: "A folder holds a `.feature` file"
+  then: "Read its `Feature` as a component whose id is the slug of its title, each `Scenario`, `Example` or `Scenario Outline` as a rule whose id is the slug of its title, and each `Rule` as a parent that groups the scenarios under it, whose `Background` is its `given`. `Given` steps are `given`, a data table after the step it belongs to; one `When` or `Then` step is a text and several are a list; an `Examples` table is `examples`. The keywords come in the language of the file's `# language:` line. The result is the model a `.probata` file with the same rules gives."
+  verify: [unit]
+}
+
+rule "Tags name the methods that verify a rule" {
+  when: "A feature, a rule or a scenario carries tags"
+  then: "The tags that name a declared method are the scenario's `verify`, in the order of the feature, the rule and the scenario, each once; any other tag is not Probata's and is ignored. A scenario none of whose tags names a method has no `verify`: P113."
+  verify: [unit]
+}
+
+rule "A description carries what Gherkin has no syntax for" {
+  when: "The description of a scenario or a rule has lines written `Key: value`"
+  then: "`Rests on`, `Criteria`, `Crosses`, `Assets` and `Evidence` give the property of that name, one item of its list per line. A rule's description may also give `When:` and `Then:`, the contract of the parent itself, since Gherkin gives a `Rule` no steps. Any other line is prose."
+  verify: [unit]
+}
+
+rule "A feature that says what Gherkin cannot is reported with its line" {
+  when: "A `.feature` file is not Gherkin, has a background outside a rule, steps out of the order given, when, then, a doc string, or a table where it cannot go"
+  then: "Report G001 for a file that is not Gherkin, G004 for a feature's background, G003 for steps out of order, G005 for a doc string and G006 for a table that cannot be one, each at its line of the file."
+  verify: [unit]
+}
+
+rule "A project file and a component file hold what a feature has no place for" {
+  when: "A folder holds a `probata.toml`, a `<name>.toml` beside `<name>.feature`, or an `adr/<id>.md`"
+  then: "`probata.toml` declares the project's methods and runners; the component file declares its `depends`, `exempt`, terms, boundaries and machines, in the order written; an ADR is Markdown with `title`, `supersedes` and `component` in its front matter, and belongs to the one feature beside its `adr` folder. A TOML or Markdown file that has no feature to belong to is not read. A mistake is G010 to G014 at its line of the file."
+  verify: [unit]
+}
+
+rule "A converted spec is the same model with the same fingerprints" {
+  when: "A component written as `.probata` is written again as a `.feature` with its TOML and Markdown files"
+  then: "Both give the same model, the same views without positions and the same fingerprint for every rule, decision and event, so every pass the ledger holds stays valid and nothing runs again. The two formats live together in one project."
+  verify: [unit]
+}
+
+rule "A rule's when and then may be lists of steps" {
+  when: "A rule's `when` or `then` is a list of texts, one per step"
+  then: "Accept it as the text of a single step is accepted: each step is a nonblank text, and the placeholders of `examples` may be used in any of them. An empty list, or a step that is not text, is P114."
+  verify: [unit]
+}

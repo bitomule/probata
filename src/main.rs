@@ -171,7 +171,7 @@ fn cmd_fmt(args: &[String]) -> ExitCode {
     let rest: Vec<PathBuf> = args.iter().filter(|a| *a != "--check").map(PathBuf::from).collect();
     let rest = if rest.is_empty() { vec![default_specs(Path::new("."))] } else { rest };
     let (mut changed, mut failed) = (0, 0);
-    for f in spec_files(&rest) {
+    for f in spec_files(&rest).into_iter().filter(|f| probata::Kind::of(&f.to_string_lossy()) == probata::Kind::Probata) {
         let Ok(src) = std::fs::read_to_string(&f) else {
             eprintln!("{}: cannot read", f.display());
             failed += 1;

@@ -168,9 +168,9 @@ mod tests {
     // spec: formatting/checking-leaves-files-untouched-and-formatting-twice-gives-the-same-result/formatting-is-stable [unit]
     fn idempotent_and_meaning_preserving_on_examples() {
         // Relative to the working directory: the package root under Bazel's runfiles.
-        let dir = std::path::PathBuf::from("examples");
+        let dirs = ["examples", "specs", "corpus/gherkin-pilot"].map(std::path::PathBuf::from);
         let mut n = 0;
-        for f in crate::spec_files(&[dir]) {
+        for f in crate::spec_files(&dirs).into_iter().filter(|f| crate::Kind::of(&f.to_string_lossy()) == crate::Kind::Probata) {
             let src = std::fs::read_to_string(&f).unwrap();
             let once = fmt(&src);
             assert_eq!(fmt(&once), once, "not idempotent: {}", f.display());
