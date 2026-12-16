@@ -38,9 +38,12 @@ usage:
                                 give a rule a new title, or, after moving it in its spec, its new reference;
                                 rewrites the marks and [[references]] to it and its children and moves their
                                 ledger files, so what passed stays passed
-  probata judge <c/rule> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT
-  probata judge <c/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT
+  probata judge <c/rule> <met|unmet> --kind composition --reasoning TEXT --nearest-wrong TEXT [--json]
+  probata judge <c/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json]
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
+  probata judge <c/rule> <met|unmet> --kind adequate --reasoning TEXT --nearest-wrong TEXT [--json]
+                                check on demand that a rule's passing tests really check it: prints the verdict,
+                                its fingerprint and what was read, records nothing (exit 1 when unmet)
   probata status [specs…] [--root dir] [--json] [--strict]
                                 every rule as passed, failed, stale or not verified, from the ledger
   probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
@@ -342,10 +345,10 @@ fn root_and_specs(opts: &[(String, String)], pos: &[String]) -> (PathBuf, Vec<Pa
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
-    let (opts, _, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &[]);
+    let (opts, on, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &["--json"]);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
-        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method <name> --by agent|person) --reasoning \"…\" [--root dir] [specs…]");
+        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method <name> --by agent|person) --reasoning \"…\" [--json] [--root dir] [specs…]");
         return ExitCode::from(2);
     };
     let (root, specs) = root_and_specs(&opts, specs);
@@ -363,9 +366,17 @@ fn cmd_judge(args: &[String]) -> ExitCode {
         by: get("--by"),
     };
     match ws.judge(&root, &a) {
-        Ok(p) => {
-            println!("judged {reference} {} {verdict}: {}", a.kind, p.display());
-            ExitCode::SUCCESS
+        Ok(j) => {
+            if on.iter().any(|o| o == "--json") {
+                println!("{}", serde_json::json!(j));
+            } else if let Some(p) = &j.recorded {
+                println!("judged {reference} {} {verdict}: {}", a.kind, p.display());
+            } else {
+                println!("judged {reference} adequate {verdict} at {} (on demand: nothing recorded)", j.fingerprint);
+                for r in &j.read { println!("  read {r}"); }
+            }
+            // An adequate review is a check: it fails when the evidence does not prove the rule.
+            if j.recorded.is_none() && j.verdict == "unmet" { ExitCode::FAILURE } else { ExitCode::SUCCESS }
         }
         Err(e) => {
             eprintln!("not judged: {e}");
@@ -427,7 +438,10 @@ fn cmd_validate(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let probata::Validated { runs: ran, items } = validated;
+    let probata::Validated { runs: ran, items, retired } = validated;
+    for r in &retired {
+        eprintln!("removed {r}: adequate reviews are made on demand and no longer recorded");
+    }
     failed |= ran.iter().any(|r| !r.passed);
     if !json {
         for r in &ran {
@@ -449,8 +463,8 @@ fn cmd_validate(args: &[String]) -> ExitCode {
                 0 => String::new(),
                 k => format!("{k} linked without a runner, "),
             };
-            println!("\npending: {} untested (its author writes the test), {linked}{} checks to run (probata validate), {} judgments to make (probata judge --method), {} adequate to judge (probata judge)",
-                n("untested"), n("test"), n("judgment"), n("adequate"));
+            println!("\npending: {} untested (its author writes the test), {linked}{} checks to run (probata validate), {} judgments to make (probata judge --method)",
+                n("untested"), n("test"), n("judgment"));
         }
     }
     if pending || failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }

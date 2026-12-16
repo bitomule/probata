@@ -1,6 +1,6 @@
 ---
 name: probata-validation
-description: Validate a change against Probata specs as an independent reviewer. Use when asked to assess coverage or evidence, before a pull request involving specs, or when probata validate reports pending items. Run pending checks, inspect what they prove together, record judgements and report manual reminders.
+description: Validate a change against Probata specs as an independent reviewer. Use when asked to assess coverage or evidence, before a pull request involving specs, or when probata validate reports pending items. Run pending checks, record judgements, review on demand whether tests prove a rule, and report manual reminders.
 ---
 
 # Validate work against its specs
@@ -20,12 +20,11 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 | `test` | Run pending work as described below. |
 | `judgment` | A check that a person or an agent makes instead of a test. Judge it as described below once its `read` list names no missing file. |
 | `composition` | Read the parent and all direct child contracts. Identify any missing promise. A green child test alone cannot establish composition. |
-| `adequate` | Review whether the linked evidence proves the rule or machine event. |
 | `manual` | Relay the reminder and its acceptance condition to the person. No verdict or ledger entry is required. Report it even when validation is clean. |
 
 ## Run pending tests
 
-`probata validate` runs the pending checks itself; when some are left, run it once more for the selected scope and wait for completion. Runners may batch checks. Use `probata validate --all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Method rules can cause exit 1 even when all tests passed because an adequacy review is still pending. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
+`probata validate` runs the pending checks itself; when some are left, run it once more for the selected scope and wait for completion. Runners may batch checks. Use `probata validate --all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
 
 ## Record judgments
 
@@ -48,13 +47,13 @@ never counts as a test. Review each parent against its direct children.
 probata judge <reference> <met|unmet> --kind composition --reasoning "<which child covers each promise>" --nearest-wrong "<plausible omission>"
 ```
 
-## Review adequacy
+## Review adequacy on demand
 
-For each `adequate` item, read its full spec and every listed test, including the runner selection and the cited lines. For a rule with `verify: [unit, e2e]` wait until both methods pass. Assess the evidence together: whether the combined evidence of the required methods demonstrates the rule, whatever the project named them. The methods may complement each other. Record one judgement per rule, even if a suite covers many rules.
+Adequacy, whether a rule's passing tests really check it, is never a validation item and is never recorded: validation does not wait for it. Review it when you are asked to check a specific rule or machine event. `probata context --component <id>` lists each rule's tests under `proof.evidence`. Read its full spec and every listed test, including the runner selection and the cited lines. For a rule with `verify: [unit, e2e]` wait until both methods pass: the review is refused before. Assess the evidence together: whether the combined evidence of the required methods demonstrates the rule, whatever the project named them. The methods may complement each other. Give one verdict per rule, even if one test target covers many rules.
 
 Check the trigger and outcome against assertions, boundaries and plausible counterexamples. A free-shipping test with a basket of €60 alone would accept free shipping for every basket. For a machine event inspect every source state, guard and destination.
 
-Use `met` if the evidence supports the entire obligation and `unmet` if a relevant error would pass undetected. Explain what you inspected and the nearest wrong behaviour still accepted, including any limit outside the rule's scope. Replace the placeholders below with the actual reference, verdict and findings.
+Use `met` if the evidence supports the entire obligation and `unmet` if a relevant error would pass undetected. Explain what you inspected and the nearest wrong behaviour still accepted, including any limit outside the rule's scope. Replace the placeholders below with the actual reference, verdict and findings. The command prints the verdict, the fingerprint it holds at and what was read, exits 1 when it is unmet, and writes nothing: put its output in your report.
 
 ```sh
 probata judge <component/rule|component/Machine/event> <met|unmet> --kind adequate \

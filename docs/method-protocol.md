@@ -23,11 +23,11 @@ rule "Protect checkout" {
 declaring `manual` can use it. It is reserved for reminders and cannot have a
 runner. Each other method can have one runner in the loaded project. It can
 live in a separate spec. For example, a project that already has a Makefile
-can use the [suite adapter](../extensions/suite/README.md).
+can write a small executable of its own that speaks this protocol and runs it.
 
 ```probata
 component testing;
-runner unit "extensions/suite/probata-suite" {
+runner unit "tools/probata-make" {
   command: ["make", "test-unit"]
   inputs: ["Makefile", "src/**"]
   timeout: "10min"
@@ -76,8 +76,8 @@ The host validates the whole plan before running a task in the group. Optional
 
 ```json
 {"protocol":"probata.methods/1","tasks":[
- {"id":"unit-suite","satisfies":["orders/protect-checkout[unit]"],
-  "inputs":["Makefile"],"payload":{"suite":"auth"}}]}
+ {"id":"unit-auth","satisfies":["orders/protect-checkout[unit]"],
+  "inputs":["Makefile"],"payload":{"target":"auth"}}]}
 ```
 
 ## Run
@@ -91,14 +91,14 @@ validate that the task still follows from its inputs before starting tools.
  "config":{"command":["make","test-unit"]},
  "checks":[{"id":"orders/protect-checkout[unit]","rule":"orders/protect-checkout",
  "files":["tests/auth.py"],"links":[{"file":"tests/auth.py","line":7}]}],
- "task":{"id":"unit-suite","satisfies":["orders/protect-checkout[unit]"],
- "inputs":["Makefile"],"payload":{"suite":"auth"}}}
+ "task":{"id":"unit-auth","satisfies":["orders/protect-checkout[unit]"],
+ "inputs":["Makefile"],"payload":{"target":"auth"}}}
 ```
 
 ```json
 {"protocol":"probata.methods/1","results":[
  {"id":"orders/protect-checkout[unit]","passed":true,
-  "detail":"auth suite passed","artifacts":["reports/auth.xml"]}]}
+  "detail":"auth tests passed","artifacts":["reports/auth.xml"]}]}
 ```
 
 A run request also carries `limits.execution`, the method's `timeout` in
@@ -133,16 +133,16 @@ the verdict. No video requirement follows from a method's name.
 A retry marks any previous completed result incomplete before resolving. Recheck
 the spec snapshot and recompute linked files and fingerprints after execution.
 If a checked input changed, withhold credit. Store one verdict per reported
-check. See [runtime](contracts/runtime.md) for fingerprints. Require all
-automated methods to pass before accepting a single adequacy judgement on
-the combined evidence. The unit test might prove denial and the flow test
-the return path. Neither a tool exit code nor a claimed link can supply this
-judgement. The client chooses who reviews and when.
+check. See [runtime](contracts/runtime.md) for fingerprints. A rule passes once
+all its automated methods pass. Whether their combined evidence proves it is an
+adequate review made on demand, refused before every method passes, printed and
+never recorded. The unit test might prove denial and the flow test the return
+path. Neither a tool exit code nor a claimed link can supply that verdict. The
+client chooses who reviews and when.
 
 Run `tools/protocol_test.sh /absolute/path/to/probata` for a standalone
 multi-method example, including invalid plans and two digest vectors. Use
 [the Bazel adapter](../extensions/bazel/README.md) for target-level evidence.
-Use the suite runner's JUnit mode when test-level identities are available.
 
 ## Selection and inputs
 
@@ -187,7 +187,7 @@ runner starts on import. Existing typed schemas can still require describe.
 The transport is an explicit trust boundary. Matching fingerprints establish
 input equivalence, not authenticity or recency. Accept reports only from a
 trusted job. A client must enforce provenance and choose which attempt to import.
-Standalone JUnit XML lacks Probata's input fingerprints. Use the Suite adapter
+Standalone JUnit XML lacks Probata's input fingerprints. Run `probata validate --report`
 inside the CI job to produce a bound report instead.
 
 ## Automatic delivery
@@ -226,7 +226,7 @@ files and current fingerprints remains with the host. A package's version,
 descriptor and commands are part of the fingerprint. Discovery uses a conservative
 scope of tracked project files outside .probata/ and excludes .probata specs,
 whose rule meanings are tracked separately. The optional selectors in the
-descriptor name build inputs that also affect adequacy review. A descriptor and
+descriptor name build inputs that also reopen the checks of the method. A descriptor and
 each capability may carry a `description`, which `probata extensions` shows.
 
 A `runner` for a method that uses a capability gives that capability its

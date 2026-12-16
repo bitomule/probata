@@ -18,7 +18,7 @@ SPEC = '''component shop;
 method unit;
 runner unit "runner" {
   inputs: ["project.cfg"]
-  targets: ["suite-a"]
+  targets: ["targets-a"]
 }
 
 rule "Charge" {
@@ -107,7 +107,7 @@ class Methods(unittest.TestCase):
         want={RULES[0]:['order.py'],RULES[1]:[]}
         self.assertEqual(files(),want)
         self.assertEqual(files(),want)
-        self.approved_baseline()
+        self.passed_baseline()
         prod.write_text('# implements: shop/charge\nprice = 2\n')
         self.assertEqual(self.pending(),{RULES[0]:'test'})
         view=json.loads(self.cli(0,'context','--json','order.py'))
@@ -149,14 +149,13 @@ class Methods(unittest.TestCase):
         self.assertFalse(rows[0]['reviews']['composition']['current'])
         self.assertEqual(rows[0]['composition'],'stale')
 
-    def approved_baseline(self):
-        self.cli(1, "validate")
-        self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
-        for rule in RULES:
-            self.cli(0, "judge", rule, "met", "--kind", "adequate",
-                     "--reasoning", "Synthetic review in an isolated workspace",
-                     "--nearest-wrong", "Repeated webhooks may duplicate the operation")
-        self.cli(0, "validate", "--list")
+    def clean(self):
+        report = json.loads(self.cli(0, "validate", "--list", "--json"))
+        self.assertEqual((report["status"], report["items"]), ("clean", []))
+
+    def passed_baseline(self):
+        self.cli(0, "validate")
+        self.clean()
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/only-requested-results-count [cli]
     def test_reject_foreign_and_duplicate_results(self):
@@ -164,12 +163,12 @@ class Methods(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.mode.write_text(mode)
                 self.cli(1, "validate")
-                self.assertEqual((self.root / "last-target").read_text(), "suite-a")
+                self.assertEqual((self.root / "last-target").read_text(), "targets-a")
                 self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/only-requested-results-count [cli]
     def test_omitted_result_cannot_reuse_previous_pass(self):
-        self.approved_baseline()
+        self.passed_baseline()
         self.mode.write_text("omit")
         self.cli(1, "validate", "--all")
         self.assertEqual(self.pending().get("shop/refund"), "test")
@@ -177,7 +176,7 @@ class Methods(unittest.TestCase):
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/verify-current-inputs [cli]
     def test_changed_rule_does_not_get_credit(self):
-        self.approved_baseline()
+        self.passed_baseline()
         self.mode.write_text("rewrite")
         self.cli(1, "validate", "--all")
         self.assertIn("Cancel the order", self.spec.read_text())
@@ -192,23 +191,23 @@ class Methods(unittest.TestCase):
         (self.root / "project.cfg").unlink()
         self.cli(2, "validate", "--list")
 
-    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/review-the-selected-tests [cli]
-    def test_target_change_requires_new_review(self):
-        self.approved_baseline()
-        self.spec.write_text(SPEC.replace("suite-a", "suite-b"))
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/run-the-selected-tests-again [cli]
+    def test_target_change_runs_the_checks_again(self):
+        self.passed_baseline()
+        self.spec.write_text(SPEC.replace("targets-a", "targets-b"))
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
-        self.cli(1, "validate")
-        self.assertEqual((self.root / "last-target").read_text(), "suite-b")
-        self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
+        self.cli(0, "validate")
+        self.assertEqual((self.root / "last-target").read_text(), "targets-b")
+        self.clean()
 
-    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/review-the-selected-tests [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/run-the-selected-tests-again [cli]
     def test_build_file_selects_a_different_test(self):
         self.spec.write_text(SPEC.replace('inputs: ["project.cfg"]','selectors: ["project.cfg"]'))
-        self.approved_baseline()
+        self.passed_baseline()
         (self.root / "project.cfg").write_text("different targets")
         self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
-        self.cli(1, "validate")
-        self.assertEqual(self.pending(), dict.fromkeys(RULES, "adequate"))
+        self.cli(0, "validate")
+        self.clean()
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/manual-checks-are-reminders [cli]
     def test_manual_only_needs_no_ledger(self):

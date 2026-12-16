@@ -220,7 +220,7 @@ fn ledger_moves(root: &Path, from: &str, to: &str) -> Result<Vec<(PathBuf, PathB
     let (from_comp, old) = from.split_once('/').expect("component/rule");
     let (to_comp, new) = to.split_once('/').ok_or_else(|| format!("`{to}` is not a rule reference"))?;
     let mut moves = vec![];
-    for kind in ["methods", "adequate", "composition"] {
+    for kind in ["methods", "composition"] {
         let (src, dst) = (ledger.join(from_comp).join(kind), ledger.join(to_comp).join(kind));
         for (a, b) in [(old.to_string(), new.to_string()), (format!("{old}.json"), format!("{new}.json"))] {
             let (src, dst) = (src.join(a), dst.join(b));
@@ -303,7 +303,6 @@ pub mod tests {
             ("src/price.rs", "// implements: shop/price\nfn price() {}\n"),
             ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n#[test] fn heavy() {}\n"),
             (".probata/ledger/shop/methods/price/heavy/unit.json", LEDGER),
-            (".probata/ledger/shop/adequate/price/heavy.json", LEDGER),
         ]);
         let specs = vec![root.join("specs")];
         let before = fingerprints(&root, &specs, "shop/price/heavy");
@@ -316,7 +315,6 @@ pub mod tests {
         assert_eq!(std::fs::read_to_string(root.join("src/price.rs")).unwrap(), "// implements: shop/shipping-cost\nfn price() {}\n");
         assert!(std::fs::read_to_string(root.join("specs/shop.probata")).unwrap().contains("rule \"Shipping cost\" {"));
         assert!(root.join(".probata/ledger/shop/methods/shipping-cost/heavy/unit.json").is_file());
-        assert!(root.join(".probata/ledger/shop/adequate/shipping-cost/heavy.json").is_file());
         assert!(!root.join(".probata/ledger/shop/methods/price").exists());
         assert_eq!(fingerprints(&root, &specs, "shop/shipping-cost/heavy"), before);
         assert_eq!(composition(&root, &specs, "shop/shipping-cost"), composed, "the parent was renamed");
@@ -353,7 +351,6 @@ pub mod tests {
             ("src/safe.rs", "// implements: old/safe\nfn allowed() -> bool { false }\n"),
             ("tests/safe.rs", "// spe\x63: old/safe [unit]\n"),
             (".probata/ledger/old/methods/safe/unit.json", LEDGER),
-            (".probata/ledger/old/adequate/safe.json", LEDGER),
         ];
         files.extend_from_slice(extra);
         crate::verify::tests::repo(name, &files)
@@ -386,12 +383,11 @@ pub mod tests {
         let ws = crate::load(&specs, &root);
         let files = crate::folder::files(&root).unwrap();
         let report = rename(&ws.model, &ws.files, &root, &files, "old/safe", Target::Reference("new/safe".into())).unwrap();
-        assert_eq!(report.moved, ["old/methods/safe -> new/methods/safe", "old/adequate/safe.json -> new/adequate/safe.json"]);
+        assert_eq!(report.moved, ["old/methods/safe -> new/methods/safe"]);
         assert_eq!(std::fs::read_to_string(root.join("tests/safe.rs")).unwrap(), "// spe\x63: new/safe [unit]\n");
         assert_eq!(std::fs::read_to_string(root.join("src/safe.rs")).unwrap(), "// implements: new/safe\nfn allowed() -> bool { false }\n");
         assert!(root.join(".probata/ledger/new/methods/safe/unit.json").is_file());
-        assert!(root.join(".probata/ledger/new/adequate/safe.json").is_file());
-        assert!(!root.join(".probata/ledger/old/methods/safe").exists() && !root.join(".probata/ledger/old/adequate/safe.json").exists());
+        assert!(!root.join(".probata/ledger/old/methods/safe").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -411,28 +407,27 @@ pub mod tests {
     // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/a-refused-rename-writes-nothing [unit]
     #[test]
     fn a_refused_rename_writes_nothing() {
-        let root = guard("rename-collision", &[(".probata/ledger/new/adequate/safe.json", "{\"format\":1,\"entries\":[{\"fingerprint\":\"f\",\"verdict\":\"met\",\"evidence\":[]}]}")]);
+        let root = guard("rename-collision", &[(".probata/ledger/new/methods/safe/unit.json", "{\"format\":1,\"entries\":[{\"fingerprint\":\"f\",\"verdict\":\"met\",\"evidence\":[]}]}")]);
         let specs = vec![root.join("specs")];
         let ws = crate::load(&specs, &root);
         let files = crate::folder::files(&root).unwrap();
         let before = tree(&root);
         let err = rename(&ws.model, &ws.files, &root, &files, "old/safe", Target::Reference("new/safe".into())).unwrap_err();
-        assert!(err.ends_with("new/adequate/safe.json already exists"), "{err}");
+        assert!(err.ends_with("new/methods/safe already exists"), "{err}");
         assert_eq!(tree(&root), before);
         std::fs::remove_dir_all(&root).unwrap();
         let root = crate::verify::tests::repo("rename-title-collision", &[
             ("specs/shop.probata", SHOP),
             ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n"),
             (".probata/ledger/shop/methods/price/heavy/unit.json", LEDGER),
-            (".probata/ledger/shop/adequate/price/heavy.json", LEDGER),
-            (".probata/ledger/shop/adequate/cost/heavy.json", LEDGER),
+            (".probata/ledger/shop/methods/cost/heavy/unit.json", LEDGER),
         ]);
         let specs = vec![root.join("specs")];
         let ws = crate::load(&specs, &root);
         let files = crate::folder::files(&root).unwrap();
         let before = tree(&root);
         let err = rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Cost".into())).unwrap_err();
-        assert!(err.ends_with("shop/adequate/cost already exists"), "{err}");
+        assert!(err.ends_with("shop/methods/cost already exists"), "{err}");
         assert_eq!(tree(&root), before);
         std::fs::remove_dir_all(root).unwrap();
     }

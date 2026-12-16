@@ -85,7 +85,6 @@ fn is_test(cx: &Context, file: &str) -> bool {
 pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Result<Value, String> {
     let rested = rested_on_by(model);
     let records=cx.map(crate::reviews::history).unwrap_or_default();
-    let mut adequacy=BTreeMap::new();
     let mut states = BTreeMap::new();
     let mut artifact_cache = BTreeMap::new();
     let mut method_tests: BTreeMap<String, Vec<Value>> = BTreeMap::new();
@@ -114,12 +113,6 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
                     if !artifacts.is_empty() { link["artifacts"] = json!(artifacts); }
                     method_tests.entry(file.into()).or_default().push(link);
                 }
-            }
-            if let Some((fp,_))=evaluation.review {
-                let verdict=match evaluation.items.iter().find(|i|i.kind=="adequate").map(|i|i.state) {
-                    None=>Some("met"),Some("unmet")=>Some("unmet"),_=>None
-                };
-                adequacy.insert(reference.clone(),(fp,verdict));
             }
         }
     }
@@ -159,10 +152,6 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
                     crate::reviews::attach(&mut v,&records,"composition",Some(&review.fingerprint),Some(review.state));
                 }
             }
-            if r.methods().is_some() {
-                let info=adequacy.get(&reference);
-                crate::reviews::attach(&mut v,&records,"adequate",info.map(|x|x.0.as_str()),info.and_then(|x|x.1));
-            }
             if let Some(o) = old {
                 changes::put(&mut v, changes::rule_mark(o, model, &reference));
             }
@@ -191,9 +180,6 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
                     "transitions": changes::event_meaning(m, &t.event)["transitions"],
                     "tests": tests_of(&reference), "state": s, "why": why,
                 });
-                if let Some(info) = adequacy.get(&reference) {
-                    crate::reviews::attach(&mut v, &records, "adequate", Some(info.0.as_str()), info.1);
-                }
                 if let Some(o) = old {
                     changes::put(&mut v, changes::event_mark(o, model, &c.id, &m.id, &t.event));
                 }

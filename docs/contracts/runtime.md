@@ -39,29 +39,27 @@ for graph, context and revision comparisons.
    item for unmet or incomplete. With history but no matching fingerprint emit
    stale. With no history emit missing. An unreadable required input, unmatched
    explicit glob or invalid method ledger is an operational error.
-3. Only when every automated method is valid, look up the joint review. Emit
-   one adequate item until the exact fingerprint has a met verdict. Include
-   the rule, runner locations and linked tests in read. Reject early judgement
-   even when the caller supplied a reason. Require reasoning and a plausible
-   nearest wrong implementation for adequacy. Persist the discussion separately
-   under .probata/runs. A client decides who acts on this request.
+3. Adequacy, whether a unit's passing tests really check it, is never an item, never blocks and
+   is never recorded. It is judged on demand for one unit with `judge --kind adequate`, only when
+   every automated method of the unit is valid: the command requires reasoning and a plausible
+   nearest wrong implementation, prints the verdict, the review fingerprint and what it read, and
+   writes nothing (exit 1 when the verdict is `unmet`). A client decides who asks for it and when.
+   A `judgment` or `composition` judgement is recorded, its discussion separately under .probata/runs.
    A judgment is recorded at the fingerprint computed when it is recorded, from the files on disk
    at that moment, not from what the judge read: if a code, test or evidence file changed in between, the
    judgment still counts for the new content. A recording whose specs changed since they were read is
    refused (`specs changed during verification`). A unit that is stale or has no entry is judged like any
    other: the entry is added at the front and the older ones stay (up to eight), and only the new
-   fingerprint is met. An `adequate` judgment is refused unless every automated method of the unit is
-   valid; a `composition` judgment does not ask for the state of the children.
+   fingerprint is met. A `composition` judgment does not ask for the state of the children.
 4. `validate --json` returns an object with status clean or pending, the checks
    it ran and items, each carrying kind, subject, state, read and method when
    applicable. Return 0 for no blocking items, 1 for pending or a failed check
    and 2 for unreadable input. It first resolves and executes pending checks;
    `--list` never executes method runners and `--all` includes current passes.
-   A pending method review still gives exit 1. Never interpret advice as a pass.
+   Never interpret advice as a pass.
 5. The ledger, status, graph and read commands must agree on each rule's state.
    A failed method cannot be masked by a successful method. On retry avoid
-   rerunning a current success. If the review fingerprint remains identical,
-   restoring execution can reuse an existing review.
+   rerunning a current success.
 
 ## Files and bytes
 
@@ -219,7 +217,7 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
   H(J(["judgment/1", kind, by])); `criteria` `rule`, H(J) of the list of criteria; `evidence`, each file
   its patterns match; and, for an `agent` or a `person` kind, `code`, each file that says
   `implements:` the unit, one of its parents or its component.
-* An **adequate** review (`adequate/<unit>.json`): `meaning` `rule`; `selection` `<method>` for each
+* An **adequate** review, made on demand and never recorded: `meaning` `rule`; `selection` `<method>` for each
   automated method, H(J([path, config, digest of the executable])) with `inputs`, `selectors`, `timeout` and
   `hang` left out of the config, or H(J([uses, run, config])) for a package, `config` as above; and its tests. For each automated
   method, take the files that mark the unit for that method, and the files that match the runner's
@@ -256,8 +254,6 @@ meaning of shop/buy = f1086840f65344517df5d9bdf899719d ["057ab0c6c1eaae5d24dcc33
 meaning of shop/buy/refund = 82415f4176f4f8b3385781eaf3f5daeb ["5f65aa2da8d114ed29c060730bc85669",[{"table":[["sku","quantity"],["pen","2"]],"text":"A basket"}]]
 check shop/buy[unit]: method unit = f6aa521a7ee0910acf5eef1f06f6f187 ["probata.methods/1","run.sh",{"filter":"fast","timeout":"10min"}]
 check shop/buy[unit] = cfa7d6d5cdd4a08ed5b02a2161136b50 [["implementation","src/buy.rs","67fb4415ae0f187e3b522162a8d12f5c"],["meaning","rule","f1086840f65344517df5d9bdf899719d"],["method","unit","f6aa521a7ee0910acf5eef1f06f6f187"],["runner","run.sh","bc1f407a11c9377c8b9b13f956b279c8"],["test","tests/buy.rs","7285bd05ecf94b7dbeb1ffaa86ef7491"]]
-adequate shop/buy: selection unit = 0eb43a01636fdba46050bdde1ddf9532 ["run.sh",{"filter":"fast"},"bc1f407a11c9377c8b9b13f956b279c8"]
-adequate shop/buy = 2bbda32fb2f2cec0d1730b3977a72384 [["meaning","rule","f1086840f65344517df5d9bdf899719d"],["selection","unit","0eb43a01636fdba46050bdde1ddf9532"],["test","tests/buy.rs","7285bd05ecf94b7dbeb1ffaa86ef7491"]]
 judgment shop/buy/refund[review]: method review = acac82d068cfb51b3e6329a315acdc1d ["judgment/1","agent","agent"]
 judgment shop/buy/refund[review]: criteria rule = 02c3e5ea08a6c4a3df23cc63943e81a1 ["Once"]
 judgment shop/buy/refund[review] = e0a00206d855909d3882b52ede19be86 [["code","src/buy.rs","67fb4415ae0f187e3b522162a8d12f5c"],["criteria","rule","02c3e5ea08a6c4a3df23cc63943e81a1"],["meaning","rule","82415f4176f4f8b3385781eaf3f5daeb"],["method","review","acac82d068cfb51b3e6329a315acdc1d"]]
@@ -268,8 +264,8 @@ composition shop/buy = 6a6f507f561a81a49adca74f42e304bf [["child","","5b21d604d5
 
 ### The ledger files
 
-* Under `.probata/ledger/<component>/` use `methods/<rule>/<method>.json` and
-  `adequate/<rule>.json`, and `composition/<rule>.json` for a parent rule; for an event, `<Machine>/<event>`
+* Under `.probata/ledger/<component>/` use `methods/<rule>/<method>.json`, and
+  `composition/<rule>.json` for a parent rule; for an event, `<Machine>/<event>`
   takes the place of `<rule>`. Each document is `{"format": 1, "entries": [...]}`: any other field,
   another format or a document that is not JSON is not a ledger file, and the command that reads it fails.
   Each entry holds exactly these fields, and none other:
@@ -287,7 +283,7 @@ composition shop/buy = 6a6f507f561a81a49adca74f42e304bf [["child","","5b21d604d5
   newest first from ours then theirs. Keep `inputs` on the first entry of the result only, and give it the `inputs` of the first entry of
   that fingerprint from ours, then from theirs, that has some; a reader reads the `inputs` of the first entry of a file
   only, whatever the other entries hold. For equal
-  keys union evidence and prefer unmet over incomplete over met. A reader of an adequate, composition or
+  keys union evidence and prefer unmet over incomplete over met. A reader of a composition or
   judgment file refuses `incomplete` as it refuses any other verdict that is not allowed there: `validate`,
   `status` and `judge` stop with an error that names the file (exit 2 for the commands that read, exit 1
   for `judge`), and the entry is never read as `unmet`, `stale` or `missing`; it is fixed by hand, by removing

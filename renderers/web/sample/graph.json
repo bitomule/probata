@@ -31,8 +31,8 @@
     "reopens": {
       "judgements": [
         {
-          "kind": "adequate",
-          "ref": "checkout/shipping-price/heavy-parcels"
+          "kind": "composition",
+          "ref": "checkout/shipping-price"
         }
       ],
       "tests": [

@@ -334,8 +334,8 @@ rule "Buyer completes purchase" {
   that still rests on it gets a warning (`W110`) that names the ADR to rest on instead.
   `probata check --against HEAD` reports an ADR that was removed or edited since a revision
   (`P125`).
-- The meaning of the decisions a rule rests on is part of its adequate judgement, so changing
-  one asks for the judgement again.
+- The meaning of the decisions a rule rests on is part of what the rule means, so changing one
+  reopens the rule's checks and judgments.
 
 ## Methods and runners
 
@@ -488,11 +488,14 @@ was read.
 
 What a test proves on its own is a **unit**: a rule, or an event of a machine
 (`checkout/Order/pay`). Each method a unit requires is one **check** of it, named
-`checkout/shipping-price/heavy-parcels[unit]`. A unit proven by tests needs three things:
+`checkout/shipping-price/heavy-parcels[unit]`. A unit proven by tests needs two things:
 
 - a test that cites each check, with its method, run by a runner;
-- every such check passed;
-- a validator judged that the tests really check the unit (an **adequate** judgement).
+- every such check passed.
+
+Whether those tests really check the unit is an **adequate** review a validator makes on demand,
+for a unit someone wants to check; it is printed and never recorded, and validation never waits
+for it (see "Reviewing adequacy on demand" below).
 
 A parent rule that has child rules also needs a **composition** judgement of it and its direct
 children.
@@ -533,7 +536,7 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method)
 ```
 
 Each item has a kind, a state and what to read:
@@ -545,8 +548,6 @@ Each item has a kind, a state and what to read:
 - `manual`: a reminder for a person. It blocks nothing and is never recorded as passed.
 - `judgment`: a check of a judgment method waiting for its judge (see "Judging what tests
   cannot" below).
-- `adequate`: a unit whose automated checks all passed, waiting for a validator to judge that the
-  tests really check it. Read the rule or the event and its tests.
 - `composition`: a parent rule waiting for a validator to judge it against its direct children.
 
 The state is `missing` (never recorded), `stale` (recorded, but something it rested on changed),
@@ -582,11 +583,12 @@ keeps out of git. A check that fails or runs out of time is recorded `unmet` at 
 it as unmet, does not run it again until something it rests on changes, and exits `1`. If its files change while it runs, a check that passed writes nothing either: the pass would
 claim code it never saw.
 
-### Judging
+### Reviewing adequacy on demand
 
-A passing test proves a unit only if it really checks it. Once every automated check of a unit
-passed, `validate` offers it as `adequate`: a validator reads the rule or the event and every test
-that cites it, and records whether a broken one would make a test fail:
+A passing test proves a unit only if it really checks it. When you want to know that for a given
+rule or event, ask a validator for an adequate review once every automated check of it passed: the
+validator reads the rule or the event and every test that cites it (`probata context` lists them
+under `proof.evidence`), and says whether a broken one would make a test fail:
 
 ```sh
 probata judge checkout/Order/pay met --kind adequate --root examples/shop \
@@ -595,15 +597,18 @@ probata judge checkout/Order/pay met --kind adequate --root examples/shop \
 ```
 
 ```text
-judged checkout/Order/pay adequate met: examples/shop/.probata/ledger/checkout/adequate/Order/pay.json
+judged checkout/Order/pay adequate met at <fingerprint> (on demand: nothing recorded)
+  read …   (one line each: the event in its spec, the runner and every test that cites it)
 ```
 
-- The verdict is `met` or `unmet`. An `unmet` makes the unit **failed** until it is judged again.
+- The verdict is `met` or `unmet`; `unmet` exits `1`, so a script or an agent can act on it.
 - `--nearest-wrong` is required: the closest broken behaviour the tests would still accept. Naming
-  it is what keeps the judgement honest. It works for rules and for events.
-- Judging a unit before all its automated checks passed is refused.
-- The fingerprint goes to the ledger; the reasoning goes to `.probata/runs/judgements.jsonl`,
-  which stays out of git.
+  it is what keeps the review honest. It works for rules and for events.
+- A review of a unit before all its automated checks passed is refused.
+- Nothing is written: no ledger entry and no local record. The fingerprint printed says which
+  tests and runner selection the verdict was about; `--json` prints the same as data. `validate`,
+  `status`, `context` and `graph` never list adequacy as pending. A `validate` that runs removes
+  the `adequate/` folders an earlier version of Probata recorded, and names each one.
 
 A parent rule gets one more judgement, `--kind composition`: does the parent, together with its
 direct children, say what it promises, with no gap between them?
@@ -652,8 +657,7 @@ written before its code: until a file `implements:` the rule and there is code t
 judgment as missing and `probata judge` refuses it. When the rule must match an approved design, name
 it with `assets: ["design/receipt.png"]`: its content becomes part of what the rule means, so a
 new version of the design reopens the rule's tests and judgments, and the judge reads it beside
-the captures. It does not hold back the adequate judgement of
-the rule's tests.
+the captures. A pending judgment does not hold back an adequate review of the rule's tests.
 
 ### Who validates
 
@@ -673,27 +677,25 @@ probata status --root examples/shop
 · checkout/Order/cancel              not verified (unit) — unit untested missing
 · checkout/Order/deliver             not verified (unit) — unit untested missing
 · checkout/Order/ship                not verified (unit) — unit untested missing
-· checkout/shipping-price/free-over-50              not verified (unit, adequate) — adequate missing
-· checkout/shipping-price/heavy-parcels             not verified (unit, adequate) — adequate missing
 · checkout/refund-window             not verified (unit) — unit untested missing
 · checkout/shipping-price            not verified (unit, composition missing, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — unit untested missing
-✓ checkout/Order/pay                 passed (unit, adequate)
 ! checkout/buyer-completes-purchase  manual (manual) — manual manual advice
+✓ checkout/Order/pay                 passed (unit)
+✓ checkout/shipping-price/free-over-50 passed (unit)
+✓ checkout/shipping-price/heavy-parcels passed (unit)
 1 manual checks
 
-9 rules and events: 1 passed, 0 failed, 0 stale, 7 not verified
+9 rules and events: 3 passed, 0 failed, 0 stale, 5 not verified
 ```
 
 Each rule and each event gets one state, with what verifies it in brackets and the reason after
 the dash:
 
-- **passed** `✓`: every check passed at its current fingerprint and its tests were judged adequate
-  (`met`) at the current fingerprint; a parent also needs its composition judged `met` and its
-  children passed.
-- **failed** `✗`: it was judged `unmet`, or a check failed.
+- **passed** `✓`: every check passed at its current fingerprint and every judgment is `met`; a
+  parent also needs its composition judged `met` and its children passed.
+- **failed** `✗`: a check failed, or a judgment or its composition was judged `unmet`.
 - **stale** `⟳`: it passed once, but something it rested on has changed since.
-- **not verified** `·`: a check has never passed or was never judged adequate, a test is missing,
-  or it waits for a judgement.
+- **not verified** `·`: a check has never passed, a test is missing, or it waits for a judgement.
 - **manual** `!`: a person's reminder.
 
 A unit takes the worst state of its parts. `status` exits `1` when a unit failed, and with
@@ -708,8 +710,7 @@ probata validate --list --root examples/shop
 ```
 
 The checks of `heavy-parcels`, `free-over-50` and `Order/pay` are `test stale` again and need
-a run, because every pass belongs to the old fingerprint and no longer counts. Their adequate
-judgements still hold: neither the rules nor the tests changed. `probata validate` runs the checks
+a run, because every pass belongs to the old fingerprint and no longer counts. `probata validate` runs the checks
 again; the order test passes, the shipping tests fail, and nothing is written for them:
 
 ```text
@@ -727,12 +728,10 @@ that item rests on:
 
 - a check's pass: the tests that cite it, the files that `implements:` the rule, its parent or its component, the
   runner and the meaning of the rule or event;
-- an adequate judgement: the meaning of the rule or event, the decisions it rests on, the runners
-  and every test file that cites it;
 - a composition judgement: the contracts of the parent and of its direct children.
 
 So a change re-opens only the items that rest on it. Above, the code changed but neither the rule
-nor the tests did: the checks must run again, and the adequate judgements still hold. Changing one
+nor the tests did: only the checks must run again. Changing one
 component re-opens only that component's items; everything else stays valid. An ADR is part of the
 meaning of the rules that rest on it, so a change to it re-opens their checks and judgements. Moving a rule or
 reformatting its file changes nothing, because a rule's meaning is its model without positions.
@@ -745,7 +744,6 @@ The ledger is a few small files under `.probata/ledger/`, committed with the cod
 ```text
 .probata/ledger/checkout/methods/heavy-parcels/unit.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 .probata/ledger/checkout/methods/Order/pay/unit.json       {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
-.probata/ledger/checkout/adequate/Order/pay.json           {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 .probata/ledger/checkout/composition/shipping-price.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 ```
 
@@ -793,9 +791,9 @@ probata fmt specs                   # rewrite in the canonical layout
 probata fmt --check specs           # in CI: exits 1 if a file is not canonical
 probata view specs --ref checkout   # the views as JSON, for a client to draw
 probata coverage --root .           # who cites which rule, and the deletion test
-probata validate --root .           # runs pending checks, then lists tests to write and units to judge
+probata validate --root .           # runs pending checks, then lists tests to write and what to judge
 probata validate --list --root .    # only lists, runs nothing
-probata judge c/rule met --kind adequate --reasoning "…" --nearest-wrong "…"
+probata judge c/rule met --kind adequate --reasoning "…" --nearest-wrong "…"   # on demand, records nothing
 probata status --root .             # what passed, failed, went stale or is not verified
 probata context src/checkout/       # what applies to some code before working on it
 ```

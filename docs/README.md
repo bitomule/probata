@@ -5,7 +5,7 @@ For version 0.2, see [implementation links and scopes](impact.md).
 Start with the [principles and deletion inventory](principles.md) and
 [boundary design](boundaries.md). See the [reconstruction map](contracts/rebuild.md) for Probata's own
 specs, the [method protocol](method-protocol.md) for batched execution and
-the [runtime contract](contracts/runtime.md) for evidence and joint review.
+the [runtime contract](contracts/runtime.md) for evidence and judgements.
 
 Probata is an open spec language and a spec engine: rules with their reason, typed vocabularies,
 state machines, and links from code and tests. The reference tool, `probata`, parses, checks,
@@ -16,7 +16,7 @@ hands views out as JSON; it never draws.
   terms, kinds, dependencies between components, cases as named conditions and decision tables,
   examples, state machines, judgement, `spec:` marks, extensions, ownership and the deletion
   test, verifying rules and machine events (test runners, one round of validation, untested
-  parts, adequate and judged judgements, incremental staleness), the ledger, the editor, and the
+  parts, judgments and on-demand adequate reviews, incremental staleness), the ledger, the editor, and the
   everyday workflow.
 - [Reference](reference.md): the complete reference: lexical rules, `[[references]]` in texts,
   every declaration and fact (including `depends on`, `extension` with its runners, and `uses`),

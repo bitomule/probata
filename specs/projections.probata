@@ -39,7 +39,7 @@ rule "Developers can trace a file to its rules and tests" {
 
   rule "Inspect shared method evidence" {
     when: "Two methods use the same test file with different runners"
-    then: "Expose each method with its own runner, lines and execution state in graph. Changing the rule reopens that file once and one joint review in both comparison outputs."
+    then: "Expose each method with its own runner, lines and execution state in graph. Changing the rule reopens that file once in both comparison outputs."
     verify: [cli]
   }
 }
@@ -89,14 +89,14 @@ rule "Reviewers can explore behavior and see what changed" {
     }
 
     rule "Explain method invalidation" {
-      when: "Two methods have passed and their joint review is current"
-      then: "Show in context which runs a shared test, a runner executable or its input would reopen. Reopen review for test or executable edits and preserve it for input-only edits."
+      when: "Two methods have passed"
+      then: "Show in context which runs a shared test, a runner executable or its input would reopen: the runs whose fingerprints hash that file, and nothing else."
       verify: [cli]
     }
 
     rule "Compare runner configuration" {
       when: "A runner setting changes without editing any rule"
-      then: "List affected tests under reopens. Reopen joint review for test selection changes but preserve it for a timeout change alone."
+      then: "List affected tests under reopens, for a test selection change and for a timeout change alone, and no judgement to make again."
       verify: [cli]
     }
   }

@@ -45,12 +45,6 @@ rule "Extensions check more than Bazel tests" {
     verify: [cli]
   }
 
-  rule "Run any command" {
-    when: "A method uses `suite/command` with the project's own test command"
-    then: "The command runs once for the batch through the same protocol as every extension: its exit, or the JUnit report it writes, is the evidence the extension then assesses."
-    verify: [cli]
-  }
-
   rule "Run a mav flow" {
     rule "Resolve a flow with what it replays" {
       when: "A rule's mark sits in a mav YAML flow and its method uses `mav/flow` with `flows` globs that match the flow"

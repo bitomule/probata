@@ -46,7 +46,7 @@ interaction details only when explicitly declared in the input manifest.
 | Deliverable | Behaviour and compatibility | Acceptance |
 |---|---|---|
 | Input, model and canonical writer | [Language](language.md), [reference](../reference.md), language, formatting and discovery specs | fmt_contract, language_contract_test, dogfood_test, methods_test |
-| Command engine and storage | [Runtime](runtime.md), runtime, ledger, verification and suites specs | runtime_contract_test, ledger_merge_test, method_safety_test, suite_integration_test |
+| Command engine and storage | [Runtime](runtime.md), runtime, ledger and verification specs | runtime_contract_test, ledger_merge_test, method_safety_test |
 | External tools | [Method wire format](../method-protocol.md), [catalogue](../../extensions/README.md), adapters and protocol specs | protocol_test, extensions_test and the test_*.py modules |
 | Client data | [Projections](projections.md), [context](../context.md), projections specs | projections_contract_test, changed and unchanged Git fixtures |
 | Editor, visualizations and agent | [Clients](clients.md), clients specs | clients_contract_test and the manual walkthroughs |
@@ -72,7 +72,7 @@ test mapping explicitly. Recreate unit tests for every [unit] obligation, linked
 in the relevant source files. Avoid duplicating expectations by generating tests
 from current output. Check the nearest wrong implementations separately.
 
-Build the two executable adapters in extensions/{bazel,suite}. Each
+Build the executable adapters in extensions/{bazel,contract,mav}. Each
 runs with Python 3 and the standard library in the reference implementation.
 Preserve executable permissions and test file locations. The shop example
 exercises the language and the Bazel adapter. Run it as an independent project. Product commands,

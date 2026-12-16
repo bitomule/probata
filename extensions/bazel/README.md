@@ -86,7 +86,7 @@ so they cannot supply the required per-target summaries.
 - `command: ["bazelisk"]` sets the program and startup arguments for both
   queries and tests. `test: ["--config=testing"]` supplies test flags only.
   Declare BUILD files and other files that choose which tests run in
-  `selectors`. Changes to these files also reopen the joint review. Use
+  `selectors`. Changes to these files reopen the checks of the method. Use
   `inputs` for helpers and fixtures that only affect execution. Discovery
   runs during verification. The host uses fingerprints
   to decide whether verification is necessary before it queries Bazel.

@@ -108,7 +108,7 @@ rule and method, sort by their names and collect the one-based lines for
 that pair. The runner is its project-relative executable path or null.
 States are `valid`, `missing`, `stale`, `unmet` or `incomplete`. A missing
 runner gives `missing`. These states describe execution alone. The rule's
-own state also depends on the joint review.
+own state also depends on its judgments and, for a parent, its composition.
 
 ```json
 {
@@ -126,11 +126,11 @@ own state also depends on the joint review.
 For context, intersect the selected paths with each configured method
 check's actual hashed inputs, even when an input lies outside all
 owners. Report each match as a `run` with subject `component/rule[method]`
-and the matching files under `because`. For a reviewable rule, report a
-single `adequate` item if the paths touch a linked test or executable.
-An extra input alone affects execution. A change to a rule's meaning in
-`--against` lists the linked files with configured runners once each and
-one joint review. Manual reminders introduce no automated run.
+and the matching files under `because`. Adequacy is reviewed on demand and
+never recorded, so nothing about it reopens. A change to a rule's meaning in
+`--against` lists the linked files with configured runners once each, and the
+composition of its parent, or its own when it has children, under `judgements`.
+Manual reminders introduce no automated run.
 
 Changes to runner settings alone reopen the tests mapped to the changed
 method, even when the rule's wording is unchanged. Timeout and

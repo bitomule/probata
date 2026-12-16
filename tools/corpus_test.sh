@@ -80,24 +80,28 @@ class Corpus(unittest.TestCase):
         self.assertEqual(out.count("warning["), 1, out)
 
     def test_shared_targets_run_once(self):
-        # Every check passes; the adequate reviews are left, so validate still exits 1.
-        self.cli(1, "validate")
+        # Every check passes, and nothing is left: adequacy is judged on demand.
+        self.cli(0, "validate")
         self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test",
                                        "//tests:shipping_test"])
         self.assertEqual([i for i in self.items() if i[0] == "test"], [])
 
-    def test_a_judgment_stays_valid_until_what_it_read_changes(self):
-        self.cli(1, "validate")
-        for rule, wrong in [("billing/refund-what-is-left", "Paying the whole amount again"),
-                            ("billing/refunds-are-recorded", "Recording the refund without its order")]:
-            self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
+    def tree(self):
+        return {str(p): p.read_bytes() for p in sorted((self.root / ".probata").rglob("*")) if p.is_file()}
+
+    def test_an_adequate_review_is_on_demand_and_records_nothing(self):
+        self.cli(0, "validate")
+        before = self.tree()
+        rule = "billing/refunds-are-recorded"
+        out = self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", WRONG[rule])
+        self.assertIn(f"judged {rule} adequate met", out)
+        self.assertEqual(self.tree(), before, "the review is printed, never recorded")
+        self.assertEqual(self.items(), [])
         refunds = self.root / "tests" / "refunds_test.py"
         refunds.write_text(refunds.read_text().replace('"order-1", 20', '"order-2", 20'))
-        self.cli(1, "validate")
-        adequate = sorted((s, st) for k, s, _, st in self.items() if k == "adequate")
-        self.assertEqual(adequate, [("billing/refunds-are-recorded", "stale"),
-                                    ("shipping/parcels-are-weighed", "missing"),
-                                    ("shipping/refunds-are-recorded", "missing")])
+        self.assertEqual(sorted(k for k, *_ in self.items()), ["test", "test"], "the shared test reopens its checks, nothing else")
+        self.cli(0, "validate")
+        self.assertEqual(self.items(), [])
 
     def test_an_open_proposal_reads_against_the_approved_specs(self):
         shutil.copy(self.root / "proposal" / "billing.probata", self.root / "specs" / "billing.probata")
@@ -110,21 +114,17 @@ class Corpus(unittest.TestCase):
 
     # spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/walk-a-change-end-to-end [cli]
     def test_a_change_walks_from_proposal_to_delivery(self):
-        wrongs = dict(WRONG)
 
-        def judge_all():
-            for rule, wrong in wrongs.items():
-                self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
-
-        def adequate(rule):
-            return [st for k, s, _, st in self.items() if k == "adequate" and s == rule]
+        def review(rule, verdict, wrong, reasoning=REASONING):
+            before = self.tree()
+            self.cli(0 if verdict == "met" else 1, "judge", rule, verdict, "--kind", "adequate", *reasoning, "--nearest-wrong", wrong)
+            self.assertEqual(self.tree(), before, "an adequate review records nothing")
 
         refund = "billing/refund-what-is-left"
         billing_test = self.root / "tests" / "billing_test.py"
         refunds = self.root / "src" / "billing" / "refunds.py"
         # The approved specs, validated: nothing is left.
-        self.cli(1, "validate")
-        judge_all()
+        self.cli(0, "validate")
         self.cli(0, "validate", "--list")
         self.git("add", ".")
         self.commit("validated")
@@ -150,19 +150,13 @@ class Corpus(unittest.TestCase):
                     "def test_a_refund_names_its_reason():\n"
                     "    from src.billing.refunds import record_with_reason\n"
                     "    assert record_with_reason([], 'order-1', 5, 'damaged') == [('order-1', 5, 'damaged')]\n")
-        self.cli(1, "validate")
-        self.assertEqual([i for i in self.items() if i[0] in ("test", "untested")], [])
-        # The review: the changed rule's test checks the amount, not where it goes, so a refund
-        # paid back to the card would pass it. It is unmet and delivery stays blocked.
-        wrongs["billing/refunds-name-their-reason"] = "Recording the refund without why"
-        for rule, wrong in wrongs.items():
-            if rule != refund:
-                self.cli(0, "judge", rule, "met", "--kind", "adequate", *REASONING, "--nearest-wrong", wrong)
+        self.cli(0, "validate")
+        self.assertEqual(self.items(), [])
+        # A review on demand: the changed rule's test checks the amount, not where it goes, so a
+        # refund paid back to the card would pass it. The review says unmet and records nothing.
+        review("billing/refunds-name-their-reason", "met", "Recording the refund without why")
         card = "Paying what is left back to the card that paid instead of the shop balance"
-        self.cli(0, "judge", refund, "unmet", "--kind", "adequate", "--nearest-wrong", card,
-                 "--reasoning", "The test checks only the amount: a refund to the card passes it")
-        self.assertEqual(adequate(refund), ["unmet"])
-        self.cli(1, "validate", "--list")
+        review(refund, "unmet", card, ("--reasoning", "The test checks only the amount: a refund to the card passes it"))
         # The destination, first paid to the card: a test that expects the shop balance fails it.
         with refunds.open("a") as f:
             f.write("\n\ndef refund_what_is_left(paid, refunded, card):\n"
@@ -180,11 +174,9 @@ class Corpus(unittest.TestCase):
         self.assertIn("//tests:billing_test", line)
         # Paid to the shop balance, the test passes, and the review names the card case it rules out.
         refunds.write_text(refunds.read_text().replace("'to': card", "'to': 'shop balance'"))
-        self.cli(1, "validate")
-        self.assertEqual([i for i in self.items() if i[0] in ("test", "untested")], [])
-        self.assertEqual(adequate(refund), ["stale"])
-        wrongs[refund] = card
-        judge_all()
+        self.cli(0, "validate")
+        self.assertEqual(self.items(), [])
+        review(refund, "met", card)
         self.cli(0, "validate", "--list")
         # A plain validate and --all agree: nothing is left to run, and running everything again
         # changes nothing.

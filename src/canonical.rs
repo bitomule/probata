@@ -137,7 +137,7 @@ mod tests {
         let root = project("canonical-golden", &[]);
         let ws = crate::load(&[root.join("specs")], &root);
         let args = JudgeArgs { reference: "billing/refund".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()) };
-        let path = ws.judge(&root, &args).unwrap();
+        let path = ws.judge(&root, &args).unwrap().recorded.unwrap();
         let written = (path.strip_prefix(&root).unwrap().display().to_string(), std::fs::read_to_string(&path).unwrap());
         let seen = (fingerprints(&root), written);
         let _ = std::fs::remove_dir_all(&root);

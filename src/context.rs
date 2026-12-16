@@ -121,8 +121,7 @@ fn state_word(s: State) -> &'static str {
     }
 }
 
-/// What a change to `given` reopens: every method run and adequate judgement whose fingerprint
-/// hashes one of them. Only the components in `scope` are asked about (`None`: every one, the
+/// What a change to `given` reopens: every method run whose fingerprint hashes one of them. Only the components in `scope` are asked about (`None`: every one, the
 /// reference computation), and the units whose runner or its inputs changed.
 fn reopens(cx: &Context, given: &BTreeSet<String>, scope: Option<&BTreeSet<String>>) -> Result<Vec<Reopen>, String> {
     let hit = |seen: &BTreeSet<String>| -> Vec<String> { seen.intersection(given).cloned().collect() };
@@ -139,10 +138,7 @@ fn reopens(cx: &Context, given: &BTreeSet<String>, scope: Option<&BTreeSet<Strin
             (None, Some((c, m, e))) => crate::methods::evaluate_event(cx, c, m, e)?,
             _ => continue,
         };
-        let mut review_files = BTreeSet::new();
-        for (method, id, files, inputs) in evaluation.runs() {
-            review_files.extend(files.iter().cloned());
-            review_files.insert(cx.model.runners[method].path.clone());
+        for (method, id, _, inputs) in evaluation.runs() {
             let because = hit(inputs);
             if !because.is_empty() {
                 let state = match evaluation.method_state(method) {
@@ -154,18 +150,8 @@ fn reopens(cx: &Context, given: &BTreeSet<String>, scope: Option<&BTreeSet<Strin
                 out.push(Reopen { component: c.id.clone(), kind: "run", subject: id.into(), rules: vec![reference.clone()], state, because });
             }
         }
-        let because = hit(&review_files);
-        if !because.is_empty() && evaluation.review.is_some() {
-            // An outstanding manual reminder can coexist with a passing joint review.
-            let state = match evaluation.status.state {
-                State::Manual => "passed",
-                other => state_word(other),
-            };
-            out.push(Reopen { component: c.id.clone(), kind: "adequate", subject: reference.clone(), rules: vec![reference], state, because });
-        }
     }
-    let order = |k: &str| ["run", "adequate"].iter().position(|x| *x == k).unwrap_or(9);
-    out.sort_by(|a, b| (&a.component, order(a.kind), &a.subject).cmp(&(&b.component, order(b.kind), &b.subject)));
+    out.sort_by(|a, b| (&a.component, &a.subject).cmp(&(&b.component, &b.subject)));
     Ok(out)
 }
 
@@ -467,14 +453,9 @@ pub fn text(v: &Value) -> String {
                 out.push_str(&format!("  if you change {cause}:\n"));
                 for r in items {
                     let rule = list(&r["rules"]).first().map(|u| name(u)).unwrap_or_else(|| s(&r["subject"]));
-                    let what = match s(&r["kind"]).as_str() {
-                        "run" => {
-                            let subject = s(&r["subject"]);
-                            let method = subject.rsplit_once('[').map(|(_, m)| format!(" [{}]", m.trim_end_matches(']'))).unwrap_or_default();
-                            format!("{rule}{method} would run again")
-                        }
-                        _ => format!("{rule} would be judged adequate again"),
-                    };
+                    let subject = s(&r["subject"]);
+                    let method = subject.rsplit_once('[').map(|(_, m)| format!(" [{}]", m.trim_end_matches(']'))).unwrap_or_default();
+                    let what = format!("{rule}{method} would run again");
                     out.push_str(&format!("    {what} ({})\n", today(&r["state"])));
                 }
             }
@@ -593,8 +574,7 @@ mod tests {
         assert_eq!(shop["decisions"], json!([{ "ref": "shop/hold-payments", "status": "accepted", "title": "Hold the payment until the buyer confirms" }]));
         // The components it depends on, by their rule titles only.
         assert_eq!(shop["depends_on"], json!([{ "component": "pay", "rules": [{ "ref": "pay/charge-the-card-once", "title": "Charge the card once" }] }]));
-        // The run of `hold` hashes the component's code: it reopens. Its adequate judgement
-        // waits for every method to pass first, so it is not open yet.
+        // The run of `hold` hashes the component's code: it reopens, and nothing else does.
         assert_eq!(
             shop["reopens"],
             json!([{ "kind": "run", "subject": "shop/hold[unit]", "rules": ["shop/hold"], "state": "not-verified", "because": ["src/hold.rs"] }])
@@ -637,7 +617,7 @@ mod tests {
         assert_eq!(v["scope"]["files"], json!(["src/gen/api.rs", "src/hold.rs"]));
         assert_eq!(comp(&v, "shop")["reopens"][0]["state"], json!("passed"));
         assert_eq!(comp(&v, "shop")["reopens"][0]["because"], json!(["src/hold.rs"]));
-        assert_eq!(comp(&v, "shop")["rules"][0]["state"], json!("not-verified"), "passed, but no adequate judgement yet");
+        assert_eq!(comp(&v, "shop")["rules"][0]["state"], json!("passed"), "a passed run is all it takes: adequacy is judged on demand");
         // A spec file brings the components it declares.
         let v = run(&root, paths(&["pay.probata"]));
         assert_eq!(ids(&v), ["pay"]);

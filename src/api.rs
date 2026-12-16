@@ -28,6 +28,8 @@ pub enum Validation<'a> {
 pub struct Validated {
     pub runs: Vec<verify::FileRun>,
     pub items: Vec<verify::Item>,
+    /// The `adequate/` folders of the ledger earlier versions wrote, removed by this run.
+    pub retired: Vec<String>,
 }
 
 impl Workspace {
@@ -46,6 +48,10 @@ impl Workspace {
     /// Does what `how` says (nothing, runs checks, or imports a CI report), then lists every item
     /// that is not valid: checks to run and rules to judge.
     pub fn validate(&self, root: &Path, how: Validation) -> Result<Validated, String> {
+        let retired = match how {
+            Validation::List => vec![],
+            _ => ledger::retire_adequate(root)?,
+        };
         let runs = match how {
             Validation::List => vec![],
             Validation::Run { all, component, report } => self.run_checks(root, all, component, report)?,
@@ -56,7 +62,7 @@ impl Workspace {
         }
         let cx = verify::context(&self.model, root)?;
         cx.memoize_hashes();
-        Ok(Validated { runs, items: verify::validate(&cx)? })
+        Ok(Validated { runs, items: verify::validate(&cx)?, retired })
     }
 
     fn run_checks(&self, root: &Path, all: bool, component: Option<&str>, report: Option<&Path>) -> Result<Vec<verify::FileRun>, String> {
@@ -76,8 +82,9 @@ impl Workspace {
         Ok(runs)
     }
 
-    /// Records a validator's judgement; returns the ledger file written.
-    pub fn judge(&self, root: &Path, args: &verify::JudgeArgs) -> Result<PathBuf, String> {
+    /// Records a validator's judgement and returns what it gave; an adequate review is on demand
+    /// and writes nothing.
+    pub fn judge(&self, root: &Path, args: &verify::JudgeArgs) -> Result<verify::Judged, String> {
         self.ensure_current()?;
         verify::judge(&verify::context(&self.model, root)?, args)
     }

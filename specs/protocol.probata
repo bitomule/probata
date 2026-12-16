@@ -30,15 +30,9 @@ rule "Projects can connect independent tools and check their results" {
     verify: [cli]
   }
 
-  rule "Read fresh individual evidence" {
-    when: "A suite promises individual JUnit results"
-    then: "Require every claimed test to appear and pass. Reject ambiguous identities, missing reports and stale reports even on process success."
-    verify: [cli]
-  }
-
   rule "Combine the evidence" {
     when: "Two methods are required for one rule"
-    then: "Refuse to approve the rule while one method fails. Retry only the failed method, then request one review for the whole rule."
+    then: "Keep the rule failed while one method fails and refuse an adequate review of it. Retry only the failed method; once both pass the rule is valid, and an adequate review on demand judges the combined evidence of both and records nothing."
     verify: [cli]
   }
 }

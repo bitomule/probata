@@ -50,7 +50,8 @@ Use `probata context --json path/to/file` to inspect impact.
 At the repository root run `probata validate`. It discovers [the specs](specs/),
 links from the tests in the folder and pending work. `probata validate` runs batches
 through [installed capabilities](specs/methods.probata) and publishes the local report in `.probata/runs/results.json`. Media stay with the tool that produced them. When all methods for
-a rule pass, a reviewer checks their combined adequacy. Manual reminders stay visible.
+a rule pass, the rule passes; a reviewer can check their combined adequacy on demand with
+`probata judge --kind adequate`, which prints its verdict and records nothing. Manual reminders stay visible.
 See [how to reconstruct the project](docs/contracts/rebuild.md) and
 [the method protocol](docs/method-protocol.md).
 
@@ -100,7 +101,7 @@ composition missing checkout/shipping-price
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.probata:24
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method), 0 adequate to judge (probata judge)
+pending: 6 untested (its author writes the test), 2 checks to run (probata validate), 0 judgments to make (probata judge --method)
 ```
 
 What a test proves is a rule or a machine event, with the method it exercises. The `untested`
@@ -130,9 +131,11 @@ probata validate --root examples/shop
 ✓ checkout/shipping-price/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
 ```
 
-A passing test proves a rule only if it really checks it. A validator, ideally an agent or a
-person who did not write the work, reads each unit and its tests and records that, naming the
-nearest wrong behaviour the tests would still accept:
+A unit passes once its checks pass. Whether a passing test really checks it is a question you
+ask on demand, for one unit: a validator, ideally an agent or a person who did not write the work,
+reads the unit and its tests and gives a verdict, naming the nearest wrong behaviour the tests would
+still accept. Probata prints the verdict, the fingerprint it holds at and what was read, exits 1
+when it is `unmet`, and records nothing: validation never waits for it.
 
 ```sh
 probata judge checkout/Order/pay met --kind adequate --root examples/shop \
@@ -142,10 +145,10 @@ probata validate --root examples/shop
 probata status --root examples/shop
 ```
 
-`shipping-price` is not offered for an adequate judgement yet, and `judge` refuses it: it lists
-methods but no test cites it, so its checks have not passed (`every automated method must pass
-before a joint review`). A parent rule also gets a `--kind composition` judgement of itself and its
-direct children. What is left is the author's:
+`judge` refuses an adequate review of `shipping-price`: it lists methods but no test cites it, so
+its checks have not passed (`every automated method must pass before an adequate review`). A parent
+rule also gets a `--kind composition` judgement of itself and its direct children, which is
+recorded. What is left is the author's:
 
 ```text
 untested missing checkout/shipping-price [unit]
@@ -161,22 +164,22 @@ untested missing checkout/Order/ship [unit]
 · checkout/Order/cancel               not verified (unit) — unit untested missing
 · checkout/Order/deliver              not verified (unit) — unit untested missing
 · checkout/Order/ship                 not verified (unit) — unit untested missing
-· checkout/shipping-price/free-over-50               not verified (unit, adequate) — adequate missing
-· checkout/shipping-price/heavy-parcels              not verified (unit, adequate) — adequate missing
 · checkout/refund-window              not verified (unit) — unit untested missing
 · checkout/shipping-price             not verified (unit, composition missing, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — unit untested missing
-✓ checkout/Order/pay                  passed (unit, adequate)
 ! checkout/buyer-completes-purchase   manual (manual) — manual manual advice
+✓ checkout/Order/pay                  passed (unit)
+✓ checkout/shipping-price/free-over-50  passed (unit)
+✓ checkout/shipping-price/heavy-parcels passed (unit)
 1 manual checks
 
-9 rules and events: 1 passed, 0 failed, 0 stale, 7 not verified
+9 rules and events: 3 passed, 0 failed, 0 stale, 5 not verified
 ```
 
 Now break something and watch:
 
 - change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs` and run `validate --list`:
-  only the checks are open again, because the code they passed on changed. The adequate judgements
-  still hold (neither the rules nor their tests changed): validation is incremental. Run
+  only the checks are open again, because the code they passed on changed: validation is
+  incremental. Run
   `validate`: the shipping checks fail and no pass is written for them. Put `12.0` back and
   `validate` lists only the untested items again, without running anything;
 - in VS Code, open `examples/shop/specs/checkout.probata` and type `verfy` instead of `verify`:
@@ -215,7 +218,7 @@ not enforce it.
 | **`check`** | Errors and warnings with stable codes and positions, across files and components. |
 | **`fmt`** | One canonical layout, no options; `--check` for CI. |
 | **`coverage`** | Links from `spec:` marks in any comment and `implements:` links in production code, which also say which component a file belongs to; the deletion test over the files that count; `exempt` for files that cannot carry a comment. |
-| **`validate` / `judge` / `status`** | One round of validation over rules and machine events: `validate` runs the pending checks through the runner of each method (Bazel, a suite command, any executable), writes a pass per check, and lists what is still not valid (tests nobody wrote, checks that failed, units to judge adequate, parents to judge against their children); `judge` records that a unit's tests really check it (`adequate`) or that a parent and its children say what it promises (`composition`). A ledger of fingerprints in `.probata/ledger/`, per check and judgement, so a change re-opens only what rests on it; joined across branches by a git merge driver. Passed ✓, failed ✗, stale ⟳, not verified ·, manual reminder !. |
+| **`validate` / `judge` / `status`** | One round of validation over rules and machine events: `validate` runs the pending checks through the runner of each method (Bazel, a contract, a mav flow, any executable that speaks the method protocol), writes a pass per check, and lists what is still not valid (tests nobody wrote, checks that failed, parents to judge against their children); `judge` records that a parent and its children say what it promises (`composition`), or, on demand and without recording anything, says whether a unit's tests really check it (`adequate`). A ledger of fingerprints in `.probata/ledger/`, per check and judgement, so a change re-opens only what rests on it; joined across branches by a git merge driver. Passed ✓, failed ✗, stale ⟳, not verified ·, manual reminder !. |
 | **Methods** | A project declares how its rules are proven (`method unit uses bazel/test;`, `runner e2e "tools/e2e.sh"`) and which executables run them: see `extensions/` and the [method protocol](docs/method-protocol.md). |
 | **`view`** | The model's views as JSON (`probata.views/0`); a demo web renderer in `renderers/web/`. |
 | **`graph`** | The specs as one graph: components, rules and their parents, the decisions rules rest on, machine events, tests and runners, with every state (`probata.graph/0`). With `--against <git-rev>` (also on `view`), every item is marked against that revision, by meaning, with what the change re-opens. `renderers/web/review.html` draws it at three zoom levels, and a change review as marked sheets. |
