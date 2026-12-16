@@ -24,10 +24,10 @@ runner flow "extensions/mav/probata-mav" {
 }
 ```
 
-The flow carries the mark as a YAML comment:
+The flow carries the mark as a YAML comment on its first line: a `#`, then
+`spec: checkout/open-checkout-from-a-link [flow]`.
 
 ```yaml
-# spec: checkout/open-checkout-from-a-link [flow]
 name: checkout_link
 steps:
   - network.mock:

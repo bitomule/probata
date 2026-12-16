@@ -226,9 +226,18 @@ fn executable(path: &Path) -> bool {
     path.is_file()
 }
 
-/// Copies plain files and folders, hidden entries aside; a link is refused, so what is checked is
-/// what is copied.
-fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+/// Whether a file of a package cites rules: such a file is a test of the package's own project, and
+/// its marks would name components the installing project does not have.
+fn cites_rules(path: &Path) -> bool {
+    std::fs::read(path).ok().and_then(|bytes| String::from_utf8(bytes).ok()).is_some_and(|text| {
+        let (marks, bad) = crate::coverage::scan_marks(&path.display().to_string(), &text);
+        !marks.is_empty() || !bad.is_empty()
+    })
+}
+
+/// Copies plain files and folders, hidden entries aside and the package's own tests (files with
+/// marks, except its commands) left out; a link is refused, so what is checked is what is copied.
+fn copy_tree(from: &Path, to: &Path, commands: &BTreeSet<PathBuf>) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
         let (src, dst) = (entry.path(), to.join(entry.file_name()));
@@ -240,7 +249,9 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
             return Err(format!("{} is a link: install copies only plain files, so put the file itself there", src.display()));
         }
         if kind.is_dir() {
-            copy_tree(&src, &dst)?;
+            copy_tree(&src, &dst, commands)?;
+        } else if cites_rules(&src) && !commands.contains(&src) {
+            continue;
         } else {
             // Keeps the executable bit of each command.
             std::fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
@@ -251,8 +262,9 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Copies `from` to `staged` and checks the copy, not the original: a command the copy leaves out
 /// fails here, before anything installed changes.
-fn stage(from: &Path, staged: &Path) -> Result<Descriptor, String> {
-    copy_tree(from, staged)?;
+fn stage(from: &Path, staged: &Path, d: &Descriptor) -> Result<Descriptor, String> {
+    let commands = d.capabilities.values().flat_map(|c| [&c.resolve, &c.run, &c.evidence]).map(|c| from.join(c)).collect();
+    copy_tree(from, staged, &commands)?;
     descriptor(staged).map_err(|e| format!("the copy would be incomplete ({e}); install copies no hidden files"))
 }
 
@@ -295,7 +307,7 @@ pub fn install(root: &Path, from: &Path, replace: bool) -> Result<String, String
     let staged = extensions.join(format!(".{}.installing-{}", d.name, std::process::id()));
     let aside = extensions.join(format!(".{}.replaced-{}", d.name, std::process::id()));
     let _ = std::fs::remove_dir_all(&staged);
-    let done = stage(from, &staged).and_then(|d| swap(&staged, &to, &aside).map(|()| d));
+    let done = stage(from, &staged, &d).and_then(|d| swap(&staged, &to, &aside).map(|()| d));
     let _ = std::fs::remove_dir_all(&staged);
     if done.is_err() && created {
         let _ = std::fs::remove_dir(&extensions);
