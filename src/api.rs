@@ -102,6 +102,14 @@ impl Workspace {
         Ok(judged)
     }
 
+    /// Every check with its state and the fingerprint its result is recorded at, valid ones
+    /// included. Runs and records nothing.
+    pub fn checks(&self, root: &Path) -> Result<Vec<verify::Check>, String> {
+        let cx = verify::context(&self.model, root)?;
+        cx.memoize_hashes();
+        verify::checks(&cx)
+    }
+
     /// Every rule as passed, failed, stale or not verified, from the ledger.
     pub fn status(&self, root: &Path) -> Result<Vec<verify::RuleStatus>, String> {
         let cx = verify::context(&self.model, root)?;

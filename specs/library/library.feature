@@ -23,6 +23,16 @@ Feature: Library
       Then Only that component's checks run and reach the ledger, with the fingerprints the whole project gives them; the other components' checks do not run, keep what their ledger held, and are still listed as left. A component the specs do not declare is refused before anything runs.
 
     @unit
+    Scenario: List every check with its fingerprint
+      When A program asks for the checks of a project whose rules, machine events and parent rules are proven, pending, stale, judged and reminders
+      Then It gets one entry for each method of each rule and event and one for the composition of each parent rule, with its subject, method, kind, state, evidence files and who judges it. Each one a result can be recorded for carries the fingerprint the ledger records it at; one with no test, no runner, no evidence or only a reminder carries none. Those not valid are exactly the items validate lists, in the same order. Nothing runs and no file changes.
+
+    @unit
+    Scenario: Read a copy of a project with its own ledger
+      When A program copies a project into a folder below another Git work tree and keeps the ledger of that copy in its folder
+      Then Every operation on the copy reads and records in its .probata/ledger folder, never in the ledger of the Git project around it, and gives the fingerprints the project itself gives. When the program lets go of the copy, nothing of it stays in the process.
+
+    @unit
     Scenario: Every operation without the command line
       When A program depends on the library without the `cli` feature
       Then It checks, lists what is left to validate, runs and records checks, judges, reads states, the graph, the views, the difference against a baseline and the context of some code, renames and joins two ledger versions, with no language server built in. The command line and the language server are the `cli` feature.

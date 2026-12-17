@@ -171,6 +171,30 @@ impl Evaluation {
         self.items.iter().find(|i| i.method.as_deref() == Some(method)).map_or("valid", |i| i.state)
     }
 
+    /// Every check of the unit, one per method in the order the unit lists them.
+    pub fn listed(&self) -> Vec<verify::Check> {
+        self.status.by.iter().map(|method| {
+            let item = self.items.iter().find(|i| i.method.as_ref() == Some(method));
+            let judgment = self.judgments.iter().find(|j| j.method == *method);
+            let check = self.checks.iter().find(|(m, _, _)| m == method).map(|(_, check, _)| check);
+            let links = || check.iter().flat_map(|c| &c.links).map(|l| format!("{}:{}", l.file, l.line)).collect();
+            verify::Check {
+                subject: self.status.reference.clone(),
+                method: Some(method.clone()),
+                kind: item.map_or(if judgment.is_some() { "judgment" } else { "test" }, |i| i.kind),
+                state: item.map_or("valid", |i| i.state),
+                fingerprint: match judgment {
+                    Some(j) => j.missing.is_none().then(|| j.fingerprint.clone()),
+                    None => check.map(|c| c.fp.clone()),
+                },
+                by: judgment.map(|j| j.by.clone()),
+                evidence: judgment.iter().flat_map(|j| j.evidence.keys().cloned()).collect(),
+                read: item.map(|i| i.read.clone()).or_else(|| judgment.map(|j| j.read.clone())).unwrap_or_else(links),
+                changed: item.map(|i| i.changed.clone()).unwrap_or_default(),
+            }
+        }).collect()
+    }
+
     /// Where each check records its result, and at which fingerprint.
     #[cfg(test)]
     pub fn fingerprints(&self) -> impl Iterator<Item = (&Path, &str)> {

@@ -196,6 +196,31 @@ pub fn open(root: &Path) -> Result<Arc<Store>, String> {
     Ok(s)
 }
 
+/// The ledger of a root kept in its folder; the process forgets it when this is dropped.
+#[must_use = "the process forgets the ledger of the folder when this is dropped"]
+pub struct InFolder {
+    at: PathBuf,
+}
+
+impl Drop for InFolder {
+    fn drop(&mut self) {
+        stores().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.at);
+    }
+}
+
+/// Keeps the ledger of `root` in its folder, also below a git work tree, until the returned value
+/// is dropped: for a copy of a project that is not a clone, such as a commit written to a
+/// temporary folder. Refused when this process already reads the ledger of `root`.
+pub fn keep_in_folder(root: &Path) -> Result<InFolder, String> {
+    let at = root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
+    let mut all = stores().lock().map_err(|_| "the ledger stores are poisoned".to_string())?;
+    if all.contains_key(&at) {
+        return Err(format!("the ledger of {} is already open in this process", root.display()));
+    }
+    all.insert(at.clone(), Arc::new(Store { backend: Mutex::new(Box::new(Folder { root: at.clone() })) }));
+    Ok(InFolder { at })
+}
+
 /// The ledger as files below `.probata/ledger/` of the root.
 pub struct Folder {
     pub root: PathBuf,

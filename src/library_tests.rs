@@ -142,11 +142,8 @@ fn reading_runs_nothing_and_writes_nothing() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/run-the-checks-of-one-component [unit]
-#[test]
-fn running_one_component_runs_only_its_checks() {
-    use std::os::unix::fs::PermissionsExt;
-    const RUNNER: &str = r#"#!/usr/bin/env python3
+/// Passes every check but those of `shipping`, and writes the ones it was asked for.
+const RUNNER: &str = r#"#!/usr/bin/env python3
 import json, sys
 req = json.load(sys.stdin)
 ids = sorted(c["id"] for c in req["checks"])
@@ -159,6 +156,17 @@ else:
     reply["results"] = [{"id": i, "passed": not i.startswith("shipping/"), "detail": i} for i in ids]
 print(json.dumps(reply))
 "#;
+
+/// Leaves the runner of a fixture executable and reads its specs.
+fn with_runner(root: &Path) -> Workspace {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(root.join("tools/runner.py"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    read(&Source::Folder, &[root.join("specs")], root).unwrap()
+}
+
+// spec: library/programs-can-use-probata-as-a-library/run-the-checks-of-one-component [unit]
+#[test]
+fn running_one_component_runs_only_its_checks() {
     let root = repo("one-component", &[
         ("specs/probata.toml", "[method.unit]\n\n[runner.unit]\npath = \"tools/runner.py\"\ninputs = [\"state.txt\"]\n"),
         ("specs/billing.feature", "Feature: Billing\n\n  @unit\n  Scenario: Refund\n    When a buyer asks\n    Then it is paid\n"),
@@ -168,8 +176,7 @@ print(json.dumps(reply))
         ("state.txt", "ok\n"),
         ("tools/runner.py", RUNNER),
     ]);
-    std::fs::set_permissions(root.join("tools/runner.py"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let ws = read(&Source::Folder, &[root.join("specs")], &root).unwrap();
+    let ws = with_runner(&root);
 
     let refused = ws.validate(&root, crate::Validation::Run { all: false, component: Some("returns"), report: None });
     assert!(refused.is_err_and(|e| e.contains("returns")));
@@ -187,6 +194,191 @@ print(json.dumps(reply))
 
     let whole = ws.validate(&root, crate::Validation::Run { all: false, component: None, report: None }).unwrap();
     assert!(whole.runs.iter().any(|r| !r.passed), "the whole project runs shipping's failing check");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+const SHOP_METHODS: &str = "[method.unit]\n\n[method.lint]\n\n[method.manual]\n\n[method.look]\njudged = \"capture\"\nby = \"person\"\n\n[runner.unit]\npath = \"tools/runner.py\"\ninputs = [\"state.txt\"]\n";
+
+const SHOP: &str = "Feature: Shop
+
+  @unit
+  Scenario: Charge
+    When an order is paid
+    Then the card is charged once
+
+  @unit
+  Scenario: Receipt
+    When an order is paid
+    Then a receipt is sent
+
+  @unit
+  Scenario: Refund
+    When a buyer asks
+    Then it is paid
+
+  @lint
+  Scenario: Wording
+    When a label is written
+    Then it has no jargon
+
+  @manual
+  Scenario: Packing
+    When a parcel is packed
+    Then it looks tidy
+
+  @look
+  Scenario: Badge
+    Evidence: shots/badge*.png
+    When an order ships
+    Then the badge says shipped
+
+  @look
+  Scenario: Banner
+    Evidence: shots/banner*.png
+    When a sale starts
+    Then the banner shows it
+
+  Rule: Parcels arrive
+
+    @unit
+    Scenario: Label
+      When a parcel leaves
+      Then its label carries the address
+";
+
+const SHOP_MACHINE: &str = "[machine.Order]\nverify = [\"unit\"]\nstates = [\"placed*\", \"paid!\"]\ntransitions = [{ event = \"pay\", from = \"placed\", to = \"paid\" }]\n";
+
+/// A shop with a check of every kind: run, judged, then one test edited.
+fn shop(name: &str) -> (PathBuf, Workspace) {
+    let root = repo(name, &[
+        ("specs/probata.toml", SHOP_METHODS),
+        ("specs/shop.feature", SHOP),
+        ("specs/shop.toml", SHOP_MACHINE),
+        ("src/charge_test.rs", concat!("// ", "spec: shop/charge [unit]\n")),
+        ("src/receipt_test.rs", concat!("// ", "spec: shop/receipt [unit]\n")),
+        ("src/wording_test.rs", concat!("// ", "spec: shop/wording [lint]\n")),
+        ("src/label_test.rs", concat!("// ", "spec: shop/parcels-arrive/label [unit]\n")),
+        ("src/pay_test.rs", concat!("// ", "spec: shop/Order/pay [unit]\n")),
+        ("shots/badge.png", "shipped"),
+        ("state.txt", "ok\n"),
+        ("tools/runner.py", RUNNER),
+    ]);
+    let ws = with_runner(&root);
+    let ran = ws.validate(&root, crate::Validation::Run { all: false, component: None, report: None }).unwrap().runs;
+    assert!(ran.iter().all(|r| r.passed), "{ran:?}");
+    ws.judge(&root, &by_hand("shop/badge", "judgment")).unwrap();
+    ws.judge(&root, &by_hand("shop/parcels-arrive", "composition")).unwrap();
+    std::fs::write(root.join("src/receipt_test.rs"), concat!("// ", "spec: shop/receipt [unit]\n// edited\n")).unwrap();
+    (root, ws)
+}
+
+fn by_hand(reference: &str, kind: &str) -> crate::verify::JudgeArgs {
+    let look = kind == "judgment";
+    crate::verify::JudgeArgs {
+        reference: reference.into(),
+        kind: kind.into(),
+        verdict: "met".into(),
+        reasoning: "read it".into(),
+        nearest_wrong: Some("a parcel without an address".into()),
+        method: look.then(|| "look".into()),
+        by: look.then(|| "person".into()),
+    }
+}
+
+/// The ledger file of a check, as the ledger lays them out.
+fn ledger_key(check: &crate::verify::Check) -> String {
+    let (component, unit) = check.subject.split_once('/').unwrap();
+    match &check.method {
+        Some(method) => format!("{component}/methods/{unit}/{method}.json"),
+        None => format!("{component}/composition/{unit}.json"),
+    }
+}
+
+// spec: library/programs-can-use-probata-as-a-library/list-every-check-with-its-fingerprint [unit]
+#[test]
+fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
+    let (root, ws) = shop("every-check");
+    std::fs::remove_file(root.join("asked.txt")).unwrap();
+    let before = tree(&root);
+    let checks = ws.checks(&root).unwrap();
+    assert_eq!(tree(&root), before, "listing wrote a file or ran a check");
+
+    let seen: Vec<_> = checks.iter().map(|c| (c.subject.as_str(), c.method.as_deref(), c.kind, c.state, c.fingerprint.is_some())).collect();
+    assert_eq!(seen, [
+        ("shop/charge", Some("unit"), "test", "valid", true),
+        ("shop/receipt", Some("unit"), "test", "stale", true),
+        ("shop/refund", Some("unit"), "untested", "missing", false),
+        ("shop/wording", Some("lint"), "unrun", "missing", false),
+        ("shop/packing", Some("manual"), "manual", "advice", false),
+        ("shop/badge", Some("look"), "judgment", "valid", true),
+        ("shop/banner", Some("look"), "judgment", "missing", false),
+        ("shop/parcels-arrive", None, "composition", "valid", true),
+        ("shop/parcels-arrive/label", Some("unit"), "test", "valid", true),
+        ("shop/Order/pay", Some("unit"), "test", "valid", true),
+    ]);
+    for c in &checks {
+        assert_eq!(c.by.as_deref(), (c.method.as_deref() == Some("look")).then_some("person"), "{c:?}");
+        assert_eq!(c.evidence, if c.subject == "shop/badge" { vec!["shots/badge.png"] } else { vec![] }, "{c:?}");
+    }
+    assert_eq!(checks[0].read, ["src/charge_test.rs:1"]);
+    assert_eq!(checks[1].changed, ["changed test src/receipt_test.rs"]);
+
+    let ledger = crate::ledger::store::open(&root).unwrap();
+    for c in checks.iter().filter(|c| c.fingerprint.is_some()) {
+        let entry: crate::ledger::JudgedEntry = serde_json::from_str(&ledger.read(&ledger_key(c)).unwrap().unwrap()).unwrap();
+        let recorded = entry.entries[0].fingerprint.as_str();
+        assert_eq!(c.fingerprint.as_deref() == Some(recorded), c.state == "valid", "{c:?}");
+    }
+
+    let left = ws.validate(&root, crate::Validation::List).unwrap().items;
+    let left: Vec<_> = left.iter().map(|i| (i.subject.as_str(), i.method.as_deref(), i.kind, i.state, &i.read, &i.changed)).collect();
+    let pending: Vec<_> = checks.iter().filter(|c| c.state != "valid").map(|c| (c.subject.as_str(), c.method.as_deref(), c.kind, c.state, &c.read, &c.changed)).collect();
+    assert_eq!(pending, left);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// spec: library/programs-can-use-probata-as-a-library/read-a-copy-of-a-project-with-its-own-ledger [unit]
+#[test]
+fn a_copy_below_a_git_project_keeps_its_own_ledger() {
+    use crate::ledger::store;
+    let (root, ws) = shop("copy-ledger");
+    let facts = |checks: Vec<crate::verify::Check>| checks.into_iter().map(|c| (c.subject, c.method, c.state, c.fingerprint)).collect::<Vec<_>>();
+    let expected = facts(ws.checks(&root).unwrap());
+    let tip = || std::process::Command::new("git").arg("-C").arg(&root).args(["rev-parse", store::REF]).output().unwrap().stdout;
+    let before = tip();
+    let around = store::open(&root).unwrap();
+
+    let copy = root.join("copies/one");
+    for (path, bytes) in tree(&root) {
+        let to = copy.join(path.strip_prefix(&root).unwrap());
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, bytes).unwrap();
+    }
+    let recorded = around.keys().unwrap();
+    for key in &recorded {
+        let to = copy.join(store::FOLDER).join(key);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, around.read(key).unwrap().unwrap()).unwrap();
+    }
+
+    let kept = store::keep_in_folder(&copy).unwrap();
+    assert!(store::keep_in_folder(&copy).is_err(), "one ledger per folder in a process");
+    let copied = with_runner(&copy);
+    assert_eq!(facts(copied.checks(&copy).unwrap()), expected);
+
+    std::fs::write(copy.join("shots/badge.png"), "shipped today").unwrap();
+    let judged = copied.judge(&copy, &by_hand("shop/badge", "judgment")).unwrap();
+    assert_eq!(judged.recorded.as_deref(), Some(".probata/ledger/shop/methods/badge/look.json"));
+    assert!(std::fs::read_to_string(copy.join(judged.recorded.unwrap())).unwrap().contains(&judged.fingerprint));
+    assert_eq!(tip(), before, "the copy recorded in the project around it");
+    assert_eq!(around.keys().unwrap(), recorded);
+
+    drop(kept);
+    std::fs::remove_dir_all(&copy).unwrap();
+    std::fs::create_dir_all(&copy).unwrap();
+    let again = store::keep_in_folder(&copy).expect("the process forgot the first copy");
+    assert!(store::open(&copy).unwrap().keys().unwrap().is_empty());
+    drop(again);
     let _ = std::fs::remove_dir_all(&root);
 }
 

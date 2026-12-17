@@ -4,7 +4,7 @@ The `probata` crate is a library first. The command line and the language server
 feature, on by default; a program that only needs the library leaves them out:
 
 ```toml
-probata = { git = "https://github.com/bitomule/probata", tag = "v0.5.0", default-features = false }
+probata = { git = "https://github.com/bitomule/probata", tag = "v0.5.1", default-features = false }
 ```
 
 ## Reading
@@ -33,6 +33,19 @@ gives the bytes a file is read as: see [Files and bytes](reference.md#files-and-
 below reads the folder this way, with or without a git repository. To validate an old commit, check it
 out with `git worktree add` and validate that folder.
 
+A commit can also be read from a plain copy of its files. In a git work tree the ledger is the
+repository's ref, so a copy that lands below one would read that repository's ledger. Keep the
+copy's ledger in its own folder for as long as you read it:
+
+```rust
+let _ledger = probata::ledger::store::keep_in_folder(&copy)?;
+let checks = probata::read(&Source::Folder, &[copy.join("specs")], &copy)?.checks(&copy)?;
+```
+
+The ledger of the copy is then `.probata/ledger/<key>`, with the keys of the ref's tree; put there
+the files you want it to know. `probata::ledger::join_texts(ours, theirs)` joins two versions of one
+file. The process forgets that ledger when the value is dropped.
+
 ## Operations
 
 | Call | What it does |
@@ -40,6 +53,7 @@ out with `git worktree add` and validate that folder.
 | `ws.check()` | The diagnostics `probata check` prints, with the warning about methods that run the same (`W113`). |
 | `ws.validate(&root, Validation::List)` | Every item not valid, as `probata validate --list` lists them. Runs nothing. |
 | `ws.validate(&root, Validation::Run { all, component, report })` / `ws.validate(&root, Validation::Import(report))` | Runs the pending checks through their runners, every check with `all`, only those of one component with `component` (or records a trusted CI report), writes each pass to the ledger, then lists what is left in the whole project, as `probata validate` does. |
+| `ws.checks(&root)` | Every check, valid ones included: its subject, method, kind, state, who judges it, its evidence files and the fingerprint its result is recorded at. Runs nothing. |
 | `ws.judge(&root, &JudgeArgs { … })` | Records a validator's judgement. |
 | `ws.status(&root)` | Every rule as passed, failed, stale or not verified. |
 | `ws.graph(&root, base)` / `ws.views(&root, only, base)` | `probata.graph/0` and `probata.views/0`, marked against a baseline when given. |

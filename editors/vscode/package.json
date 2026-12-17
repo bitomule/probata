@@ -2,7 +2,7 @@
   "name": "probata",
   "displayName": "Probata",
   "description": "Probata specs written as Gherkin: diagnostics, completion, hover and go to definition in `.feature` files through `probata lsp`.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "probata",
   "license": "(MIT OR Apache-2.0)",
   "engines": { "vscode": "^1.90.0" },
