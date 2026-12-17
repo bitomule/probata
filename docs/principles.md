@@ -53,6 +53,13 @@ language features. The current prototype has yet to pass that test.
     justifies doing so. If the graph is incomplete, widen the affected scope
     or report uncertainty. Show the path from the change to the check.
     A change can put a result at risk without changing the product rule.
+14. **A rule is a state, not a change.** A rule describes something that
+    holds. Its check must keep passing on any commit after the merge. A test
+    that only holds when compared with a base ("this appears relative to
+    before") proves a PR, not a rule.
+15. **Deletion test.** If the code that implements a rule is deleted, its
+    check fails, today and on any future commit. A check that does not meet
+    this does not count as proof. See [what survives deletion](#what-survives-deletion).
 
 ## What survives deletion
 
