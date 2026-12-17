@@ -514,6 +514,13 @@ pub struct Check {
     /// missing evidence file or asset, a manual reminder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
+    /// What the fingerprint rests on: the files read, the rule and how it is run or judged.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<ledger::Input>,
+    /// Whether the remote's ledger, as this clone last read it, holds a result at the fingerprint;
+    /// none without a fingerprint or a remote.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<bool>,
     /// Who gives a judgment: agent or person.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
@@ -530,6 +537,7 @@ pub struct Check {
 /// Every check of the project, in the order `validate` lists those that are not valid. Never runs
 /// anything.
 pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
+    let remote = ledger::store::open(&cx.root)?.remote()?;
     let mut out = vec![];
     for (c, subject) in units(cx.model) {
         if let Some(parent) = find_rule(cx.model, &subject).filter(|r| r.has_children) {
@@ -539,7 +547,9 @@ pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
                 method: None,
                 kind: "composition",
                 state: if review.state == "met" { "valid" } else { review.state },
+                shared: remote.as_ref().map(|files| ledger::holds(files, &review.path, &review.fingerprint)),
                 fingerprint: Some(review.fingerprint),
+                inputs: review.inputs,
                 by: None,
                 evidence: vec![],
                 read: review.read,
@@ -547,7 +557,7 @@ pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
             });
         }
         if let Some(e) = evaluation(cx, c, &subject)? {
-            out.extend(e.listed());
+            out.extend(e.listed(remote.as_ref()));
         }
     }
     Ok(out)

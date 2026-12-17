@@ -321,6 +321,9 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
         assert_eq!(c.evidence, if c.subject == "shop/badge" { vec!["shots/badge.png"] } else { vec![] }, "{c:?}");
     }
     assert_eq!(checks[0].read, ["src/charge_test.rs:1"]);
+    let rests_on = |at: usize| checks[at].inputs.iter().map(|i| (i.role.as_str(), i.id.as_str())).collect::<Vec<_>>();
+    assert_eq!(rests_on(0), [("meaning", "rule"), ("method", "unit"), ("runner", "tools/runner.py"), ("runner-input", "state.txt"), ("test", "src/charge_test.rs")]);
+    assert_eq!(rests_on(5), [("criteria", "rule"), ("evidence", "shots/badge.png"), ("meaning", "rule"), ("method", "look")]);
     assert_eq!(checks[1].changed, ["changed test src/receipt_test.rs"]);
 
     let ledger = crate::ledger::store::open(&root).unwrap();
@@ -328,6 +331,7 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
         let entry: crate::ledger::JudgedEntry = serde_json::from_str(&ledger.read(&ledger_key(c)).unwrap().unwrap()).unwrap();
         let recorded = entry.entries[0].fingerprint.as_str();
         assert_eq!(c.fingerprint.as_deref() == Some(recorded), c.state == "valid", "{c:?}");
+        assert_eq!(entry.entries[0].inputs == c.inputs, c.state == "valid", "{c:?}");
     }
 
     let left = ws.validate(&root, crate::Validation::List).unwrap().items;
@@ -337,48 +341,29 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/read-a-copy-of-a-project-with-its-own-ledger [unit]
+// spec: library/programs-can-use-probata-as-a-library/say-which-results-the-remote-holds [unit]
 #[test]
-fn a_copy_below_a_git_project_keeps_its_own_ledger() {
-    use crate::ledger::store;
-    let (root, ws) = shop("copy-ledger");
-    let facts = |checks: Vec<crate::verify::Check>| checks.into_iter().map(|c| (c.subject, c.method, c.state, c.fingerprint)).collect::<Vec<_>>();
-    let expected = facts(ws.checks(&root).unwrap());
-    let tip = || std::process::Command::new("git").arg("-C").arg(&root).args(["rev-parse", store::REF]).output().unwrap().stdout;
-    let before = tip();
-    let around = store::open(&root).unwrap();
+fn each_check_says_whether_the_remote_holds_its_result() {
+    use crate::ledger::{self, store};
+    let (root, ws) = shop("shared-checks");
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap().status.success(), "{args:?}");
+    let shared = || ws.checks(&root).unwrap().into_iter().filter(|c| c.fingerprint.is_some()).map(|c| (c.subject, c.state, c.shared)).collect::<Vec<_>>();
+    assert!(shared().iter().all(|(_, _, shared)| shared.is_none()), "there is no remote");
 
-    let copy = root.join("copies/one");
-    for (path, bytes) in tree(&root) {
-        let to = copy.join(path.strip_prefix(&root).unwrap());
-        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::write(to, bytes).unwrap();
+    let remote = root.join(".git/remote.git");
+    git(&["init", "-q", "--bare", remote.to_str().unwrap()]);
+    git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    store::close(&root);
+    assert!(shared().iter().all(|(_, _, shared)| *shared == Some(false)), "nothing was pushed yet");
+
+    ledger::finish(&root).unwrap();
+    let seen = shared();
+    assert!(seen.iter().any(|(_, state, _)| *state == "stale"));
+    for (subject, state, shared) in seen {
+        assert_eq!(shared, Some(state == "valid"), "{subject} {state}");
     }
-    let recorded = around.keys().unwrap();
-    for key in &recorded {
-        let to = copy.join(store::FOLDER).join(key);
-        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::write(to, around.read(key).unwrap().unwrap()).unwrap();
-    }
-
-    let kept = store::keep_in_folder(&copy).unwrap();
-    assert!(store::keep_in_folder(&copy).is_err(), "one ledger per folder in a process");
-    let copied = with_runner(&copy);
-    assert_eq!(facts(copied.checks(&copy).unwrap()), expected);
-
-    std::fs::write(copy.join("shots/badge.png"), "shipped today").unwrap();
-    let judged = copied.judge(&copy, &by_hand("shop/badge", "judgment")).unwrap();
-    assert_eq!(judged.recorded.as_deref(), Some(".probata/ledger/shop/methods/badge/look.json"));
-    assert!(std::fs::read_to_string(copy.join(judged.recorded.unwrap())).unwrap().contains(&judged.fingerprint));
-    assert_eq!(tip(), before, "the copy recorded in the project around it");
-    assert_eq!(around.keys().unwrap(), recorded);
-
-    drop(kept);
-    std::fs::remove_dir_all(&copy).unwrap();
-    std::fs::create_dir_all(&copy).unwrap();
-    let again = store::keep_in_folder(&copy).expect("the process forgot the first copy");
-    assert!(store::open(&copy).unwrap().keys().unwrap().is_empty());
-    drop(again);
+    assert!(ws.checks(&root).unwrap().iter().all(|c| c.fingerprint.is_some() || c.shared.is_none()));
+    store::close(&root);
     let _ = std::fs::remove_dir_all(&root);
 }
 

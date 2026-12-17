@@ -108,6 +108,10 @@ pub trait Backend: Send {
     fn sharing(&mut self) -> Result<Vec<String>, String> {
         Ok(vec![])
     }
+    /// The files of the remote's ledger as this clone last read it, `None` without a remote.
+    fn remote(&mut self) -> Result<Option<BTreeMap<String, String>>, String> {
+        Ok(None)
+    }
     /// Reads again what another process may have written since.
     fn refresh(&mut self) -> Result<(), String> {
         Ok(())
@@ -169,6 +173,9 @@ impl Store {
     pub fn sharing(&self) -> Result<Vec<String>, String> {
         self.with(|b| b.sharing())
     }
+    pub fn remote(&self) -> Result<Option<BTreeMap<String, String>>, String> {
+        self.with(|b| b.remote())
+    }
 }
 
 fn stores() -> &'static Mutex<HashMap<PathBuf, Arc<Store>>> {
@@ -196,29 +203,11 @@ pub fn open(root: &Path) -> Result<Arc<Store>, String> {
     Ok(s)
 }
 
-/// The ledger of a root kept in its folder; the process forgets it when this is dropped.
-#[must_use = "the process forgets the ledger of the folder when this is dropped"]
-pub struct InFolder {
-    at: PathBuf,
-}
-
-impl Drop for InFolder {
-    fn drop(&mut self) {
-        stores().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.at);
-    }
-}
-
-/// Keeps the ledger of `root` in its folder, also below a git work tree, until the returned value
-/// is dropped: for a copy of a project that is not a clone, such as a commit written to a
-/// temporary folder. Refused when this process already reads the ledger of `root`.
-pub fn keep_in_folder(root: &Path) -> Result<InFolder, String> {
-    let at = root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
-    let mut all = stores().lock().map_err(|_| "the ledger stores are poisoned".to_string())?;
-    if all.contains_key(&at) {
-        return Err(format!("the ledger of {} is already open in this process", root.display()));
-    }
-    all.insert(at.clone(), Arc::new(Store { backend: Mutex::new(Box::new(Folder { root: at.clone() })) }));
-    Ok(InFolder { at })
+/// Forgets the ledger of `root`: the next `open` reads it again. For a program that goes on after
+/// it is done with a project.
+pub fn close(root: &Path) {
+    let at = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    stores().lock().unwrap_or_else(|e| e.into_inner()).remove(&at);
 }
 
 /// The ledger as files below `.probata/ledger/` of the root.
@@ -840,6 +829,15 @@ impl Backend for GitRef {
         self.reload()?;
         crate::timing::mark("ledger share end");
         Ok(notes)
+    }
+
+    fn remote(&mut self) -> Result<Option<BTreeMap<String, String>>, String> {
+        if self.remote.is_none() {
+            return Ok(None);
+        }
+        let Some(tracking) = &self.tracking else { return Ok(Some(BTreeMap::new())) };
+        let files = self.load(tracking)?.files;
+        Ok(Some(files.into_iter().filter_map(|(k, e)| Some((k.strip_prefix(&self.prefix)?.to_string(), e.text))).collect()))
     }
 
     fn sharing(&mut self) -> Result<Vec<String>, String> {

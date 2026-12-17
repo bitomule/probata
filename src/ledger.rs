@@ -135,6 +135,13 @@ fn locate(path: &Path) -> Result<(PathBuf, String), String> {
     Ok((root, key))
 }
 
+/// Whether `files`, a ledger by key, holds a result of the ledger file `path` at `fingerprint`.
+pub(crate) fn holds(files: &std::collections::BTreeMap<String, String>, path: &Path, fingerprint: &str) -> bool {
+    locate(path).ok()
+        .and_then(|(_, key)| serde_json::from_str::<JudgedEntry>(files.get(&key)?).ok())
+        .is_some_and(|entry| entry.entries.iter().any(|j| j.fingerprint == fingerprint))
+}
+
 /// The text of a ledger file, `None` when there is none.
 pub fn read_text(path: &Path) -> Result<Option<String>, String> {
     let (root, key) = locate(path)?;

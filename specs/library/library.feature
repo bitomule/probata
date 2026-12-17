@@ -25,12 +25,12 @@ Feature: Library
     @unit
     Scenario: List every check with its fingerprint
       When A program asks for the checks of a project whose rules, machine events and parent rules are proven, pending, stale, judged and reminders
-      Then It gets one entry for each method of each rule and event and one for the composition of each parent rule, with its subject, method, kind, state, evidence files and who judges it. Each one a result can be recorded for carries the fingerprint the ledger records it at; one with no test, no runner, no evidence or only a reminder carries none. Those not valid are exactly the items validate lists, in the same order. Nothing runs and no file changes.
+      Then It gets one entry for each method of each rule and event and one for the composition of each parent rule, with its subject, method, kind, state, evidence files and who judges it. Each one a result can be recorded for carries the fingerprint the ledger records it at and the files and settings it rests on; one with no test, no runner, no evidence or only a reminder carries none. Those not valid are exactly the items validate lists, in the same order. Nothing runs and no file changes.
 
     @unit
-    Scenario: Read a copy of a project with its own ledger
-      When A program copies a project into a folder below another Git work tree and keeps the ledger of that copy in its folder
-      Then Every operation on the copy reads and records in its .probata/ledger folder, never in the ledger of the Git project around it, and gives the fingerprints the project itself gives. When the program lets go of the copy, nothing of it stays in the process.
+    Scenario: Say which results the remote holds
+      When A program asks for the checks of a project before and after its ledger reaches the remote
+      Then Each check with a fingerprint says whether the remote's ledger, as the clone last read it, holds a result at that fingerprint. A stale check is not held. Without a remote no check says it.
 
     @unit
     Scenario: Every operation without the command line
