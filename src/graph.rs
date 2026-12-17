@@ -76,7 +76,7 @@ pub fn rested_on_by(model: &Model) -> BTreeMap<String, Vec<String>> {
 /// A file that tests: one linked to a method, or one that implements nothing. Production code that
 /// marks a rule is not a test.
 fn is_test(cx: &Context, file: &str) -> bool {
-    !cx.direct.values().any(|files| files.contains(file))
+    !cx.direct.values().any(|files| crate::impact::binds(files, file))
 }
 
 /// The whole graph. With a verification context (the files under the root were read), every rule,

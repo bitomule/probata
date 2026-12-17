@@ -45,6 +45,9 @@ pub struct Judgement {
     /// with what goes in now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<Input>,
+    /// The model that judged, for a judgment recorded with one. Not part of the fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// One thing a fingerprint rests on: its role (`meaning`, `test`, `implementation`, `contract`…), what it
@@ -65,7 +68,7 @@ pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 /// Every role an input of a recorded fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
     "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "selector", "boundary", "contract",
-    "criteria", "evidence", "code", "parent", "child",
+    "criteria", "instructions", "evidence", "code", "parent", "child",
 ];
 
 /// The roles only an on-demand adequate review has: it is printed, never recorded.
@@ -319,7 +322,7 @@ mod tests {
         let (buy, refund) = (rule("shop/buy"), rule("shop/buy/refund"));
         let evaluate = |r| crate::methods::evaluate(&cx, shop, r).unwrap();
         let (file, passed) = evaluate(buy).fingerprints().map(|(p, fp)| (p.to_path_buf(), fp.to_string())).next().unwrap();
-        write_entry(&file, &JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: passed, verdict: "met".into(), evidence: vec![], inputs: vec![] }] }).unwrap();
+        write_entry(&file, &JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: passed, verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] }).unwrap();
         let (bought, refunded) = (evaluate(buy), evaluate(refund));
         let composed = crate::reviews::composition(&cx, shop, buy).unwrap();
         let mut computed = vec![
@@ -377,7 +380,7 @@ mod tests {
         assert_eq!(changes(&a.list(), &gone), ["removed child shop/a"]);
         let mut entry = JudgedEntry::default();
         for (fp, inputs) in [("f1", a.list()), ("f2", b.list())] {
-            add_judgement(&mut entry, Judgement { fingerprint: fp.into(), verdict: "met".into(), evidence: vec![], inputs });
+            add_judgement(&mut entry, Judgement { fingerprint: fp.into(), verdict: "met".into(), evidence: vec![], inputs, model: None });
         }
         assert_eq!((entry.entries[0].inputs.len(), entry.entries[1].inputs.len()), (4, 0));
         let text = serde_json::to_string(&entry).unwrap();
@@ -385,7 +388,7 @@ mod tests {
     }
 
     fn s(p: &[&str]) -> JudgedEntry {
-        JudgedEntry { format: 1, entries: p.iter().map(|x| Judgement { fingerprint: x.to_string(), verdict: "met".into(), evidence: vec![], inputs: vec![] }).collect() }
+        JudgedEntry { format: 1, entries: p.iter().map(|x| Judgement { fingerprint: x.to_string(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }).collect() }
     }
 
     fn fps(e: &JudgedEntry) -> Vec<&str> {
@@ -412,7 +415,7 @@ mod tests {
     // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval [unit]
     #[test]
     fn on_the_same_fingerprint_unmet_wins() {
-        let j = |v: &str, e: &str| JudgedEntry { format: 1, entries: vec![Judgement { fingerprint: "f".into(), verdict: v.into(), evidence: vec![e.into()], inputs: vec![] }] };
+        let j = |v: &str, e: &str| JudgedEntry { format: 1, entries: vec![Judgement { fingerprint: "f".into(), verdict: v.into(), evidence: vec![e.into()], inputs: vec![], model: None }] };
         let joined = join_judged(&j("met", "blake3:1"), &j("unmet", "blake3:2"));
         assert_eq!(joined.entries.len(), 1);
         assert_eq!(joined.entries[0].verdict, "unmet");
@@ -459,7 +462,7 @@ mod tests {
     #[test]
     fn a_merge_reads_the_inputs_of_the_first_entry_from_ours_and_else_from_theirs() {
         let input = |id: &str| Input { role: "implementation".into(), id: id.into(), digest: "d".into() };
-        let entry = |fingerprint: &str, inputs: Vec<Input>| JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs }] };
+        let entry = |fingerprint: &str, inputs: Vec<Input>| JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs, model: None }] };
         let both = join_judged(&entry("f", vec![input("ours.rs")]), &entry("f", vec![input("theirs.rs")]));
         assert_eq!(both.entries[0].inputs, vec![input("ours.rs")]);
         let only_theirs = join_judged(&entry("f", vec![]), &entry("f", vec![input("theirs.rs")]));
@@ -472,7 +475,7 @@ mod tests {
     #[test]
     fn a_merge_keeps_the_inputs_of_the_newest_entry_only() {
         let input = |id: &str| Input { role: "implementation".into(), id: id.into(), digest: "d".into() };
-        let entry = |fingerprint: &str, id: &str| Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![input(id)] };
+        let entry = |fingerprint: &str, id: &str| Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![input(id)], model: None };
         let ours = JudgedEntry { format: FORMAT, entries: vec![entry("a", "a.rs")] };
         let theirs = JudgedEntry { format: FORMAT, entries: vec![entry("b", "b.rs")] };
         let joined = join_judged(&ours, &theirs);

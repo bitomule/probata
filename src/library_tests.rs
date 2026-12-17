@@ -233,6 +233,7 @@ fn a_verdict_is_not_recorded_over_specs_that_are_not_the_ones_on_disk() {
         nearest_wrong: Some("a test that checks nothing".into()),
         method: None,
         by: None,
+        model: None,
     };
     let proposed = read(&Source::Proposed { base: &Source::Folder, files: &proposal }, &specs, &root).unwrap();
     std::fs::write(root.join("specs/billing.feature"), BILLING.replace("sin excepciones", "con excepciones")).unwrap();

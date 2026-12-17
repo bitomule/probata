@@ -128,7 +128,9 @@ id are P070, across files; children with one title under different parents have 
 parent's `Background` is its `given` (a `Background` elsewhere is G004, and one with `When` or
 `Then` steps is G008). A parent with no contract of its own only groups its children; a composition
 review covers it and its direct children. Code is tied to a rule only by an
-`implements: <component>[/<rule>]` comment in the file.
+`implements: <component>[/<rule>]` comment in the file. The comment binds the whole file, except in a
+Markdown file under a heading, where it binds that section only (headings are the one structure read; no
+programming language is).
 
 Property values are texts, whole numbers, booleans and lists of them. Keep names distinct from
 text through checking. Encode both as JSON strings only when projecting values.

@@ -96,11 +96,11 @@ pub fn project(b: &mut Builder, src: &str) {
 
 fn method(b: &mut Builder, name: &str, entry: &Table, line: u32) {
     let get = |key: &str| entry.get(key).and_then(Value::as_str);
-    let known = entry.keys().all(|k| matches!(k.as_str(), "uses" | "judged" | "by")) && entry.keys().all(|k| get(k).is_some());
+    let known = entry.keys().all(|k| matches!(k.as_str(), "uses" | "judged" | "by" | "instructions")) && entry.keys().all(|k| get(k).is_some());
     if !known {
-        return b.err(at(line), "G011", format!("`method.{name}` holds `uses = \"package/capability\"`, or `judged = \"agent\" | \"person\" | \"capture\" | \"video\"` with an optional `by`"));
+        return b.err(at(line), "G011", format!("`method.{name}` holds `uses = \"package/capability\"`, or `judged = \"agent\" | \"person\" | \"capture\" | \"video\"` with an optional `by`, and for a judgment an optional `instructions = \"<file>\"`"));
     }
-    b.method(name, get("uses"), get("judged"), get("by"), line);
+    b.method(name, get("uses"), get("judged"), get("by"), get("instructions"), line);
 }
 
 fn runner(b: &mut Builder, name: &str, entry: &Table, line: u32) {

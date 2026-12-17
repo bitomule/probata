@@ -90,3 +90,15 @@ Feature: Verification
     Scenario: A controlled change reopens only what it touches
       When One thing changes after every check, composition review and judgment was recorded
       Then Changed production code reopens its rules' checks; a changed test file reopens the checks of every rule whose tests it holds; a changed child reopens its own check and its parent's review, not its siblings; a comment in a spec or a file nothing rests on reopens nothing; a changed asset reopens the rules that name it; a lost mark leaves its check untested; and validating again right after recording reopens nothing.
+
+  Rule: A judgment rests on the instructions its judge follows
+
+    @unit
+    Scenario: Instructions are part of the fingerprint
+      When A judgment method names an `instructions` file in `probata.toml`
+      Then The content of that file is an input of the fingerprint of every judgment of the method, so changing the instructions reopens them. A method with no `instructions` fingerprints as before. A file that cannot be read makes the judgment missing.
+
+    @unit
+    Scenario: The model that judged is kept, not fingerprinted
+      When A judgment is recorded with the model that judged it
+      Then The model is stored in the judgment entry of the ledger and shown by validate. Entries recorded without one still read, and judging again with another model does not reopen anything.
