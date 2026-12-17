@@ -17,6 +17,11 @@ Feature: Clients
       When A reviewer opens the bundled marked graph
       Then Check the three zoom levels, state labels, reopened work and before and after differences against the review walkthrough in docs/contracts/clients.md.
 
+    @manual
+    Scenario: Link to one rule
+      When A reviewer opens a rule's detail and copies its link into a chat or pull request
+      Then Opening that link in the same page with the same graph loads the page on that rule's detail, whatever tab was last open, as the review walkthrough in docs/contracts/clients.md describes.
+
     @cli
     Scenario: Read architecture decisions
       When A new ADR replaces a decision

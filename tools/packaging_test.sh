@@ -9,10 +9,12 @@ from pathlib import Path
 version=next(l for l in Path('Cargo.toml').read_text().splitlines() if l.startswith('version = ')).split('"')[1]
 assert f'tag = "v{version}"' in Path('docs/library.md').read_text(), f'docs/library.md does not pin v{version}'
 workflow=Path('.github/workflows/release.yml').read_text()
-for expected in ['types: [published]', "startsWith(github.event.release.tag_name || inputs.tag, 'v')", 'runs-on: macos-latest',
-                 'ref: ${{ env.TAG }}', 'cargo build --release --locked', 'test "$(uname -m)" = arm64',
-                 'shasum -a 256 probata-darwin-arm64 > probata-darwin-arm64.sha256',
-                 'gh release upload "$TAG" probata-darwin-arm64 probata-darwin-arm64.sha256', 'contents: write']:
+for expected in ['types: [published]', "startsWith(github.event.release.tag_name || inputs.tag, 'v')",
+                 'ref: ${{ env.TAG }}', 'cargo build --release --locked', 'test "$(uname -m)" = "${{ matrix.machine }}"',
+                 'platform: darwin-arm64', 'platform: linux-x86_64', 'platform: linux-arm64',
+                 'NAME: probata-${{ matrix.platform }}', 'shasum -a 256 "$NAME" > "$NAME.sha256"',
+                 'actions/attest-build-provenance', 'subject-path: ${{ env.NAME }}', 'id-token: write', 'attestations: write',
+                 'gh release upload "$TAG" "$NAME" "$NAME.sha256"', 'contents: write']:
     assert expected in workflow, f'release workflow lacks {expected}'
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
