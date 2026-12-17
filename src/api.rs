@@ -52,6 +52,7 @@ impl Workspace {
         if let Ok(cx) = verify::context(&self.model, root) {
             out.extend(limits::check(&self.model, &cx));
         }
+        out.extend(crate::lint::documents(root));
         out.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
         out
     }

@@ -127,3 +127,15 @@ Feature: Verification
     Scenario: Judge a convention on one rule
       When A validator runs `probata judge <convention> met|unmet --method <name> --by <judge> --on <rule>`
       Then The verdict is recorded for that convention on that rule alone, and the convention passes once its judgment on every rule is met; an unmet one fails the convention on that rule while the rule keeps its own state. Without `--on`, or with a rule the convention does not apply to, the judgment is refused and names the rules it applies to. A rule with no test that cites it and no code is refused until one exists, and a convention no rule rests on has nothing to judge and cannot pass.
+
+  Rule: A judgment rests on the instructions its judge follows
+
+    @unit
+    Scenario: Instructions are part of the fingerprint
+      When A judgment method names an `instructions` file in `probata.toml`
+      Then The content of that file is an input of the fingerprint of every judgment of the method, so changing the instructions reopens them. A method with no `instructions` fingerprints as before. A file that cannot be read makes the judgment missing.
+
+    @unit
+    Scenario: The model that judged is kept, not fingerprinted
+      When A judgment is recorded with the model that judged it
+      Then The model is stored in the judgment entry of the ledger and shown by validate. Entries recorded without one still read, and judging again with another model does not reopen anything.

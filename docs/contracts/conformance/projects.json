@@ -1118,5 +1118,85 @@
       "src/hold.rs": "// implement\u0073: shop/hold\nfn hold() {}\n",
       "tests/hold.rs": "// spe\u0063: shop/hold [unit]\n#[test]\nfn holds() {}\n"
     }
+  },
+  {
+    "about": "A judged method that names an `instructions` file rests on its content as well.",
+    "entries": [
+      {
+        "fingerprint": "71e1495c62a614e7f6cd94aa10a9c890",
+        "inputs": [
+          {
+            "digest": "bb46df20c862f257c4bee71d15443eee",
+            "id": "src/safe.rs",
+            "role": "code"
+          },
+          {
+            "digest": "05f14d73c0f22238bfd1f40072b33a6c",
+            "id": "rule",
+            "role": "criteria"
+          },
+          {
+            "digest": "2b9a72725c7460343bb720db6b02d43c",
+            "id": "docs/judge.md",
+            "role": "instructions"
+          },
+          {
+            "digest": "c83e1bceb68bc70de74dc948eb99267d",
+            "id": "rule",
+            "role": "meaning"
+          },
+          {
+            "digest": "acac82d068cfb51b3e6329a315acdc1d",
+            "id": "review",
+            "role": "method"
+          }
+        ],
+        "ledger": "judged/methods/safe/review.json"
+      }
+    ],
+    "name": "judgment-instructions",
+    "project": {
+      "docs/judge.md": "Read the guard first.\n",
+      "specs/judged.feature": "Feature: Judged\n\n  @review\n  Scenario: Safe\n    Criteria: Reads the guard\n    When A caller asks\n    Then Nothing is allowed\n",
+      "specs/probata.toml": "[method.review]\njudged = \"agent\"\ninstructions = \"docs/judge.md\"\n",
+      "src/safe.rs": "// implement\u0073: judged/safe\nfn allowed() -> bool { false }\n"
+    }
+  },
+  {
+    "about": "An `implement\u0073:` mark in a Markdown file under a heading binds that section: the input is named `<file>#<titles>` and its digest is that of the section text, from its heading to the next heading of the same level or a higher one, with the reference of the mark left out. A mark before the first heading binds the file.",
+    "entries": [
+      {
+        "fingerprint": "89acff482484104f3650010bb9340dbb",
+        "inputs": [
+          {
+            "digest": "f7c7327efd9135ff7deeb564143d6dfd",
+            "id": "docs/design.md#Design > States",
+            "role": "code"
+          },
+          {
+            "digest": "10a720caf115d88ad569b9a1c7ae1051",
+            "id": "rule",
+            "role": "criteria"
+          },
+          {
+            "digest": "c2631a70f476e63f25d62191e59a81b0",
+            "id": "rule",
+            "role": "meaning"
+          },
+          {
+            "digest": "acac82d068cfb51b3e6329a315acdc1d",
+            "id": "review",
+            "role": "method"
+          }
+        ],
+        "ledger": "sections/methods/open/review.json"
+      }
+    ],
+    "name": "section-marks",
+    "project": {
+      "docs/design.md": "# Design\n\n## States\n<!-- implement\u0073: sections/open -->\nStates.\n\n## Costs\nCosts.\n",
+      "specs/probata.toml": "[method.review]\njudged = \"agent\"\n",
+      "specs/sections.feature": "Feature: Sections\n\n  @review\n  Scenario: Open\n    Criteria: Reads the states\n    When A caller asks\n    Then Nothing is allowed\n"
+    }
   }
 ]

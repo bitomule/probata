@@ -79,8 +79,16 @@ pub fn hashed_text_of(bytes: Vec<u8>) -> Option<String> {
 /// What `file_hash` gives a file that counts whose content cannot be read.
 pub(crate) const MISSING: &str = "missing";
 
+/// The hash of a file, or of one section of a Markdown file (`docs/design.md#States`), which is
+/// the text of that section alone.
 fn file_hash(root: &Path, f: &str) -> String {
-    crate::folder::read(root, f).map(|b| hash(&without_mark_references(b))).unwrap_or_else(|_| MISSING.into())
+    let (file, section) = crate::sections::split(f);
+    let Ok(bytes) = crate::folder::read(root, file) else { return MISSING.into() };
+    let Some(section) = section else { return hash(&without_mark_references(bytes)) };
+    String::from_utf8(bytes)
+        .ok()
+        .and_then(|text| crate::sections::body(&text, section))
+        .map_or_else(|| MISSING.into(), |body| hash(&without_mark_references(body.into_bytes())))
 }
 
 /// A file's bytes with the reference of each `spec:` and `implements:` mark left out: which rule
@@ -184,10 +192,11 @@ pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String>
     let mut cx = Context::new(model, root, files);
     let exempt: Vec<_> = model.components.values().flat_map(|c| &c.exempt).collect();
     let mut direct=crate::impact::Index::new();
+    let mut texts = HashMap::new();
     for m in marks.iter().filter(|m| !exempt.iter().any(|e| path_matches(&e.path, &m.file))) {
         if m.method.as_deref()==Some(crate::impact::IMPLEMENTATION) {
             crate::impact::resolve(model,m)?;
-            direct.entry(m.reference.clone()).or_default().insert(m.file.clone());
+            direct.entry(m.reference.clone()).or_default().insert(crate::impact::bound(root, m, &mut texts));
         } else if coverage::resolves(model,&m.reference) {cx.add_mark(m);}
     }
     cx.implementations = crate::impact::expand(model, &direct);
@@ -274,6 +283,8 @@ pub struct JudgeArgs {
     /// For a judgment of a convention: the rule it is judged on, one that rests on the decision
     /// the convention applies to.
     pub on: Option<String>,
+    /// The model that judged, kept in the ledger entry. It is not part of the fingerprint.
+    pub model: Option<String>,
 }
 
 /// What a judgement gave: where it was recorded (none for an adequate review, which is only
@@ -369,7 +380,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
     let Some(path) = path else { return Ok(judged) };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry = ledger::read_judged(&path)?;
-    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs });
+    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs, model: a.model.clone() });
     ledger::write_entry(&path, &entry)?;
     let runs = cx.root.join(".probata/runs");
     std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
@@ -378,7 +389,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
         let _ = std::fs::write(&ignore, "*\n");
     }
     let record = serde_json::json!({
-        "kind": a.kind, "rule": reference, "method": a.method, "by": a.by, "on": a.on, "fingerprint": fingerprint, "verdict": a.verdict,
+        "kind": a.kind, "rule": reference, "method": a.method, "by": a.by, "on": a.on, "model": a.model, "fingerprint": fingerprint, "verdict": a.verdict,
         "sources": sources, "reasoning": a.reasoning, "nearest_wrong": a.nearest_wrong, "read": read,
         "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
     });
@@ -750,7 +761,7 @@ pub mod tests {
         let root = monorepo("judge-kinds");
         let ws = monorepo_model(&root);
         let cx = context(&ws.model, &root).unwrap();
-        let args = |reference: &str, kind: &str| JudgeArgs { reference: reference.into(), kind: kind.into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None };
+        let args = |reference: &str, kind: &str| JudgeArgs { reference: reference.into(), kind: kind.into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None, model: None };
         assert!(judge(&cx, &args("shop/nothing", "adequate")).unwrap_err().contains("is not a rule or an event"));
         assert!(judge(&cx, &args("shop/hold", "judged")).unwrap_err().contains("adequate, composition, or judgment"));
         assert!(judge(&cx, &args("shop/Order/pay", "adequate")).unwrap_err().contains("every automated method must pass"));
@@ -793,7 +804,7 @@ pub mod tests {
         std::fs::write(root.join("specs/probata.toml"), JUDGED_METHODS).unwrap();
         let ws = crate::load(&[root.join("specs")], &root);
         let cx = context(&ws.model, &root).unwrap();
-        let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()), on: None };
+        let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()), on: None, model: None };
         assert!(judge(&cx, &args("look", "person")).unwrap_err().contains("judged by agent"));
         let path = judge(&cx, &args("look", "agent")).unwrap().address.unwrap();
         let entry = ledger::read_judged(&path).unwrap();
@@ -809,7 +820,7 @@ pub mod tests {
     #[test]
     fn a_judgment_is_recorded_at_the_fingerprint_of_the_files_as_they_are_when_it_is_recorded() {
         let root = repo("judge-now", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
-        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()), on: None };
+        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()), on: None, model: None };
         let judged = |root: &Path| {
             let ws = crate::load(&[root.join("specs")], root);
             judge(&context(&ws.model, root).unwrap(), &args).unwrap().address.unwrap()
@@ -840,7 +851,7 @@ pub mod tests {
         assert_eq!(path, ledger::address(&root, "x/composition/parent.json"));
         let refused = "`incomplete` is a verdict of a method check only";
         assert!(crate::reviews::composition(&cx, &ws.model.components["x"], parent).err().unwrap().ends_with(refused));
-        let args = JudgeArgs { reference: "x/parent".into(), kind: "composition".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None };
+        let args = JudgeArgs { reference: "x/parent".into(), kind: "composition".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None, model: None };
         assert!(judge(&cx, &args).unwrap_err().ends_with(refused));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -895,7 +906,7 @@ pub mod tests {
         cx.memoize_hashes();
         let listed = validate(&cx).unwrap().into_iter().filter(|i| i.subject == "sample/check")
             .map(|i| (i.state, i.read.into_iter().filter(|l| l.starts_with("[review] ")).collect())).collect();
-        let args = JudgeArgs { reference: "sample/check".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "checked".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()), on: None };
+        let args = JudgeArgs { reference: "sample/check".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "checked".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()), on: None, model: None };
         (listed, judge(&context(&ws.model, root).unwrap(), &args).map(|j| j.address.unwrap()))
     }
 
@@ -989,13 +1000,13 @@ pub mod tests {
             (".probata/ledger/x/adequate/pay.json", old),
         ]);
         let ws = crate::load(&[root.join("specs")], &root);
-        let args = JudgeArgs { reference: "x/pay".into(), kind: "adequate".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None };
+        let args = JudgeArgs { reference: "x/pay".into(), kind: "adequate".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None, model: None };
         let cx = context(&ws.model, &root).unwrap();
         assert!(judge(&cx, &args).unwrap_err().contains("every automated method must pass"), "refused before the check passes");
         let pay = find_rule(&ws.model, "x/pay").unwrap();
         let evaluation = crate::methods::evaluate(&cx, &ws.model.components["x"], pay).unwrap();
         let (file, fingerprint) = evaluation.fingerprints().next().unwrap();
-        ledger::write_entry(file, &ledger::JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![] }] }).unwrap();
+        ledger::write_entry(file, &ledger::JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] }).unwrap();
 
         let cx = context(&ws.model, &root).unwrap();
         assert!(validate(&cx).unwrap().is_empty(), "a passed check leaves nothing to judge");
@@ -1019,6 +1030,166 @@ pub mod tests {
     }
 
     fn args_clone(a: &JudgeArgs) -> JudgeArgs {
-        JudgeArgs { reference: a.reference.clone(), kind: a.kind.clone(), verdict: a.verdict.clone(), reasoning: a.reasoning.clone(), nearest_wrong: a.nearest_wrong.clone(), method: a.method.clone(), by: a.by.clone(), on: a.on.clone() }
+        JudgeArgs { reference: a.reference.clone(), kind: a.kind.clone(), verdict: a.verdict.clone(), reasoning: a.reasoning.clone(), nearest_wrong: a.nearest_wrong.clone(), method: a.method.clone(), by: a.by.clone(), on: a.on.clone(), model: a.model.clone() }
+    }
+
+    const DESIGN: &str = "# Design\n\n## States\n<!-- implements: x/badge -->\nstates v1\n\n## Costs\ncosts v1\n";
+
+    fn design_repo(name: &str, design: &str) -> PathBuf {
+        repo(name, &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("docs/design.md", design)])
+    }
+
+    fn read_fingerprint(root: &Path) -> String {
+        judgment_fingerprints(root)[1].clone()
+    }
+
+    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section [unit]
+    #[test]
+    fn a_mark_in_a_section_reopens_only_when_that_section_changes() {
+        let root = design_repo("section-mark", DESIGN);
+        let before = read_fingerprint(&root);
+        std::fs::write(root.join("docs/design.md"), DESIGN.replace("costs v1", "costs v2")).unwrap();
+        assert_eq!(read_fingerprint(&root), before, "another section of the document changed");
+        std::fs::write(root.join("docs/design.md"), DESIGN.replace("states v1", "states v2")).unwrap();
+        assert_ne!(read_fingerprint(&root), before, "the marked section changed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section [unit]
+    #[test]
+    fn a_section_is_named_by_its_titles_in_the_inputs_of_the_fingerprint() {
+        let root = design_repo("section-name", DESIGN);
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = context(&ws.model, &root).unwrap();
+        assert_eq!(cx.implementations["x/badge"].iter().collect::<Vec<_>>(), ["docs/design.md#Design > States"]);
+        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
+        assert!(e.judgments[1].inputs.iter().any(|i| i.role == "code" && i.id == "docs/design.md#Design > States"), "{:?}", e.judgments[1].inputs);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-before-the-first-heading-binds-the-whole-file [unit]
+    #[test]
+    fn a_mark_before_the_first_heading_reopens_when_any_part_of_the_file_changes() {
+        let whole = format!("<!-- implements: x/badge -->\n{}", DESIGN.replace("<!-- implements: x/badge -->\n", ""));
+        let root = design_repo("whole-file-mark", &whole);
+        let before = read_fingerprint(&root);
+        std::fs::write(root.join("docs/design.md"), whole.replace("costs v1", "costs v2")).unwrap();
+        assert_ne!(read_fingerprint(&root), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section [unit]
+    #[test]
+    fn a_mark_in_a_code_file_still_binds_the_whole_file() {
+        let root = repo("code-mark", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn a() {}\n# not a section\nfn b() {}\n"))]);
+        let before = read_fingerprint(&root);
+        std::fs::write(root.join("src/x.rs"), concat!("// ", "implements: x/badge\nfn a() {}\n# not a section\nfn b() { 1; }\n")).unwrap();
+        assert_ne!(read_fingerprint(&root), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    const WITH_INSTRUCTIONS: &str = "[method.look]\njudged = \"capture\"\n\n[method.read]\njudged = \"agent\"\ninstructions = \"docs/judge.md\"\n";
+
+    // spec: verification/a-judgment-rests-on-the-instructions-its-judge-follows/instructions-are-part-of-the-fingerprint [unit]
+    #[test]
+    fn a_judgment_reopens_when_its_instructions_change() {
+        let root = repo("instructions", &[("specs/probata.toml", WITH_INSTRUCTIONS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("docs/judge.md", "read the code"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
+        let [look, read] = <[String; 2]>::try_from(judgment_fingerprints(&root)).unwrap();
+        std::fs::write(root.join("docs/judge.md"), "read the code twice").unwrap();
+        let edited = judgment_fingerprints(&root);
+        assert_eq!(edited[0], look, "a method without instructions is not affected");
+        assert_ne!(edited[1], read);
+        std::fs::remove_file(root.join("docs/judge.md")).unwrap();
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = context(&ws.model, &root).unwrap();
+        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
+        assert!(e.judgments[1].missing.as_deref().is_some_and(|m| m.contains("docs/judge.md")), "{:?}", e.judgments[1].missing);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: verification/a-judgment-rests-on-the-instructions-its-judge-follows/instructions-are-part-of-the-fingerprint [unit]
+    #[test]
+    fn a_method_without_instructions_fingerprints_as_it_always_did() {
+        let files = |methods: &'static str| repo("no-instructions", &[("specs/probata.toml", methods), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("docs/judge.md", "unread"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
+        let without = judgment_fingerprints(&files(JUDGED_METHODS));
+        assert_eq!(without, judgment_fingerprints(&files(JUDGED_METHODS)));
+        assert_ne!(without[1], judgment_fingerprints(&files(WITH_INSTRUCTIONS))[1]);
+    }
+
+    // spec: verification/a-judgment-rests-on-the-instructions-its-judge-follows/the-model-that-judged-is-kept-not-fingerprinted [unit]
+    #[test]
+    fn the_model_that_judged_is_kept_and_changing_it_reopens_nothing() {
+        let root = repo("model", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
+        let before = judgment_fingerprints(&root);
+        let ws = crate::load(&[root.join("specs")], &root);
+        let cx = context(&ws.model, &root).unwrap();
+        let args = |model: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("read".into()), by: Some("agent".into()), on: None, model: Some(model.into()) };
+        let path = judge(&cx, &args("model-a")).unwrap().address.unwrap();
+        assert_eq!(ledger::read_judged(&path).unwrap().entries[0].model.as_deref(), Some("model-a"));
+        assert_eq!(judgment_fingerprints(&root), before);
+        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
+        assert!(e.items.iter().all(|i| i.method.as_deref() != Some("read")), "{:?}", e.items);
+        judge(&cx, &args("model-b")).unwrap();
+        assert_eq!(judgment_fingerprints(&root), before);
+        assert_eq!(ledger::read_judged(&path).unwrap().entries.len(), 1, "the same fingerprint, so the same judgment");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: verification/a-judgment-rests-on-the-instructions-its-judge-follows/the-model-that-judged-is-kept-not-fingerprinted [unit]
+    #[test]
+    fn an_entry_recorded_without_a_model_still_reads() {
+        let old = r#"{"fingerprint":"f","verdict":"met","evidence":[]}"#;
+        assert_eq!(serde_json::from_str::<Judgement>(old).unwrap().model, None);
+    }
+
+    const RULES: usize = 12;
+
+    fn history_feature() -> String {
+        let scenarios: String = (1..=RULES).map(|i| format!("\n  @read\n  Scenario: Rule {i}\n    Criteria: Reads section {i}\n    When a caller asks\n    Then nothing is allowed\n")).collect();
+        format!("Feature: X\n{scenarios}")
+    }
+
+    /// A design document of `RULES` sections, each implementing one rule; its marks sit under their
+    /// headings, or all before the first heading.
+    fn history_document(by_section: bool, edited: &[usize]) -> String {
+        let mark = |i: usize| format!("<!-- implements: x/rule-{i} -->\n");
+        let top: String = if by_section { String::new() } else { (1..=RULES).map(mark).collect() };
+        let sections: String = (1..=RULES)
+            .map(|i| {
+                let marked = if by_section { mark(i) } else { String::new() };
+                let edit = if edited.contains(&i) { " edited" } else { "" };
+                format!("## Section {i}\n{marked}Text of section {i}{edit}.\n\n")
+            })
+            .collect();
+        format!("{top}# Design\n\n{sections}")
+    }
+
+    fn history_reopened(by_section: bool) -> usize {
+        let name = if by_section { "history-sections" } else { "history-file" };
+        let root = repo(name, &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", &history_feature()), ("docs/design.md", &history_document(by_section, &[]))]);
+        let fingerprints = |root: &Path| -> Vec<String> {
+            let ws = crate::load(&[root.join("specs")], root);
+            let cx = context(&ws.model, root).unwrap();
+            (1..=RULES).map(|i| {
+                let rule = find_rule(&ws.model, &format!("x/rule-{i}")).unwrap();
+                crate::methods::evaluate(&cx, &ws.model.components["x"], rule).unwrap().judgments[0].fingerprint.clone()
+            }).collect()
+        };
+        let validated = fingerprints(&root);
+        // Two small changes, each validated on its own branch, merged into one tree.
+        std::fs::write(root.join("docs/design.md"), history_document(by_section, &[1])).unwrap();
+        let first = fingerprints(&root).iter().zip(&validated).filter(|(a, b)| a != b).count();
+        std::fs::write(root.join("docs/design.md"), history_document(by_section, &[1, 2])).unwrap();
+        let merged = fingerprints(&root).iter().zip(&validated).filter(|(a, b)| a != b).count();
+        eprintln!("{}: the first change reopens {first} validations, the merge of both {merged}", if by_section { "marks by section" } else { "marks on the whole file" });
+        let _ = std::fs::remove_dir_all(&root);
+        merged
+    }
+
+    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section [unit]
+    #[test]
+    fn merging_two_small_changes_to_a_document_reopens_only_the_sections_they_touch() {
+        assert_eq!(history_reopened(false), RULES, "a document bound whole reopens every rule that cites it");
+        assert_eq!(history_reopened(true), 2, "a document bound by section reopens the two rules of the sections that changed");
     }
 }
