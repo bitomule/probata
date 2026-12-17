@@ -50,3 +50,10 @@ Feature: Library
     Scenario: Walk a change end to end
       When A proposal changes a validated corpus: it is read against the approved specs, approved, implemented, run and reviewed, and the changed rule now says where a refund goes
       Then Its difference names each changed and new rule; once approved, validation lists the new rule's missing test and the changed rule's stale one and refuses delivery; an adequate review asked for on demand finds the changed rule's test blind to where the refund goes, says unmet and records nothing; a test that expects the shop balance fails an implementation that pays the card and passes one that pays the balance; the review on demand is then met naming the card case, validation finds nothing left and allows delivery, and a plain `probata validate` and `probata validate --all` agree
+
+  Rule: Check asks for marks by section in a large Markdown document
+
+    @unit
+    Scenario: A large document bound whole
+      When A Markdown file of more than 500 lines holds `implements:` marks and all of them sit before its first heading
+      Then Check warns W117 at the first mark: every edit to the document reopens everything that cites it. Put each mark under the heading of the section it implements.

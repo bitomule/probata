@@ -124,7 +124,7 @@ fn state_word(s: State) -> &'static str {
 /// What a change to `given` reopens: every method run whose fingerprint hashes one of them. Only the components in `scope` are asked about (`None`: every one, the
 /// reference computation), and the units whose runner or its inputs changed.
 fn reopens(cx: &Context, given: &BTreeSet<String>, scope: Option<&BTreeSet<String>>) -> Result<Vec<Reopen>, String> {
-    let hit = |seen: &BTreeSet<String>| -> Vec<String> { seen.intersection(given).cloned().collect() };
+    let hit = |seen: &BTreeSet<String>| -> Vec<String> { seen.iter().filter(|s| given.contains(crate::sections::split(s).0)).cloned().collect() };
     let asked = |c: &Component| scope.is_none_or(|s| s.contains(&c.id));
     let mut out = vec![];
     let affected = crate::methods::affected_runners(cx.model, given)?;
@@ -210,9 +210,9 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
     let spec_canon: Vec<(Option<PathBuf>, &PathBuf)> = spec_files.iter().map(|p| (canon(p), p)).collect();
     let mut links: BTreeMap<String, FileLinks> = BTreeMap::new();
     for f in &given {
-        let mut l = FileLinks { owner: model.components.values().find(|c| cx.direct.iter().any(|(reference, set)| set.contains(f) && reference.split('/').next() == Some(c.id.as_str()))).map(|c| c.id.clone()), ..Default::default() };
+        let mut l = FileLinks { owner: model.components.values().find(|c| cx.direct.iter().any(|(reference, set)| crate::impact::binds(set, f) && reference.split('/').next() == Some(c.id.as_str()))).map(|c| c.id.clone()), ..Default::default() };
         for c in model.components.values() {
-            for r in c.rules.iter().filter(|r| cx.implementations.get(&format!("{}/{}", c.id, r.id)).is_some_and(|set| set.contains(f))) {
+            for r in c.rules.iter().filter(|r| cx.implementations.get(&format!("{}/{}", c.id, r.id)).is_some_and(|set| crate::impact::binds(set, f))) {
                 l.implemented_by.push(format!("{}/{}", c.id, r.id));
             }
         }
@@ -235,7 +235,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
         why.entry(id.clone()).or_default().insert("component");
     }
     for (file, l) in &links {
-        if let Some(o) = l.owner.as_ref().filter(|o| cx.direct.get(*o).is_some_and(|set| set.contains(file))) {
+        if let Some(o) = l.owner.as_ref().filter(|o| cx.direct.get(*o).is_some_and(|set| crate::impact::binds(set, file))) {
             why.entry(o.clone()).or_default().insert("implements");
         }
         for c in &l.spec_of {
@@ -556,7 +556,7 @@ mod tests {
         for (path, fp) in crate::methods::evaluate(&cx, comp, rule).unwrap().fingerprints() {
             let mut e = crate::ledger::read_judged(path).unwrap();
             let fp = fingerprint.unwrap_or(fp).to_string();
-            crate::ledger::add_judgement(&mut e, crate::ledger::Judgement { fingerprint: fp, verdict: "met".into(), evidence: vec![], inputs: vec![] });
+            crate::ledger::add_judgement(&mut e, crate::ledger::Judgement { fingerprint: fp, verdict: "met".into(), evidence: vec![], inputs: vec![], model: None });
             crate::ledger::write_entry(path, &e).unwrap();
         }
     }

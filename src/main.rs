@@ -7,7 +7,7 @@ mod lsp;
 
 use probata::diag::{self, Diagnostic, Severity};
 use probata::model;
-use probata::{changes, context, coverage, ledger, links, rename, timing, verify};
+use probata::{changes, context, coverage, ledger, lint, links, rename, timing, verify};
 use probata::{Validation, Workspace, default_specs, load};
 
 const USAGE: &str = "\
@@ -140,7 +140,9 @@ fn cmd_check(args: &[String]) -> ExitCode {
         eprintln!("no spec files found");
         return ExitCode::from(2);
     }
-    let diags = ws.check();
+    let mut diags = ws.check();
+    diags.extend(lint::documents(&root));
+    diags.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
     for d in &diags {
         println!("{d}");
     }
@@ -313,7 +315,7 @@ fn root_and_specs(opts: &[(String, String)], pos: &[String]) -> (PathBuf, Vec<Pa
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &["--json", "--offline", "--no-share"]);
+    let (opts, on, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by", "--model"], &["--json", "--offline", "--no-share"]);
     offline(&on);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
@@ -333,6 +335,7 @@ fn cmd_judge(args: &[String]) -> ExitCode {
         nearest_wrong: get("--nearest-wrong"),
         method: get("--method"),
         by: get("--by"),
+        model: get("--model"),
     };
     match ws.judge(&root, &a) {
         Ok(j) => {

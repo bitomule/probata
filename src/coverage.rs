@@ -184,6 +184,10 @@ pub struct FileCoverage {
     pub cites: Vec<String>,
     #[serde(skip_serializing_if="Vec::is_empty")]
     pub implements: Vec<String>,
+    /// What its `implements:` marks bind when that is not the whole file: the sections of a
+    /// Markdown file they sit in, as `docs/design.md#States > Closing`.
+    #[serde(skip_serializing_if="Vec::is_empty")]
+    pub sections: Vec<String>,
     /// Left out of the deletion test.
     pub exempt: bool,
 }
@@ -371,15 +375,21 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         marks.extend(found);
         let exempt = is_exempt(f);
         let mut implements=vec![];
+        let mut sections=vec![];
         if !exempt {
             for m in crate::impact::scan(f,&text){
                 match crate::impact::resolve(model,&m){
-                    Ok(())=>implements.push(m.reference),
+                    Ok(())=>{
+                        let bound = crate::impact::bound_in(f, &text, m.line);
+                        if bound != *f { sections.push(bound); }
+                        implements.push(m.reference);
+                    }
                     Err(msg)=>problems.push(Problem::error(f.clone(),m.line,"C011",msg)),
                 }
             }
         }
         dedupe(&mut implements);
+        dedupe(&mut sections);
         let mut components: Vec<&str> = implements.iter().filter_map(|r| r.split('/').next()).collect();
         let mut seen = BTreeSet::new();
         components.retain(|c| seen.insert(*c));
@@ -387,7 +397,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
             problems.push(Problem::error(f.clone(), 0, "C002", format!("implements `{}` and `{}`: a file belongs to one component", components[0], components[1])));
         }
         let component = components.first().map(|c| c.to_string());
-        file_rows.push(FileCoverage { implements, file: f.clone(), lines: text.lines().count(), component, cites, exempt });
+        file_rows.push(FileCoverage { implements, sections, file: f.clone(), lines: text.lines().count(), component, cites, exempt });
     }
 
     let mut rules = vec![];

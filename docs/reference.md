@@ -224,7 +224,7 @@ runner and no ledger pass. A method's name carries no meaning of its own and no 
 another: a rule requires every method it lists, and the reviewer judges whether their combined
 evidence demonstrates the rule.
 
-`judged = "<kind>"` with an optional `by = "<judge>"` declares a judgment method: a judge records a
+`judged = "<kind>"` with an optional `by = "<judge>"` and an optional `instructions = "<file>"` declares a judgment method (the content of the instructions file is part of the fingerprint of each of its judgments, so changing the instructions reopens them): a judge records a
 verdict with `probata judge --method` (§10) instead of a runner running a test. The kind says what
 the judge looks at: `capture` and `video` look at the rule's `Evidence` files; `agent` and `person`
 read the rule and its code. A capture or a video is judged by an agent unless it says `by =
@@ -549,7 +549,7 @@ probata context [specs…] [--root dir] (<path>… | --component <id> | --change
 probata coverage [specs…] [--root dir] [--json]
 probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline | --no-share]
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
-probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--model NAME] [--json] [--root dir] [--offline | --no-share] [specs…]
 probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [--offline | --no-share] [specs…]
 probata extensions [--root dir] [--json]
 probata install <folder> [--root dir] [--replace]
@@ -815,7 +815,7 @@ exist.
 
 ```text
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [specs…]
-probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--root dir] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--model NAME] [--json] [--root dir] [specs…]
 ```
 
 Records a validator's judgement of a unit, or, for `--kind adequate`, gives one on demand without
@@ -833,6 +833,7 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
 - `--kind composition` judges that a parent rule and its direct children together say what the
   parent promises. It rests on the contract of the parent and of each direct child. `--nearest-wrong`
   names a possible gap between them.
+- `--model NAME` stores the model that judged in the ledger entry. It is not part of the fingerprint: judging again with another model reopens nothing.
 - `--method NAME --by agent|person` records the judgment a judgment method of the rule asks for
   (§4, Methods). `--by` must be the method's judge. It rests on the rule's meaning (with its
   parents' `given` and the ADRs it rests on), its `criteria`, the method, its kind and judge, and
@@ -1474,6 +1475,7 @@ A diagnostic is printed with the file and line it is found at (§9).
 | `W114` | proposed file `f` is not a spec under the paths read: it is not read | A library caller's proposal adds or replaces a file that reading the folder would not read once written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, ignored by `.gitignore` or `.probataignore`, or not a spec file by its name ([library](library.md)). |
 | `W115` | tag `@t` names no method, and `m` is declared | A tag that is a typo away from a declared method: a tag that is not a method is not Probata's, so a typo would be silent. |
 | `W116` | `k:` is not a key of a description, and `r:` is | A description line whose key is a typo away from `Rests on`, `Criteria`, `Crosses`, `Assets`, `Evidence` (or, in a `Rule`, `When`, `Then`): it would be read as prose. |
+| `W117` | `f` has N lines and its `implements:` marks bind it whole | A Markdown document of more than 500 lines whose `implements:` marks all sit before its first heading: any edit to it reopens everything that cites it. Put each mark under the heading of the section it implements ([implementation links](impact.md)). Reported by `probata check`, which reads the files of the root. |
 
 ### Coverage problems (`C`)
 
