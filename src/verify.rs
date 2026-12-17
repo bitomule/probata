@@ -498,6 +498,71 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
     Ok(out)
 }
 
+/// One check of the project, valid or not.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Check {
+    /// A unit: `component/rule` or `component/Machine/event`.
+    pub subject: String,
+    /// The method that proves the unit; none for the composition of a parent rule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// A kind of [`Item`].
+    pub kind: &'static str,
+    /// valid, or a state of [`Item`].
+    pub state: &'static str,
+    /// What its result is recorded at; none while nothing can be recorded: no test, no runner, a
+    /// missing evidence file or asset, a manual reminder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// What the fingerprint rests on: the files read, the rule and how it is run or judged.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<ledger::Input>,
+    /// Whether the remote's ledger, as this clone last read it, holds a result at the fingerprint;
+    /// none without a fingerprint or a remote.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<bool>,
+    /// Who gives a judgment: agent or person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// The files a capture or a video judge looks at.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    /// The spec and the files to read.
+    pub read: Vec<String>,
+    /// For a stale check, what changed since it was recorded.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
+}
+
+/// Every check of the project, in the order `validate` lists those that are not valid. Never runs
+/// anything.
+pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
+    let remote = ledger::store::open(&cx.root)?.remote()?;
+    let mut out = vec![];
+    for (c, subject) in units(cx.model) {
+        if let Some(parent) = find_rule(cx.model, &subject).filter(|r| r.has_children) {
+            let review = crate::reviews::composition(cx, c, parent)?;
+            out.push(Check {
+                subject: subject.clone(),
+                method: None,
+                kind: "composition",
+                state: if review.state == "met" { "valid" } else { review.state },
+                shared: remote.as_ref().map(|files| ledger::holds(files, &review.path, &review.fingerprint)),
+                fingerprint: Some(review.fingerprint),
+                inputs: review.inputs,
+                by: None,
+                evidence: vec![],
+                read: review.read,
+                changed: review.changed,
+            });
+        }
+        if let Some(e) = evaluation(cx, c, &subject)? {
+            out.extend(e.listed(remote.as_ref()));
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;

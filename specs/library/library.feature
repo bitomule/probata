@@ -23,6 +23,16 @@ Feature: Library
       Then Only that component's checks run and reach the ledger, with the fingerprints the whole project gives them; the other components' checks do not run, keep what their ledger held, and are still listed as left. A component the specs do not declare is refused before anything runs.
 
     @unit
+    Scenario: List every check with its fingerprint
+      When A program asks for the checks of a project whose rules, machine events and parent rules are proven, pending, stale, judged and reminders
+      Then It gets one entry for each method of each rule and event and one for the composition of each parent rule, with its subject, method, kind, state, evidence files and who judges it. Each one a result can be recorded for carries the fingerprint the ledger records it at and the files and settings it rests on; one with no test, no runner, no evidence or only a reminder carries none. Those not valid are exactly the items validate lists, in the same order. Nothing runs and no file changes.
+
+    @unit
+    Scenario: Say which results the remote holds
+      When A program asks for the checks of a project before and after its ledger reaches the remote
+      Then Each check with a fingerprint says whether the remote's ledger, as the clone last read it, holds a result at that fingerprint. A stale check is not held. Without a remote no check says it.
+
+    @unit
     Scenario: Every operation without the command line
       When A program depends on the library without the `cli` feature
       Then It checks, lists what is left to validate, runs and records checks, judges, reads states, the graph, the views, the difference against a baseline and the context of some code, renames and joins two ledger versions, with no language server built in. The command line and the language server are the `cli` feature.
