@@ -32,6 +32,7 @@ never draws.
   agent tool, an editor panel or a CI comment uses it.
 - [Validation skill](../skills/probata-validation/SKILL.md): how an agent who did not write the
   work validates it against its specs.
+- [Authoring skill](../skills/probata-authoring/SKILL.md): how an agent writes and edits specs.
 
 The example in `examples/shop/` passes `probata check` and is used throughout both documents (its specs
 are Gherkin, with TOML and Markdown companions);

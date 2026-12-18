@@ -902,6 +902,10 @@ tests, judge each item after reading what it lists, never edit code, specs or th
 validating, and hand it back to someone else when it wrote the change itself. Probata does not
 check who judged; the skill asks for it.
 
+The skill `skills/probata-authoring/SKILL.md` is the other half, for whoever writes the specs: the
+loop of `check`, the tests and their marks, `coverage` and `validate --list`, the usual diagnostics,
+and never weakening a rule to get a pass.
+
 ### Reading the status
 
 ```sh
