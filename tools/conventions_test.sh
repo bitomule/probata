@@ -114,5 +114,52 @@ with tempfile.TemporaryDirectory() as tmp:
     assert rows[CONVENTION]["state"] == "not-verified", rows[CONVENTION]
     assert rows[CONVENTION]["checks"] == [{"method": "lint", "on": None, "state": "not-verified"}], rows[CONVENTION]
     feature.write_text(original)
+
+    # spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/an-agent-judges-a-convention-on-each-rule-that-follows-it [cli]
+    methods = Path("specs/probata.toml")
+    methods.write_text(methods.read_text() + '\n[method.review]\njudged = "agent"\n')
+    convention_tags = "  @lint\n  Rule: Tests of a held payment give the time\n    Applies to: hold-payments\n"
+    assert convention_tags in original
+    feature.write_text(original.replace(convention_tags, convention_tags.replace("@lint", "@lint @review") + "    Criteria: every test gives the time as a value\n"))
+    assert " 0 errors, 0 warnings" in run(0, "check")
+    out = json.loads(run(1, "validate", "--json", "--offline"))
+    assert all(r["passed"] for r in out["ran"]), out["ran"]
+    assert mine(out["items"]) == [
+        ("review", "judgment", "missing", "checkout/buyer-completes-purchase"),
+        ("review", "judgment", "missing", "checkout/refund-window"),
+    ], out["items"]
+    [refund] = [i for i in out["items"] if i["subject"] == CONVENTION and i["on"] == "checkout/refund-window"]
+    assert "[review] criterion: every test gives the time as a value" in refund["read"], refund
+    assert "[review] test tests/refund_test.rs:3" in refund["read"], refund
+    assert any(line.startswith("[review] code src/checkout/") for line in refund["read"]), refund
+    text = run(1, "validate", "--list")
+    assert "judgment missing " + CONVENTION + " [review] on checkout/refund-window" in text, text
+
+    # spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/judge-a-convention-on-one-rule [cli]
+    def judge(code, verdict, *more):
+        r = subprocess.run([probata, "judge", CONVENTION, verdict, "--method", "review", "--by", "agent", "--reasoning", "read every test and its code", "--offline", *more], text=True, capture_output=True)
+        assert r.returncode == code, (more, r.returncode, r.stdout, r.stderr)
+        return r.stdout + r.stderr
+    said = judge(1, "met")
+    assert "pass --on with one of checkout/buyer-completes-purchase, checkout/refund-window" in said, said
+    said = judge(1, "met", "--on", "checkout/shipping-price/heavy-parcels")
+    assert "does not apply to `checkout/shipping-price/heavy-parcels`" in said, said
+    said = judge(0, "unmet", "--on", "checkout/refund-window")
+    assert said.startswith("judged " + CONVENTION + " judgment unmet on checkout/refund-window: ") and said.rstrip().endswith("checkout/conventions/tests-of-a-held-payment-give-the-time/review/checkout/refund-window.json"), said
+    rows = {r["ref"]: r for r in json.loads(run(1, "status", "--json"))}
+    assert rows[CONVENTION]["state"] == "failed", rows[CONVENTION]
+    assert {"method": "review", "on": "checkout/refund-window", "state": "failed"} in rows[CONVENTION]["checks"], rows[CONVENTION]
+    assert json.loads(judge(0, "met", "--on", "checkout/refund-window", "--json"))["on"] == "checkout/refund-window"
+    judge(0, "met", "--on", "checkout/buyer-completes-purchase")
+    out = json.loads(run(1, "validate", "--json", "--offline"))
+    assert mine(out["items"]) == [], out["items"]
+    rows = {r["ref"]: r for r in json.loads(run(0, "status", "--json"))}
+    assert rows[CONVENTION]["state"] == "passed", rows[CONVENTION]
+    # A change to the tests of one rule reopens the judgment on that rule only.
+    test.write_text(tests + "\n// " + "spec: checkout/refund-window [unit]\n#[test]\nfn granted_on_a_given_day() {}\n")
+    out = json.loads(run(1, "validate", "--json", "--offline"))
+    assert mine(out["items"]) == [("review", "judgment", "stale", "checkout/refund-window")], out["items"]
+    test.write_text(tests)
+    feature.write_text(original)
 print("conventions ok")
 PY

@@ -42,7 +42,7 @@ usage:
                                 rewrites the marks and [[references]] to it and its children and moves their
                                 ledger files, so what passed stays passed
   probata judge <c/rule> <met|unmet> --kind composition --reasoning TEXT --nearest-wrong TEXT [--json] [--offline | --no-share]
-  probata judge <c/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--offline | --no-share]
+  probata judge <c/rule> <met|unmet> --method NAME --by agent|person [--on c/rule] --reasoning TEXT [--json] [--offline | --no-share]
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata judge <c/rule> <met|unmet> --kind adequate --reasoning TEXT --nearest-wrong TEXT [--json]
                                 check on demand that a rule's passing tests really check it: prints the verdict,
@@ -313,11 +313,11 @@ fn root_and_specs(opts: &[(String, String)], pos: &[String]) -> (PathBuf, Vec<Pa
 }
 
 fn cmd_judge(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by"], &["--json", "--offline", "--no-share"]);
+    let (opts, on, pos) = options(args, &["--root", "--kind", "--reasoning", "--nearest-wrong", "--method", "--by", "--on"], &["--json", "--offline", "--no-share"]);
     offline(&on);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
-        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method <name> --by agent|person) --reasoning \"…\" [--json] [--root dir] [specs…]");
+        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method <name> --by agent|person [--on <component/rule>]) --reasoning \"…\" [--json] [--root dir] [specs…]");
         return ExitCode::from(2);
     };
     let (root, specs) = root_and_specs(&opts, specs);
@@ -333,13 +333,15 @@ fn cmd_judge(args: &[String]) -> ExitCode {
         nearest_wrong: get("--nearest-wrong"),
         method: get("--method"),
         by: get("--by"),
+        on: get("--on"),
     };
     match ws.judge(&root, &a) {
         Ok(j) => {
             if on.iter().any(|o| o == "--json") {
                 println!("{}", serde_json::json!(j));
             } else if let Some(p) = &j.recorded {
-                println!("judged {reference} {} {verdict}: {p}", a.kind);
+                let on = j.on.as_ref().map(|o| format!(" on {o}")).unwrap_or_default();
+                println!("judged {reference} {} {verdict}{on}: {p}", a.kind);
             } else {
                 println!("judged {reference} adequate {verdict} at {} (on demand: nothing recorded)", j.fingerprint);
                 for r in &j.read { println!("  read {r}"); }

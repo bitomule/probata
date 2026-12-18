@@ -148,7 +148,7 @@ mod tests {
     fn fingerprints_and_ledger_bytes_are_the_same_in_every_build() {
         let root = project("canonical-golden", &[]);
         let ws = crate::load(&[root.join("specs")], &root);
-        let args = JudgeArgs { reference: "billing/refund".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()) };
+        let args = JudgeArgs { reference: "billing/refund".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()), on: None };
         let path = ws.judge(&root, &args).unwrap().address.unwrap();
         let written = (path.strip_prefix(&root).unwrap().display().to_string(), crate::ledger::read_text(&path).unwrap().unwrap());
         let seen = (fingerprints(&root), written);

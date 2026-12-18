@@ -112,3 +112,13 @@ Feature: Verification
     Scenario: Validate, status and coverage show each convention check
       When A project has a convention
       Then `validate` lists each pending check with the rule it is on (`on`), what it reads (the convention, the rule, each test mark and the code) and its state; `status` gives the convention a row with each check, its rule and its state (`checks`); and `coverage` lists every convention with each check, the tests and code it reads and its state.
+
+    @unit @cli
+    Scenario: An agent judges a convention on each rule that follows it
+      When A convention has a judgment method of an agent or a person and rules rest on its ADR
+      Then The method is one judgment on each of those rules, recorded in the ledger of the convention's component at `conventions/<convention>/<method>/<rule>.json`. `validate` lists each pending one with the rule it is on and what the judge reads: the convention, its criteria, the rule, each mark of a test that cites it and its `implements:` code. Its fingerprint and its ledger entry rest on the convention, its criteria, its ADR, the rule, those tests and that code, so a change to one rule's tests or code reopens only the judgment on that rule.
+
+    @unit @cli
+    Scenario: Judge a convention on one rule
+      When A validator runs `probata judge <convention> met|unmet --method <name> --by <judge> --on <rule>`
+      Then The verdict is recorded for that convention on that rule alone, and the convention passes once its judgment on every rule is met; an unmet one fails the convention on that rule while the rule keeps its own state. Without `--on`, or with a rule the convention does not apply to, the judgment is refused and names the rules it applies to. A rule with no test that cites it and no code is refused until one exists, and a convention no rule rests on has nothing to judge and cannot pass.

@@ -476,6 +476,32 @@ breaks the convention fails the check on its rule, and only that one; the rule k
 A convention whose decision no rule rests on is a warning (`W117`) and cannot pass: it has nothing
 to check. See [boundaries](boundaries.md#conventions) for how to write one.
 
+Some conventions no script can check: whether a test proves the rule through the screen a buyer
+sees, whether it names the amounts it compares. Give such a convention a judgment method of an
+agent (`judged = "agent"` in `probata.toml`) and the criteria the judge checks:
+
+```gherkin
+  @review
+  Rule: Tests of a held payment say when the money moves
+    Applies to: hold-payments
+    Criteria: each test names the moment the payment is held and the moment it is released
+    When: a test proves a rule that rests on holding the buyer's payment
+    Then: it says when the money is held and when it reaches the seller
+```
+
+The method is one judgment per subject. `probata validate` lists each as a `judgment` item on its
+rule, with what the judge reads: the convention, the criteria, the subject, each test that cites
+it and its code. The validator records one verdict per subject:
+
+```sh
+probata judge checkout/tests-of-a-held-payment-say-when-the-money-moves met \
+  --method review --by agent --on checkout/refund-window \
+  --reasoning "both refund tests name the hold and the release"
+```
+
+The verdict rests on that subject's tests and code: changing them reopens the judgment on that
+subject alone. A subject with no test and no code cannot be judged until it has one.
+
 ## Methods and runners
 
 A method says how a rule is proven, by name. `specs/probata.toml` declares the shop's methods; the
