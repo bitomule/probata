@@ -89,6 +89,14 @@ so they cannot supply the required per-target summaries.
   `inputs` for helpers and fixtures that only affect execution. Discovery
   runs during verification. The host uses fingerprints
   to decide whether verification is necessary before it queries Bazel.
+- Each test target has a fingerprint: its rule, its sources and the fingerprints
+  of everything it depends on, from one `bazel query deps(...)`, plus the test
+  flags, `MODULE.bazel`, its lock file, `.bazelrc` and `.bazelversion`. A pass
+  is recorded per target in `.probata/runs/bazel-targets.json`. A later run
+  executes only the targets whose fingerprint changed, so after a rebase that
+  changes one package only its targets and their dependents repeat. A target
+  that several checks or methods share runs once. Failed, flaky or refused
+  runs record nothing. The evidence lists every fingerprint and the reused targets.
 - One `bazel test` runs the sorted union of all targets needed by the batch.
   Bazel handles caching and parallel execution.
 - The extension reads the Build Event Protocol JSON report for that invocation.

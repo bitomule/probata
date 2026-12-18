@@ -1,6 +1,8 @@
 # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/require-a-complete-mapping [cli]
 # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reject-uncertain-builds [cli]
 # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/batch-overlapping-targets [cli]
+# spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/run-shared-targets-once [cli]
+# spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reuse-unchanged-targets [cli]
 """Public protocol and Bazel Build Event Protocol fixtures. No Bazel needed."""
 
 import json
@@ -46,6 +48,21 @@ import json
 from pathlib import Path
 import sys
 args = sys.argv[1:]
+if args[0] == "query" and args[-1].startswith("deps("):
+    import re
+    with open("deps-queries", "a") as log:
+        print(json.dumps(args), file=log)
+    wanted = args[-1][len("deps(set("):-2].split()
+    graph = json.loads(Path("deps.json").read_text()) if Path("deps.json").exists() else {}
+    rules = dict.fromkeys(wanted, []) | graph
+    out = ['<query version="2">']
+    for label, inputs in rules.items():
+        out.append(f'<rule class="sh_test" name="{label}" location="BUILD:1:1">')
+        out += [f'<rule-input name="{i}"/>' for i in inputs]
+        out.append("</rule>")
+    out.append("</query>")
+    print("".join(out))
+    sys.exit(0)
 if args[0] == "query":
     with open("queries", "a") as log:
         print(json.dumps(args), file=log)
@@ -219,6 +236,7 @@ class BazelTests(unittest.TestCase):
         self.report([("//:unit", "PASSED"), ("//app:ui", "PASSED")])
         self.assertEqual([r["passed"] for r in self.invoke()["results"]], [True] * 3)
         self.assertFalse((self.root / "queries").exists())
+        self.assertEqual(len((self.root / "deps-queries").read_text().splitlines()), 1)
         self.cfg["data"] = ["//:wrapper"]
         self.invoke("omit targets")
 
@@ -229,6 +247,122 @@ class BazelTests(unittest.TestCase):
             self.cfg["targets"] = bad
             self.invoke("target" if bad == [] or [] in bad else "concrete Bazel")
         self.assertFalse(self.calls.exists())
+
+
+class TargetFingerprintTests(unittest.TestCase):
+    """Per-target records: a rebase repeats only the targets whose fingerprint changed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "fake bazel.py").write_text(FAKE)
+        for package in ("a", "b"):
+            (self.root / package).mkdir()
+            (self.root / package / "lib.rs").write_text("v1")
+            (self.root / package / "test.rs").write_text("v1")
+        (self.root / "MODULE.bazel.lock").write_text("lock")
+        (self.root / "deps.json").write_text(json.dumps({
+            "//a:lib": ["//a:lib.rs"],
+            "//a:test": ["//a:test.rs", "//a:lib"],
+            "//b:lib": ["//b:lib.rs"],
+            "//b:test": ["//b:test.rs", "//b:lib"],
+            "//c:test": ["//a:lib"],
+        }))
+        for package in ("a", "b", "c"):
+            (self.root / package).mkdir(exist_ok=True)
+        (self.root / "c" / "test.rs").write_text("v1")
+        self.calls = self.root / "calls"
+        self.cfg = {"targets": ["//a:test", "//b:test", "//c:test"],
+                    "command": [sys.executable, "fake bazel.py"]}
+        self.checks = [{"id": "x/rule[test]", "rule": "x/rule", "files": ["a/test.rs"]}]
+        self.exit = 0
+
+    def execute(self, checks=None):
+        req = {"protocol": PROTOCOL, "request": "resolve", "method": "test", "config": self.cfg,
+               "checks": checks or self.checks}
+        def call(request):
+            done = subprocess.run([EXE], input=json.dumps(request), cwd=self.root, capture_output=True, text=True)
+            data = json.loads(done.stdout)
+            self.assertNotIn("error", data, done.stderr)
+            return data
+        task, = call(req)["tasks"]
+        before = len(self.calls.read_text().splitlines()) if self.calls.exists() else 0
+        statuses = getattr(self, "statuses", None)
+        requested = sorted({t for labels in task["payload"]["targets"].values() for t in labels})
+        self.report(statuses or {t: "PASSED" for t in requested})
+        results = call({**req, "request": "run", "task": task})["results"]
+        calls = self.calls.read_text().splitlines()[before:] if self.calls.exists() else []
+        return results, [json.loads(c) for c in calls]
+
+    def report(self, statuses):
+        events = [{"id": {"testSummary": {"label": label}}, "testSummary": {"overallStatus": status}}
+                  for label, status in statuses.items()]
+        code = 3 if any(s != "PASSED" for s in statuses.values()) else 0
+        events.append({"id": {"buildFinished": {}}, "finished": {"exitCode": {"code": code} if code else {}}})
+        (self.root / "events").write_text("".join(json.dumps(e) + "\n" for e in events))
+        (self.root / "code").write_text(str(code))
+
+    def ran(self, calls):
+        return sorted({a for call in calls for a in call if a.startswith("//")})
+
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reuse-unchanged-targets [cli]
+    def test_rebase_repeats_only_changed_packages_and_their_dependents(self):
+        results, calls = self.execute()
+        self.assertEqual(self.ran(calls), ["//a:test", "//b:test", "//c:test"])
+        self.assertTrue(results[0]["passed"])
+        results, calls = self.execute()
+        self.assertEqual(calls, [])
+        self.assertTrue(results[0]["passed"])
+        (self.root / "a" / "lib.rs").write_text("v2")
+        results, calls = self.execute()
+        self.assertEqual(self.ran(calls), ["//a:test", "//c:test"])
+        self.assertTrue(results[0]["passed"])
+        (self.root / "b" / "test.rs").write_text("v2")
+        results, calls = self.execute()
+        self.assertEqual(self.ran(calls), ["//b:test"])
+        self.assertTrue(all(r["passed"] for r in results))
+
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reuse-unchanged-targets [cli]
+    def test_global_inputs_and_flags_reopen_every_target(self):
+        self.execute()
+        (self.root / "MODULE.bazel.lock").write_text("new lock")
+        _, calls = self.execute()
+        self.assertEqual(self.ran(calls), ["//a:test", "//b:test", "//c:test"])
+        self.cfg["test"] = ["--config=testing"]
+        _, calls = self.execute()
+        self.assertEqual(self.ran(calls), ["//a:test", "//b:test", "//c:test"])
+
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reuse-unchanged-targets [cli]
+    def test_a_failed_target_is_never_reused(self):
+        self.statuses = {"//a:test": "FAILED", "//b:test": "PASSED", "//c:test": "PASSED"}
+        results, _ = self.execute()
+        self.assertFalse(results[0]["passed"])
+        self.statuses = None
+        results, calls = self.execute()
+        self.assertEqual(self.ran(calls), ["//a:test"])
+        self.assertTrue(results[0]["passed"])
+
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/run-shared-targets-once [cli]
+    def test_a_target_shared_by_several_requests_runs_once(self):
+        self.execute()
+        other = [{"id": "y/other[test]", "rule": "y/other", "files": ["a/test.rs", "b/test.rs"]}]
+        results, calls = self.execute(other)
+        self.assertEqual(calls, [])
+        self.assertTrue(results[0]["passed"])
+
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reuse-unchanged-targets [cli]
+    def test_a_refused_report_records_nothing(self):
+        req = {"protocol": PROTOCOL, "request": "resolve", "method": "test", "config": self.cfg, "checks": self.checks}
+        resolved = subprocess.run([EXE], input=json.dumps(req), cwd=self.root, capture_output=True, text=True)
+        self.report({t: "PASSED" for t in self.cfg["targets"]})
+        events = (self.root / "events").read_text().replace('"exitCode": {}', '"exitCode": {"code": 3}')
+        (self.root / "events").write_text(events)
+        (self.root / "code").write_text("3")
+        req.update(request="run", task=json.loads(resolved.stdout)["tasks"][0])
+        done = subprocess.run([EXE], input=json.dumps(req), cwd=self.root, capture_output=True, text=True)
+        self.assertIn("without a failing requested target", json.loads(done.stdout)["error"])
+        self.assertFalse((self.root / ".probata/runs/bazel-targets.json").exists())
 
 
 if __name__ == "__main__":
