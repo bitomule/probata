@@ -476,16 +476,23 @@ title, contract and methods, and one `Applies to:` line that names the ADR.
   runner, §4) is a check on each subject, named `<convention>[<method>]@<subject>`, sent to the
   method's runner with the subject and its files ([method protocol](method-protocol.md)) and
   recorded in the ledger of the convention's component (§14). A subject with neither a test nor
-  code leaves its check `untested`. A judgment method or `manual` on a convention is a judgment or a
-  reminder of the convention itself, as for any rule.
+  code leaves its check `untested`.
+- **One judgment per judge and subject.** Each judgment method of an `agent` or a `person` (§4) is
+  a judgment on each subject, of the subject's tests and code against the convention's `criteria`:
+  the judge reads the convention, its criteria, the subject, each mark of a test that cites it and
+  its code, and records one verdict per subject with `judge --method <name> --on <subject>`. It is
+  kept beside the checks, in the ledger of the convention's component (§14). A subject with neither
+  a test nor code cannot be judged until one exists. A `capture` or `video` judgment, or `manual`,
+  on a convention is a judgment or a reminder of the convention itself, as for any rule.
 - **What a check rests on** is the convention's meaning, its ADR, the subject's meaning, the
   subject's tests and code and the runner (§14): a change to one subject's tests reopens only the
-  checks on that subject.
-- **A convention passes** when every check of it passes on every subject. Its subjects keep their
+  checks on that subject. A judgment rests on the same, with the convention's criteria and the
+  judge instead of the runner.
+- **A convention passes** when every check and judgment of it passes on every subject. Its subjects keep their
   own state: a test that breaks the convention fails the convention's check on that subject, not
   the subject.
 
-`validate` lists each pending check with the subject it is on, `status` shows each check of a
+`validate` lists each pending check and judgment with the subject it is on, `status` shows each check of a
 convention under it, `coverage` lists every convention with its checks, and `context` lists, for
 each rule, the conventions that apply to it and, for the component that owns a convention, its
 subjects (§10, [context](context.md)). How to write a convention without a path:
@@ -595,7 +602,7 @@ probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <
 probata coverage [specs…] [--root dir] [--json]
 probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline | --no-share]
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
-probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person [--on <component/rule>] --reasoning TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
 probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [--offline | --no-share] [specs…]
 probata extensions [--root dir] [--json]
 probata install <folder> [--root dir] [--replace]
@@ -830,6 +837,21 @@ Its kind is `test` once a runner runs it, `unrun` without a runner, and `unteste
 neither a test nor code to read. A convention no rule rests on gives one `untested` item per
 method, with no `on`, that says so: it cannot pass.
 
+A judgment of a convention by an `agent` or a `person` is a `judgment` item on each rule, with the
+same `on`. Its `read` is what the judge reads: the convention, the rule, each criterion, each mark
+of a test that cites the rule and its code. A rule with neither a test nor code says so on its last
+line, and the item stays `missing`; a convention no rule rests on gives one `judgment` item with no
+`on` that says it has nothing to judge.
+
+```text
+judgment missing checkout/tests-of-a-held-payment-give-the-time [review] on checkout/refund-window
+                 examples/shop/specs/checkout.feature:29
+                 [review] on checkout/refund-window examples/shop/specs/checkout.feature:10
+                 [review] criterion: every test gives the time as a value
+                 [review] test tests/refund_test.rs:3
+                 [review] code src/checkout/refund.rs
+```
+
 A `stale` item carries `changed`: what was added, removed or changed since its newest entry
 (§14), each `added|removed|changed <role> <id>`, such as `changed implementation src/shop/total.rs` or
 `changed test tests/shop_test.rs`. `--why` prints the same lines under each item as
@@ -879,7 +901,7 @@ exist.
 
 ```text
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [specs…]
-probata judge <component/rule> <met|unmet> --method NAME --by agent|person --reasoning TEXT [--json] [--root dir] [specs…]
+probata judge <component/rule> <met|unmet> --method NAME --by agent|person [--on <component/rule>] --reasoning TEXT [--json] [--root dir] [specs…]
 ```
 
 Records a validator's judgement of a unit, or, for `--kind adequate`, gives one on demand without
@@ -908,6 +930,13 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
   like a test's pass. `validate` lists it as a `judgment` until it is recorded, again when any of
   those inputs changes, and as failed while it is `unmet`. A pending judgment does not hold back
   an `adequate` review of the rule's tests.
+- `--on <component/rule>` names, for a convention (§5, *Conventions*), the rule a judgment of an
+  `agent` or a `person` is on: one verdict per convention and rule, recorded at
+  `<component>/conventions/<convention>/<method>/<rule>.json`. It reads and rests on the
+  convention's meaning and `criteria`, the method, its kind and judge, the ADR the convention
+  applies to (`decision`), the meaning of the rule (`subject`), each file of a test that cites the
+  rule (`test`) and its code (`code`): the lines `validate` lists for the item. A change to them
+  reopens that judgment only. `--json` then also gives `on`, and the text says `on <rule>`.
 - `--reasoning` says what was read and why it holds or not. It is required, and so is
   `--nearest-wrong` for `adequate` and `composition`.
 
@@ -925,7 +954,12 @@ A judgement is refused when:
   adequate review`);
 - `composition`: the rule has no child rules;
 - a judgment: the rule lists no judgment method of that name, `--by` is not the method's judge,
-  an `evidence` pattern matches no file, or, for an agent or a person method, there is no code to read, or an evidence or code file cannot be read.
+  an `evidence` pattern matches no file, or, for an agent or a person method, there is no code to read, or an evidence or code file cannot be read;
+- a judgment of a convention: `--on` is missing, or names a rule the convention does not apply to
+  (the message lists the rules it applies to); the rule has neither a test that cites it nor code;
+  or no rule rests on the convention's ADR, so it has nothing to judge;
+- `--on` without `--method`, or on a judgment a rule makes once (a rule that is not a convention, or
+  a `capture` or `video` judgment of a convention).
 
 A new judgement at the same fingerprint replaces the previous one.
 
@@ -1284,8 +1318,9 @@ the whole of `.probata/` out of git.
 <component>/conventions/<rule>/<method>/<subject component>/<subject rule>.json
 ```
 
-A convention's check on a subject (§5, *Conventions*) is kept under the convention's component and
-names the subject by its reference: `rename` moves it with the convention or with the subject.
+A convention's check or judgment on a subject (§5, *Conventions*) is kept under the convention's
+component and names the subject by its reference: `rename` moves it with the convention or with the
+subject.
 
 ```json
 {
@@ -1395,6 +1430,11 @@ read the same ledger.
   files that say they implement the subject, a parent or its component (`implementation`), and the
   method, runner and package as for a method check. A change to one subject's tests or code reopens
   only the checks on that subject; a change to the convention or its ADR reopens all of them.
+- A **convention judgment's fingerprint**, for one convention, one judgment method of an `agent`
+  or a `person` and one subject, covers the same `meaning`, `decision` and `subject`, the
+  convention's `criteria`, the method with its kind and judge (`method`), the files of the tests
+  that cite the subject (`test`) and the subject's code (`code`). The ledger entry keeps them as
+  its `inputs`.
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
 A change to one component's code, tests or rules re-opens that component's checks; every other
@@ -1409,7 +1449,7 @@ judgement of its parent.
 `probata status` gives every unit (rule or machine event) one state from its parts:
 
 - Each check of each method the unit requires (for a convention, each check of each automated
-  method on each subject, §5): **passed** when the ledger holds a `met` verdict at
+  method and each judgment of an agent or a person on each subject, §5): **passed** when the ledger holds a `met` verdict at
   its current fingerprint; **failed** when the verdict there is `unmet`; **stale** when the ledger
   has history but nothing at the current fingerprint; **not verified** when the ledger has none, or
   when no test cites the check (`untested`) or no runner runs it (`unrun`).

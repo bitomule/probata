@@ -35,6 +35,17 @@ probata judge <component/rule> <met|unmet> --method <name> --by <agent|person> \
   --reasoning "what I read and why each criterion holds or fails"
 ```
 
+### Judge a convention
+
+A convention (a rule with `Applies to: <adr>`) holds for every rule that rests on that ADR. Its judgment method gives one `judgment` item per such rule, with `on`, the rule it is on. Its `read` list is what you judge: the convention, each criterion, the rule, each test that cites the rule (`[<method>] test <file>:<line>`, read from that mark on) and its code (`[<method>] code <file>`). Judge whether those tests and that code follow the convention, one rule at a time, and record one verdict for each with `--on`. A rule whose `read` list says it has no test and no code cannot be judged: report it to the author. A convention no rule rests on has nothing to judge: report it too.
+
+```sh
+probata judge <convention> <met|unmet> --method <name> --by <agent|person> --on <component/rule> \
+  --reasoning "which tests and code I read and how each follows the convention or breaks it"
+```
+
+A verdict on one rule says nothing about the others: an `unmet` one fails the convention on that rule only, and a change to that rule's tests or code reopens its judgment alone.
+
 ## Review composition
 
 Inspect `probata graph` and the implementation links in `probata coverage --json`.

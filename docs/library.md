@@ -4,7 +4,7 @@ The `probata` crate is a library first. The command line and the language server
 feature, on by default; a program that only needs the library leaves them out:
 
 ```toml
-probata = { git = "https://github.com/bitomule/probata", tag = "v0.6.0", default-features = false }
+probata = { git = "https://github.com/bitomule/probata", tag = "v0.7.0", default-features = false }
 ```
 
 ## Reading
@@ -41,7 +41,7 @@ out with `git worktree add` and validate that folder.
 | `ws.validate(&root, Validation::List)` | Every item not valid, as `probata validate --list` lists them. Runs nothing. |
 | `ws.validate(&root, Validation::Run { all, component, report })` / `ws.validate(&root, Validation::Import(report))` | Runs the pending checks through their runners, every check with `all`, only those of one component with `component` (or records a trusted CI report), writes each pass to the ledger, then lists what is left in the whole project, as `probata validate` does. |
 | `ws.checks(&root)` | Every check, valid ones included: its subject, method, kind, state, who judges it, its evidence files, the fingerprint its result is recorded at, what that rests on (`inputs`) and whether the remote's ledger holds it (`shared`); a check of a convention also gives `on`, the rule it is checked on. It reads the remote's ledger as the clone last fetched it. Runs nothing. |
-| `ws.judge(&root, &JudgeArgs { … })` | Records a validator's judgement. |
+| `ws.judge(&root, &JudgeArgs { … })` | Records a validator's judgement. For a convention judged on each rule that rests on its decision, `on` names that rule. `JudgeArgs` implements `Default`. |
 | `ws.status(&root)` | Every rule as passed, failed, stale or not verified; a convention also gives each of its checks (`checks`) with the rule it is on. |
 | `ws.graph(&root, base)` / `ws.views(&root, only, base)` | `probata.graph/0` and `probata.views/0`, marked against a baseline when given. |
 | `probata::baseline(&source, &spec_paths, "main")` and `ws.diff(&root, &base)` | What changed by meaning: new, changed, renamed, moved, removed and unchanged, and what it reopens. |

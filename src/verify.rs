@@ -260,6 +260,7 @@ pub struct FileRun {
 
 // ---------- judge ----------
 
+#[derive(Default)]
 pub struct JudgeArgs {
     pub reference: String,
     /// adequate, composition or judgment.
@@ -270,6 +271,9 @@ pub struct JudgeArgs {
     /// For a judgment: the judgment method and who judged, agent or person.
     pub method: Option<String>,
     pub by: Option<String>,
+    /// For a judgment of a convention: the rule it is judged on, one that rests on the decision
+    /// the convention applies to.
+    pub on: Option<String>,
 }
 
 /// What a judgement gave: where it was recorded (none for an adequate review, which is only
@@ -282,6 +286,9 @@ pub struct Judged {
     pub verdict: String,
     pub fingerprint: String,
     pub read: Vec<String>,
+    /// For a judgment of a convention, the rule it was judged on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
     /// Where it was recorded, as a person reads it: `refs/probata/ledger:<file>` in a git
     /// project, `.probata/ledger/<file>` elsewhere.
     pub recorded: Option<String>,
@@ -313,6 +320,9 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
             _ => "name the nearest wrong behaviour with --nearest-wrong".into(),
         });
     }
+    if a.on.is_some() && a.kind != "judgment" {
+        return Err("--on names the rule a convention is judged on: it goes with --method".into());
+    }
     let comp = reference.split_once('/').unwrap().0;
     let mut evidence = vec![];
     let mut inputs = vec![];
@@ -321,8 +331,8 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
             let method = a.method.as_deref().ok_or("name the judgment method with --method")?;
             let r = rule.filter(|r| r.methods().is_some()).ok_or_else(|| format!("`{reference}` is not a rule that lists methods"))?;
             let evaluation = crate::methods::evaluate(cx, &cx.model.components[comp], r)?;
-            let j = evaluation.judgments.into_iter().find(|j| j.method == method)
-                .ok_or_else(|| format!("`{reference}` lists no judgment method `{method}`"))?;
+            let mine: Vec<_> = evaluation.judgments.into_iter().filter(|j| j.method == method).collect();
+            let j = convention_judgment(cx, reference, r, method, a.on.as_deref(), mine)?;
             match a.by.as_deref() {
                 Some(by) if by == j.by => {}
                 _ => return Err(format!("`{method}` is judged by {}: pass --by {}", j.by, j.by)),
@@ -355,7 +365,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
         }
         k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition, or judgment with --method")),
     };
-    let judged = Judged { reference: reference.into(), kind: a.kind.clone(), verdict: a.verdict.clone(), fingerprint: fingerprint.clone(), read: read.clone(), recorded: path.as_deref().map(ledger::shown), address: path.clone() };
+    let judged = Judged { reference: reference.into(), kind: a.kind.clone(), verdict: a.verdict.clone(), fingerprint: fingerprint.clone(), read: read.clone(), on: a.on.clone(), recorded: path.as_deref().map(ledger::shown), address: path.clone() };
     let Some(path) = path else { return Ok(judged) };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry = ledger::read_judged(&path)?;
@@ -368,13 +378,37 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
         let _ = std::fs::write(&ignore, "*\n");
     }
     let record = serde_json::json!({
-        "kind": a.kind, "rule": reference, "method": a.method, "by": a.by, "fingerprint": fingerprint, "verdict": a.verdict,
+        "kind": a.kind, "rule": reference, "method": a.method, "by": a.by, "on": a.on, "fingerprint": fingerprint, "verdict": a.verdict,
         "sources": sources, "reasoning": a.reasoning, "nearest_wrong": a.nearest_wrong, "read": read,
         "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
     });
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(runs.join("judgements.jsonl")).map_err(|e| e.to_string())?;
     writeln!(f, "{record}").map_err(|e| e.to_string())?;
     Ok(judged)
+}
+
+/// The judgment of `method` that `judge` records: for a convention judged on each rule that rests
+/// on its decision, the one on `on`; otherwise the rule's own, and `on` must be absent.
+fn convention_judgment(cx: &Context, reference: &str, r: &crate::model::Rule, method: &str, on: Option<&str>, mine: Vec<crate::methods::Judgment>) -> Result<crate::methods::Judgment, String> {
+    let per_rule = r.applies_to.is_some() && cx.model.judged.get(method).is_some_and(|j| !j.looks_at_files());
+    if !per_rule || mine.is_empty() {
+        if per_rule && r.methods().into_iter().flatten().any(|m| m == method) {
+            let decision = r.applies_to.as_ref().map(|l| l.path.as_str()).unwrap_or_default();
+            return Err(format!("no rule rests on {decision}: the convention `{reference}` has nothing to judge"));
+        }
+        if on.is_some() {
+            return Err(format!("--on names the rule a convention is judged on, and `{reference}` [{method}] is judged once: leave it out"));
+        }
+        return mine.into_iter().next().ok_or_else(|| format!("`{reference}` lists no judgment method `{method}`"));
+    }
+    let subjects: Vec<&str> = mine.iter().filter_map(|j| j.on.as_deref()).collect();
+    let Some(on) = on else {
+        return Err(format!("`{reference}` is a convention, judged on each rule that follows it: pass --on with one of {}", subjects.join(", ")));
+    };
+    if !subjects.contains(&on) {
+        return Err(format!("`{reference}` does not apply to `{on}`: pass --on with one of {}", subjects.join(", ")));
+    }
+    Ok(mine.into_iter().find(|j| j.on.as_deref() == Some(on)).expect("a subject"))
 }
 
 // ---------- status ----------
@@ -716,7 +750,7 @@ pub mod tests {
         let root = monorepo("judge-kinds");
         let ws = monorepo_model(&root);
         let cx = context(&ws.model, &root).unwrap();
-        let args = |reference: &str, kind: &str| JudgeArgs { reference: reference.into(), kind: kind.into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None };
+        let args = |reference: &str, kind: &str| JudgeArgs { reference: reference.into(), kind: kind.into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None };
         assert!(judge(&cx, &args("shop/nothing", "adequate")).unwrap_err().contains("is not a rule or an event"));
         assert!(judge(&cx, &args("shop/hold", "judged")).unwrap_err().contains("adequate, composition, or judgment"));
         assert!(judge(&cx, &args("shop/Order/pay", "adequate")).unwrap_err().contains("every automated method must pass"));
@@ -759,7 +793,7 @@ pub mod tests {
         std::fs::write(root.join("specs/probata.toml"), JUDGED_METHODS).unwrap();
         let ws = crate::load(&[root.join("specs")], &root);
         let cx = context(&ws.model, &root).unwrap();
-        let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()) };
+        let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()), on: None };
         assert!(judge(&cx, &args("look", "person")).unwrap_err().contains("judged by agent"));
         let path = judge(&cx, &args("look", "agent")).unwrap().address.unwrap();
         let entry = ledger::read_judged(&path).unwrap();
@@ -775,7 +809,7 @@ pub mod tests {
     #[test]
     fn a_judgment_is_recorded_at_the_fingerprint_of_the_files_as_they_are_when_it_is_recorded() {
         let root = repo("judge-now", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
-        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()) };
+        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()), on: None };
         let judged = |root: &Path| {
             let ws = crate::load(&[root.join("specs")], root);
             judge(&context(&ws.model, root).unwrap(), &args).unwrap().address.unwrap()
@@ -806,7 +840,7 @@ pub mod tests {
         assert_eq!(path, ledger::address(&root, "x/composition/parent.json"));
         let refused = "`incomplete` is a verdict of a method check only";
         assert!(crate::reviews::composition(&cx, &ws.model.components["x"], parent).err().unwrap().ends_with(refused));
-        let args = JudgeArgs { reference: "x/parent".into(), kind: "composition".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None };
+        let args = JudgeArgs { reference: "x/parent".into(), kind: "composition".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None };
         assert!(judge(&cx, &args).unwrap_err().ends_with(refused));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -861,7 +895,7 @@ pub mod tests {
         cx.memoize_hashes();
         let listed = validate(&cx).unwrap().into_iter().filter(|i| i.subject == "sample/check")
             .map(|i| (i.state, i.read.into_iter().filter(|l| l.starts_with("[review] ")).collect())).collect();
-        let args = JudgeArgs { reference: "sample/check".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "checked".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()) };
+        let args = JudgeArgs { reference: "sample/check".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "checked".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()), on: None };
         (listed, judge(&context(&ws.model, root).unwrap(), &args).map(|j| j.address.unwrap()))
     }
 
@@ -955,7 +989,7 @@ pub mod tests {
             (".probata/ledger/x/adequate/pay.json", old),
         ]);
         let ws = crate::load(&[root.join("specs")], &root);
-        let args = JudgeArgs { reference: "x/pay".into(), kind: "adequate".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None };
+        let args = JudgeArgs { reference: "x/pay".into(), kind: "adequate".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None };
         let cx = context(&ws.model, &root).unwrap();
         assert!(judge(&cx, &args).unwrap_err().contains("every automated method must pass"), "refused before the check passes");
         let pay = find_rule(&ws.model, "x/pay").unwrap();
@@ -985,6 +1019,6 @@ pub mod tests {
     }
 
     fn args_clone(a: &JudgeArgs) -> JudgeArgs {
-        JudgeArgs { reference: a.reference.clone(), kind: a.kind.clone(), verdict: a.verdict.clone(), reasoning: a.reasoning.clone(), nearest_wrong: a.nearest_wrong.clone(), method: a.method.clone(), by: a.by.clone() }
+        JudgeArgs { reference: a.reference.clone(), kind: a.kind.clone(), verdict: a.verdict.clone(), reasoning: a.reasoning.clone(), nearest_wrong: a.nearest_wrong.clone(), method: a.method.clone(), by: a.by.clone(), on: a.on.clone() }
     }
 }

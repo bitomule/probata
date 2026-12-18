@@ -1032,5 +1032,91 @@
       "src/hold.rs": "// implement\u0073: shop/hold\nfn hold() {}\n",
       "tests/hold.rs": "// spe\u0063: shop/hold [unit]\n#[test]\nfn holds() {}\n"
     }
+  },
+  {
+    "about": "A convention judged by an agent on the one rule that rests on its decision: the judgment reads the rule's tests and code, and rests on them with the decision, the rule by its meaning and the convention's criteria.",
+    "entries": [
+      {
+        "fingerprint": "570e6c91e02e927915f4a95083045598",
+        "inputs": [
+          {
+            "digest": "661a3827dc85b136dd628e41845a376e",
+            "id": "src/hold.rs",
+            "role": "code"
+          },
+          {
+            "digest": "d2261611a03e49d9b29a6511bc6dd942",
+            "id": "rule",
+            "role": "criteria"
+          },
+          {
+            "digest": "4d3378fd903dc363a1c936b8aa45dd59",
+            "id": "shop/hold-payments",
+            "role": "decision"
+          },
+          {
+            "digest": "685c29a699eddcc2e715e2ceec720c6d",
+            "id": "rule",
+            "role": "meaning"
+          },
+          {
+            "digest": "acac82d068cfb51b3e6329a315acdc1d",
+            "id": "review",
+            "role": "method"
+          },
+          {
+            "digest": "0600fe0f86f16cb13fb556bf2d560538",
+            "id": "shop/hold",
+            "role": "subject"
+          },
+          {
+            "digest": "8f5c097c215df4516d1d7f7afd6a668f",
+            "id": "tests/hold.rs",
+            "role": "test"
+          }
+        ],
+        "ledger": "shop/conventions/tests-give-the-time/review/shop/hold.json"
+      },
+      {
+        "fingerprint": "be8414c625e7610ae94ee3e46346453f",
+        "inputs": [
+          {
+            "digest": "661a3827dc85b136dd628e41845a376e",
+            "id": "src/hold.rs",
+            "role": "implementation"
+          },
+          {
+            "digest": "0600fe0f86f16cb13fb556bf2d560538",
+            "id": "rule",
+            "role": "meaning"
+          },
+          {
+            "digest": "c28eaad68ab2decf1ddda8213b73a011",
+            "id": "unit",
+            "role": "method"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "run.sh",
+            "role": "runner"
+          },
+          {
+            "digest": "8f5c097c215df4516d1d7f7afd6a668f",
+            "id": "tests/hold.rs",
+            "role": "test"
+          }
+        ],
+        "ledger": "shop/methods/hold/unit.json"
+      }
+    ],
+    "name": "convention-judgment",
+    "project": {
+      "run.sh": "#!/bin/sh\n",
+      "specs/probata.toml": "[method.unit]\n\n[method.review]\njudged = \"agent\"\n\n[runner.unit]\npath = \"run.sh\"\n",
+      "specs/shop/adr/hold-payments.md": "---\ntitle: Hold the payment\n---\nBuyers pay a stranger only when someone else holds the money.\n",
+      "specs/shop/shop.feature": "Feature: Shop\n\n  @unit\n  Scenario: Hold\n    Rests on: hold-payments\n    When a buyer pays\n    Then the payment is held until the buyer confirms\n\n  @review\n  Scenario: Tests give the time\n    Applies to: hold-payments\n    Criteria: every test gives the time as a value\n    When a test proves a rule that rests on holding payments\n    Then it gives the time and never reads the clock\n",
+      "src/hold.rs": "// implement\u0073: shop/hold\nfn hold() {}\n",
+      "tests/hold.rs": "// spe\u0063: shop/hold [unit]\n#[test]\nfn holds() {}\n"
+    }
   }
 ]
