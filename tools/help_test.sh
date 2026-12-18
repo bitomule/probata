@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 COMMANDS = ["check", "view", "graph", "coverage", "validate", "rename", "judge",
-            "status", "context", "extensions", "install", "lsp", "version"]
+            "status", "context", "extensions", "install", "init", "lsp", "version"]
 
 
 def run(*args):

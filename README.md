@@ -40,6 +40,10 @@ curl -fLO https://github.com/bitomule/probata/releases/download/v0.7.0/probata-d
 shasum -a 256 -c probata-darwin-arm64.sha256 && install -m 755 probata-darwin-arm64 ~/.local/bin/probata
 ```
 
+Releases after 0.5.1 also ship `probata-linux-x86_64` and `probata-linux-arm64`, and every
+binary carries a GitHub provenance attestation. Verify it before installing:
+`gh attestation verify probata-<platform> --repo bitomule/probata`.
+
 Run the executable at the root of your project. Keep the spec files under
 `specs/`. Start with `probata check` and `probata validate`. Check the
 [implementation links guide](docs/impact.md) for a complete example.

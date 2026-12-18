@@ -14,6 +14,8 @@ const USAGE: &str = "\
 probata — specs as Gherkin, linked to the tests that prove them
 
 usage:
+  probata init [dir]            start a project: write specs/probata.toml and specs/example.feature under dir (default: .);
+                                refuses when specs/probata.toml already exists and changes nothing else
   probata check [paths…] [--root dir] [--against git-rev]
                                 parse and lint every .feature, probata.toml, <name>.toml and adr/*.md file (default: specs/ or .); paths start at
                                 --root: the one folder given, or .
@@ -640,6 +642,45 @@ fn cmd_extensions(args: &[String]) -> ExitCode {
     if list.iter().any(|e| e.problem.is_some()) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
+const INIT_METHODS: &str = "[method.unit]\n\n[method.manual]\n";
+const INIT_FEATURE: &str = "\
+Feature: Example
+
+  @unit
+  Scenario: First rule
+    When someone writes what must hold
+    Then a reader can tell from the rule alone what happens, because every rule is a promise worth checking
+";
+
+fn cmd_init(args: &[String]) -> ExitCode {
+    let dir = match args {
+        [] => PathBuf::from("."),
+        [dir] if !dir.starts_with("--") => PathBuf::from(dir),
+        _ => {
+            eprintln!("usage: probata init [dir]");
+            return ExitCode::from(2);
+        }
+    };
+    let specs = dir.join("specs");
+    let methods = specs.join("probata.toml");
+    if methods.exists() {
+        eprintln!("not initialised: {} already exists", methods.display());
+        return ExitCode::FAILURE;
+    }
+    let example = specs.join("example.feature");
+    let written = std::fs::create_dir_all(&specs)
+        .and_then(|()| std::fs::write(&methods, INIT_METHODS))
+        .and_then(|()| if example.exists() { Ok(()) } else { std::fs::write(&example, INIT_FEATURE) });
+    if let Err(e) = written {
+        eprintln!("not initialised: {e}");
+        return ExitCode::FAILURE;
+    }
+    println!("wrote {} and {}", methods.display(), example.display());
+    println!("next: probata check {}", dir.display());
+    println!("      cite the rule from a test with `// spec: example/first-rule [unit]`, then probata validate --list");
+    ExitCode::SUCCESS
+}
+
 fn cmd_install(args: &[String]) -> ExitCode {
     let (opts, on, pos) = options(args, &["--root"], &["--replace"]);
     let [from] = pos.as_slice() else {
@@ -701,6 +742,7 @@ fn main() -> ExitCode {
         }
         Some("extensions") => cmd_extensions(&args[1..]),
         Some("install") => cmd_install(&args[1..]),
+        Some("init") => cmd_init(&args[1..]),
         Some("lsp") => match lsp::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {

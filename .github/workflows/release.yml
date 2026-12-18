@@ -1,5 +1,5 @@
 # implements: distribution
-# Attach the macOS arm64 binary to every published release tagged v*.
+# Attach a signed binary per platform to every published release tagged v*.
 name: release
 
 on:
@@ -13,14 +13,24 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
-  darwin-arm64:
+  binary:
     if: startsWith(github.event.release.tag_name || inputs.tag, 'v')
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, platform: darwin-arm64, machine: arm64 }
+          - { runner: ubuntu-latest, platform: linux-x86_64, machine: x86_64 }
+          - { runner: ubuntu-24.04-arm, platform: linux-arm64, machine: aarch64 }
+    runs-on: ${{ matrix.runner }}
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       GH_TOKEN: ${{ github.token }}
+      NAME: probata-${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,9 +39,13 @@ jobs:
         run: cargo build --release --locked
       - name: Package
         run: |
-          test "$(uname -m)" = arm64
-          cp target/release/probata probata-darwin-arm64
-          ./probata-darwin-arm64 --help > /dev/null
-          shasum -a 256 probata-darwin-arm64 > probata-darwin-arm64.sha256
+          test "$(uname -m)" = "${{ matrix.machine }}"
+          cp target/release/probata "$NAME"
+          ./"$NAME" --help > /dev/null
+          shasum -a 256 "$NAME" > "$NAME.sha256"
+      - name: Attest provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ env.NAME }}
       - name: Upload
-        run: gh release upload "$TAG" probata-darwin-arm64 probata-darwin-arm64.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" "$NAME" "$NAME.sha256" --clobber --repo "$GITHUB_REPOSITORY"

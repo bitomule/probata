@@ -10,7 +10,7 @@ Feature: Distribution
     @cli
     Scenario: Attach a binary to each release
       When A release whose tag starts with `v` is published
-      Then A workflow builds the CLI on macOS arm64 from the tag with `cargo build --release --locked` and attaches `probata-darwin-arm64` and `probata-darwin-arm64.sha256`, the `shasum -a 256` line of that file, to the release. It can be run again by hand for a tag.
+      Then A workflow builds the CLI from the tag with `cargo build --release --locked` on macOS arm64, Linux x86_64 and Linux arm64 and attaches to the release, for each platform, `probata-<platform>` with its `probata-<platform>.sha256`, the `shasum -a 256` line of that file, and a signed GitHub provenance attestation of the binary that `gh attestation verify` checks. It can be run again by hand for a tag.
 
     @cli
     Scenario: Package the editor
@@ -26,3 +26,10 @@ Feature: Distribution
     Scenario: Ship working examples
       When A developer opens an example
       Then Each workspace passes check independently.
+
+  Rule: A reader can follow every link of the documentation
+
+    @cli
+    Scenario: Relative links resolve
+      When A Markdown file of the repository links to another file by a relative path
+      Then The file exists. Links to a web address, a heading of the same page or a mail address are not followed.

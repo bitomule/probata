@@ -355,7 +355,7 @@ function rulesView(cid) {
 function detailView(ref) {
   const r = G.rules.find(x => x.ref === ref);
   if (!r) return `<div class="empty">No rule ${esc(ref)} in this graph.</div>`;
-  const out = [`<p class="crumbs"><a data-go="#/overview">Overview</a> › <a data-go="#/c/${esc(r.component)}">${esc(r.component)}</a> › ${esc(short(r.ref))}</p><div class="detail">`];
+  const out = [`<p class="crumbs"><a data-go="#/overview">Overview</a> › <a data-go="#/c/${esc(r.component)}">${esc(r.component)}</a> › ${esc(short(r.ref))} · <a class="perma" href="#/r/${esc(r.ref)}" title="Link to this rule">link</a></p><div class="detail">`];
   out.push(`<div>${chip(r.state)} ${mark(r.change)}</div><h2>${sentence(r)}</h2>`);
   if (r.why) out.push(`<p class="small muted">${esc(r.why)}</p>`);
   const own = fields(r, RULE_FIELDS);
