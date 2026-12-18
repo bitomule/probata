@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::changes::Baseline;
 use crate::diag::{Diagnostic, Severity};
-use crate::{Source, Workspace, changes, context, graph, ledger, lint, methods, rename, verify, view};
+use crate::{Source, Workspace, changes, context, graph, ledger, limits, lint, methods, rename, verify, view};
 
 /// What `validate` does before it lists what is left.
 #[derive(Clone, Copy, Default)]
@@ -41,6 +41,17 @@ impl Workspace {
     pub fn check(&self) -> Vec<Diagnostic> {
         let mut out = self.diags.clone();
         out.extend(lint::check(&self.model));
+        out.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
+        out
+    }
+
+    /// `check` plus the size limits of the components, which read the files of `root`. A root whose
+    /// marks cannot be read adds nothing here: `coverage` and `validate` report them.
+    pub fn check_in(&self, root: &Path) -> Vec<Diagnostic> {
+        let mut out = self.check();
+        if let Ok(cx) = verify::context(&self.model, root) {
+            out.extend(limits::check(&self.model, &cx));
+        }
         out.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
         out
     }

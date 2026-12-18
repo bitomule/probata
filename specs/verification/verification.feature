@@ -79,12 +79,17 @@ Feature: Verification
     @cli
     Scenario: Other components count through their contracts
       When A rule's component depends on another component
-      Then A change to the other component's boundaries or the contract files they name reopens the rule's checks; a change to its code does not. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For an extension method, the package's own files and the files its selectors match count as well.
+      Then A change to the other component's boundaries or the contract files they name reopens the rule's checks; a change to its code does not. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For an extension method, the package's own files and the files its selectors match count as well, except for a method that runs tests through Bazel.
 
     @cli
     Scenario: A file nobody claims changes no check
       When A file marks no rule, no `implements:` mark names it, and no runner pattern, package or package selector matches it
       Then It is in no entry, for a direct runner and for an extension method alike: adding, editing or removing it reopens no check, judgment or composition review. A check rests only on what is declared to matter to it.
+
+    @cli
+    Scenario: A rule checked with Bazel rests on its own
+      When A rule is checked by a method that uses `bazel/test`, and a build file its selectors match, or a file of the extension, changes
+      Then It reopens no check: the entry holds the files that mark the rule, the files of its tests and the runner, and Bazel decides what a change reaches. A method of any other package still rests on its selected files and its own files.
 
     @cli
     Scenario: A controlled change reopens only what it touches

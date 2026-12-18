@@ -49,6 +49,23 @@ Feature: Library
       When Two methods run the same runner with the same settings, and those settings say what the runner runs
       Then Check warns W113 at the second one: each pass would run the same tests twice. Methods whose runner has no settings but `inputs` and `selectors` run only the tests marked with each, and are not reported.
 
+  Rule: Check fails on components too large to validate alone
+
+    @unit
+    Scenario: Too many implementing files
+      When More than 100 files say `implements:` one component or its rules
+      Then Check fails with P150 at the component, with the number of files. A component at 100 files passes.
+
+    @unit
+    Scenario: A file that is an input of too many components
+      When One file implements or tests more than 3 components
+      Then Check fails with P151, naming the file and its components. The tools of a method (its runner, inputs, selectors and package) are declared in probata.toml and do not count.
+
+    @unit
+    Scenario: A judgment that rests on a whole component
+      When A rule judged by an agent or a person has no file that says `implements:` it or a parent rule, so it would read the code of all its component
+      Then Check fails with P152 at the rule. A mark on the rule or on a parent rule, or a judgment of a capture or a video, which names its evidence, passes.
+
   Rule: A synthetic corpus holds the hard cases of a migration
 
     @cli

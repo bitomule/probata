@@ -1618,6 +1618,17 @@ A diagnostic is printed with the file and line it is found at (§9).
 | `W116` | `k:` is not a key of a description, and `r:` is | A description line whose key is a typo away from `Rests on`, `Applies to`, `Criteria`, `Crosses`, `Assets`, `Evidence` (or, in a `Rule`, `When`, `Then`): it would be read as prose. |
 | `W117` | convention `r` applies to `c/d`, and no rule rests on it | A convention whose ADR no rule rests on: it has nothing to check and cannot pass (§5, *Conventions*). |
 
+### Size limits (`P150`–`P152`)
+
+`check` reads the files of the root and fails on a component too large to validate on its own,
+because a change to anything it rests on reopens its results.
+
+| Code | Message (abridged) | Meaning |
+|---|---|---|
+| `P150` | component `c` has n files that say `implements:` it | More than 100 files mark the component or one of its rules. Split it. |
+| `P151` | `f` is an input of n components | A file implements or tests more than 3 components. A method's runner, inputs, selectors and package are declared in `probata.toml` and do not count. |
+| `P152` | rule `r` is judged but no file says `implements:` it | An agent or person judgment with no mark on the rule or a parent rule would read the code of the whole component. Mark the files that implement the rule. |
+
 ### Coverage problems (`C`)
 
 | Code | Message (abridged) | Meaning |
