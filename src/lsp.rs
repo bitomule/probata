@@ -202,7 +202,7 @@ fn component_of_file<'m>(model: &'m Model, path: &Path) -> Option<&'m str> {
 }
 
 /// The keys a description may carry.
-const FEATURE_KEYS: [&str; 5] = ["Rests on:", "Criteria:", "Crosses:", "Assets:", "Evidence:"];
+const FEATURE_KEYS: [&str; 6] = ["Rests on:", "Applies to:", "Criteria:", "Crosses:", "Assets:", "Evidence:"];
 
 /// Where the cursor is in a `.feature` file.
 #[derive(Debug, PartialEq)]
@@ -293,7 +293,7 @@ fn feature_completion(model: &Model, path: &Path, text: &str, line: u32, col: u3
             keys.into_iter().map(|k| (k.to_string(), "keyword".to_string())).collect()
         }
         Spot::Reference => reference_targets(model, comp).into_iter().map(|(label, detail)| (label, detail)).collect(),
-        Spot::Value { key, .. } if key == "rests on" => decisions_for(model, comp).into_iter().map(|(id, title)| (id, format!("decision: {title}"))).collect(),
+        Spot::Value { key, .. } if key == "rests on" || key == "applies to" => decisions_for(model, comp).into_iter().map(|(id, title)| (id, format!("decision: {title}"))).collect(),
         Spot::Value { key, .. } if key == "crosses" => {
             let mut out = vec![];
             for c in model.components.values().filter(|c| c.id == comp || model.components.get(comp).is_some_and(|h| h.depends.iter().any(|d| d.component == c.id))) {
@@ -353,7 +353,7 @@ fn feature_symbol(model: &Model, path: &Path, text: &str, line: u32, col: u32) -
         };
     }
     let (key, value) = trimmed.split_once(':')?;
-    (key.trim().eq_ignore_ascii_case("rests on")).then(|| describe(model, comp, value.trim())).flatten()
+    (key.trim().eq_ignore_ascii_case("rests on") || key.trim().eq_ignore_ascii_case("applies to")).then(|| describe(model, comp, value.trim())).flatten()
 }
 
 // ---------- server ----------
@@ -564,8 +564,8 @@ mod tests {
         let model = feature_model();
         assert_eq!(at(&model, "Feature: Item\n\n  @"), ["cli", "unit", "decision:", "id:", "spec:"]);
         assert_eq!(at(&model, "Feature: Item\n\n  @unit @decision:"), ["keep"]);
-        assert_eq!(at(&model, "Feature: Item\n\n  Scenario: Card\n    "), ["Rests on:", "Criteria:", "Crosses:", "Assets:", "Evidence:"]);
-        assert_eq!(at(&model, "Feature: Item\n\n  Rule: Group\n    "), ["Rests on:", "Criteria:", "Crosses:", "Assets:", "Evidence:", "When:", "Then:"]);
+        assert_eq!(at(&model, "Feature: Item\n\n  Scenario: Card\n    "), ["Rests on:", "Applies to:", "Criteria:", "Crosses:", "Assets:", "Evidence:"]);
+        assert_eq!(at(&model, "Feature: Item\n\n  Rule: Group\n    "), ["Rests on:", "Applies to:", "Criteria:", "Crosses:", "Assets:", "Evidence:", "When:", "Then:"]);
         assert_eq!(at(&model, "Feature: Item\n\n  Scenario: Card\n    Rests on: "), ["keep"]);
         assert_eq!(at(&model, "Feature: Item\n\n  Scenario: Card\n    Crosses: "), ["api/charge"]);
         assert!(at(&model, "Feature: Item\n\n  Scenario: Card\n    When see [[").contains(&"card".to_string()));

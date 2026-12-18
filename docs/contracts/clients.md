@@ -40,7 +40,7 @@ Send `textDocument/publishDiagnostics` with `{uri, diagnostics}` for every curre
 All use `params.textDocument.uri`. Hover, definition and completion also take `params.position` as `{line, character}`. Map the incoming UTF-16 offset to a Unicode scalar index, rounding down inside a surrogate pair and clamping to the line length. Use the current buffer, falling back to disk. Derive the component from the feature the document is, from the `@spec:` tag when it has one, or, for a TOML or Markdown file, from the feature it belongs to. The server offers no formatting: Probata does not format Gherkin, TOML or Markdown.
 
 * `textDocument/hover` returns `{contents:{kind:"markdown",value:description}}`. `textDocument/definition` returns a single `{uri,range}` at column zero of the declaration line, with identical start and end. Unknown names return null. A definition may be in a feature, a `probata.toml`, a `<name>.toml` or an `adr/<id>.md` file.
-* In a `.feature` file, hover and definition answer on three things under the cursor. A tag: a method name resolves to its declaration in `probata.toml` (the runner path if configured, a missing runner otherwise, a manual reminder for `manual`, and the kind and judge for a judgment method); `@decision:<id>` to the ADR; `@spec:<component>.<name>` to that rule. A `Rests on:` value: the ADR. A `[[reference]]` in a text: the term, rule, ADR, machine or event it names.
+* In a `.feature` file, hover and definition answer on three things under the cursor. A tag: a method name resolves to its declaration in `probata.toml` (the runner path if configured, a missing runner otherwise, a manual reminder for `manual`, and the kind and judge for a judgment method); `@decision:<id>` to the ADR; `@spec:<component>.<name>` to that rule. A `Rests on:` or `Applies to:` value: the ADR. A `[[reference]]` in a text: the term, rule, ADR, machine or event it names.
 * Resolve local names in the document component and `component/name` in the specified component. Treat a two-part name whose first segment is not a component as a local machine event. Also accept full three-part event references.
 
 Hover starts with the declaration category in bold and identifier in code font. A decision shows its status and title. Terms include their explanation and machines show states with `*` initial and `!` final. For events show every matching transition with source alternatives, destination and optional guard, and jump to the first one.
@@ -56,8 +56,8 @@ Read the line up to the cursor and the lines above it. A line starting with `#`,
 | After `@` | The project's declared methods, and the keywords `decision:`, `id:` and `spec:`. |
 | After `@decision:` | The accepted ADRs of the component, bare, and of the components it depends on, qualified. |
 | After `@spec:` | The components, each followed by a dot. |
-| Start of a line in a description | `Rests on:`, `Criteria:`, `Crosses:`, `Assets:`, `Evidence:`, and `When:` and `Then:` in the description of a `Rule`. |
-| After `Rests on:` | The same accepted ADRs, with their titles. |
+| Start of a line in a description | `Rests on:`, `Applies to:`, `Criteria:`, `Crosses:`, `Assets:`, `Evidence:`, and `When:` and `Then:` in the description of a `Rule`. |
+| After `Rests on:` or `Applies to:` | The same accepted ADRs, with their titles. |
 | After `Crosses:` | The operations, events and data of the component's boundaries, and of those of the components it depends on, qualified. |
 | After `[[` | Everything a reference can name: local names bare and external names qualified for rules, terms, machines and events. |
 

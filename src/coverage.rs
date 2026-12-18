@@ -207,12 +207,38 @@ impl Problem {
     }
 }
 
+/// A convention and its checks, one per automated method and rule it is checked on.
+#[derive(Debug, Serialize)]
+pub struct ConventionCoverage {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub applies_to: String,
+    pub checks: Vec<ConventionCheckCoverage>,
+}
+
+/// A check of a convention: its method, the rule it is on (none when no rule rests on the
+/// decision), what it reads and its state.
+#[derive(Debug, Serialize)]
+pub struct ConventionCheckCoverage {
+    pub method: String,
+    pub on: Option<String>,
+    /// The marks of the tests that cite the rule, as `file:line`.
+    pub tests: Vec<String>,
+    /// The files that say `implements:` the rule, a parent or its component.
+    pub code: Vec<String>,
+    /// passed, failed, stale, not-verified or manual, as `status` gives it.
+    pub state: crate::verify::State,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub root: String,
     pub counted_files: usize,
     pub rules: Vec<RuleCoverage>,
     pub machines: Vec<MachineCoverage>,
+    /// Every convention with each of its checks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conventions: Vec<ConventionCoverage>,
     pub files: Vec<FileCoverage>,
     pub problems: Vec<Problem>,
     /// Every mark that names something declared. Verification reads only the files it needs
@@ -421,7 +447,35 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         }
     }
     marks.retain(|m| resolve(model, &m.reference).is_ok());
-    Ok(Report { root: root.display().to_string(), counted_files: files.len(), rules, machines, files: file_rows, problems, marks })
+    let conventions = conventions(model, root)?;
+    Ok(Report { root: root.display().to_string(), counted_files: files.len(), rules, machines, conventions, files: file_rows, problems, marks })
+}
+
+/// Every convention with the state of each of its checks, read from the ledger.
+fn conventions(model: &Model, root: &Path) -> Result<Vec<ConventionCoverage>, String> {
+    let all = crate::conventions::all(model);
+    if all.is_empty() {
+        return Ok(vec![]);
+    }
+    let cx = crate::verify::context(model, root)?;
+    cx.memoize_hashes();
+    let mut out = vec![];
+    for (c, r) in all {
+        let files = crate::methods::convention_files(&cx, c, r);
+        let checks = match r.methods() {
+            Some(_) => crate::methods::evaluate(&cx, c, r)?.convention_states(),
+            None => vec![],
+        };
+        let checks = checks.into_iter().map(|s| {
+            let (tests, code) = files.iter().find(|(on, ..)| Some(on) == s.on.as_ref())
+                .map(|(_, tests, code)| (tests.iter().map(|(f, l)| format!("{f}:{l}")).collect(), code.clone()))
+                .unwrap_or_default();
+            ConventionCheckCoverage { method: s.method, on: s.on, tests, code, state: s.state }
+        }).collect();
+        let applies_to = r.applies_to.as_ref().map(|l| l.path.clone()).unwrap_or_default();
+        out.push(ConventionCoverage { reference: format!("{}/{}", c.id, r.id), applies_to, checks });
+    }
+    Ok(out)
 }
 
 /// The files a text report names in one tier: a large project lists the rest only in `--json`.
@@ -451,6 +505,24 @@ pub fn print(rep: &Report) {
         for m in &rep.machines {
             let es: Vec<String> = m.events.iter().map(|(e, k)| format!("{e} {}", if *k > 0 { "✓" } else { "·" })).collect();
             println!("  {}   [{}]", m.reference, es.join(", "));
+        }
+    }
+    if !rep.conventions.is_empty() {
+        println!("\nConventions (checked on each rule that rests on their decision)");
+        for c in &rep.conventions {
+            println!("  {}  applies to {}", c.reference, c.applies_to);
+            let count = |n: usize, one: &str| match n {
+                0 => format!("no {one}"),
+                1 => format!("1 {one}"),
+                n => format!("{n} {one}s"),
+            };
+            for k in &c.checks {
+                let state = crate::verify::state_label(k.state);
+                match &k.on {
+                    Some(on) => println!("    {} on {on}: {}, {}: {state}", k.method, count(k.tests.len(), "test"), count(k.code.len(), "code file")),
+                    None => println!("    {}: no rule rests on {}: {state}", k.method, c.applies_to),
+                }
+            }
         }
     }
     let t = rep.tiers();

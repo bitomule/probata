@@ -12,7 +12,7 @@
 //!   `Rule` as Gherkin does; the others (`@wip`) are not Probata's.
 //! - An `Examples` table is `examples`.
 //! - Lines of a description written `Key: value` carry what Gherkin has no syntax for: `Rests on`,
-//!   `Criteria`, `Crosses`, `Assets` and `Evidence`, each line one item of the list. Any other
+//!   `Applies to`, `Criteria`, `Crosses`, `Assets` and `Evidence`, each line one item of the list. Any other
 //!   line of a description is prose.
 //!
 //! Gherkin tags and keywords come in the language the file's `# language:` line names; the keys of
@@ -25,10 +25,10 @@ use crate::model::{Builder, Component, Loc, is_kebab};
 use crate::rules::{PValue, Prop, slug};
 
 /// The keys a scenario's description may carry.
-const SCENARIO_KEYS: [&str; 5] = ["rests on", "criteria", "crosses", "assets", "evidence"];
+const SCENARIO_KEYS: [&str; 6] = ["rests on", "applies to", "criteria", "crosses", "assets", "evidence"];
 
 /// A `Rule`'s description may also carry the contract of the parent itself.
-const RULE_KEYS: [&str; 7] = ["rests on", "criteria", "crosses", "assets", "evidence", "when", "then"];
+const RULE_KEYS: [&str; 8] = ["rests on", "applies to", "criteria", "crosses", "assets", "evidence", "when", "then"];
 
 fn pos(line: usize) -> Pos {
     Pos { line: line as u32, col: 1 }

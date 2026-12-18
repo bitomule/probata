@@ -90,6 +90,49 @@ If the actual requirement includes transitive dependencies, state it and test
 a path through a third module. A system that reports no edges because it
 cannot classify the modules has no basis for a pass.
 
+## Conventions
+
+Some constraints are not about one rule but about every rule of a kind: how the tests of a link
+are written, which clock the tests of a held payment use, which layer a screen may reach. Write
+such a constraint once, as a **convention** (reference §5, *Conventions*), and never as a list of
+files or a path pattern: a spec that names paths ties the requirement to today's layout (principle
+12), and a pattern that matches by file name cannot tell two tests with similar names apart.
+
+1. **Record the decision.** The reason for the constraint goes in an ADR of the component that
+   owns the concept, `adr/<id>.md`: what is decided and what was turned down.
+2. **Make the rules that it governs rest on it.** Each such rule says so in its own spec, with
+   `Rests on: <component>/<id>` or a `@decision:<component>/<id>` tag (a tag on a `Rule` or a
+   `Feature` covers every scenario below it), and its component `depends` on the owner. This is
+   the declaration of membership: the rule says what kind of rule it is, and nothing names its files.
+3. **Write the convention.** A rule of the owning component, with `Applies to: <id>`, a `When`
+   that says which rules it is about and a `Then` that says what each of them must do, and the
+   method that checks it:
+
+   ```gherkin
+   @lint
+   Rule: Tests of a held payment give the time
+     Applies to: hold-payments
+     When: a test proves a rule that rests on holding the buyer's payment
+     Then: it gives the time as a value and never reads the system clock
+   ```
+4. **Check it with a method.** The method's runner receives, for each rule that rests on the ADR,
+   the files of its tests (each `spec:` mark that cites the rule, with its line) and of its code
+   (its `implements:` marks), and passes or fails that rule ([method
+   protocol](method-protocol.md#checks-of-a-convention)). It reads only what it is given: it does
+   not search the repository.
+
+The spec points at an ADR; the code points at the spec. No spec points at the code. So:
+
+- a test deleted fails the rule it tested, which no longer has a test;
+- a test rewritten without the convention fails the convention's check on that rule only;
+- the checking script deleted leaves every check without its runner, so the convention cannot pass;
+- a convention whose ADR no rule rests on is warning `W117` and cannot pass: its scope is empty,
+  which is a mistake, not a success.
+
+An agent that is about to implement a rule asks `probata context --rule <component/rule>` (or
+gives it the files it will touch) and reads the conventions that apply to it, their text and their
+state, before it writes the tests.
+
 ## Client and verification contract
 
 A future graph should let a client query provider, consumers, contract version,

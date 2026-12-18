@@ -2,3 +2,10 @@
 uses = "bazel/test"
 
 [method.manual]
+
+# The shop's conventions: a rule that says `Applies to: <decision>` is checked by this method on
+# every rule that rests on that decision.
+[method.lint]
+
+[runner.lint]
+path = "tools/fake-clock"

@@ -36,3 +36,8 @@ Feature: Projections
     Scenario: Inspect shared method evidence
       When Two methods use the same test file with different runners
       Then Expose each method with its own runner, lines and execution state in graph. Changing the rule reopens that file once in both comparison outputs.
+
+    @unit @cli
+    Scenario: See the conventions that apply
+      When An agent asks the context of a rule, of its component or of the files that implement it
+      Then Each rule lists the conventions that apply to it, with their title, their text, their methods and the state of their checks on that rule, and the component that owns a convention lists it with every rule it is checked on. `probata.context/0` only gains fields.

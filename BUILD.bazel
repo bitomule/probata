@@ -18,7 +18,7 @@ rust_library(
     crate_name = "probata",
     crate_root = "src/lib.rs",
     edition = "2024",
-    version = "0.5.1",
+    version = "0.6.0",
     deps = [
         "@crates//:blake3",
         "@crates//:gherkin",
@@ -39,7 +39,7 @@ rust_binary(
     crate_features = ["cli"],
     crate_root = "src/main.rs",
     edition = "2024",
-    version = "0.5.1",
+    version = "0.6.0",
     deps = [
         ":lib",
         "@crates//:lsp-server",
@@ -141,6 +141,19 @@ sh_test(
     srcs = ["tools/specs_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"] + glob(["specs/**"]),
+)
+
+# The shop's convention through the command line: it passes with the tests that follow it, fails
+# with one that breaks it and cannot pass with no rule to check.
+sh_test(
+    name = "conventions_test",
+    size = "small",
+    srcs = ["tools/conventions_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [
+        ":probata",
+        "//examples/shop:all",
+    ],
 )
 
 sh_test(

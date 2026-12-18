@@ -49,7 +49,10 @@ repository. Only what compares revisions (`--against`, `--changed`) needs git.
 ## Scope and proof
 
 `context --json` selects exactly one scope. Reject missing or combined
-scopes with exit 2. A named component lists its whole contract. Paths expand
+scopes with exit 2. A named component lists its whole contract; a named rule
+(`--rule`) lists that rule alone, and an unknown one is exit 1. Every listed rule
+carries the conventions that apply to it, and a component the conventions it owns
+with the rules each is checked on. Paths expand
 folders into the files that count and deduplicate them in sorted order. For
 `--changed REV`, start at the merge base of HEAD and REV and compare to
 the working tree. Include current-branch commits, staged and unstaged

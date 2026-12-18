@@ -292,7 +292,7 @@ class Projections(unittest.TestCase):
         self.write("specs/shop/shop.feature", "\n" + SHOP)
         report = self.cli("context", "--changed", "other-side", "--json")
         self.assertEqual(report["scope"], {
-            "by": "changed", "base": "other-side", "component": None,
+            "by": "changed", "base": "other-side", "component": None, "rule": None,
             "files": ["specs/shop/shop.feature", "src/pay.rs", "test.py"]})
         self.assertEqual(index(report["files"], "file")["specs/shop/shop.feature"]["spec_of"], ["shop"])
         self.cli("context", "--changed", "unknown-revision", "--json", exit=2)

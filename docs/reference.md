@@ -403,6 +403,8 @@ under it are its children.
   real one is warning `W116`, since it would be read as prose.
 - **Decision tags.** `@decision:<id>` is an item of `Rests on`, inherited by the scenarios below it
   like any other tag.
+- **Conventions.** `Applies to: <adr>` makes the rule a convention of that ADR: it is checked on
+  every rule that rests on it ([Conventions](#conventions)).
 
 The properties of a rule, with what each means:
 
@@ -414,6 +416,7 @@ The properties of a rule, with what each means:
 | `verify` | the tags that name declared methods | Every listed method is required. Required (`P113`, `P119`). |
 | `examples` | an `Examples` table of a `Scenario Outline` | Optional. Each `<name>` in a step names one of its columns (`P122`); the rule holds for every row. Without `Examples`, `<name>` is plain text. |
 | `rests on` | `Rests on: <adr>` lines and `@decision:` tags | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends` (`P091`). |
+| `applies to` | one `Applies to: <adr>` line | Optional. Makes the rule a **convention** of that ADR (see [Conventions](#conventions)). It names one ADR (`P096` for none, an unknown one or two lines), of its component or of one it `depends` on (`P091`); a superseded one is `W110`, and one no rule rests on is `W117`. |
 | `criteria` | `Criteria: <text>` lines | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
 | `crosses` | `Crosses: <boundary>/<name>` or `<component>/<boundary>/<name>` lines | Optional. The operations, events or data of a boundary (§4) the rule promises. One that names nothing is `P142`; another component's needs `depends` (`P091`). |
 | `assets` | `Assets: <path or glob>` lines, relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every file they match is part of the rule's meaning: a new version reopens its tests and judgments, and a capture or video judge reads them beside the evidence. A pattern that matches no file stops `validate` (exit 2). A file it matches that cannot be read leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
@@ -444,6 +447,49 @@ Scenario Outline: Heavy parcels
   it needs no `when`, `then` or `verify`, and its children prove it. Any parent also gets a
   composition judgement of its own contract and the contracts of its direct children (§10,
   `judge`).
+
+### Conventions
+
+```gherkin
+  @lint
+  Rule: Tests of a held payment give the time
+    Applies to: hold-payments
+    When: a test proves a rule that rests on holding the buyer's payment
+    Then: it gives the time as a value and never reads the system clock
+```
+
+A convention is a rule written once that holds for every rule resting on one ADR. It is a rule
+like any other of the component that owns the ADR (or of one that `depends` on it), with its own
+title, contract and methods, and one `Applies to:` line that names the ADR.
+
+- **Its subjects** are the rules, of any component, that rest on that ADR: by a `Rests on:` line, or
+  by a `@decision:` tag, including the one a scenario inherits from its `Rule` or `Feature`. The
+  convention itself and the other conventions of the same ADR are not subjects. The subjects are
+  computed from the specs alone: neither the convention nor its subjects name a file or a path.
+  A convention no rule rests on is warning `W117`, which names the ADR: it has nothing to check and
+  cannot pass.
+- **Its files come from the marks.** A check of a convention on a subject reads the subject's
+  tests, each `spec:` mark that cites the subject or a rule under it (whatever its method), with its
+  line, and the subject's code, the files whose `implements:` marks name it, a parent or its
+  component. Nothing else tells Probata which files a convention looks at.
+- **One check per method and subject.** Each automated method of the convention (one with a
+  runner, §4) is a check on each subject, named `<convention>[<method>]@<subject>`, sent to the
+  method's runner with the subject and its files ([method protocol](method-protocol.md)) and
+  recorded in the ledger of the convention's component (§14). A subject with neither a test nor
+  code leaves its check `untested`. A judgment method or `manual` on a convention is a judgment or a
+  reminder of the convention itself, as for any rule.
+- **What a check rests on** is the convention's meaning, its ADR, the subject's meaning, the
+  subject's tests and code and the runner (§14): a change to one subject's tests reopens only the
+  checks on that subject.
+- **A convention passes** when every check of it passes on every subject. Its subjects keep their
+  own state: a test that breaks the convention fails the convention's check on that subject, not
+  the subject.
+
+`validate` lists each pending check with the subject it is on, `status` shows each check of a
+convention under it, `coverage` lists every convention with its checks, and `context` lists, for
+each rule, the conventions that apply to it and, for the component that owns a convention, its
+subjects (§10, [context](context.md)). How to write a convention without a path:
+[boundaries](boundaries.md#conventions).
 
 ## 6. Machines
 
@@ -545,7 +591,7 @@ cannot be read is `P000`.
 probata check [paths…] [--root dir] [--against git-rev]
 probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
 probata graph [specs…] [--root dir] [--against git-rev]
-probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
+probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <component/rule> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
 probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline | --no-share]
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
@@ -647,15 +693,17 @@ tests come from the same code as `status`, over the files that count under `--ro
 ### `context`
 
 ```text
-probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
+probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <component/rule> | --changed [<base-rev>]) [--json]
 ```
 
 What applies to some code before working on it, for an agent, an editor or a CI job: the
 components whose `implements:` marks name the given paths (and the rules they implement or that cite them),
-a named component, or what changed since the merge-base with `<base-rev>` (default: the upstream,
+a named component, one rule, or what changed since the merge-base with `<base-rev>` (default: the upstream,
 else `main`). For each: its rules with their key properties, how each is proven (its methods and the
 tests that cite it) and its state (from the same code as `status`; `null` is never given: files that cannot be read are an error), the
-ADRs they rest on, the rule titles of the components it depends on, and, for paths, what a
+ADRs they rest on, the conventions that apply to each rule (title, contract, methods and the state
+of their checks on it) and, for the component that owns a convention, the rules it is checked on,
+the rule titles of the components it depends on, and, for paths, what a
 change to those files reopens (method passes whose fingerprints
 hash them, computed without changing anything). Files no spec covers are listed. Specs are the
 spec files given, or `--specs dir` (default `specs/` if present, otherwise the root). `--json` prints
@@ -763,8 +811,24 @@ clean: no automated checks or judgements pending
 ```
 
 With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "subject", "state",
-"read": [..], "method", "changed": [..] }] }` on one line; `method` is absent for
+"read": [..], "method", "changed": [..], "on" }] }` on one line; `method` is absent for
 `composition`. Only `manual` items never make the status `pending`.
+
+A check of a convention (§5, *Conventions*) is an item of its convention, `subject`, with `on`, the
+rule it is checked on, which the text prints after the method:
+
+```text
+test     missing checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/refund-window
+                 examples/shop/specs/checkout.feature:29
+                 [lint] on checkout/refund-window examples/shop/specs/checkout.feature:10
+                 [lint] test tests/refund_test.rs:3
+                 [lint] code src/checkout/refund.rs
+```
+
+It reads the convention, the rule it is on, each mark of a test that cites that rule and its code.
+Its kind is `test` once a runner runs it, `unrun` without a runner, and `untested` when the rule has
+neither a test nor code to read. A convention no rule rests on gives one `untested` item per
+method, with no `on`, that says so: it cannot pass.
 
 A `stale` item carries `changed`: what was added, removed or changed since its newest entry
 (§14), each `added|removed|changed <role> <id>`, such as `changed implementation src/shop/total.rs` or
@@ -899,10 +963,18 @@ Computes the state of every unit, rules and machine events, from the ledger agai
 
 In brackets, what verifies the unit: the methods it requires, and for a parent
 `composition <state>` and its child rules. After the dash, the reason it has
-not passed.
+not passed. Under a convention, one line per check, with the rule it is on and its state:
+
+```text
+✗ checkout/tests-of-a-held-payment-give-the-time  failed (lint) — lint test unmet on checkout/refund-window
+                                                  lint on checkout/buyer-completes-purchase: passed
+                                                  lint on checkout/refund-window: failed
+```
 
 With `--json`, prints the rows as `[{ "ref", "state", "by": [what verifies it], "why": text or null }]`,
-in model order, where `state` is `failed`, `stale`, `not-verified`, `manual` or `passed`.
+in model order, where `state` is `failed`, `stale`, `not-verified`, `manual` or `passed`. A
+convention's row also has `checks`: `[{ "method", "on", "state" }]`, one per check of an automated
+method, `on` being `null` when no rule rests on its ADR.
 
 `status` never uses the network. In a git project it says on stderr, after the rows, how many
 ledger files this clone has not shared yet, and that the remote's ledger has not been read in a
@@ -1046,6 +1118,16 @@ For every rule of every component:
 - the artifacts (test marks) that cite the rule, as a count of files; a rule nobody cites is shown
   as `— no artifact cites it`.
 
+For every convention (§5), under "Conventions", each check: its method, the rule it is on, how
+many tests and code files it reads and its state, from the ledger as `status` gives it:
+
+```text
+Conventions (checked on each rule that rests on their decision)
+  checkout/tests-of-a-held-payment-give-the-time  applies to checkout/hold-payments
+    lint on checkout/buyer-completes-purchase: no test, 2 code files: passed
+    lint on checkout/refund-window: 1 test, 3 code files: passed
+```
+
 For every machine, its events in order of first appearance, each with the number of marks that cite
 it (`✓` when at least one does, `·` otherwise), under "Machines (transitions cited by event)".
 
@@ -1084,6 +1166,11 @@ are listed apart with their reason. Problems are printed last as
       "cites": [], "implements": ["checkout/shipping-price", "checkout/shipping-price/heavy-parcels", "checkout/shipping-price/free-over-50"],
       "exempt": false }
   ],
+  "conventions": [
+    { "ref": "checkout/tests-of-a-held-payment-give-the-time", "applies_to": "checkout/hold-payments",
+      "checks": [ { "method": "lint", "on": "checkout/refund-window", "tests": ["tests/refund_test.rs:3"],
+                    "code": ["src/checkout/order.rs", "src/checkout/refund.rs", "src/checkout/shipping.rs"], "state": "passed" } ] }
+  ],
   "problems": [
     { "file": "tests/shipping_test.rs", "line": 9, "code": "C003", "message": "…", "severity": "error" }
   ]
@@ -1091,7 +1178,8 @@ are listed apart with their reason. Problems are printed last as
 ```
 
 A mark's `method` is absent when the mark names none. `implements` is absent when a file has no
-implementation links. A problem's `severity` is `error` or `warning`; `line` is `0` in a problem
+implementation links. `conventions` is absent when the specs have none; a check's `on` is `null`
+when no rule rests on the convention's ADR, and its `state` is one of `status`'s. A problem's `severity` is `error` or `warning`; `line` is `0` in a problem
 that has no line (`C002`, `C005`). `C001` and `C004` point at the spec file and line of the
 declaration, with the spec path as given on the command line.
 
@@ -1156,7 +1244,8 @@ spec are `null` (single values) or `[]` (lists).
 | `title` | The rule's title as written. |
 | `parent` | `comp/rule` of the parent rule, or `null`. |
 | `rests_on` | The ADRs the rule rests on, `component/id`. |
-| `properties` | The rule's properties, name → value as written: `when`, `then`, `verify`, `rests on`. |
+| `applies_to` | For a convention only: the ADR it applies to, `component/id`. Absent on any other rule. |
+| `properties` | The rule's properties, name → value as written: `when`, `then`, `verify`, `rests on`, `applies to`. |
 | `source` | |
 
 ### `decision`
@@ -1192,7 +1281,11 @@ the whole of `.probata/` out of git.
 <component>/methods/<rule>/<method>.json
 <component>/methods/<Machine>/<event>/<method>.json
 <component>/composition/<rule>.json
+<component>/conventions/<rule>/<method>/<subject component>/<subject rule>.json
 ```
+
+A convention's check on a subject (§5, *Conventions*) is kept under the convention's component and
+names the subject by its reference: `rename` moves it with the convention or with the subject.
 
 ```json
 {
@@ -1294,6 +1387,14 @@ read the same ledger.
   file that marks it (`test`).
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
   its direct children: their properties and the ADRs they rest on, never their titles.
+- A **convention check's fingerprint**, for one convention, one of its methods and one subject (§5,
+  *Conventions*), covers the meaning of the convention (`meaning`), the ADR it applies to
+  (`decision`, its status, texts and replacement), the meaning of the subject with its parents'
+  `given` and its own ADRs (`subject`, counted by its meaning, not its reference, so renaming the
+  subject keeps it), the files of the tests that cite the subject or a rule under it (`test`), the
+  files that say they implement the subject, a parent or its component (`implementation`), and the
+  method, runner and package as for a method check. A change to one subject's tests or code reopens
+  only the checks on that subject; a change to the convention or its ADR reopens all of them.
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
 A change to one component's code, tests or rules re-opens that component's checks; every other
@@ -1307,7 +1408,8 @@ judgement of its parent.
 
 `probata status` gives every unit (rule or machine event) one state from its parts:
 
-- Each check of each method the unit requires: **passed** when the ledger holds a `met` verdict at
+- Each check of each method the unit requires (for a convention, each check of each automated
+  method on each subject, §5): **passed** when the ledger holds a `met` verdict at
   its current fingerprint; **failed** when the verdict there is `unmet`; **stale** when the ledger
   has history but nothing at the current fingerprint; **not verified** when the ledger has none, or
   when no test cites the check (`untested`) or no runner runs it (`unrun`).
@@ -1421,7 +1523,7 @@ A diagnostic is printed with the file and line it is found at (§9).
 | `P093` | `[[r]]` names nothing declared in `comp` | A `[[reference]]` in a text that resolves to nothing. |
 | `P094` | ADR `d` requires a nonblank title and body | A malformed ADR (§4). |
 | `P095` | ADR `d` supersedes unknown decision `x` / cannot supersede itself / is already superseded / conflicts with `y` / cyclic ADR replacement | A supersession that does not hold: it names no ADR, the ADR itself, one already replaced, one another ADR also replaces, or it closes a cycle. |
-| `P096` | `Rests on c/d` names no decision / repeated decision `d` | An unknown or repeated item of `Rests on`, counting `@decision:` tags. |
+| `P096` | `Rests on c/d` names no decision / repeated decision `d` / `applies to c/d` names no decision / a convention applies to one decision | An unknown or repeated item of `Rests on`, counting `@decision:` tags; an `Applies to` that names no ADR, or more than one `Applies to` line. |
 | `P112` | unknown property `p` | A property the model does not have (§5). |
 | `P113` | rule `r` needs `p` / machine `M` needs `verify` | A required property is missing: a scenario with no `When`, no `Then`, or no tag that names a method. |
 | `P114` | `p` needs non-empty text, or a list of them | A `when` or `then` whose text is blank. |
@@ -1468,12 +1570,13 @@ A diagnostic is printed with the file and line it is found at (§9).
 | `W105` | state `s` of `M` has no way out and is not final | A dead end not marked `!`. |
 | `W106` | `depends on c` is never used | A dependency nothing in the component cites. |
 | `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
-| `W110` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead | A rule resting on an ADR that a later one superseded: the rule still checks, but what it was judged against no longer stands. |
+| `W110` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead | A rule resting on an ADR that a later one superseded, or a convention applying to one: the rule still checks, but what it was judged against no longer stands. |
 | `W111` | boundary `b` declares operation `x`, but no rule crosses it | A crossing of a boundary without a rule that says what it does (§4). |
 | `W113` | methods `a` and `b` run `p` with the same settings | Each pass runs the same tests twice: verify the rules with one of them (§10, `check`). |
 | `W114` | proposed file `f` is not a spec under the paths read: it is not read | A library caller's proposal adds or replaces a file that reading the folder would not read once written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, ignored by `.gitignore` or `.probataignore`, or not a spec file by its name ([library](library.md)). |
 | `W115` | tag `@t` names no method, and `m` is declared | A tag that is a typo away from a declared method: a tag that is not a method is not Probata's, so a typo would be silent. |
-| `W116` | `k:` is not a key of a description, and `r:` is | A description line whose key is a typo away from `Rests on`, `Criteria`, `Crosses`, `Assets`, `Evidence` (or, in a `Rule`, `When`, `Then`): it would be read as prose. |
+| `W116` | `k:` is not a key of a description, and `r:` is | A description line whose key is a typo away from `Rests on`, `Applies to`, `Criteria`, `Crosses`, `Assets`, `Evidence` (or, in a `Rule`, `When`, `Then`): it would be read as prose. |
+| `W117` | convention `r` applies to `c/d`, and no rule rests on it | A convention whose ADR no rule rests on: it has nothing to check and cannot pass (§5, *Conventions*). |
 
 ### Coverage problems (`C`)
 
@@ -1488,8 +1591,8 @@ A diagnostic is printed with the file and line it is found at (§9).
 
 Positions: a Gherkin error carries the line the parser stopped at, and a model error the line of the
 scenario, `Rule`, key or table it is about (§9). `P070`, the dependency and reference checks
-(`P090`–`P093`), the decision checks of `P095` that need the whole model, `P096` and `W110` (at the
-line of the rule), the unused check `W107`, and the machine checks `P066`–`P068`, `W104` and `W105`
+(`P090`–`P093`), the decision checks of `P095` that need the whole model, `P096`, `W110` and `W117` (at the
+line of the rule or of its `Applies to:`), the unused check `W107`, and the machine checks `P066`–`P068`, `W104` and `W105`
 point at column 1 of the line involved (for `W104` and `W105`, the machine's first line).
 
 ## 16. Graph JSON (`probata.graph/0`)
@@ -1551,6 +1654,7 @@ events, the tests that cite them and the runners that run those tests, with ever
 | `rules[].parent` | The parent rule, `component/rule`, when the rule is a child; absent otherwise. |
 | `rules[].properties` | The rule's properties, name → value as written. |
 | `rules[].rests_on` | The ADRs the rule rests on, `component/adr`; their status is in `decisions`. |
+| `rules[].applies_to` | For a convention only (§5): the ADR it applies to, `component/adr`. Absent on any other rule. |
 | `rules[].implementation_files` | The files whose `implements:` link names the rule, its parents or its component. |
 | `rules[].composition` | For a rule with child rules: `missing`, `stale`, `met` or `unmet`. |
 | `rules[].tests`, `events[].tests` | The test files that cite the unit. A test is a file linked to a method, or a file with a mark that implements nothing; production code that carries a mark is not listed. |

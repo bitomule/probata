@@ -7,6 +7,7 @@
 pub mod canonical;
 pub mod changes;
 pub mod context;
+pub mod conventions;
 pub mod coverage;
 pub mod folder;
 pub mod diag;
@@ -34,6 +35,9 @@ mod library_tests;
 
 #[cfg(test)]
 mod conformance;
+
+#[cfg(test)]
+mod convention_tests;
 
 
 use std::ffi::OsStr;

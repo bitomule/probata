@@ -367,7 +367,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
         match (p.name.as_str(), &p.value) {
             ("when" | "then", PValue::Text(s)) if !s.trim().is_empty() => {}
             ("when" | "then", PValue::List(steps)) if !steps.is_empty() && steps.iter().all(|i| matches!(i, PValue::Text(t) if !t.trim().is_empty())) => {}
-            ("rests on" | "given" | "examples" | "crosses", _) => {}
+            ("rests on" | "applies to" | "given" | "examples" | "crosses", _) => {}
             ("criteria" | "evidence", PValue::List(items)) if !items.is_empty() && items.iter().all(|i| matches!(i, PValue::Text(t) if !t.trim().is_empty())) => {
                 if p.name == "evidence" {
                     for t in items.iter().filter_map(|i| match i { PValue::Text(t) => Some(t), _ => None }) {
@@ -395,7 +395,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
                 }
             }
             ("verify", _) => err(out, file, p.line, "P119", "verify needs a non-empty list of method names".into()),
-            _ => err(out, file, p.line, "P112", format!("unknown property `{}`: expected given, when, then, examples, verify, criteria, evidence, assets, crosses or rests on", p.name)),
+            _ => err(out, file, p.line, "P112", format!("unknown property `{}`: expected given, when, then, examples, verify, criteria, evidence, assets, crosses, rests on or applies to", p.name)),
         }
     }
     let judged: Vec<&crate::model::Judging> = r.methods().into_iter().flatten().filter_map(|m| model.judged.get(m)).collect();

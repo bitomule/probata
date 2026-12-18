@@ -100,6 +100,13 @@ struct Check {
     #[serde(skip)]
     review_files: BTreeSet<String>,
     links: Vec<Link>,
+    /// A check of a convention: the convention and the decision it applies to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    convention: Option<ConventionWire>,
+    /// A check of a convention: the rule it is checked on, its tests (each mark that cites it, with
+    /// its line) and its code (the files that say `implements:` it, a parent or its component).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<SubjectWire>,
     #[serde(skip)]
     fp: String,
     #[serde(skip)]
@@ -109,6 +116,22 @@ struct Check {
     /// What its fingerprint rests on, stored with its pass.
     #[serde(skip)]
     fingerprint_inputs: Vec<ledger::Input>,
+    /// For a check of a convention, the rule it is checked on.
+    #[serde(skip)]
+    on: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct ConventionWire {
+    rule: String,
+    applies_to: String,
+}
+
+#[derive(Serialize, Clone)]
+struct SubjectWire {
+    rule: String,
+    tests: Vec<Link>,
+    code: Vec<String>,
 }
 
 fn read_entry(path: &Path) -> Result<JudgedEntry, String> {
@@ -163,6 +186,9 @@ pub struct Evaluation {
     pub review_inputs: Vec<ledger::Input>,
     pub judgments: Vec<Judgment>,
     checks: Vec<(String, Check, bool)>,
+    /// For a convention, each check of an automated method, in order: the method and the rule it is
+    /// on (none when no rule rests on the convention's decision).
+    conventions: Vec<(String, Option<String>)>,
 }
 
 impl Evaluation {
@@ -174,10 +200,18 @@ impl Evaluation {
     /// Every check of the unit, one per method in the order the unit lists them, as `remote`, the
     /// remote's ledger, holds them.
     pub fn listed(&self, remote: Option<&BTreeMap<String, String>>) -> Vec<verify::Check> {
-        self.status.by.iter().map(|method| {
-            let item = self.items.iter().find(|i| i.method.as_ref() == Some(method));
+        let mut rows: Vec<(&String, Option<&String>)> = vec![];
+        for method in &self.status.by {
+            let on: Vec<_> = self.conventions.iter().filter(|(m, _)| m == method).collect();
+            if on.is_empty() {
+                rows.push((method, None));
+            }
+            rows.extend(on.into_iter().map(|(m, o)| (m, o.as_ref())));
+        }
+        rows.into_iter().map(|(method, on)| {
+            let item = self.items.iter().find(|i| i.method.as_ref() == Some(method) && i.on.as_ref() == on);
             let judgment = self.judgments.iter().find(|j| j.method == *method);
-            let check = self.checks.iter().find(|(m, _, _)| m == method).map(|(_, check, _)| check);
+            let check = self.checks.iter().find(|(m, c, _)| m == method && c.on.as_ref() == on).map(|(_, check, _)| check);
             let recorded = match judgment {
                 Some(j) => j.missing.is_none().then_some((&j.path, &j.fingerprint, &j.inputs)),
                 None => check.map(|c| (&c.path, &c.fp, &c.fingerprint_inputs)),
@@ -195,7 +229,16 @@ impl Evaluation {
                 evidence: judgment.iter().flat_map(|j| j.evidence.keys().cloned()).collect(),
                 read: item.map(|i| i.read.clone()).or_else(|| judgment.map(|j| j.read.clone())).unwrap_or_else(links),
                 changed: item.map(|i| i.changed.clone()).unwrap_or_default(),
+                on: on.cloned(),
             }
+        }).collect()
+    }
+
+    /// For a convention, the state of each check of an automated method, by the rule it is on.
+    pub fn convention_states(&self) -> Vec<verify::ConventionState> {
+        self.conventions.iter().map(|(method, on)| {
+            let item = self.items.iter().find(|i| i.method.as_ref() == Some(method) && i.on == *on);
+            verify::ConventionState { method: method.clone(), on: on.clone(), state: item.map_or(State::Passed, |i| item_state(i.state)) }
         }).collect()
     }
 
@@ -234,6 +277,204 @@ fn code_read(cx: &Context, c: &Component, reference: &str) -> BTreeSet<String> {
     cx.implementations.get(reference).or_else(|| cx.direct.get(&c.id)).cloned().unwrap_or_default()
 }
 
+/// The files a run of `method` by runner `d` rests on beside the tests and code it checks: the
+/// runner's `inputs` and `selectors`, a package's selected files and its own, and the runner.
+fn runner_roles(cx: &Context, method: &str, d: &RunnerDecl) -> Result<Vec<(&'static str, String)>, String> {
+    let mut roles: Vec<(&'static str, String)> = vec![];
+    let (_, patterns, _) = settings(d)?;
+    for pattern in patterns {
+        let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).cloned().collect();
+        if matched.is_empty() {
+            return Err(format!("runner {method}: input `{pattern}` matches no file"));
+        }
+        roles.extend(matched.into_iter().map(|f| ("runner-input", f)));
+    }
+    if let Some(pkg) = cx.model.packages.get(method) {
+        roles.extend(cx.files.iter().filter(|f| {
+            !f.starts_with(".probata/") && !crate::is_spec_name(f) && pkg.selectors.iter().any(|p| path_matches(p, f))
+        }).map(|f| ("selector", f.clone())));
+        roles.extend(pkg.files().into_iter().map(|f| ("package", f.clone())));
+    }
+    roles.push(("runner", d.path.clone()));
+    Ok(roles)
+}
+
+/// The digest of how `method` runs: the protocol, the runner and its settings, or the package's.
+fn method_digest(cx: &Context, method: &str, d: &RunnerDecl) -> Result<String, String> {
+    let config = match cx.model.packages.get(method) {
+        Some(p) => json!({"uses": p.uses, "config": settings(d)?.0}),
+        None => crate::rules::props_json(&d.settings),
+    };
+    Ok(digest(json!([PROTOCOL, d.path, config])))
+}
+
+/// The meaning a check of a rule rests on: the rule, the `given` of its parents and the decisions
+/// it rests on.
+fn rule_meaning(cx: &Context, c: &Component, r: &Rule) -> String {
+    let mut meaning = verify::rule_hash(r);
+    let mut background = crate::rules::background(c, r);
+    background.iter_mut().for_each(crate::links::blank_references_in);
+    if !background.is_empty() {
+        meaning = digest(json!([meaning, background]));
+    }
+    if !r.rests_on.is_empty() {
+        let decisions: Vec<_> = r.rests_on.iter().map(|l| {
+            crate::links::find_decision(cx.model, &l.path).map(verify::decision_hash)
+        }).collect();
+        meaning = digest(json!([meaning, decisions]));
+    }
+    meaning
+}
+
+/// A convention as its checks read it: the decision it applies to and the rules it is checked on.
+struct Convention {
+    decision: String,
+    decision_hash: String,
+    subjects: Vec<ConventionSubject>,
+}
+
+/// A rule a convention is checked on: its meaning, the marks of its tests and its code.
+struct ConventionSubject {
+    reference: String,
+    spec: String,
+    meaning: String,
+    tests: Vec<Link>,
+    code: Vec<String>,
+}
+
+/// Convention `r` of `c` and its subjects, from the spec and the marks of the files that count.
+fn convention(cx: &Context, c: &Component, r: &Rule) -> Option<Convention> {
+    let decision = r.applies_to.as_ref()?;
+    let decision_hash = digest(json!(crate::links::find_decision(cx.model, &decision.path).map(verify::decision_hash)));
+    let subjects = crate::conventions::subjects(cx.model, c, r).into_iter().map(|(sc, s)| {
+        let reference = format!("{}/{}", sc.id, s.id);
+        let below = format!("{reference}/");
+        let tests: BTreeSet<&(String, u32)> = cx.mark_lines.iter()
+            .filter(|(cited, _)| **cited == reference || cited.starts_with(&below))
+            .flat_map(|(_, lines)| lines).collect();
+        ConventionSubject {
+            spec: format!("{}:{}", s.loc.file, s.loc.line),
+            meaning: rule_meaning(cx, sc, s),
+            tests: tests.into_iter().map(|(file, line)| Link { file: file.clone(), line: *line }).collect(),
+            code: code_read(cx, sc, &reference).into_iter().collect(),
+            reference,
+        }
+    }).collect();
+    Some(Convention { decision: decision.path.clone(), decision_hash, subjects })
+}
+
+/// The rules convention `r` of `c` is checked on, each with the tests that cite it (file and line of
+/// each mark) and its code: what its checks read.
+pub fn convention_files(cx: &Context, c: &Component, r: &Rule) -> Vec<(String, Vec<(String, u32)>, Vec<String>)> {
+    convention(cx, c, r).map(|conv| conv.subjects.into_iter().map(|s| {
+        (s.reference, s.tests.into_iter().map(|l| (l.file, l.line)).collect(), s.code)
+    }).collect()).unwrap_or_default()
+}
+
+/// What the checks of a unit gather while they are evaluated.
+#[derive(Default)]
+struct Gathered {
+    items: Vec<Item>,
+    checks: Vec<(String, Check, bool)>,
+    conventions: Vec<(String, Option<String>)>,
+}
+
+/// The checks of an automated method of a convention: one per rule it is checked on, each run on
+/// that rule's tests and code; with none, one item that cannot pass.
+#[allow(clippy::too_many_arguments)]
+fn convention_checks(cx: &Context, c: &Component, reference: &str, ledger_id: &str, spec: &str, method: &str, conv: &Convention, meaning: &str, gone: &Option<String>, out: &mut Gathered) -> Result<(), String> {
+    let item = |on: Option<&str>| Item {
+        method: Some(method.into()),
+        kind: "untested",
+        subject: reference.into(),
+        state: "missing",
+        read: vec![spec.into()],
+        changed: vec![],
+        on: on.map(str::to_string),
+    };
+    if conv.subjects.is_empty() {
+        let mut it = item(None);
+        it.read.push(format!("[{method}] no rule rests on {}: the convention has nothing to check and cannot pass", conv.decision));
+        out.conventions.push((method.into(), None));
+        out.items.push(it);
+        return Ok(());
+    }
+    for s in &conv.subjects {
+        out.conventions.push((method.into(), Some(s.reference.clone())));
+        let mut it = item(Some(&s.reference));
+        it.read.push(format!("[{method}] on {} {}", s.reference, s.spec));
+        it.read.extend(s.tests.iter().map(|l| format!("[{method}] test {}:{}", l.file, l.line)));
+        it.read.extend(s.code.iter().map(|f| format!("[{method}] code {f}")));
+        if s.tests.is_empty() && s.code.is_empty() {
+            it.read.push(format!("[{method}] {} has no test that cites it and no code that says `implements:` it", s.reference));
+            out.items.push(it);
+            continue;
+        }
+        let Some(d) = cx.model.runners.get(method) else {
+            it.kind = "unrun";
+            out.items.push(it);
+            continue;
+        };
+        it.kind = "test";
+        if let Some(why) = gone {
+            it.read.push(format!("[{method}] {why}"));
+            out.items.push(it);
+            continue;
+        }
+        let files: BTreeSet<String> = s.tests.iter().map(|l| l.file.clone()).collect();
+        let mut roles: Vec<(&str, String)> = files.iter().map(|f| ("test", f.clone())).collect();
+        roles.extend(s.code.iter().map(|f| ("implementation", f.clone())));
+        roles.extend(runner_roles(cx, method, d)?);
+        let mut fpi = Inputs::default();
+        for (role, f) in &roles {
+            let h = cx.file_hash(f);
+            if h == MISSING {
+                return Err(format!("runner {method}: missing or unreadable input {f}"));
+            }
+            fpi.add(role, f.clone(), h);
+        }
+        let inputs: BTreeSet<String> = roles.into_iter().map(|(_, f)| f).collect();
+        fpi.add("meaning", "rule", meaning);
+        fpi.add("method", method, method_digest(cx, method, d)?);
+        fpi.add("decision", conv.decision.clone(), conv.decision_hash.clone());
+        fpi.add("subject", s.reference.clone(), s.meaning.clone());
+        let fp = fpi.fingerprint();
+        let path = ledger::address(&cx.root, &crate::conventions::ledger_key(&c.id, ledger_id, method, &s.reference));
+        let (current, changed) = state_of(&path, &fp, &fpi)?;
+        if current != "valid" {
+            it.state = current;
+            it.changed = changed;
+            out.items.push(it);
+        }
+        out.checks.push((method.into(), Check {
+            id: format!("{reference}[{method}]@{}", s.reference),
+            rule: reference.into(),
+            files,
+            review_files: BTreeSet::new(),
+            links: s.tests.clone(),
+            convention: Some(ConventionWire { rule: reference.into(), applies_to: conv.decision.clone() }),
+            subject: Some(SubjectWire { rule: s.reference.clone(), tests: s.tests.clone(), code: s.code.clone() }),
+            fp,
+            path,
+            inputs,
+            fingerprint_inputs: fpi.list(),
+            on: Some(s.reference.clone()),
+        }, current == "valid"));
+    }
+    Ok(())
+}
+
+/// A state of an item as the state of its unit.
+fn item_state(s: &str) -> State {
+    match s {
+        "valid" => State::Passed,
+        "unmet" => State::Failed,
+        "stale" => State::Stale,
+        "advice" => State::Manual,
+        _ => State::NotVerified,
+    }
+}
+
 /// What a check proves: a rule, or an event of a machine.
 struct Subject<'a> {
     reference: String,
@@ -251,6 +492,8 @@ struct Subject<'a> {
     assets: Vec<String>,
     /// An asset that counts but cannot be read: every check of the rule waits for it.
     gone: Option<String>,
+    /// A convention: its automated methods are checked on each rule that rests on its decision.
+    convention: Option<Convention>,
 }
 
 /// A judgment a judgment method asks for: where it is recorded, at which fingerprint, and the
@@ -270,18 +513,7 @@ pub struct Judgment {
 }
 
 pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, String> {
-    let mut meaning = verify::rule_hash(r);
-    let mut background = crate::rules::background(c, r);
-    background.iter_mut().for_each(crate::links::blank_references_in);
-    if !background.is_empty() {
-        meaning = digest(json!([meaning, background]));
-    }
-    if !r.rests_on.is_empty() {
-        let decisions: Vec<_> = r.rests_on.iter().map(|l| {
-            crate::links::find_decision(cx.model, &l.path).map(verify::decision_hash)
-        }).collect();
-        meaning = digest(json!([meaning, decisions]));
-    }
+    let mut meaning = rule_meaning(cx, c, r);
     let mut assets = BTreeMap::new();
     let mut gone = None;
     for pattern in crate::rules::texts(r, "assets") {
@@ -311,6 +543,7 @@ pub fn evaluate(cx: &Context, c: &Component, r: &Rule) -> Result<Evaluation, Str
         assets: assets.into_keys().collect(),
         evidence: crate::rules::texts(r, "evidence"),
         gone,
+        convention: convention(cx, c, r),
     })
 }
 
@@ -327,6 +560,7 @@ pub fn evaluate_event(cx: &Context, c: &Component, m: &Machine, event: &str) -> 
         evidence: vec![],
         assets: vec![],
         gone: None,
+        convention: None,
     })
 }
 
@@ -336,10 +570,9 @@ fn unreadable(role: &str, hashes: &BTreeMap<String, String>) -> Option<String> {
 }
 
 fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Evaluation, String> {
-    let Subject { reference, ledger_id, spec, names, meaning, reminder, criteria, evidence, assets, gone } = subject;
-    let mut items = vec![];
+    let Subject { reference, ledger_id, spec, names, meaning, reminder, criteria, evidence, assets, gone, convention } = subject;
+    let mut gathered = Gathered::default();
     let mut judgments = vec![];
-    let mut checks = vec![];
     let mut review_inputs = Inputs::default();
     let mut selection = BTreeMap::new();
     let mut read = vec![spec.clone()];
@@ -352,6 +585,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             state: "missing",
             read: vec![spec.clone()],
             changed: vec![],
+            on: None,
         };
         if let Some(j) = cx.model.judged.get(method) {
             item.kind = "judgment";
@@ -414,7 +648,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             };
             judgments.push(Judgment { method: method.into(), by: j.by.clone(), path, fingerprint: fp, evidence: files, missing, read: item.read.clone(), inputs: ji.list() });
             if item.state != "valid" {
-                items.push(item);
+                gathered.items.push(item);
             }
             continue;
         }
@@ -422,23 +656,27 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             item.kind = "manual";
             item.state = "advice";
             item.read.push(reminder.clone());
-            items.push(item);
+            gathered.items.push(item);
+            continue;
+        }
+        if let Some(conv) = &convention {
+            convention_checks(cx, c, &reference, &ledger_id, &spec, method, conv, &meaning, &gone, &mut gathered)?;
             continue;
         }
         let Some(locations) = cx.method_links.get(&reference).and_then(|m| m.get(method)) else {
-            items.push(item);
+            gathered.items.push(item);
             continue;
         };
         item.read = locations.clone();
         let Some(d) = cx.model.runners.get(method) else {
             item.kind = "unrun";
-            items.push(item);
+            gathered.items.push(item);
             continue;
         };
         if let Some(why) = &gone {
             item.kind = "test";
             item.read.push(format!("[{method}] {why}"));
-            items.push(item);
+            gathered.items.push(item);
             continue;
         }
         let links: Vec<_> = locations
@@ -456,22 +694,8 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         if let Some(mapped) = cx.implementations.get(&reference).or_else(|| cx.direct.get(&c.id)) {
             roles.extend(mapped.iter().map(|f| ("implementation", f.clone())));
         }
-        let (_, patterns, _) = settings(d)?;
-        for pattern in patterns {
-            let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).cloned().collect();
-            if matched.is_empty() {
-                return Err(format!("runner {method}: input `{pattern}` matches no file"));
-            }
-            roles.extend(matched.into_iter().map(|f| ("runner-input", f)));
-        }
-        let package=cx.model.packages.get(method);
-        if let Some(pkg)=package {
-            roles.extend(cx.files.iter().filter(|f| {
-                !f.starts_with(".probata/") && !crate::is_spec_name(f) && pkg.selectors.iter().any(|p| path_matches(p, f))
-            }).map(|f| ("selector", f.clone())));
-            roles.extend(pkg.files().into_iter().map(|f| ("package", f.clone())));
-        }
-        roles.push(("runner", d.path.clone()));
+        roles.extend(runner_roles(cx, method, d)?);
+        let package = cx.model.packages.get(method);
         let mut fpi = Inputs::default();
         for (role, f) in &roles {
             let h = cx.file_hash(f);
@@ -495,13 +719,8 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             }
         }
         let id = format!("{reference}[{method}]");
-        let config = crate::rules::props_json(&d.settings);
-        let config = match package {
-            Some(p) => json!({"uses": p.uses, "config": settings(d)?.0}),
-            None => config,
-        };
         fpi.add("meaning", "rule", meaning.clone());
-        fpi.add("method", method, digest(json!([PROTOCOL, d.path, config])));
+        fpi.add("method", method, method_digest(cx, method, d)?);
         let fp = fpi.fingerprint();
         selection.insert(method, json!([d.path, settings(d)?.0, cx.file_hash(&d.path)]));
         read.push(format!("[{method}] runner {}:{}", d.loc.file, d.loc.line));
@@ -511,7 +730,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             item.kind = "test";
             item.state = current;
             item.changed = changed;
-            items.push(item);
+            gathered.items.push(item);
         }
         let mut review_files = files.clone();
         if let Some(pkg)=package {
@@ -527,7 +746,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             review_inputs.add(if files.contains(f) { "test" } else { "selection-file" }, f.clone(), cx.file_hash(f));
         }
         read.extend(locations.iter().map(|l| format!("[{method}] {l}")));
-        checks.push((
+        gathered.checks.push((
             method.to_owned(),
             Check {
                 id,
@@ -535,16 +754,21 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 files,
                 review_files,
                 links,
+                convention: None,
+                subject: None,
                 fp,
                 path,
                 inputs,
                 fingerprint_inputs: fpi.list(),
+                on: None,
             },
             current == "valid",
         ));
     }
+    let Gathered { items, checks, conventions } = gathered;
     let mut review = None;
-    if !checks.is_empty() && items.iter().all(|i| i.kind == "manual" || i.kind == "judgment") {
+    // Whether a convention's checks hold is judged of the rules they run on, never of the convention.
+    if convention.is_none() && !checks.is_empty() && items.iter().all(|i| i.kind == "manual" || i.kind == "judgment") {
         review_inputs.add("meaning", "rule", meaning.clone());
         for (m, s) in &selection {
             review_inputs.add("selection", m.to_string(), digest(s.clone()));
@@ -554,25 +778,18 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
     let (state, why) = items
         .iter()
         .map(|i| {
-            let state = match i.state {
-                "unmet" => State::Failed,
-                "stale" => State::Stale,
-                "advice" => State::Manual,
-                _ => State::NotVerified,
+            let method = i.method.as_deref().unwrap_or("");
+            let why = match (&i.on, &convention) {
+                (Some(on), _) => format!("{method} {} {} on {on}", i.kind, i.state),
+                (None, Some(conv)) if i.kind == "untested" => format!("{method}: no rule rests on {}", conv.decision),
+                _ => format!("{method} {} {}", i.kind, i.state),
             };
-            (
-                state,
-                Some(
-                    format!("{} {} {}", i.method.as_deref().unwrap_or(""), i.kind, i.state)
-                        .trim()
-                        .to_owned(),
-                ),
-            )
+            (item_state(i.state), Some(why.trim().to_owned()))
         })
         .min_by_key(|p| p.0)
         .unwrap_or((State::Passed, None));
     let by: Vec<_> = names.iter().map(|s| s.to_string()).collect();
-    Ok(Evaluation {
+    let mut evaluation = Evaluation {
         items,
         checks,
         review,
@@ -583,8 +800,12 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             state,
             why,
             by,
+            checks: vec![],
         },
-    })
+        conventions,
+    };
+    evaluation.status.checks = evaluation.convention_states();
+    Ok(evaluation)
 }
 
 fn evaluations(cx: &Context, only: Option<&str>) -> Result<Vec<Evaluation>, String> {

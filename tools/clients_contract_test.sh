@@ -225,7 +225,7 @@ def session(root):
 
     # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion [cli]
     assert suggestions("tags")["decision:"] == (14, "keyword") and suggestions("tags")["unit"][1] == "verification method"
-    assert set(suggestions("keys")) == {"Rests on:", "Criteria:", "Crosses:", "Assets:", "Evidence:", "When:", "Then:"}
+    assert set(suggestions("keys")) == {"Rests on:", "Applies to:", "Criteria:", "Crosses:", "Assets:", "Evidence:", "When:", "Then:"}
     assert {"price/heavy", "Order/pay", "testing/device"} <= suggestions("refs").keys()
 
 
@@ -288,7 +288,7 @@ Feature: Demo
     def labels(key):
         return {x["label"] for x in result[key]["items"]}
 
-    assert labels("keys") == {"Rests on:", "Criteria:", "Crosses:", "Assets:", "Evidence:"}, labels("keys")
+    assert labels("keys") == {"Rests on:", "Applies to:", "Criteria:", "Crosses:", "Assets:", "Evidence:"}, labels("keys")
     assert {"cli", "snapshot", "manual"} <= labels("tags") and {"decision:", "id:", "spec:"} <= labels("tags")
     assert result["method"]["uri"] == declarations.as_uri()
     assert result["method"]["range"]["start"] == {"line": 0, "character": 0}

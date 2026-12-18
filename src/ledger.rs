@@ -4,6 +4,8 @@
 //!
 //!   <component>/methods/<unit>/<method>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
 //!   <component>/composition/<rule>.json       the review of a parent by its children
+//!   <component>/conventions/<rule>/<method>/<component>/<rule>.json
+//!                                             a convention's check on a rule that follows it
 //!
 //! In a git project they live in the ref `refs/probata/ledger`, outside every branch, shared with
 //! the remote by each command that writes; elsewhere in the folder `.probata/ledger/` (`store`).
@@ -65,7 +67,7 @@ pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 /// Every role an input of a recorded fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
     "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "selector", "boundary", "contract",
-    "criteria", "evidence", "code", "parent", "child",
+    "criteria", "evidence", "code", "parent", "child", "decision", "subject",
 ];
 
 /// The roles only an on-demand adequate review has: it is printed, never recorded.
@@ -81,11 +83,11 @@ impl Inputs {
         self.0.iter().map(|((role, id), digest)| Input { role: role.clone(), id: id.clone(), digest: digest.clone() }).collect()
     }
 
-    /// The digest of the list. A rule's children count by their meaning, not their references, so
-    /// renaming one keeps its parent's fingerprint.
+    /// The digest of the list. A rule's children, and the rule a convention is checked on, count by
+    /// their meaning, not their references, so renaming one keeps the fingerprint.
     pub fn fingerprint(&self) -> String {
         let mut canonical: Vec<(&str, &str, &str)> = self.0.iter()
-            .map(|((role, id), digest)| (role.as_str(), if role == "child" { "" } else { id.as_str() }, digest.as_str()))
+            .map(|((role, id), digest)| (role.as_str(), if role == "child" || role == "subject" { "" } else { id.as_str() }, digest.as_str()))
             .collect();
         canonical.sort();
         crate::methods::digest(serde_json::json!(canonical))

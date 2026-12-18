@@ -168,6 +168,9 @@ pub struct Context<'a> {
     pub direct: crate::impact::Index,
     /// Unit → method → locations of explicit test links.
     pub method_links: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// Reference → the file and line of every `spec:` mark that cites it, whatever its method: the
+    /// tests a convention reads of a rule it is checked on.
+    pub mark_lines: BTreeMap<String, BTreeSet<(String, u32)>>,
     /// File hashes, kept once `memoize_hashes` is called: for commands that change nothing on disk.
     hashes: RefCell<Option<HashMap<String, String>>>,
     /// The folder where the extensions of this verification pass share their results.
@@ -211,6 +214,7 @@ impl<'a> Context<'a> {
             implementations: Default::default(),
             direct: Default::default(),
             method_links: BTreeMap::new(),
+            mark_lines: BTreeMap::new(),
             hashes: RefCell::new(None),
             pass: RefCell::new(None),
             files,
@@ -226,6 +230,7 @@ impl<'a> Context<'a> {
                 locations.insert(at, location);
             }
         }
+        self.mark_lines.entry(m.reference.clone()).or_default().insert((m.file.clone(), m.line));
         self.cites.entry(m.file.clone()).or_default().insert(m.reference.clone());
         self.marks.entry(m.file.clone()).or_default().insert(m.reference.clone());
     }
@@ -342,6 +347,9 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
                 (None, Some((c, m, e))) => crate::methods::evaluate_event(cx, c, m, e)?,
                 (None, None) => unreachable!(),
             };
+            if rule.is_some_and(crate::conventions::is_convention) {
+                return Err(format!("`{reference}` is a convention: its checks run on the rules that follow it, so judge the adequacy of their tests"));
+            }
             let review = evaluation.review.ok_or("every automated method must pass before an adequate review")?;
             (None, review.0, review.1)
         }
@@ -389,6 +397,19 @@ pub struct RuleStatus {
     /// What verifies it: its methods, and for a parent its children and composition.
     pub by: Vec<String>,
     pub why: Option<String>,
+    /// For a convention: each check of an automated method on a rule it applies to, with its state.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<ConventionState>,
+}
+
+/// The state of one check of a convention: a method on one rule that rests on its decision, or,
+/// with no such rule, on none.
+#[derive(Debug, Clone, Serialize)]
+pub struct ConventionState {
+    pub method: String,
+    /// The rule the check is on; none when no rule rests on the convention's decision.
+    pub on: Option<String>,
+    pub state: State,
 }
 
 pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
@@ -417,12 +438,23 @@ pub fn status_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<Rul
     for (c, reference) in units(cx.model).into_iter().filter(|(_, r)| nested || keep(r)) {
         match evaluation(cx, c, &reference)? {
             Some(e) => out.push(e.status),
-            None => out.push(RuleStatus { reference, state: State::Passed, by: vec![], why: None }),
+            None => out.push(RuleStatus { reference, state: State::Passed, by: vec![], why: None, checks: vec![] }),
         }
     }
     crate::reviews::aggregate(cx,&mut out)?;
     if nested {out.retain(|row| keep(&row.reference));}
     Ok(out)
+}
+
+/// A state as `status` prints it.
+pub fn state_label(s: State) -> &'static str {
+    match s {
+        State::Manual => "manual",
+        State::Passed => "passed",
+        State::Failed => "failed",
+        State::Stale => "stale",
+        State::NotVerified => "not verified",
+    }
 }
 
 pub fn print_status(rows: &[RuleStatus]) {
@@ -440,6 +472,10 @@ pub fn print_status(rows: &[RuleStatus]) {
         let by = if r.by.is_empty() { String::new() } else { format!(" ({})", r.by.join(", ")) };
         let why = r.why.as_deref().map(|w| format!(" — {w}")).unwrap_or_default();
         println!("{mark} {:w$}  {label}{by}{why}", r.reference);
+        for c in &r.checks {
+            let on = c.on.as_deref().map_or("no rule rests on its decision".to_string(), |o| format!("on {o}"));
+            println!("  {:w$}  {} {on}: {}", "", c.method, state_label(c.state));
+        }
     }
     let n = |s: State| rows.iter().filter(|r| r.state == s).count();
     if n(State::Manual) > 0 {
@@ -473,6 +509,10 @@ pub struct Item {
     /// For a stale item, what changed since it was recorded: `added|removed|changed <role> <id>`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
+    /// For a check of a convention, the rule it is checked on: one that rests on the decision the
+    /// convention applies to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
 }
 
 /// Every item that is not valid at the current fingerprints. Never runs anything.
@@ -488,7 +528,7 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
         if let Some(parent) = find_rule(cx.model, &reference).filter(|r| r.has_children) {
             let review = crate::reviews::composition(cx,c,parent)?;
             if review.state != "met" {
-                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read, changed: review.changed });
+                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read, changed: review.changed, on: None });
             }
         }
         if let Some(e) = evaluation(cx, c, &reference)? {
@@ -532,6 +572,9 @@ pub struct Check {
     /// For a stale check, what changed since it was recorded.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
+    /// For a check of a convention, the rule it is checked on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
 }
 
 /// Every check of the project, in the order `validate` lists those that are not valid. Never runs
@@ -554,6 +597,7 @@ pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
                 evidence: vec![],
                 read: review.read,
                 changed: review.changed,
+                on: None,
             });
         }
         if let Some(e) = evaluation(cx, c, &subject)? {
