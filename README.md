@@ -192,6 +192,10 @@ run the tests, judge each item after reading what it lists, record it, and send 
 items back to the author. It asks that the agent who validates did not write the work; Probata does
 not enforce it.
 
+For writing specs, `skills/probata-authoring/SKILL.md` is the skill that runs the author's loop:
+`probata check`, the tests and their marks, `probata coverage` and `probata validate --list`, with
+the usual diagnostics and what never to do to get a pass.
+
 ## What is in v0
 
 | | |
@@ -215,6 +219,7 @@ not enforce it.
 - [Context](docs/context.md): `probata context` and its JSON (`probata.context/0`), for integrators.
 - [Extensions](extensions/README.md) and the [VS Code extension](editors/vscode/README.md).
 - [The validation skill](skills/probata-validation/SKILL.md): how an agent validates work against its specs.
+- [The authoring skill](skills/probata-authoring/SKILL.md): how an agent writes and edits specs.
 
 ## Build from source
 
