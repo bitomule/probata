@@ -280,24 +280,27 @@ print(json.dumps(reply))
 class Unclaimed(unittest.TestCase):
     """An extension method in a project where most files belong to nobody."""
 
+    package = "pk"
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         files = {
-            "specs/probata.toml": PACKAGED_PROJECT, "specs/shop/shop.feature": PACKAGED, "extensions/pk/extension.json": json.dumps(DESCRIPTOR),
+            "specs/probata.toml": PACKAGED_PROJECT.replace("pk", self.package), "specs/shop/shop.feature": PACKAGED,
+            f"extensions/{self.package}/extension.json": json.dumps({**DESCRIPTOR, "name": self.package}),
             "build/BUILD": "targets\n", "tests/shop_test.rs": "// spe" + "c: shop/total [unit]\nfn total() {}\n",
             "src/total.rs": "// " + "implements: shop/total\npub fn total() {}\n",
             "README.md": "Shop\n", "src/free.rs": "pub fn free() {}\n",
         }
         files.update({f"vendor/lib{n}.rs": f"pub fn f{n}() {{}}\n" for n in range(50)})
         for op in ("resolve", "run", "evidence"):
-            files[f"extensions/pk/{op}"] = OPERATION
+            files[f"extensions/{self.package}/{op}"] = OPERATION
         for path, text in files.items():
             p = self.root / path
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
-            if path.startswith("extensions/pk/") and not path.endswith(".json"):
+            if path.startswith(f"extensions/{self.package}/") and not path.endswith(".json"):
                 p.chmod(0o755)
         Fingerprints.cli(self, 0, "validate")
         Fingerprints.cli(self, 0, "validate", "--list")
@@ -322,6 +325,26 @@ class Unclaimed(unittest.TestCase):
         (self.root / "vendor/lib1.rs").unlink()
         self.assertEqual(self.pending(), [])
         (self.root / "build/BUILD").write_text("targets and more\n")
+        self.assertEqual(self.pending(), [("test", "shop/total")])
+
+
+class BazelChecked(Unclaimed):
+    """A rule checked with Bazel rests on its own files, test and command, not on the build files."""
+
+    package = "bazel"
+
+    # spec: verification/results-say-what-they-rest-on/a-rule-checked-with-bazel-rests-on-its-own [cli]
+    def test_a_file_nobody_claims_is_in_no_entry(self):
+        check = json.loads((self.root / ".probata/ledger/shop/methods/total/unit.json").read_text())["entries"][0]["inputs"]
+        self.assertEqual({(i["role"], i["id"]) for i in check if i["role"] in ("test", "implementation", "selector", "package")},
+                         {("test", "tests/shop_test.rs"), ("implementation", "src/total.rs")})
+
+    # spec: verification/results-say-what-they-rest-on/a-rule-checked-with-bazel-rests-on-its-own [cli]
+    def test_editing_adding_or_removing_a_file_nobody_claims_reopens_nothing(self):
+        (self.root / "build/BUILD").write_text("targets and more\n")
+        (self.root / "extensions/bazel/resolve").write_text(OPERATION + "# changed\n")
+        self.assertEqual(self.pending(), [])
+        (self.root / "src/total.rs").write_text("// " + "implements: shop/total\npub fn total() -> u8 { 1 }\n")
         self.assertEqual(self.pending(), [("test", "shop/total")])
 
 

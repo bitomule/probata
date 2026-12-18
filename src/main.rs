@@ -142,7 +142,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         eprintln!("no spec files found");
         return ExitCode::from(2);
     }
-    let diags = ws.check();
+    let diags = ws.check_in(&root);
     for d in &diags {
         println!("{d}");
     }

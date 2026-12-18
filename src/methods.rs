@@ -51,6 +51,9 @@ pub struct Limits {
 }
 
 /// The settings of a runner that mean something to Probata; any other is part of its config as written.
+/// The capability of the package that runs tests through Bazel.
+const BAZEL_TEST: &str = "bazel/test";
+
 pub const RUNNER_SETTINGS: &[&str] = &["inputs", "selectors", "timeout", "hang"];
 
 fn limits(d: &RunnerDecl) -> Result<Limits, String> {
@@ -289,7 +292,9 @@ fn runner_roles(cx: &Context, method: &str, d: &RunnerDecl) -> Result<Vec<(&'sta
         }
         roles.extend(matched.into_iter().map(|f| ("runner-input", f)));
     }
-    if let Some(pkg) = cx.model.packages.get(method) {
+    // A rule checked with Bazel rests on what is its own: Bazel decides which targets a change
+    // reaches, so the build files and the extension are not inputs of every rule.
+    if let Some(pkg) = cx.model.packages.get(method).filter(|pkg| pkg.uses != BAZEL_TEST) {
         roles.extend(cx.files.iter().filter(|f| {
             !f.starts_with(".probata/") && !crate::is_spec_name(f) && pkg.selectors.iter().any(|p| path_matches(p, f))
         }).map(|f| ("selector", f.clone())));

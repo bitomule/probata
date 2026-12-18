@@ -28,6 +28,7 @@ pub mod reviews;
 pub mod impact;
 pub mod view;
 pub mod lint;
+pub mod limits;
 pub mod api;
 
 #[cfg(test)]
