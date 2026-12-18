@@ -125,11 +125,11 @@ fn check_dependencies(model: &Model, comp: &Component, out: &mut Vec<Diagnostic>
         }
     }
     let mut refs = cross_refs(comp);
-    // `rests on other/decision` and `superseded by other/decision` need
+    // `rests on other/decision`, `applies to other/decision` and `superseded by other/decision` need
     // `depends on other` (one naming no component is reported by its own check).
     let known = |l: &&crate::model::Link| l.path.split('/').next().is_some_and(|c| model.components.contains_key(c));
     for r in &comp.rules {
-        for l in r.rests_on.iter().filter(known) {
+        for l in r.rests_on.iter().chain(&r.applies_to).filter(known) {
             refs.push((l.path.clone(), r.loc.file.clone(), l.line));
         }
         let line = r.props.iter().find(|p| p.name == "crosses").map_or(r.loc.line, |p| p.line);
@@ -234,7 +234,8 @@ fn derived_link(model: &Model, prior: &str, target: &str) -> bool {
 }
 
 /// A rule rests on decisions that exist (P096); one resting on a superseded decision is warned
-/// (W110), since the decision it was judged against no longer stands.
+/// (W110), since the decision it was judged against no longer stands. A convention applies to a
+/// decision that exists (P096), that stands (W110) and that some rule rests on (W117).
 fn check_decisions(model: &Model, out: &mut Vec<Diagnostic>) {
     let diag = |out: &mut Vec<Diagnostic>, file: &str, line: u32, code: &'static str, msg: String| {
         let at = Pos { line, col: 1 };
@@ -250,6 +251,20 @@ fn check_decisions(model: &Model, out: &mut Vec<Diagnostic>) {
                     Some(d) if d.status == "superseded" => {
                         let instead = d.superseded_by.as_ref().map(|s| format!(": rest on `{}` instead", s.path)).unwrap_or_default();
                         diag(out, &r.loc.file, l.line, "W110", format!("rule `{}` rests on `{}`, which is {}{instead}", r.id, l.path, d.status))
+                    }
+                    Some(_) => {}
+                }
+            }
+            if let Some(l) = &r.applies_to {
+                match find_decision(model, &l.path) {
+                    None => diag(out, &r.loc.file, l.line, "P096", format!("`applies to {}` names no decision", l.path)),
+                    Some(d) if d.status == "superseded" => {
+                        let instead = d.superseded_by.as_ref().map(|s| format!(": apply it to `{}` instead", s.path)).unwrap_or_default();
+                        diag(out, &r.loc.file, l.line, "W110", format!("convention `{}` applies to `{}`, which is {}{instead}", r.id, l.path, d.status))
+                    }
+                    Some(_) if crate::conventions::subjects(model, comp, r).is_empty() => {
+                        let message = format!("convention `{}` applies to `{}`, and no rule rests on it: it has nothing to check and cannot pass", r.id, l.path);
+                        diag(out, &r.loc.file, l.line, "W117", message)
                     }
                     Some(_) => {}
                 }

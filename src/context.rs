@@ -25,6 +25,9 @@ pub enum Scope {
     /// Files or folders, relative to the root.
     Paths(Vec<String>),
     Component(String),
+    /// One rule, `component/rule`: the rule, the decisions it rests on and the conventions that
+    /// apply to it.
+    Rule(String),
     /// What changed in the working tree and since the merge-base with `base` (see `changed_files`).
     Changed { base: String, files: Vec<String> },
 }
@@ -151,8 +154,47 @@ fn reopens(cx: &Context, given: &BTreeSet<String>, scope: Option<&BTreeSet<Strin
             }
         }
     }
+    // A convention's checks run on the tests and code of the rules that follow it: a change to
+    // them reopens the check of the convention on that rule, in the convention's component.
+    for (c, r) in crate::conventions::all(cx.model) {
+        let subjects = crate::conventions::subjects(cx.model, c, r);
+        let methods: Vec<&str> = r.methods().into_iter().flatten().collect();
+        if !asked(c) && !subjects.iter().any(|(sc, _)| asked(sc)) && !methods.iter().any(|m| affected.contains(*m)) {
+            continue;
+        }
+        let evaluation = crate::methods::evaluate(cx, c, r)?;
+        let states = evaluation.convention_states();
+        for (method, id, _, inputs) in evaluation.runs() {
+            let because = hit(inputs);
+            let Some(on) = id.split_once("]@").map(|(_, on)| on.to_string()) else { continue };
+            if because.is_empty() {
+                continue;
+            }
+            let state = states.iter().find(|s| s.method == method && s.on.as_deref() == Some(on.as_str())).map_or("not-verified", |s| state_word(s.state));
+            out.push(Reopen { component: c.id.clone(), kind: "run", subject: id.into(), rules: vec![format!("{}/{}", c.id, r.id), on], state, because });
+        }
+    }
     out.sort_by(|a, b| (&a.component, &a.subject).cmp(&(&b.component, &b.subject)));
     Ok(out)
+}
+
+/// A convention as context shows it: its title, its contract, the decision it applies to and its
+/// methods.
+fn convention_json(c: &Component, r: &Rule) -> Value {
+    json!({
+        "ref": format!("{}/{}", c.id, r.id),
+        "title": graph::title(r),
+        "applies_to": r.applies_to.as_ref().map(|l| &l.path),
+        "properties": properties(r),
+        "methods": r.methods().into_iter().flatten().collect::<Vec<_>>(),
+        "source": graph::source(&r.loc),
+    })
+}
+
+/// The worst state of the checks of a convention on `on`; the convention's own state when none of
+/// its checks runs on it (it has no automated method).
+fn state_on(status: &verify::RuleStatus, on: &str) -> State {
+    status.checks.iter().filter(|k| k.on.as_deref() == Some(on)).map(|k| k.state).min().unwrap_or(status.state)
 }
 
 /// A rule's key properties: `when`, `then` and the decisions it rests on. Examples are listed apart.
@@ -206,6 +248,11 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
             return Err(format!("no component `{id}` in these specs"));
         }
     }
+    if let Scope::Rule(reference) = scope {
+        if verify::find_rule(model, reference).is_none() {
+            return Err(format!("no rule `{reference}` in these specs: name it `component/rule`"));
+        }
+    }
     let canon = |p: &Path| p.canonicalize().ok();
     let spec_canon: Vec<(Option<PathBuf>, &PathBuf)> = spec_files.iter().map(|p| (canon(p), p)).collect();
     let mut links: BTreeMap<String, FileLinks> = BTreeMap::new();
@@ -234,6 +281,10 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
     if let Scope::Component(id) = scope {
         why.entry(id.clone()).or_default().insert("component");
     }
+    if let Scope::Rule(reference) = scope {
+        why.entry(comp_of(reference)).or_default().insert("rule");
+        touched.entry(comp_of(reference)).or_default().insert(reference.clone());
+    }
     for (file, l) in &links {
         if let Some(o) = l.owner.as_ref().filter(|o| cx.direct.get(*o).is_some_and(|set| set.contains(file))) {
             why.entry(o.clone()).or_default().insert("implements");
@@ -257,7 +308,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
     let in_scope: BTreeSet<String> = why.keys().cloned().collect();
     let reopened = match scope {
         Scope::Paths(_) | Scope::Changed { .. } => Some(reopens(cx, &given_set, scoped.then_some(&in_scope))?),
-        Scope::Component(_) => None,
+        Scope::Component(_) | Scope::Rule(_) => None,
     };
     crate::timing::mark("reopens");
     if let Some(rs) = &reopened {
@@ -282,6 +333,19 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
     .map(|s| (s.reference.clone(), s))
     .collect();
     crate::timing::mark("states");
+    // The state of every convention that applies to a listed rule or belongs to a component in
+    // scope, each evaluated once.
+    let mut conventions: BTreeMap<String, verify::RuleStatus> = BTreeMap::new();
+    for (c, r) in crate::conventions::all(model) {
+        let owned = why.contains_key(&c.id);
+        let follows = || crate::conventions::subjects(model, c, r).iter().any(|(sc, s)| why.contains_key(&sc.id) && listed(sc, s));
+        if owned || follows() {
+            if let Some(e) = verify::evaluation(cx, c, &format!("{}/{}", c.id, r.id))? {
+                conventions.insert(e.status.reference.clone(), e.status);
+            }
+        }
+    }
+    crate::timing::mark("conventions");
     let mut components = vec![];
     for (id, tags) in &why {
         let c = &model.components[id];
@@ -308,8 +372,24 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
                 "state": st.map(|s| json!(state_word(s.state))).unwrap_or(Value::Null),
                 "why": st.map(|s| json!(s.why)).unwrap_or(Value::Null),
                 "source": graph::source(&r.loc),
+                "conventions": crate::conventions::applying_to(model, c, r).into_iter().map(|(cc, cr)| {
+                    let mut v = convention_json(cc, cr);
+                    let state = conventions.get(&format!("{}/{}", cc.id, cr.id)).map(|st| state_on(st, &reference));
+                    v["state"] = state.map(|s| json!(state_word(s))).unwrap_or(Value::Null);
+                    v
+                }).collect::<Vec<_>>(),
             }));
         }
+        let owned: Vec<Value> = c.rules.iter().filter(|r| crate::conventions::is_convention(r) && listed(c, r)).map(|r| {
+            let mut v = convention_json(c, r);
+            let st = conventions.get(&format!("{}/{}", c.id, r.id));
+            v["state"] = st.map(|s| json!(state_word(s.state))).unwrap_or(Value::Null);
+            v["subjects"] = json!(crate::conventions::subjects(model, c, r).into_iter().map(|(sc, s)| {
+                let on = format!("{}/{}", sc.id, s.id);
+                json!({ "ref": on, "title": graph::title(s), "state": st.map(|st| json!(state_word(state_on(st, &on)))).unwrap_or(Value::Null) })
+            }).collect::<Vec<_>>());
+            v
+        }).collect();
         let decisions: Vec<Value> = rests
             .iter()
             .map(|d| match crate::links::find_decision(model, d) {
@@ -335,7 +415,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
                 .map(|r| json!({ "kind": r.kind, "subject": r.subject, "rules": r.rules, "state": r.state, "because": r.because }))
                 .collect::<Vec<_>>()
         });
-        let order = ["component", "implements", "spec", "implements-rule", "cites", "reopens"];
+        let order = ["component", "rule", "implements", "spec", "implements-rule", "cites", "reopens"];
         let mut in_scope_by: Vec<&str> = tags.iter().copied().collect();
         in_scope_by.sort_by_key(|t| order.iter().position(|o| o == t));
         components.push(json!({
@@ -347,6 +427,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
             "decisions": decisions,
             "depends_on": depends_on,
             "reopens": reopens_here,
+            "conventions": owned,
         }));
     }
     let files: Vec<Value> = links
@@ -362,12 +443,17 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
     let (by, component, base) = match scope {
         Scope::Paths(_) => ("paths", None, None),
         Scope::Component(id) => ("component", Some(id.clone()), None),
+        Scope::Rule(reference) => ("rule", Some(comp_of(reference)), None),
         Scope::Changed { base, .. } => ("changed", None, Some(base.clone())),
+    };
+    let rule = match scope {
+        Scope::Rule(reference) => Some(reference.clone()),
+        _ => None,
     };
     Ok(json!({
         "schema": SCHEMA,
         "root": root.display().to_string(),
-        "scope": { "by": by, "component": component, "base": base, "files": given },
+        "scope": { "by": by, "component": component, "rule": rule, "base": base, "files": given },
         "files": files,
         "uncovered": uncovered,
         "components": components,
@@ -430,6 +516,15 @@ pub fn text(v: &Value) -> String {
             for e in list(&r["examples"]) {
                 out.push_str(&format!("    e.g. {e}\n"));
             }
+            for k in r["conventions"].as_array().into_iter().flatten() {
+                let then = value(&k["properties"]["then"]);
+                out.push_str(&format!("    follows \"{}\" ({}, {}): {then} · {}\n", s(&k["title"]), s(&k["ref"]), list(&k["methods"]).join(" + "), word(&k["state"])));
+            }
+        }
+        for k in c["conventions"].as_array().into_iter().flatten() {
+            let subjects: Vec<String> = k["subjects"].as_array().into_iter().flatten().map(|x| format!("{} ({})", s(&x["ref"]), word(&x["state"]))).collect();
+            let on = if subjects.is_empty() { "no rule rests on it yet".to_string() } else { subjects.join(", ") };
+            out.push_str(&format!("  convention \"{}\" applies to {}: {on}\n", s(&k["title"]), s(&k["applies_to"])));
         }
         for d in c["depends_on"].as_array().into_iter().flatten() {
             let titles: Vec<String> = d["rules"].as_array().into_iter().flatten().map(|r| s(&r["title"])).collect();
@@ -454,8 +549,12 @@ pub fn text(v: &Value) -> String {
                 for r in items {
                     let rule = list(&r["rules"]).first().map(|u| name(u)).unwrap_or_else(|| s(&r["subject"]));
                     let subject = s(&r["subject"]);
+                    let (subject, on) = match subject.split_once("]@") {
+                        Some((check, on)) => (format!("{check}]"), format!(" on {on}")),
+                        None => (subject, String::new()),
+                    };
                     let method = subject.rsplit_once('[').map(|(_, m)| format!(" [{}]", m.trim_end_matches(']'))).unwrap_or_default();
-                    let what = format!("{rule}{method} would run again");
+                    let what = format!("{rule}{method}{on} would run again");
                     out.push_str(&format!("    {what} ({})\n", today(&r["state"])));
                 }
             }
@@ -633,7 +732,7 @@ mod tests {
     fn a_component_by_name() {
         let root = repo("component");
         let v = run(&root, Scope::Component("pay".into()));
-        assert_eq!(v["scope"], json!({ "by": "component", "component": "pay", "base": null, "files": [] }));
+        assert_eq!(v["scope"], json!({ "by": "component", "component": "pay", "rule": null, "base": null, "files": [] }));
         assert_eq!(ids(&v), ["pay"]);
         assert_eq!(comp(&v, "pay")["reopens"], Value::Null);
         assert_eq!(comp(&v, "pay")["rules"][0]["proof"]["evidence"], json!([]));
@@ -674,13 +773,78 @@ mod tests {
         };
         assert_eq!(v["schema"], json!("probata.context/0"));
         assert_eq!(keys(&v), ["components", "files", "root", "schema", "scope", "uncovered"]);
-        assert_eq!(keys(&v["scope"]), ["base", "by", "component", "files"]);
+        assert_eq!(keys(&v["scope"]), ["base", "by", "component", "files", "rule"]);
         assert_eq!(keys(&v["files"][0]), ["cites", "covered", "file", "implemented_by", "owner", "spec_of"]);
         let shop = comp(&v, "shop");
-        assert_eq!(keys(shop), ["complete", "decisions", "depends_on", "id", "in_scope_by", "reopens", "rules", "source"]);
-        assert_eq!(keys(&shop["rules"][0]), ["examples", "id", "proof", "properties", "ref", "rests_on", "source", "state", "title", "type", "why"]);
+        assert_eq!(keys(shop), ["complete", "conventions", "decisions", "depends_on", "id", "in_scope_by", "reopens", "rules", "source"]);
+        assert_eq!(keys(&shop["rules"][0]), ["conventions", "examples", "id", "proof", "properties", "ref", "rests_on", "source", "state", "title", "type", "why"]);
         assert_eq!(keys(&shop["rules"][0]["proof"]), ["by", "evidence"]);
         assert_eq!(keys(&shop["reopens"][0]), ["because", "kind", "rules", "state", "subject"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A shop whose convention, in its own component, applies to the decision `shop/hold` rests on.
+    fn conventions_repo(name: &str) -> PathBuf {
+        let root = repo(name);
+        let files = [
+            ("specs/probata.toml", "[method.unit]\n\n[method.lint]\n\n[runner.unit]\npath = \"tools/unit\"\n\n[runner.lint]\npath = \"tools/unit\"\n"),
+            ("specs/style/style.feature", "Feature: Style\n\n  @lint\n  Scenario: Tests of a held payment give the time\n    Applies to: shop/hold-payments\n    When a test proves a rule that rests on holding payments\n    Then it never reads the system clock\n"),
+            ("specs/style/style.toml", "depends = [\"shop\"]\n"),
+        ];
+        for (path, text) in files {
+            let p = root.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        vcs(&root, &["add", "-A"]);
+        vcs(&root, &["commit", "-q", "-m", "style"]);
+        root
+    }
+
+    // spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/see-the-conventions-that-apply [unit]
+    #[test]
+    fn a_rule_its_component_and_its_files_list_the_conventions_that_apply_to_it() {
+        let root = conventions_repo("conventions");
+        let convention = json!({
+            "ref": "style/tests-of-a-held-payment-give-the-time", "title": "Tests of a held payment give the time",
+            "applies_to": "shop/hold-payments", "properties": { "when": "a test proves a rule that rests on holding payments", "then": "it never reads the system clock", "applies to": ["shop/hold-payments"] },
+            "methods": ["lint"], "line": 4, "state": "not-verified",
+        });
+        // The source's file is where the specs were read: keep its line.
+        let lines = |mut v: Value| {
+            for k in v.as_array_mut().unwrap() {
+                k["line"] = k["source"]["line"].clone();
+                k.as_object_mut().unwrap().remove("source");
+            }
+            v
+        };
+        let follows = |v: &Value| lines(comp(v, "shop")["rules"].as_array().unwrap().iter().find(|r| r["ref"] == "shop/hold").unwrap()["conventions"].clone());
+        // The rule itself.
+        let v = run(&root, Scope::Rule("shop/hold".into()));
+        assert_eq!(v["scope"], json!({ "by": "rule", "component": "shop", "rule": "shop/hold", "base": null, "files": [] }));
+        assert_eq!(ids(&v), ["shop"]);
+        assert_eq!(comp(&v, "shop")["rules"].as_array().unwrap().len(), 1);
+        assert_eq!(follows(&v), json!([convention]));
+        let refund = |v: &Value| comp(v, "shop")["rules"].as_array().unwrap().iter().find(|r| r["ref"] == "shop/refund").map(|r| lines(r["conventions"].clone()));
+        // Its component, and a file that implements it: the rule that does not rest on the decision follows nothing.
+        for v in [run(&root, Scope::Component("shop".into())), run(&root, paths(&["src/hold.rs"]))] {
+            assert_eq!(follows(&v), json!([convention]));
+            assert_eq!(refund(&v), Some(json!([])));
+        }
+        // The component that owns the convention lists it with the rules it is checked on.
+        let v = run(&root, Scope::Component("style".into()));
+        let mut owned = convention.clone();
+        owned["subjects"] = json!([{ "ref": "shop/hold", "title": "Hold", "state": "not-verified" }]);
+        assert_eq!(lines(comp(&v, "style")["conventions"].clone()), json!([owned]));
+        // A change to a test of the rule reopens the convention's check on it.
+        let v = run(&root, paths(&["tests/hold_test.rs"]));
+        let reopens: Vec<Value> = comp(&v, "style")["reopens"].as_array().unwrap().iter().map(|r| json!([r["subject"], r["rules"]])).collect();
+        assert_eq!(reopens, [json!(["style/tests-of-a-held-payment-give-the-time[lint]@shop/hold", ["style/tests-of-a-held-payment-give-the-time", "shop/hold"]])]);
+        assert!(text(&v).contains("\"Tests of a held payment give the time\" [lint] on shop/hold would run again (not verified today)"), "{}", text(&v));
+        // An unknown rule is an error.
+        let (model, names) = specs(&root);
+        let cx = verify::context(&model, &root).unwrap();
+        assert!(context(&model, &root, &names, &cx, &Scope::Rule("shop/nope".into())).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

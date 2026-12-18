@@ -108,7 +108,7 @@ and P119 invalid method or runner declaration or use. A project can describe ver
 has executables.
 
 Lines of a description written `Key: value` are list properties, one item per line: `Rests on`,
-`Criteria`, `Crosses`, `Assets` and `Evidence`. A `Rule` may also give `When:` and `Then:` lines:
+`Applies to`, `Criteria`, `Crosses`, `Assets` and `Evidence`. A `Rule` may also give `When:` and `Then:` lines:
 its own contract. Keys are English whatever the language of the file. Any other line is prose; a
 key with no value is G009 and a key a typo away from a real one is W116. `@decision:<id>` tags are
 items of `Rests on`.
@@ -205,6 +205,11 @@ apply P091, P096 and W110. Preserve the title of a rule
 in its rule view. Expose the qualified links and their reverse links in graph.
 Graph and view show each ADR with `id`, `status`, `title`, `body`, `supersedes`
 (qualified predecessor or null), `superseded_by` and `rested_on_by`.
+
+A rule with one `Applies to:` line is a convention of the ADR it names, normalized and resolved as
+`Rests on` is, with the same P091, P096 and W110; a second line is P096. Graph and view show it as
+the rule's `applies_to`. Its subjects are the rules that rest on that ADR, computed from the specs
+alone; with none, W117 names the ADR.
 
 Use `probata check --against HEAD` or another Git revision to enforce history.
 For each baseline ADR compare the same qualified identifier, title,

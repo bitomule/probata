@@ -1,4 +1,4 @@
-exempt = ["BUILD.bazel"]
+exempt = ["BUILD.bazel", "tools/"]
 
 [machine.Order]
 verify = ["unit"]

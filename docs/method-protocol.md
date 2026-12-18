@@ -84,6 +84,37 @@ The host validates the whole plan before running a task in the group. Optional
   "inputs":["Makefile"],"payload":{"target":"auth"}}]}
 ```
 
+### Checks of a convention
+
+A convention is a rule that says `Applies to: <adr>`: it holds for every rule that rests on that
+ADR (reference §5, *Conventions*). Each of its automated methods is one check per such rule, its
+subject. The host sends it in the same `checks` array, with the same fields, and two more:
+
+```json
+{"id":"style/tests-give-the-time[lint]@shop/hold","rule":"style/tests-give-the-time",
+ "files":["tests/hold_test.rs"],"links":[{"file":"tests/hold_test.rs","line":3}],
+ "convention":{"rule":"style/tests-give-the-time","applies_to":"shop/hold-payments"},
+ "subject":{"rule":"shop/hold","tests":[{"file":"tests/hold_test.rs","line":3}],
+  "code":["src/hold.rs"]}}
+```
+
+- `id` is `<convention>[<method>]@<subject>`; treat it as opaque, as any id.
+- `rule` is the convention, the rule the check proves.
+- `convention` names the convention and the ADR it applies to.
+- `subject` is what the check looks at: `rule`, the rule it is checked on; `tests`, every `spec:`
+  mark that cites that rule or a rule under it, whatever its method, with the file and the line of
+  the mark, sorted; and `code`, the files whose `implements:` marks name that rule, one of its
+  parents or its component, sorted. Each list says why a file is there: a file that both cites the
+  rule and says it implements it is in both.
+- `files` and `links` hold the subject's tests, as they hold a rule's tests in any other check.
+
+These are the only fields added: a check of a rule carries none of them, and a runner of
+`probata.methods/1` that does not know them reads every check as before. A runner meant for
+conventions reads `subject`, and answers for each check as for any other: `passed` and `detail`.
+A test that breaks the convention makes that check fail, for that subject only. Neither the
+convention nor its subjects name a file: the host finds the files from the marks, so a runner
+never searches the repository for them.
+
 ## Run
 
 For each task repeat the same envelope with `request` set to `run`, include

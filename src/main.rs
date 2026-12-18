@@ -50,11 +50,11 @@ usage:
   probata status [specs…] [--root dir] [--json] [--strict]
                                 every rule as passed, failed, stale or not verified, from the ledger; never
                                 uses the network, and says on stderr what is not shared yet
-  probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
+  probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <c/rule> | --changed [<base-rev>]) [--json]
                                 what applies to some code before working on it: the components the
                                 paths implement (and rules of others that cite them), their rules with how each
-                                is proven and its state, the decisions they rest on, the contracts they depend
-                                on, and what a change to those files reopens. --changed: the files changed in
+                                is proven and its state, the decisions they rest on, the conventions that apply
+                                to them, the contracts they depend on, and what a change to those files reopens. --changed: the files changed in
                                 the working tree and since the merge-base with <base-rev> (default: upstream,
                                 else main). Specs are the .feature files given, or --specs dir (default: specs/ or --root).
                                 JSON: probata.context/0 (docs/context.md)
@@ -453,6 +453,7 @@ fn cmd_validate(args: &[String]) -> ExitCode {
 fn print_item(i: &verify::Item, why: bool) {
     print!("{:8} {:7} {}", i.kind, i.state, i.subject);
     if let Some(method) = &i.method { print!(" [{method}]"); }
+    if let Some(on) = &i.on { print!(" on {on}"); }
     println!();
     for r in &i.read { println!("                 {r}"); }
     if why {
@@ -510,7 +511,7 @@ fn cmd_graph(args: &[String]) -> ExitCode {
 fn cmd_context(args: &[String]) -> ExitCode {
     let mut root = PathBuf::from(".");
     let (mut json, mut specs, mut paths) = (false, vec![], vec![]);
-    let (mut component, mut changed): (Option<String>, Option<Option<String>>) = (None, None);
+    let (mut component, mut rule, mut changed): (Option<String>, Option<String>, Option<Option<String>>) = (None, None, None);
     let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -518,14 +519,15 @@ fn cmd_context(args: &[String]) -> ExitCode {
             "--specs" => specs.extend(it.next().map(PathBuf::from)),
             "--json" => json = true,
             "--component" => component = it.next().cloned(),
+            "--rule" => rule = it.next().cloned(),
             "--changed" => changed = Some(it.next_if(|n| !n.starts_with("--")).cloned()),
             p if p.ends_with(".feature") && Path::new(p).is_file() => specs.push(PathBuf::from(p)),
             p => paths.push(p.to_string()),
         }
     }
-    let scopes = [!paths.is_empty(), component.is_some(), changed.is_some()].iter().filter(|x| **x).count();
+    let scopes = [!paths.is_empty(), component.is_some(), rule.is_some(), changed.is_some()].iter().filter(|x| **x).count();
     if scopes != 1 {
-        eprintln!("usage: probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]");
+        eprintln!("usage: probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <component/rule> | --changed [<base-rev>]) [--json]");
         return ExitCode::from(2);
     }
     if specs.is_empty() {
@@ -543,6 +545,8 @@ fn cmd_context(args: &[String]) -> ExitCode {
     cx.memoize_hashes();
     let scope = if let Some(id) = component {
         context::Scope::Component(id)
+    } else if let Some(reference) = rule {
+        context::Scope::Rule(reference)
     } else if let Some(base) = changed {
         match context::changed_files(&root, base.as_deref()) {
             Ok((base, files)) => context::Scope::Changed { base, files },

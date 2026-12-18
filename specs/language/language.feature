@@ -133,3 +133,15 @@ Feature: Language
     Scenario: Resolve methods across files
       When A scenario is tagged with methods declared in `probata.toml`, or a machine lists them
       Then Accept each declared method regardless of file order. Reject an unknown or repeated name in a machine's list, and a method or runner declared twice, with P119; a tag that names no method is not Probata's (P113 when it was the scenario's only one).
+
+  Rule: Authors can write a convention once for every rule that rests on a decision
+
+    @unit @cli
+    Scenario: Declare a convention
+      When A rule's description has an `Applies to: <adr>` line
+      Then The rule is a convention of that ADR: the model keeps the ADR as `component/adr`, and `view` and `graph` show it as the rule's `applies_to`. It names one ADR of its component or of one it depends on: an unknown ADR or a second `Applies to:` line is P096, another component's ADR without `depends` is P091, and a superseded one is W110, the codes of `Rests on`.
+
+    @unit
+    Scenario: A convention applies to the rules that rest on its decision
+      When A convention applies to an ADR
+      Then Its subjects are the rules of any component that rest on that ADR, by a `Rests on:` line or a `@decision:` tag, including the tag a scenario inherits from its `Rule` or `Feature`, in model order, except the convention itself and the other conventions of that ADR. They are computed from the specs alone, without reading any file, and neither the convention nor its subjects name a file.

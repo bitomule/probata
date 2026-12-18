@@ -22,6 +22,11 @@ Feature: Protocol
       When Two methods are required for one rule
       Then Keep the rule failed while one method fails and refuse an adequate review of it. Retry only the failed method; once both pass the rule is valid, and an adequate review on demand judges the combined evidence of both and records nothing.
 
+    @unit
+    Scenario: A convention check carries the files of the rule it is on
+      When The host sends a runner a check of a convention
+      Then The check keeps `id`, `rule`, `files` and `links`, and adds `convention`, the convention and its ADR, and `subject`: the rule it is checked on, its tests, each mark that cites it with its line, and its `implements:` code, apart. A check of a rule carries none of the new fields, so a runner of `probata.methods/1` keeps working.
+
   Rule: Reviewers can open evidence without committing recordings
 
     @cli

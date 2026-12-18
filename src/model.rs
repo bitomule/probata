@@ -156,6 +156,10 @@ pub struct Rule {
     /// Decisions the rule rests on, as `component/decision`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rests_on: Vec<Link>,
+    /// The decision a convention applies to, as `component/decision`: the rule is then checked on
+    /// every rule that rests on it (`crate::conventions`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applies_to: Option<Link>,
     /// The rule as written: its id is the title's slug.
     pub title: String,
     /// The rule's properties, in the order written.
@@ -331,7 +335,8 @@ impl<'a> Builder<'a> {
         comp.boundaries.push(Boundary { id: id.into(), props, loc: self.here(line) });
     }
 
-    /// A rule from its title's slug and its properties: reads its `rests on` links.
+    /// A rule from its title's slug and its properties: reads its `rests on` links and the decision
+    /// it `applies to`.
     pub(crate) fn rule(&mut self, component: &str, id: String, title: String, props: Vec<crate::rules::Prop>, has_children: bool, loc: Loc) -> Rule {
         let mut rests_on: Vec<Link> = vec![];
         use crate::rules::PValue;
@@ -355,7 +360,23 @@ impl<'a> Builder<'a> {
                 _ => self.err(pos, "P096", "rests on expects a nonempty list of quoted decision identifiers"),
             }
         }
-        Rule { parent: None, has_children, id, rests_on, title, props, loc }
+        let mut applies_to: Option<Link> = None;
+        for prop in props.iter().filter(|p| p.name == "applies to") {
+            let pos = Pos { line: prop.line, col: 1 };
+            match &prop.value {
+                PValue::List(items) if items.len() == 1 && applies_to.is_none() => {
+                    let PValue::Text(target) = &items[0] else {
+                        self.err(pos, "P096", "applies to expects a quoted decision identifier");
+                        continue;
+                    };
+                    let path = if target.contains('/') { target.clone() } else { format!("{component}/{target}") };
+                    applies_to = Some(Link { path, line: prop.line });
+                }
+                PValue::List(items) if !items.is_empty() => self.err(pos, "P096", "a convention applies to one decision: write one `Applies to:` line"),
+                _ => self.err(pos, "P096", "applies to expects one quoted decision identifier"),
+            }
+        }
+        Rule { parent: None, has_children, id, rests_on, applies_to, title, props, loc }
     }
 
     /// An ADR needs a nonblank title and body.

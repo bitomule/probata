@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""The runner of the shop's `lint` method, which checks its conventions. It speaks
+probata.methods/1 (docs/method-protocol.md), Python 3 standard library only.
+
+Probata sends one check per rule a convention is checked on, with that rule's tests (each mark
+that cites it, with its line) and its code. A test is the lines from its mark to the next mark, or
+to the end of its file. A check fails when one of those tests reads the system clock: a test of a
+held payment gives the time as a value, so it holds on any day it runs."""
+import json
+import pathlib
+import sys
+
+MARK = "spec" + ":"
+CLOCKS = ("SystemTime::now", "Instant::now", "Utc::now", "Local::now")
+
+request = json.load(sys.stdin)
+checks = request["checks"]
+if request["request"] == "resolve":
+    tasks = [{"id": "fake-clock", "satisfies": [c["id"] for c in checks], "payload": None}]
+    print(json.dumps({"protocol": request["protocol"], "tasks": tasks}))
+    sys.exit(0)
+
+results = []
+for check in checks:
+    subject = check.get("subject")
+    if subject is None:
+        results.append({"id": check["id"], "passed": False, "detail": "not a check of a convention: this runner checks conventions"})
+        continue
+    found = []
+    for test in subject["tests"]:
+        lines = pathlib.Path(test["file"]).read_text().splitlines()[test["line"] - 1:]
+        body = [lines[0]] + [line for line in (lines[1:] if len(lines) > 1 else [])]
+        for i, line in enumerate(body[1:], start=1):
+            if MARK in line:
+                body = body[:i]
+                break
+        for clock in CLOCKS:
+            if any(clock in line for line in body):
+                found.append(f"{test['file']}:{test['line']} reads the system clock ({clock})")
+    tests = len(subject["tests"])
+    detail = "; ".join(found) or f"no test of {subject['rule']} reads the system clock ({tests} read)"
+    results.append({"id": check["id"], "passed": not found, "detail": detail})
+print(json.dumps({"protocol": request["protocol"], "results": results}))

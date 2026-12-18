@@ -128,8 +128,8 @@ reference of each `spec:` and `implements:` mark (see "The digest of a file").
 
 Every ledger entry, whatever its kind, has one fingerprint: H(J(list)), where list holds one
 `[role, id, digest]` for each thing the result rests on, each role and id once. First write the id of a
-`child` as `""`; then sort the list by role, then id, then digest, each compared by its UTF-8 bytes.
-Renaming a child so keeps its parent's review. The ledger stores the same list in `inputs`, with the real ids.
+`child` and of a `subject` as `""`; then sort the list by role, then id, then digest, each compared by its UTF-8 bytes.
+Renaming a child so keeps its parent's review, and renaming a rule a convention is checked on keeps that check. The ledger stores the same list in `inputs`, with the real ids.
 
 The conformance corpus (`docs/contracts/conformance/`) is part of this contract. It holds inputs
 and the results every client must compute: canonical JSON, the files of a folder, the marks of a text
@@ -216,6 +216,17 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
     that stop the command (exit 2).
   * For each component this one `depends on`: `boundary` `<component>/<boundary>`, H(J) of the boundary's
     properties as an object, and `contract`, the digest of the contract file it names.
+* A **convention check** (`conventions/<rule>/<method>/<subject>.json`, one per automated method of a
+  convention and rule it is checked on, the rules that rest on the ADR the convention `applies to`):
+  * `meaning` `rule`, the convention's meaning, and `method` `<method>`, as for a check.
+  * `decision` `<component>/<adr>`: H(J(d)) of the ADR it applies to, d being the digest of the ADR as
+    a rule's meaning takes it (`null` if it names none).
+  * `subject` `<component>/<rule>`: the meaning of the rule it is checked on, computed as a rule's
+    `meaning` above. Its id is left out of the fingerprint, as a `child`'s is, so renaming the rule keeps it.
+  * `test`, each file whose `spec:` marks cite the subject or a rule under it, whatever their method;
+    `implementation`, each file that says `implements:` the subject, one of its parents or its
+    component; and `runner-input`, `runner`, `package` and `selector` as for a check. No `boundary`
+    or `contract`.
 * A **judgment** (the same file, for a `judged` method): `meaning` `rule`; `method` `<method>`,
   H(J(["judgment/1", kind, by])); `criteria` `rule`, H(J) of the list of criteria; `evidence`, each file
   its patterns match; and, for an `agent` or a `person` kind, `code`, each file that says
@@ -275,8 +286,9 @@ composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb
   with the remote's copy `refs/probata/remotes/<remote>/ledger` without the network; a write commits
   with plumbing and a compare-and-swap of the ref, then fetches, joins file by file against the
   common base and pushes fast-forward, up to 3 more times, never forced (reference §14).
-* Below `<component>/` use `methods/<rule>/<method>.json`, and
-  `composition/<rule>.json` for a parent rule; for an event, `<Machine>/<event>`
+* Below `<component>/` use `methods/<rule>/<method>.json`,
+  `composition/<rule>.json` for a parent rule, and `conventions/<rule>/<method>/<component>/<rule>.json`
+  for the check of a convention on a rule of a component; for an event, `<Machine>/<event>`
   takes the place of `<rule>`. Each document is `{"format": 1, "entries": [...]}`: any other field,
   another format or a document that is not JSON is not a ledger file, and the command that reads it fails.
   Each entry holds exactly these fields, and none other:

@@ -24,3 +24,9 @@ Feature: Checkout
     Scenario: Free over 50
       When the basket is over 50 € and the parcel is not heavy
       Then shipping is free
+
+  @lint
+  Rule: Tests of a held payment give the time
+    Applies to: hold-payments
+    When: a test proves a rule that rests on holding the buyer's payment
+    Then: it gives the time as a value and never reads the system clock

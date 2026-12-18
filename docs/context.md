@@ -4,14 +4,14 @@ Status: **normative** for schema `probata.context/0`. The key words MUST, SHOULD
 in RFC 2119.
 
 `probata context` answers one question before anyone works on some code: **which rules apply here,
-how each is proven, where it stands, and what a change would reopen.** It is meant for integrators:
+how each is proven, where it stands, which conventions they follow, and what a change would reopen.** It is meant for integrators:
 an agent's tool, an editor panel, a CI comment, a review bot. Probata installs no hooks and calls no
 agent. Integration is the integrator's: run the command, read the JSON, show or use what it says.
 
 ## Command
 
 ```text
-probata context [specs…] [--root dir] (<path>… | --component <id> | --changed [<base-rev>]) [--json]
+probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <component/rule> | --changed [<base-rev>]) [--json]
 ```
 
 Exactly one scope:
@@ -20,6 +20,7 @@ Exactly one scope:
 |---|---|
 | `<path>…` | Files or folders, relative to `--root` (or to the working directory when they are not found under it). A folder stands for the files that count under it. In scope: the component named by the file's `implements:` marks, the rules those marks and its `spec:` marks name, and every component declared in it when it is a spec file. |
 | `--component <id>` | That component. |
+| `--rule <component/rule>` | That rule alone, in its component: the rule, the decisions it rests on and the conventions that apply to it. An unknown rule is an error (exit `1`). |
 | `--changed [<base-rev>]` | The files changed in the working tree and since the merge-base of `HEAD` with `<base-rev>` (default: the upstream, else `main`), treated as `<path>…`. One `git diff --merge-base` call; two when there is no upstream. Untracked files are not listed: `git add -N` them to include them. |
 
 Specs are the spec files given as arguments (`.feature`, `probata.toml`, `<name>.toml`, `adr/*.md`), and the folders given with `--specs <dir>`
@@ -53,7 +54,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
   "schema": "probata.context/0",
   "root": "examples/shop",
   "git": true,
-  "scope": { "by": "paths", "component": null, "base": null, "files": ["src/checkout/shipping.rs"] },
+  "scope": { "by": "paths", "component": null, "rule": null, "base": null, "files": ["src/checkout/shipping.rs"] },
   "files": [
     { "file": "src/checkout/shipping.rs", "owner": "checkout", "implemented_by": ["checkout"], "cites": ["checkout/shipping-price"],
       "spec_of": [], "covered": true }
@@ -77,7 +78,8 @@ always present (`null` where stated); integrators MUST ignore fields they do not
           "proof": { "evidence": ["tests/shipping_test.rs"], "by": ["shipping_test.rs"] },
           "state": "not-verified",
           "why": "shipping_test.rs has not passed yet",
-          "source": { "file": "examples/shop/specs/checkout.feature", "line": 20 }
+          "source": { "file": "examples/shop/specs/checkout.feature", "line": 20 },
+          "conventions": []
         }
       ],
       "decisions": [],
@@ -85,6 +87,15 @@ always present (`null` where stated); integrators MUST ignore fields they do not
       "reopens": [
         { "kind": "run", "subject": "checkout/shipping-price/heavy-parcels[unit]", "rules": ["checkout/shipping-price/heavy-parcels"],
           "state": "not-verified", "because": ["src/checkout/shipping.rs"] }
+      ],
+      "conventions": [
+        { "ref": "checkout/tests-of-a-held-payment-give-the-time", "title": "Tests of a held payment give the time",
+          "applies_to": "checkout/hold-payments",
+          "properties": { "when": "a test proves a rule that rests on holding the buyer's payment",
+                          "then": "it gives the time as a value and never reads the system clock", "applies to": ["hold-payments"] },
+          "methods": ["lint"], "source": { "file": "examples/shop/specs/checkout.feature", "line": 29 }, "state": "passed",
+          "subjects": [ { "ref": "checkout/buyer-completes-purchase", "title": "Buyer completes purchase", "state": "passed" },
+                        { "ref": "checkout/refund-window", "title": "Refund window", "state": "passed" } ] }
       ]
     }
   ]
@@ -97,8 +108,9 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 |---|---|---|
 | `schema` | string | `"probata.context/0"`. |
 | `root` | string | `--root` as given. Every path below is relative to it. |
-| `scope.by` | `"paths"` \| `"component"` \| `"changed"` | The scope asked for. |
-| `scope.component` | string \| null | With `component`. |
+| `scope.by` | `"paths"` \| `"component"` \| `"rule"` \| `"changed"` | The scope asked for. |
+| `scope.component` | string \| null | With `component`, and with `rule` the rule's component. |
+| `scope.rule` | string \| null | With `rule`: the rule asked for. |
 | `scope.base` | string \| null | With `changed`: the revision compared with (`@{upstream}`, `main` or the one given). |
 | `scope.files` | [string] | The files asked about, folders expanded, sorted. Empty with `component`. |
 | `files` | [File] | One per entry of `scope.files`, sorted by `file`. |
@@ -121,13 +133,14 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | string | |
-| `in_scope_by` | [string] | Why it is here, in this order: `component`, `implements`, `spec`, `implements-rule`, `cites`, `reopens`. |
+| `in_scope_by` | [string] | Why it is here, in this order: `component`, `rule`, `implements`, `spec`, `implements-rule`, `cites`, `reopens`. |
 | `complete` | bool | `true` when it is in scope by `component`, `implements` or `spec`: `rules` holds all its rules. Otherwise `rules` holds only the rules the files touch (implements-rule, cite or reopen). |
 | `source` | {file, line} \| null | Where it is declared. |
 | `rules` | [Rule] | In spec order. |
 | `decisions` | [{ref, status, title}] | The decisions the listed rules rest on, in first-cited order; `status` and `title` are `null` when the reference is unknown. |
 | `depends_on` | [{component, rules: [{ref, title}]}] | The components it `depends on`, in declared order, with their rules' titles only: the contracts it may rely on. |
-| `reopens` | [Reopen] \| null | With `paths` or `changed`: what a change to the given files reopens in this component. `null` with `component`. |
+| `reopens` | [Reopen] \| null | With `paths` or `changed`: what a change to the given files reopens in this component. `null` with `component` and `rule`. |
+| `conventions` | [Convention] | The conventions this component owns among its listed rules, in spec order, each with `subjects`: the rules it is checked on. |
 
 ### Rule
 
@@ -143,14 +156,31 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 | `state` | `"passed"` \| `"failed"` \| `"stale"` \| `"not-verified"` \| null | As `probata status` computes it. |
 | `why` | string \| null | Why it is not passed. |
 | `source` | {file, line} | |
+| `conventions` | [Convention] | The conventions that apply to the rule (it rests on the ADR each applies to), in model order, each with `state`: the worst state of its checks on this rule. Empty for a rule that follows none. |
+
+### Convention
+
+A rule that says `Applies to: <adr>` (reference §5, *Conventions*): a rule written once for every
+rule that rests on that ADR. An agent reads them as the general norms a rule must follow, reached
+from the rule it is about to implement, never from a file.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ref`, `title` | string | The convention. |
+| `applies_to` | string | The ADR it applies to, `component/adr`. |
+| `properties` | object | Its properties as written, without `verify` and `examples`: its `when` and `then`, the text of the norm. |
+| `methods` | [string] | The methods that check it. |
+| `state` | same values as `Rule.state` | In a `Rule`: the worst state of its checks on that rule. In a `Component`: the convention's state, as `status` gives it. |
+| `source` | {file, line} | |
+| `subjects` | [{ref, title, state}] | In a `Component` only: every rule it is checked on, in model order, with the worst state of its checks on that rule. Empty when no rule rests on its ADR: it cannot pass. |
 
 ### Reopen
 
 | Field | Type | Meaning |
 |---|---|---|
 | `kind` | `"run"` | A method check's pass. Earlier versions also gave `"adequate"`, for an adequate judgement, which is now made on demand and never recorded; integrators MUST ignore a kind they do not know. |
-| `subject` | string | The check (`component/rule[method]`). |
-| `rules` | [string] | The rules it proves. |
+| `subject` | string | The check (`component/rule[method]`, or `component/rule[method]@component/rule` for a convention's check on a rule). |
+| `rules` | [string] | The rules it proves: for a convention's check, the convention and the rule it is on. A change to that rule's tests or code reopens the check in the convention's component. |
 | `state` | same values as `Rule.state` | Its state now, before the change. |
 | `because` | [string] | Which given files its fingerprint hashes, sorted. |
 
@@ -175,7 +205,9 @@ checkout
 ```
 
 Per component: the rule titles first, each with `methods · evidence · state` on one line and its key
-properties below; then `depends on <component>: <rule titles>`, `rests on <decision> (<status>):
+properties below, and one `follows "<convention>" (<ref>, <methods>): <then> · <state>` line per
+convention that applies to it; then one `convention "<title>" applies to <adr>: <subject> (<state>), …`
+line per convention it owns; then `depends on <component>: <rule titles>`, `rests on <decision> (<status>):
 <title>`, and one `if you change <files>:` block per set of causes. In it, one line per reopen:
 `<rule> [<method>] would run again`, each with where the
 item stands before the change: `passes today`, `fails today`, `stale already` or `not verified today`

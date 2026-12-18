@@ -946,5 +946,91 @@
       "src/a.rs": "// implement\u0073: settings\nfn a() {}\n",
       "tests/s.rs": "// spe\u0063: settings/settings [unit]\n#[test]\nfn settings() {}\n"
     }
+  },
+  {
+    "about": "A convention that applies to a decision, checked by its method on the one rule that rests on it: the decision and the rule it is on count beside the rule's tests and code; the rule counts by its meaning, not its reference.",
+    "entries": [
+      {
+        "fingerprint": "c1cb7495ecd070dc14be82bc15c66b99",
+        "inputs": [
+          {
+            "digest": "4d3378fd903dc363a1c936b8aa45dd59",
+            "id": "shop/hold-payments",
+            "role": "decision"
+          },
+          {
+            "digest": "661a3827dc85b136dd628e41845a376e",
+            "id": "src/hold.rs",
+            "role": "implementation"
+          },
+          {
+            "digest": "82fda4a9b64e765bc196779b0f50ebc1",
+            "id": "rule",
+            "role": "meaning"
+          },
+          {
+            "digest": "c28eaad68ab2decf1ddda8213b73a011",
+            "id": "lint",
+            "role": "method"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "run.sh",
+            "role": "runner"
+          },
+          {
+            "digest": "0600fe0f86f16cb13fb556bf2d560538",
+            "id": "shop/hold",
+            "role": "subject"
+          },
+          {
+            "digest": "8f5c097c215df4516d1d7f7afd6a668f",
+            "id": "tests/hold.rs",
+            "role": "test"
+          }
+        ],
+        "ledger": "shop/conventions/tests-give-the-time/lint/shop/hold.json"
+      },
+      {
+        "fingerprint": "be8414c625e7610ae94ee3e46346453f",
+        "inputs": [
+          {
+            "digest": "661a3827dc85b136dd628e41845a376e",
+            "id": "src/hold.rs",
+            "role": "implementation"
+          },
+          {
+            "digest": "0600fe0f86f16cb13fb556bf2d560538",
+            "id": "rule",
+            "role": "meaning"
+          },
+          {
+            "digest": "c28eaad68ab2decf1ddda8213b73a011",
+            "id": "unit",
+            "role": "method"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "run.sh",
+            "role": "runner"
+          },
+          {
+            "digest": "8f5c097c215df4516d1d7f7afd6a668f",
+            "id": "tests/hold.rs",
+            "role": "test"
+          }
+        ],
+        "ledger": "shop/methods/hold/unit.json"
+      }
+    ],
+    "name": "convention",
+    "project": {
+      "run.sh": "#!/bin/sh\n",
+      "specs/probata.toml": "[method.unit]\n\n[method.lint]\n\n[runner.unit]\npath = \"run.sh\"\n\n[runner.lint]\npath = \"run.sh\"\n",
+      "specs/shop/adr/hold-payments.md": "---\ntitle: Hold the payment\n---\nBuyers pay a stranger only when someone else holds the money.\n",
+      "specs/shop/shop.feature": "Feature: Shop\n\n  @unit\n  Scenario: Hold\n    Rests on: hold-payments\n    When a buyer pays\n    Then the payment is held until the buyer confirms\n\n  @lint\n  Scenario: Tests give the time\n    Applies to: hold-payments\n    When a test proves a rule that rests on holding payments\n    Then it gives the time and never reads the clock\n",
+      "src/hold.rs": "// implement\u0073: shop/hold\nfn hold() {}\n",
+      "tests/hold.rs": "// spe\u0063: shop/hold [unit]\n#[test]\nfn holds() {}\n"
+    }
   }
 ]

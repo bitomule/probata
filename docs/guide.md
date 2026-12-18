@@ -447,6 +447,35 @@ method tag.
 - The meaning of the decisions a rule rests on is part of what the rule means, so changing one
   reopens the rule's checks and judgments.
 
+### Conventions
+
+Some norms hold for every rule of a kind, not for one rule: here, every test of a rule that rests
+on holding the payment must give the time instead of reading the clock, or it passes on some days
+and fails on others. Write such a norm once, as a **convention**: a rule of the component that owns
+the decision, with an `Applies to:` line that names it:
+
+```gherkin
+  @lint
+  Rule: Tests of a held payment give the time
+    Applies to: hold-payments
+    When: a test proves a rule that rests on holding the buyer's payment
+    Then: it gives the time as a value and never reads the system clock
+```
+
+The convention holds for every rule that rests on `hold-payments`, its **subjects**: here
+`buyer-completes-purchase` and `refund-window`, and any rule that comes to rest on it later, in any
+component that depends on this one. Nothing names a file: the subjects come from the specs, and
+the files a check reads come from the marks, the tests that cite each subject (`spec:`) and its
+code (`implements:`).
+
+Each automated method of the convention is one check per subject, named
+`checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/refund-window`. The shop's `lint`
+method has a small runner, `tools/fake-clock`, that receives each subject with the lines of its
+test marks and its code, and fails the subject whose tests call `SystemTime::now()`. A test that
+breaks the convention fails the check on its rule, and only that one; the rule keeps its own state.
+A convention whose decision no rule rests on is a warning (`W117`) and cannot pass: it has nothing
+to check. See [boundaries](boundaries.md#conventions) for how to write one.
+
 ## Methods and runners
 
 A method says how a rule is proven, by name. `specs/probata.toml` declares the shop's methods; the
@@ -561,34 +590,43 @@ probata coverage --root examples/shop
 ```
 
 ```text
-Coverage of examples/shop (11 counted files)
+Coverage of examples/shop (14 counted files)
 
 Rules
-  checkout/buyer-completes-purchase      — no artifact cites it
-  checkout/refund-window                 — no artifact cites it
-  checkout/shipping-price                — no artifact cites it
-  checkout/shipping-price/heavy-parcels  1 artifact
-  checkout/shipping-price/free-over-50   — no artifact cites it
+  checkout/buyer-completes-purchase               — no artifact cites it
+  checkout/refund-window                          1 artifact
+  checkout/shipping-price                         — no artifact cites it
+  checkout/shipping-price/heavy-parcels           1 artifact
+  checkout/shipping-price/free-over-50            — no artifact cites it
+  checkout/tests-of-a-held-payment-give-the-time  — no artifact cites it
 
 Machines (transitions cited by event)
   checkout/Order   [pay ✓, ship ·, deliver ·, cancel ·]
 
+Conventions (checked on each rule that rests on their decision)
+  checkout/tests-of-a-held-payment-give-the-time  applies to checkout/hold-payments
+    lint on checkout/buyer-completes-purchase: no test, 2 code files: not verified
+    lint on checkout/refund-window: 1 test, 3 code files: not verified
+
 Deletion test (counted files, without specs)
-  cites a rule             3 files     42 lines
+  cites a rule             5 files     58 lines
   owned, no rule cited      1 file     28 lines
   no spec at all           2 files     15 lines   src/checkout/generated/api.rs, src/legacy/coupons.rs
-  → 18% of the lines have no spec (15 of 85)
+  → 15% of the lines have no spec (15 of 101)
 
 Exempt (left out of the test)
   BUILD.bazel
+  tools/fake-clock
 
 tests/order_test.rs:9: error[C003]: `checkout/Order/refund`: machine `checkout/Order` has no event `refund` (events: cancel, deliver, pay, ship)
 tests/shipping_test.rs:9: error[C003]: `checkout/shipping-price/fre-over-50`: component `checkout` has no rule `shipping-price/fre-over-50`
 ```
 
-Reading it: `heavy-parcels` has one test; `free-over-50` has a test, but its mark misspells the rule,
-so nothing valid cites it, and nobody proves `refund-window`. Of the order machine, only `pay` has
-a test. `order.rs` belongs to `checkout` but cites no rule. `coupons.rs` is code no spec answers
+Reading it: `heavy-parcels` and `refund-window` have one test each; `free-over-50` has a test, but
+its mark misspells the rule, so nothing valid cites it. Of the order machine, only `pay` has
+a test. The convention is checked on the two rules that rest on `hold-payments` (see
+[Conventions](#conventions)); nothing has run yet, so neither check is verified.
+`order.rs` belongs to `checkout` but cites no rule. `coupons.rs` is code no spec answers
 for: either it needs a spec or it can go. The errors make the command fail; a `C008` warning alone
 would not.
 
@@ -630,8 +668,8 @@ probata validate --list --root examples/shop
 manual   advice  checkout/buyer-completes-purchase [manual]
                  examples/shop/specs/checkout.feature:4
                  the transaction closes and the held payment reaches the seller within one day
-untested missing checkout/refund-window [unit]
-                 examples/shop/specs/checkout.feature:10
+unrun    missing checkout/refund-window [unit]
+                 tests/refund_test.rs:3
 composition missing checkout/shipping-price
                  checkout/shipping-price examples/shop/specs/checkout.feature:16
                  checkout/shipping-price/free-over-50 examples/shop/specs/checkout.feature:24
@@ -642,6 +680,18 @@ unrun    missing checkout/shipping-price/heavy-parcels [unit]
                  tests/shipping_test.rs:3
 untested missing checkout/shipping-price/free-over-50 [unit]
                  examples/shop/specs/checkout.feature:24
+test     missing checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/buyer-completes-purchase
+                 examples/shop/specs/checkout.feature:29
+                 [lint] on checkout/buyer-completes-purchase examples/shop/specs/checkout.feature:4
+                 [lint] code src/checkout/order.rs
+                 [lint] code src/checkout/shipping.rs
+test     missing checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/refund-window
+                 examples/shop/specs/checkout.feature:29
+                 [lint] on checkout/refund-window examples/shop/specs/checkout.feature:10
+                 [lint] test tests/refund_test.rs:3
+                 [lint] code src/checkout/order.rs
+                 [lint] code src/checkout/refund.rs
+                 [lint] code src/checkout/shipping.rs
 unrun    missing checkout/Order/pay [unit]
                  tests/order_test.rs:3
 untested missing checkout/Order/ship [unit]
@@ -652,18 +702,20 @@ untested missing checkout/Order/cancel [unit]
                  examples/shop/specs/checkout.toml:10
 1 parent rules to review against their children
 
-pending: 6 untested (its author writes the test), 2 linked without a runner, 0 checks to run (probata validate), 0 judgments to make (probata judge --method)
+pending: 5 untested (its author writes the test), 3 linked without a runner, 2 checks to run (probata validate), 0 judgments to make (probata judge --method)
 ```
 
 Each item has a kind, a state and what to read. Locations are lines of the `.feature` or `.toml`
 file, or of the test:
 
 - `untested`: a check no test cites with its method. Only its author can resolve it, by writing
-  the test; a validator reports it and moves on.
+  the test; a validator reports it and moves on. For a convention, a rule with neither a test nor
+  code to read, or no rule at all to check.
 - `unrun`: a test cites the check, but its method has no runner. Declare one: the shop's `unit`
   uses `bazel/test`, which needs the Bazel extension installed in the project.
 - `test`: a check with a test and a runner but no pass at its current fingerprint. `probata
-  validate` runs it.
+  validate` runs it. A convention's check says `on <rule>`: the rule it checks, whose tests and
+  code it reads.
 - `manual`: a reminder for a person. It blocks nothing and is never recorded as passed.
 - `judgment`: a check of a judgment method waiting for its judge (see "Judging what tests
   cannot" below).
@@ -675,8 +727,8 @@ reminders is left, `1` when something is pending and `2` when the specs or the l
 read; `--json` prints the same items as data.
 
 The shop's `untested` items are on purpose, and each one is the author's work: `free-over-50` has a
-test, but its mark misspells the rule (`fre-over-50`), so nothing valid cites it; `shipping-price`,
-`refund-window` and three of the order's events have no test at all.
+test, but its mark misspells the rule (`fre-over-50`), so nothing valid cites it; `shipping-price`
+and three of the order's events have no test at all.
 
 ### Running the tests
 
@@ -691,13 +743,19 @@ probata validate --root examples/shop
 ```
 
 ```text
-▶ unit / bazel-unit (3 checks)
+▶ lint / fake-clock (2 checks)
+▶ unit / bazel-unit (4 checks)
+✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/buyer-completes-purchase  no test of checkout/buyer-completes-purchase reads the system clock (0 read)
+✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/refund-window  no test of checkout/refund-window reads the system clock (1 read)
+✓ checkout/refund-window[unit]  Bazel passed: //:refund_test
 ✓ checkout/shipping-price/heavy-parcels[unit]  Bazel passed: //:shipping_test
 ✓ checkout/shipping-price/free-over-50[unit]  Bazel passed: //:shipping_test
 ✓ checkout/Order/pay[unit]  Bazel passed (cached): //:order_test
 ```
 
-After the three lines, `validate` prints the list again, without the three items that just passed.
+After those lines, `validate` prints the list again, without the items that just passed. The two
+`lint` checks are the shop's convention, run by its own small runner, `tools/fake-clock`, on each
+rule that rests on `hold-payments`.
 `validate` asks the runner to group the pending checks into
 tasks, runs each task, and writes a pass to the ledger for each check that passes. The fingerprint
 of a check covers the test files that cite it, the files that `implements:` the rule, its parent or
@@ -825,19 +883,24 @@ probata status --root examples/shop
 ```
 
 ```text
-· checkout/Order/cancel                  not verified (unit) — unit untested missing
-· checkout/Order/deliver                 not verified (unit) — unit untested missing
-· checkout/Order/ship                    not verified (unit) — unit untested missing
-· checkout/refund-window                 not verified (unit) — unit untested missing
-· checkout/shipping-price                not verified (unit, composition met, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — unit untested missing
-! checkout/buyer-completes-purchase      manual (manual) — manual manual advice
-✓ checkout/Order/pay                     passed (unit)
-✓ checkout/shipping-price/free-over-50   passed (unit)
-✓ checkout/shipping-price/heavy-parcels  passed (unit)
+· checkout/Order/cancel                           not verified (unit) — unit untested missing
+· checkout/Order/deliver                          not verified (unit) — unit untested missing
+· checkout/Order/ship                             not verified (unit) — unit untested missing
+· checkout/shipping-price                         not verified (unit, composition met, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — unit untested missing
+! checkout/buyer-completes-purchase               manual (manual) — manual manual advice
+✓ checkout/Order/pay                              passed (unit)
+✓ checkout/refund-window                          passed (unit)
+✓ checkout/shipping-price/free-over-50            passed (unit)
+✓ checkout/shipping-price/heavy-parcels           passed (unit)
+✓ checkout/tests-of-a-held-payment-give-the-time  passed (lint)
+                                                  lint on checkout/buyer-completes-purchase: passed
+                                                  lint on checkout/refund-window: passed
 1 manual checks
 
-9 rules and events: 3 passed, 0 failed, 0 stale, 5 not verified
+10 rules and events: 5 passed, 0 failed, 0 stale, 4 not verified
 ```
+
+A convention shows each of its checks below it, with the rule it is on.
 
 Each rule and each event gets one state, with what verifies it in brackets and the reason after
 the dash:
@@ -867,11 +930,13 @@ checkout
     when: the buyer confirms the item arrived as described
     then: the transaction closes and the held payment reaches the seller within one day
     rests on: "hold-payments"
+    follows "Tests of a held payment give the time" (checkout/tests-of-a-held-payment-give-the-time, lint): it gives the time as a value and never reads the system clock · passed
   Refund window
-    unit · no evidence · not verified — unit untested missing
+    unit · refund_test.rs · passed
     when: the buyer asks for a refund within 48 hours of delivery
     then: the refund is granted, because the payment has not reached the seller yet
     rests on: "hold-payments"
+    follows "Tests of a held payment give the time" (checkout/tests-of-a-held-payment-give-the-time, lint): it gives the time as a value and never reads the system clock · passed
   Shipping price
     unit · no evidence · not verified — unit untested missing
     when: a basket is checked out
@@ -884,14 +949,26 @@ checkout
     unit · shipping_test.rs · passed
     when: the basket is over 50 € and the parcel is not heavy
     then: shipping is free
+  Tests of a held payment give the time
+    lint · no evidence · passed
+    when: a test proves a rule that rests on holding the buyer's payment
+    then: it gives the time as a value and never reads the system clock
+    applies to: "hold-payments"
+  convention "Tests of a held payment give the time" applies to checkout/hold-payments: checkout/buyer-completes-purchase (passed), checkout/refund-window (passed)
   rests on checkout/hold-payments (accepted): Hold the buyer's payment until the item arrives
   if you change src/checkout/shipping.rs:
     checkout/Order/pay [unit] would run again (passes today)
+    "Refund window" [unit] would run again (passes today)
     "Free over 50" [unit] would run again (passes today)
     "Heavy parcels" [unit] would run again (passes today)
+    "Tests of a held payment give the time" [lint] on checkout/buyer-completes-purchase would run again (passes today)
+    "Tests of a held payment give the time" [lint] on checkout/refund-window would run again (passes today)
 ```
 
-`--json` prints the same as data (`probata.context/0`, see [context](context.md)).
+Each rule lists the conventions it follows (`follows …`), with their text and the state of their
+checks on it, and the component lists the conventions it owns with the rules they are checked on.
+`probata context --rule checkout/refund-window` gives that rule alone. `--json` prints the same as
+data (`probata.context/0`, see [context](context.md)).
 
 ### Staleness
 
@@ -901,23 +978,43 @@ Change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs`, which `impl
 probata validate --list --root examples/shop
 ```
 
-The checks of `heavy-parcels`, `free-over-50` and `Order/pay` are `test stale` again and need
-a run, because every pass belongs to the old fingerprint and no longer counts:
+Every check that rests on that file is `test stale` again and needs a run, because every pass
+belongs to the old fingerprint and no longer counts: the tests of `refund-window`,
+`heavy-parcels`, `free-over-50` and `Order/pay`, and the convention's checks on both rules it
+covers, whose code includes the component's files:
 
 ```text
+test     stale   checkout/refund-window [unit]
+                 tests/refund_test.rs:3
 test     stale   checkout/shipping-price/heavy-parcels [unit]
                  tests/shipping_test.rs:3
 test     stale   checkout/shipping-price/free-over-50 [unit]
                  tests/shipping_test.rs:9
+test     stale   checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/buyer-completes-purchase
+                 examples/shop/specs/checkout.feature:29
+                 [lint] on checkout/buyer-completes-purchase examples/shop/specs/checkout.feature:4
+                 [lint] code src/checkout/order.rs
+                 [lint] code src/checkout/shipping.rs
+test     stale   checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/refund-window
+                 examples/shop/specs/checkout.feature:29
+                 [lint] on checkout/refund-window examples/shop/specs/checkout.feature:10
+                 [lint] test tests/refund_test.rs:3
+                 [lint] code src/checkout/order.rs
+                 [lint] code src/checkout/refund.rs
+                 [lint] code src/checkout/shipping.rs
 test     stale   checkout/Order/pay [unit]
                  tests/order_test.rs:3
 ```
 
-`probata validate` runs the checks again; the order test passes, the shipping tests fail, and nothing
-is written for them:
+`probata validate` runs the checks again; the order and refund tests pass, the shipping tests fail
+and nothing is written for them, and the convention holds:
 
 ```text
-▶ unit / bazel-unit (3 checks)
+▶ lint / fake-clock (2 checks)
+▶ unit / bazel-unit (4 checks)
+✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/buyer-completes-purchase  no test of checkout/buyer-completes-purchase reads the system clock (0 read)
+✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/refund-window  no test of checkout/refund-window reads the system clock (1 read)
+✓ checkout/refund-window[unit]  Bazel passed (cached): //:refund_test
 ✗ checkout/shipping-price/heavy-parcels[unit]  //:shipping_test (FAILED)
 ✗ checkout/shipping-price/free-over-50[unit]  //:shipping_test (FAILED)
 ✓ checkout/Order/pay[unit]  Bazel passed (cached): //:order_test
@@ -931,7 +1028,9 @@ that item rests on:
 
 - a check's pass: the tests that cite it, the files that `implements:` the rule, its parent or its
   component, the runner and the meaning of the rule or event;
-- a composition judgement: the contracts of the parent and of its direct children.
+- a composition judgement: the contracts of the parent and of its direct children;
+- a convention's check on a rule: the convention, its ADR, the rule it is on, that rule's tests and
+  code, and the runner.
 
 So a change re-opens only the items that rest on it. Above, the code changed but neither the rule
 nor the tests did: only the checks must run again. Changing one component re-opens only that
@@ -948,6 +1047,8 @@ The ledger is a few small files, one per check and per judgement:
 checkout/methods/heavy-parcels/unit.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 checkout/methods/Order/pay/unit.json       {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 checkout/composition/shipping-price.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
+checkout/conventions/tests-of-a-held-payment-give-the-time/lint/checkout/refund-window.json
+                                           {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 ```
 
 The files hold fingerprints only: no dates, no names, no free text. Each keeps its last 64

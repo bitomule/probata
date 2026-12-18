@@ -75,7 +75,7 @@ pub fn rename(model: &Model, specs: &[PathBuf], root: &Path, files: &[String], f
     let mut report = Report { from: from.into(), to: to.clone(), ..Default::default() };
     let mut moves = vec![];
     if to != from {
-        moves = ledger_moves(root, from, &to)?;
+        moves = ledger_moves(model, root, from, &to)?;
         for spec in specs {
             let text = writes.read(spec)?;
             let here = component_of(model, spec);
@@ -215,17 +215,29 @@ fn rewrite_marks(text: &str, from: &str, to: &str) -> String {
 
 /// The ledger files of the rule and of its children, each with where it goes: below the ledger of
 /// the source's component and of the destination's, which differ when the rule moves between
-/// components. Refused, before anything is written, when any destination already exists.
-fn ledger_moves(root: &Path, from: &str, to: &str) -> Result<Vec<(String, String)>, String> {
+/// components; and the checks every convention keeps on the rule and its children. Refused, before
+/// anything is written, when any destination already exists.
+fn ledger_moves(model: &Model, root: &Path, from: &str, to: &str) -> Result<Vec<(String, String)>, String> {
     let store = crate::ledger::store::open(root)?;
     let (from_comp, old) = from.split_once('/').expect("component/rule");
     let (to_comp, new) = to.split_once('/').ok_or_else(|| format!("`{to}` is not a rule reference"))?;
     let mut moves = vec![];
-    for kind in ["methods", "composition"] {
+    for kind in ["methods", "composition", "conventions"] {
         for (a, b) in [(old.to_string(), new.to_string()), (format!("{old}.json"), format!("{new}.json"))] {
             let (src, dst) = (format!("{from_comp}/{kind}/{a}"), format!("{to_comp}/{kind}/{b}"));
             if store.exists(&src)? {
                 moves.push((src, dst));
+            }
+        }
+    }
+    // A convention's check on the rule is kept under the convention, named by the rule.
+    for (c, r) in crate::conventions::all(model) {
+        for method in r.methods().into_iter().flatten() {
+            for (a, b) in [(from.to_string(), to.to_string()), (format!("{from}.json"), format!("{to}.json"))] {
+                let (src, dst) = (format!("{}/conventions/{}/{method}/{a}", c.id, r.id), format!("{}/conventions/{}/{method}/{b}", c.id, r.id));
+                if store.exists(&src)? && !moves.iter().any(|(s, _)| *s == src) {
+                    moves.push((src, dst));
+                }
             }
         }
     }

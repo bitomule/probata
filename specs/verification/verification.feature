@@ -90,3 +90,25 @@ Feature: Verification
     Scenario: A controlled change reopens only what it touches
       When One thing changes after every check, composition review and judgment was recorded
       Then Changed production code reopens its rules' checks; a changed test file reopens the checks of every rule whose tests it holds; a changed child reopens its own check and its parent's review, not its siblings; a comment in a spec or a file nothing rests on reopens nothing; a changed asset reopens the rules that name it; a lost mark leaves its check untested; and validating again right after recording reopens nothing.
+
+  Rule: A convention is checked on every rule that follows it
+
+    @unit
+    Scenario: One check per method and rule that follows it
+      When A convention has automated methods and rules rest on its ADR
+      Then Each method is one check on each of those rules, named `<convention>[<method>]@<rule>` and recorded in the ledger of the convention's component at `conventions/<convention>/<method>/<rule>.json`. Its fingerprint rests on the convention, its ADR, the rule it is on, the tests that cite that rule, its `implements:` code and the runner, so a change to one rule's tests reopens only the checks on that rule, and renaming that rule keeps its results.
+
+    @unit @cli
+    Scenario: A convention passes with the tests that follow it and fails with one that breaks it
+      When The runner of a convention's method checks each rule's tests and code
+      Then The convention passes once every check on every rule passes. A test that breaks it fails the check on its rule only, and the convention with it, while the rule keeps its own state.
+
+    @unit @cli
+    Scenario: A convention without subjects cannot pass
+      When No rule rests on the ADR a convention applies to
+      Then `check` warns W117, naming the convention and the ADR. Each automated method of the convention is an `untested` item that says no rule rests on that ADR, nothing runs, and the convention is not verified.
+
+    @unit @cli
+    Scenario: Validate, status and coverage show each convention check
+      When A project has a convention
+      Then `validate` lists each pending check with the rule it is on (`on`), what it reads (the convention, the rule, each test mark and the code) and its state; `status` gives the convention a row with each check, its rule and its state (`checks`); and `coverage` lists every convention with each check, the tests and code it reads and its state.
