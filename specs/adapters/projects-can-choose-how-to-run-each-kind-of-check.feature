@@ -16,7 +16,7 @@ Feature: Projects can choose how to run each kind of check
     @cli
     Scenario: Reject incomplete discovery
       When The query fails, a linked file has no eligible test, or a target changes after resolution
-      Then Refuse the request before running tests. Explicit target mappings continue to work without a query.
+      Then Refuse the request before running tests. Explicit target mappings resolve without a query.
 
     @cli
     Scenario: Require a complete mapping
@@ -27,6 +27,16 @@ Feature: Projects can choose how to run each kind of check
     Scenario: Batch overlapping targets
       When Many checks share Bazel targets
       Then Run the union once. Credit a check only when every required target has a passing summary. Isolate unrelated failures on a reported test failure.
+
+    @cli
+    Scenario: Reuse unchanged targets
+      When A target's fingerprint, from its rule, its sources and everything it depends on, equals the one recorded with a pass
+      Then Credit it from the record and run only the targets whose fingerprint changed, which includes the dependents of a changed package. Never record a target from a refused or failing report.
+
+    @cli
+    Scenario: Run shared targets once
+      When Several checks or methods require the same target
+      Then Run it once. Later requests find its pass recorded at the same fingerprint.
 
     @cli
     Scenario: Reject uncertain builds
