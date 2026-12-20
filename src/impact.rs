@@ -3,7 +3,7 @@
 //! The private discriminator cannot be a method (method names are kebab-case).
 use crate::coverage::Mark;
 use crate::model::Model;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const IMPLEMENTATION: &str = "@implements";
 pub type Index = BTreeMap<String, BTreeSet<String>>;
@@ -57,6 +57,31 @@ pub fn scan(file: &str, text: &str) -> Vec<Mark> {
         }
     }
     links
+}
+
+/// What a mark binds: its file, or the section of a Markdown file it sits in
+/// (`docs/design.md#States > Closing`). A mark before the first heading binds the file.
+pub fn bound(root: &std::path::Path, m: &Mark, texts: &mut HashMap<String, String>) -> String {
+    if !crate::sections::is_markdown(&m.file) {
+        return m.file.clone();
+    }
+    let text = texts.entry(m.file.clone()).or_insert_with(|| {
+        crate::folder::read(root, &m.file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+    });
+    bound_in(&m.file, text, m.line)
+}
+
+/// `bound` for a mark on `line` of `file`, whose text is `text`.
+pub fn bound_in(file: &str, text: &str, line: u32) -> String {
+    match crate::sections::is_markdown(file).then(|| crate::sections::of_line(text, line)).flatten() {
+        Some(section) => crate::sections::join(file, &section),
+        None => file.to_string(),
+    }
+}
+
+/// Whether `file` is bound by an entry of `bound`: whole, or through one of its sections.
+pub fn binds(bound: &BTreeSet<String>, file: &str) -> bool {
+    bound.contains(file) || bound.iter().any(|b| crate::sections::split(b).0 == file)
 }
 
 pub fn resolve(model: &Model, m: &Mark) -> Result<(), String> {

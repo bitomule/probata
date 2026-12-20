@@ -40,7 +40,7 @@ by spaces. Every reference must exist in the loaded project.
 
 A component name applies to all of its rules. A parent applies to itself and
 its descendants. Repeated links are combined. This is a whole-file association,
-even if the comment is near a function. Use the same comment style as test
+even if the comment is near a function: no language is parsed. Use the same comment style as test
 marks. The scanner recognises comment prefixes, without parsing the host
 language. A file belongs to the component its marks name; two components in one file is error `C002`. Exempt files are ignored. Binary files, specs, files over 4 MiB and
 ignored files do not supply comment links. List files that cannot carry a comment
@@ -61,6 +61,23 @@ Validation lists missing links, methods without runners and outstanding checks.
 Run `validate` without `--list` only in a trusted checkout. It executes project tools. Passing tests
 make a rule pass; whether they really check it is an adequate review a validator makes on demand,
 which records nothing. A parent has a separate composition review of its direct children. Reviewers should read the validation skill.
+
+## Marks by section in Markdown
+
+In a Markdown file, a mark under a heading binds only that section: the text from the heading to the
+next heading of the same level or a higher one, with its subsections.
+
+```markdown
+## Closing
+
+<!-- implements: orders/cancel-before-dispatch -->
+```
+
+The section is named by the titles of its headings, as `docs/design.md#States > Closing`, in
+`context`, `coverage` and the reasons a check reopens. Only `#` headings count, and a line inside a
+fenced code block is never a heading. A mark before the first heading binds the whole file. Editing
+another section of the document reopens nothing. A document of more than 500 lines whose marks all
+bind it whole is warned (`W118`).
 
 ## What changes a result
 

@@ -20,6 +20,9 @@ pub struct Loc {
 pub struct Judging {
     pub kind: String,
     pub by: String,
+    /// A file, relative to the root, with what the judge is told to do: its content is part of the
+    /// fingerprint of every judgment of the method.
+    pub instructions: Option<String>,
 }
 
 impl Judging {
@@ -256,20 +259,21 @@ impl<'a> Builder<'a> {
     }
 
     /// A verification method: `uses` a package's capability, or `judged` by an agent or a person.
-    pub(crate) fn method(&mut self, name: &str, uses: Option<&str>, judged: Option<&str>, by: Option<&str>, line: u32) {
+    pub(crate) fn method(&mut self, name: &str, uses: Option<&str>, judged: Option<&str>, by: Option<&str>, instructions: Option<&str>, line: u32) {
         let judging = match (judged, by) {
-            (Some(k @ ("capture" | "video")), None | Some("agent" | "person")) => Some(Judging { kind: k.into(), by: by.unwrap_or("agent").into() }),
-            (Some(k @ ("agent" | "person")), None) => Some(Judging { kind: k.into(), by: k.into() }),
+            (Some(k @ ("capture" | "video")), None | Some("agent" | "person")) => Some(Judging { kind: k.into(), by: by.unwrap_or("agent").into(), instructions: None }),
+            (Some(k @ ("agent" | "person")), None) => Some(Judging { kind: k.into(), by: k.into(), instructions: None }),
             _ => None,
         };
+        let judging = judging.map(|j| Judging { instructions: instructions.map(Into::into), ..j });
         let binding = uses.filter(|u| u.split('/').count() == 2 && u.split('/').all(is_kebab));
         let ok = is_kebab(name)
             && !matches!(name, "true" | "false")
-            && ((uses.is_none() && judged.is_none() && by.is_none())
-                || (uses.is_some() && binding.is_some() && name != "manual" && judged.is_none() && by.is_none())
+            && ((uses.is_none() && judged.is_none() && by.is_none() && instructions.is_none())
+                || (uses.is_some() && binding.is_some() && name != "manual" && judged.is_none() && by.is_none() && instructions.is_none())
                 || (judged.is_some() && judging.is_some() && name != "manual" && uses.is_none()));
         if !ok {
-            return self.err(Pos { line, col: 1 }, "P119", format!("method `{name}`: declare a verification method with a kebab-case name and optionally `uses = \"<package>/<capability>\"`, or `judged = \"capture\" | \"video\"` with `by = \"agent\" | \"person\"`, or `judged = \"agent\" | \"person\"` (`manual` takes none)"));
+            return self.err(Pos { line, col: 1 }, "P119", format!("method `{name}`: declare a verification method with a kebab-case name and optionally `uses = \"<package>/<capability>\"`, or `judged = \"capture\" | \"video\"` with `by = \"agent\" | \"person\"`, or `judged = \"agent\" | \"person\"`, any of them with an optional `instructions = \"<file>\"` (`manual` takes none)"));
         }
         if let Some(first) = self.model.methods.get(name) {
             let message = format!("method `{name}` already declared at {}:{}", first.file, first.line);

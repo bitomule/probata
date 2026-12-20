@@ -283,6 +283,7 @@ fn by_hand(reference: &str, kind: &str) -> crate::verify::JudgeArgs {
         method: look.then(|| "look".into()),
         by: look.then(|| "person".into()),
         on: None,
+        model: None,
     }
 }
 
@@ -412,6 +413,7 @@ fn a_verdict_is_not_recorded_over_specs_that_are_not_the_ones_on_disk() {
         method: None,
         by: None,
         on: None,
+        model: None,
     };
     let proposed = read(&Source::Proposed { base: &Source::Folder, files: &proposal }, &specs, &root).unwrap();
     std::fs::write(root.join("specs/billing.feature"), BILLING.replace("sin excepciones", "con excepciones")).unwrap();

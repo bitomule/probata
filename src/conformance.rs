@@ -52,7 +52,7 @@ fn entries(case: &Value) -> Vec<Value> {
     for (c, reference) in &units {
         if let Some(evaluation) = verify::evaluation(&cx, c, reference).unwrap() {
             for (file, fingerprint) in evaluation.fingerprints() {
-                let passed = JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.to_string(), verdict: "met".into(), evidence: vec![], inputs: vec![] }] };
+                let passed = JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.to_string(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] };
                 ledger::write_entry(file, &passed).unwrap();
             }
         }

@@ -692,6 +692,13 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             ji.add("meaning", "rule", meaning.clone());
             ji.add("method", method, digest(json!(["judgment/1", j.kind, j.by])));
             ji.add("criteria", "rule", digest(json!(criteria)));
+            if let Some(path) = &j.instructions {
+                let h = cx.file_hash(path);
+                if h == MISSING && missing.is_none() {
+                    missing = Some(format!("instructions `{path}` of method `{method}` are missing or unreadable"));
+                }
+                ji.add("instructions", path.clone(), h);
+            }
             for (f, h) in &files {
                 ji.add("evidence", f.clone(), h.clone());
             }
@@ -1002,6 +1009,7 @@ fn record(c: &Check, verdict: &str, evidence: Vec<String>) -> Result<(), String>
             verdict: verdict.into(),
             evidence,
             inputs: c.fingerprint_inputs.clone(),
+            model: None,
         },
     );
     ledger::write_entry(&c.path, &entry)

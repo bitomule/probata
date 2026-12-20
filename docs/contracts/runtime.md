@@ -228,9 +228,12 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
     component; and `runner-input`, `runner`, `package` and `selector` as for a check. No `boundary`
     or `contract`.
 * A **judgment** (the same file, for a `judged` method): `meaning` `rule`; `method` `<method>`,
-  H(J(["judgment/1", kind, by])); `criteria` `rule`, H(J) of the list of criteria; `evidence`, each file
+  H(J(["judgment/1", kind, by])); `criteria` `rule`, H(J) of the list of criteria; `instructions` `<path>`, the digest of the file the method's `instructions` names (only when it names one); `evidence`, each file
   its patterns match; and, for an `agent` or a `person` kind, `code`, each file that says
-  `implements:` the unit, one of its parents or its component.
+  `implements:` the unit, one of its parents or its component. A mark in a Markdown file under a heading binds that section: the input
+  is `<file>#<titles of its headings joined by " > ">` and its digest is that of the section text, from its
+  heading to the next heading of the same level or a higher one, with the references of marks left out.
+  A mark before the first heading binds the file.
 * An **adequate** review, made on demand and never recorded: `meaning` `rule`; `selection` `<method>` for each
   automated method, H(J([path, config, digest of the executable])) with `inputs`, `selectors`, `timeout` and
   `hang` left out of the config, or H(J([uses, run, config])) for a package, `config` as above; and its tests. For each automated
