@@ -72,6 +72,13 @@ class SuperviseTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
         self.started = []
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        records, fingerprints = bazel.RECORDS, bazel.fingerprints
+        bazel.RECORDS = Path(scratch.name) / "records.json"
+        bazel.fingerprints = lambda command, targets, flags: {t: t for t in targets}
+        self.addCleanup(setattr, bazel, "RECORDS", records)
+        self.addCleanup(setattr, bazel, "fingerprints", fingerprints)
 
     def run_with(self, t, events, exit_at, code=0, stubborn=False, **kw):
         def popen(argv, **_):
@@ -152,6 +159,7 @@ class SuperviseTests(unittest.TestCase):
             third = self.run_with(task({"c/three[cli]": ["//:a", "//:c"]}), [(3, summary("//:c")), (4, finished())], exit_at=4, pass_dir=pass_dir)
             self.assertTrue(third[0]["passed"])
             self.assertEqual(self.started[-1][-1:], ["//:c"], "only the target the pass lacked ran")
+            bazel.RECORDS.unlink(missing_ok=True)
             self.run_with(task({"c/one[unit]": ["//:a"]}), [(5, summary("//:a")), (6, finished())], exit_at=6, pass_dir=str(Path(tmp) / "next"))
             self.assertEqual(self.started[-1][-1:], ["//:a"], "a new pass runs it again")
 
