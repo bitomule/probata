@@ -184,8 +184,7 @@ class Corpus(unittest.TestCase):
         self.cli(0, "validate")
         self.assertEqual(self.runs(), [])
         self.cli(0, "validate", "--all")
-        self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test",
-                                       "//tests:shipping_test"])
+        self.assertEqual(self.runs(), [])
         # Delivery is allowed: validate finds nothing left, and the work is committed without any
         # ledger file: the results stay valid in the commit.
         self.cli(0, "validate", "--list")

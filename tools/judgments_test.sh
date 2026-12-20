@@ -243,7 +243,7 @@ class ProjectMethods(unittest.TestCase):
         (self.root / "orchard.feature").write_text(ORCHARD)
         (self.root / "probata.toml").write_text('[method.banana]\n\n[method.kiwi]\njudged = "person"\n\n[method.unit]\n')
         (self.root / "src").mkdir()
-        (self.root / "src" / "orchard.py").write_text("# " + "implements: orchard\nripe = True\n")
+        (self.root / "src" / "orchard.py").write_text("# " + "implements: orchard/ripe-fruit-is-sold-first\nripe = True\n")
         (self.root / "orchard_test.py").write_text("# " + "spe" + "c: orchard/ripe-fruit-is-sold-first [unit]\n")
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)

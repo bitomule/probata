@@ -9,6 +9,12 @@ import subprocess
 import sys
 
 args = sys.argv[1:]
+if args and args[0] == "query":
+    labels = json.loads(Path("tests/targets.json").read_text())
+    rules = "".join(f'<rule class="py_test" name="{label}"><rule-input name="//{path.rsplit("/", 1)[0]}:{path.rsplit("/", 1)[1]}"/></rule>'
+                    for label, path in sorted(labels.items()))
+    print(f'<?xml version="1.0"?><query version="2">{rules}</query>')
+    sys.exit(0)
 if not args or args[0] != "test":
     sys.exit(f"tools/bazel only runs tests, got {args}")
 report = Path(next(a.split("=", 1)[1] for a in args if a.startswith("--build_event_json_file=")))
