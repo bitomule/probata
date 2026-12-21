@@ -107,6 +107,13 @@ class SuperviseTests(unittest.TestCase):
             self.run_with(task({"c/r[unit]": ["//:a"]}), [(0, {"id": {"started": {}}})], exit_at=None, limit=5, stubborn=True)
         self.assertEqual(self.bazel.signals, [signal.SIGINT, signal.SIGKILL])
 
+    def test_the_first_event_listing_the_end_among_its_children_is_not_the_end(self):
+        started = {"id": {"started": {}}, "children": [{"buildFinished": {}}]}
+        events = [(100, started), (400, summary("//:a")), (401, finished())]
+        results = self.run_with(task({"c/r[unit]": ["//:a"]}), events, exit_at=401)
+        self.assertEqual([r["passed"] for r in results], [True])
+        self.assertEqual(self.bazel.signals, [])
+
     def test_an_end_without_exit_is_cut(self):
         events = [(1, summary("//:a")), (2, finished())]
         with self.assertRaisesRegex(ValueError, "reported its end but did not exit"):
