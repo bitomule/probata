@@ -22,6 +22,21 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 | `composition` | Read the parent and all direct child contracts. Identify any missing promise. A green child test alone cannot establish composition. |
 | `manual` | Relay the reminder and its acceptance condition to the person. No verdict or ledger entry is required. Report it even when validation is clean. |
 
+## Size-limit errors
+
+`probata check` fails, it does not warn, when a component is too large to validate on its own. Validation never fixes them (you change no spec, code or test): report each to the author with the fix. Do not record a verdict for a rule a size error blocks.
+
+| Code | What it means | Fix to report |
+| --- | --- | --- |
+| `P150` | A component has more than 100 files that say `implements:` it or one of its rules. | Split it by Bazel package or module: group its rules, move each group to a component of its own with its `implements:` marks and its ADRs. See "Split a component the lint rejects" in `skills/probata-authoring/SKILL.md`. |
+| `P151` | A file implements or tests more than 3 components. | Give the file one owner or split it. A runner, `inputs`, `selectors` or package declared in `probata.toml` does not count. Do not add a global list: declare the tool on its method. |
+| `P152` | A rule is judged by an agent or a person and no file says `implements:` it, on it or on a parent. Without it the judge would read the whole component. | Mark the files the judge must read with `implements: <component/rule>`. A judgment with no concrete evidence is an error, not a pass. |
+| `W118` | A Markdown document over 500 lines binds whole, because its marks sit before the first heading. | Move each mark under the heading of its section so an edit reopens only that section's rules. |
+
+What the lint cannot see, you can: a judgment whose `read` list is much larger than its rule (hundreds of files for one sentence) will clash with every other pull request. Report it, with the count, even when the lint is silent. And when the rule is checked by a script, say it should be a test.
+
+A rule checked with Bazel (`bazel/test`) is fingerprinted by the files that mark it, the files of its test and its command, and the result is recorded per test target. After a rebase, run `probata validate` once: only the targets whose code changed run again. A result that expired without a change to those files is a finding: report the file that reopened it.
+
 ## Run pending tests
 
 `probata validate` runs the pending checks itself; when some are left, run it once more for the selected scope and wait for completion. Runners may batch checks. Use `probata validate --all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
