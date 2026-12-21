@@ -37,9 +37,37 @@ Commands take `[paths…] --root <dir>`; pass the same ones to each when the spe
 | `W110` | A rule rests on a superseded ADR. | Rest on its successor, and check the rule still holds. |
 | `W115` | A tag is a typo away from a declared method. | Fix the tag; it was not read as a method. |
 | `W116` | A description key is a typo away from `Rests on`, `Criteria` and the like. | Fix the key; it was read as prose. |
+| `P150` | A component has more than 100 files that say `implements:` it. | Split it by Bazel package or module (below). |
+| `P151` | A file implements or tests more than 3 components. | Give the file one owner, or split the file. A method's runner, inputs, selectors and package belong in `probata.toml`, where they do not count. |
+| `P152` | A rule is judged by an agent or a person and no file says `implements:` it, on it or on a parent rule. | Put `implements: <component/rule>` on the files the judge must read, so it reads those and not the whole component. |
+| `W118` | A Markdown document of more than 500 lines binds whole. | Put each `implements:` mark under the heading of the section it implements. |
 | `C003` | A `spec:` mark names no component, rule or event. | Fix the reference. After moving or retitling a rule, use `probata rename` so marks and ledger follow. |
 | `C008` | A mark has a character no reference has (`checkout/shipping_price`). | Use letters, digits, `-` and `/`; the mark was not read. |
 | `C011` | An `implements:` names no component or rule. | Name a declared component or `component/rule`. |
+
+## Size rules: keep a component small
+
+A component is the unit that reopens: any change to a file it rests on reopens its rules, tests and judgments. An oversized component, or one that reads files shared with many others, makes unrelated changes reopen the same results and slows every review. Eight rules keep it small.
+
+1. **A component is a piece that changes on its own: at most 100 files that say `implements:` it** (`P150`). Split a larger one by Bazel package or module. *Why*: a catch-all component reopens on almost every change.
+2. **A file is an input of at most 3 components** (`P151`). What is truly global (tool versions, the lock file) is declared once in `probata.toml` as part of a method (runner, `inputs`, `selectors`, package) and does not count. *Why*: each shared input reopens every component that reads it.
+3. **A rule checked with Bazel fingerprints only what it owns**: the files that say `implements:` it, the files of its test and the command. Never everything the code uses. *Why*: Bazel already knows what a test depends on; the rule only needs to know what it is about.
+4. **Choose a deterministic test over a judgment.** If a script can check a rule, write it as a test (a Bazel target, a command) and keep the judgment for what only a reader can decide. A judgment reads its own document and its table of exceptions, and `implements:` marks exactly those files (`P152`). *Why*: a test gives the same answer every run and costs no reviewer; a judgment is slower, varies with the reader and reopens whenever a file it reads changes.
+5. **No catch-all component.** Code with no rule is covered by the project's tests, one Bazel target at a time, never by a component named "the rest".
+6. **A Bazel test target appears once**, even when several rules use it: list it once in `probata.toml` and let each rule cite it. *Why*: a target repeated in several components reopens once per component.
+7. **Do not write "all the tests" as a rule.** The Bazel extension records one result per test target with the fingerprint Bazel computes for it and its dependencies; after a rebase only the targets whose code changed run again. *Why*: a single "all tests" result expires on every rebase.
+8. **Split a component the lint rejects** with the steps below.
+
+### Split a component the lint rejects
+
+1. Read which limit it passes (`P150`, `P151`) and `probata coverage --json` for the files that mark it.
+2. Group its rules by Bazel package (or module when a package is large): one group per thing that changes together.
+3. Move each group's `.feature` files to a new component folder, with its own `<name>.toml`, and its ADRs with the rules that rest on them (never edit an ADR: move it whole).
+4. Move the `implements:` marks to the new component and update the `spec:` marks of the tests to the new references (`C003` lists any you missed).
+5. Add `depends` only for what a rule cites (`W106` reports an unused one).
+6. Run `probata check`, then `probata validate --list`, and hand both to a validator.
+
+Worked example: a `reads` component that owned 60 files and whose judgment watched 213. Split by behaviour into one component with five features (`budget`, `events`, `no-card`, `rate-limit`, `status-line`); only the 33 files that say `implements: reads` mark it, each rule's test is named once as a Bazel target in `probata.toml`, and its ADRs sit beside the features.
 
 ## What an edit reopens
 
