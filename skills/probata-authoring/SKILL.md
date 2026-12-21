@@ -47,15 +47,15 @@ Commands take `[paths…] --root <dir>`; pass the same ones to each when the spe
 
 ## Size rules: keep a component small
 
-A component is the unit that reopens: any change to a file it rests on reopens its rules, tests and judgments, so a pull request that touches it competes with every other one that does. The numbers come from a real project, Alondra, over one week (74 merged pull requests, 11 to 18 December 2026): in 291 pairs of pull requests with no code in common, both reopened the same result, because they shared a component. Eight rules follow, each with what it measured.
+A component is the unit that reopens: any change to a file it rests on reopens its rules, tests and judgments. An oversized component, or one that reads files shared with many others, makes unrelated changes reopen the same results and slows every review. Eight rules keep it small.
 
-1. **A component is a piece that changes on its own: at most 100 files that say `implements:` it** (`P150`). Split a larger one by Bazel package or module. *Why*: one catch-all component owned 70 % of the repository (5,749 files) and was in 287 of the 291 clashes.
-2. **A file is an input of at most 3 components** (`P151`). What is truly global (tool versions, the lock file) is declared once in `probata.toml` as part of a method (runner, `inputs`, `selectors`, package) and does not count. *Why*: monorepo build tools keep global inputs few for the same reason: each one invalidates everything.
-3. **A rule checked with Bazel fingerprints only what it owns**: the files that say `implements:` it, the files of its test and the command. Never everything the code uses. *Why*: fingerprinting everything the code uses left 231 of the 291 clashes; only what it owns, 85 per Bazel package and 34 per module.
-4. **What a script can check is a test, not a judgment.** A judgment reads its own document and its table of exceptions, and `implements:` marks exactly those files (`P152`). *Why*: one inventory component owned 4 files and its judgment watched 1,035 (192 clashes); another owned 5 and watched 752 (97 clashes). The script became a Bazel test; the judgment kept the document.
+1. **A component is a piece that changes on its own: at most 100 files that say `implements:` it** (`P150`). Split a larger one by Bazel package or module. *Why*: a catch-all component reopens on almost every change.
+2. **A file is an input of at most 3 components** (`P151`). What is truly global (tool versions, the lock file) is declared once in `probata.toml` as part of a method (runner, `inputs`, `selectors`, package) and does not count. *Why*: each shared input reopens every component that reads it.
+3. **A rule checked with Bazel fingerprints only what it owns**: the files that say `implements:` it, the files of its test and the command. Never everything the code uses. *Why*: Bazel already knows what a test depends on; the rule only needs to know what it is about.
+4. **Choose a deterministic test over a judgment.** If a script can check a rule, write it as a test (a Bazel target, a command) and keep the judgment for what only a reader can decide. A judgment reads its own document and its table of exceptions, and `implements:` marks exactly those files (`P152`). *Why*: a test gives the same answer every run and costs no reviewer; a judgment is slower, varies with the reader and reopens whenever a file it reads changes.
 5. **No catch-all component.** Code with no rule is covered by the project's tests, one Bazel target at a time, never by a component named "the rest".
-6. **A Bazel test target appears once**, even when several rules use it: list it once in `probata.toml` and let each rule cite it. *Why*: the same suite was repeated in up to 14 components, so one change could reopen it 14 times.
-7. **Do not write "all the tests" as a rule.** The Bazel extension records one result per test target with the fingerprint Bazel computes for it and its dependencies; after a rebase only the targets whose code changed run again. *Why*: a single "all tests" result expired on every rebase of the 74 pull requests; 68 of them rewrote it.
+6. **A Bazel test target appears once**, even when several rules use it: list it once in `probata.toml` and let each rule cite it. *Why*: a target repeated in several components reopens once per component.
+7. **Do not write "all the tests" as a rule.** The Bazel extension records one result per test target with the fingerprint Bazel computes for it and its dependencies; after a rebase only the targets whose code changed run again. *Why*: a single "all tests" result expires on every rebase.
 8. **Split a component the lint rejects** with the steps below.
 
 ### Split a component the lint rejects
@@ -67,7 +67,7 @@ A component is the unit that reopens: any change to a file it rests on reopens i
 5. Add `depends` only for what a rule cites (`W106` reports an unused one).
 6. Run `probata check`, then `probata validate --list`, and hand both to a validator.
 
-Worked example, `github-reads` in Alondra. Before: one boundary that owned 60 files and whose fingerprint watched 213, with 5 test suites (one Bazel target each). After: one component with five features, each a behaviour of its own (`budget`, `events`, `no-card`, `rate-limit`, `status-line`), 33 files that say `implements: github-reads` (well under 100), each rule's test named once as a Bazel target in `probata.toml`, and its two ADRs beside the features.
+Worked example: a `reads` component that owned 60 files and whose judgment watched 213. Split by behaviour into one component with five features (`budget`, `events`, `no-card`, `rate-limit`, `status-line`); only the 33 files that say `implements: reads` mark it, each rule's test is named once as a Bazel target in `probata.toml`, and its ADRs sit beside the features.
 
 ## What an edit reopens
 
