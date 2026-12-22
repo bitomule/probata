@@ -93,7 +93,8 @@ impl Inputs {
             .map(|((role, id), digest)| (role.as_str(), if role == "child" || role == "subject" { "" } else { id.as_str() }, digest.as_str()))
             .collect();
         canonical.sort();
-        crate::methods::digest(serde_json::json!(canonical))
+        // The text `canonical::json` writes of a list of lists of strings.
+        crate::methods::digest_of(&serde_json::to_string(&canonical).unwrap())
     }
 }
 
@@ -149,14 +150,23 @@ pub(crate) fn holds(files: &std::collections::BTreeMap<String, String>, path: &P
 
 /// The text of a ledger file, `None` when there is none.
 pub fn read_text(path: &Path) -> Result<Option<String>, String> {
-    let (root, key) = locate(path)?;
-    store::open(&root)?.read(&key)
+    read_text_in(&*store::open(&locate(path)?.0)?, path)
+}
+
+/// `read_text` from a ledger already open.
+pub(crate) fn read_text_in(store: &store::Store, path: &Path) -> Result<Option<String>, String> {
+    store.read(&locate(path)?.1)
 }
 
 /// Writes a ledger entry to its store.
 pub fn write_entry(path: &Path, entry: &JudgedEntry) -> Result<(), String> {
-    let (root, key) = locate(path)?;
-    store::open(&root)?.write(&key, &(serde_json::to_string_pretty(entry).unwrap() + "\n"))
+    write_entry_in(&*store::open(&locate(path)?.0)?, path, entry)
+}
+
+/// `write_entry` to a ledger already open.
+pub(crate) fn write_entry_in(store: &store::Store, path: &Path, entry: &JudgedEntry) -> Result<(), String> {
+    let (_, key) = locate(path)?;
+    store.write(&key, &(serde_json::to_string_pretty(entry).unwrap() + "\n"))
 }
 
 /// Where a ledger file is, as a person reads it: `.probata/ledger/<key>` or `refs/probata/ledger:<key>`.
@@ -221,7 +231,12 @@ pub fn check(entry: &JudgedEntry) -> Result<(), String> {
 /// A judged entry (composition or judgment), refused when its format or a verdict is not
 /// one Probata knows, or when it is `incomplete`, which only a method check can be.
 pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
-    let Some(text) = read_text(path)? else {
+    read_judged_in(&*store::open(&locate(path)?.0)?, path)
+}
+
+/// `read_judged` from a ledger already open.
+pub(crate) fn read_judged_in(store: &store::Store, path: &Path) -> Result<JudgedEntry, String> {
+    let Some(text) = read_text_in(store, path)? else {
         return Ok(JudgedEntry { format: FORMAT, entries: vec![] });
     };
     let unreadable = |why: String| format!("{}: not a ledger entry Probata can read: {why}", shown(path));

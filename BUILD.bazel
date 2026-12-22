@@ -18,7 +18,7 @@ rust_library(
     crate_name = "probata",
     crate_root = "src/lib.rs",
     edition = "2024",
-    version = "0.8.1",
+    version = "0.8.2",
     deps = [
         "@crates//:blake3",
         "@crates//:gherkin",
@@ -39,7 +39,7 @@ rust_binary(
     crate_features = ["cli"],
     crate_root = "src/main.rs",
     edition = "2024",
-    version = "0.8.1",
+    version = "0.8.2",
     deps = [
         ":lib",
         "@crates//:lsp-server",
@@ -92,6 +92,15 @@ sh_test(
     name = "ledger_sync_test",
     size = "small",
     srcs = ["tools/ledger_sync_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
+# How many git processes a command starts does not grow with the rules of the project.
+sh_test(
+    name = "git_processes_test",
+    size = "small",
+    srcs = ["tools/git_processes_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
 )

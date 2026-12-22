@@ -14,7 +14,6 @@
 //!   and commits to its local ref, but never pushes.
 //! - Anywhere else it is the folder `.probata/ledger/` of the root.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -185,16 +184,15 @@ fn stores() -> &'static Mutex<HashMap<PathBuf, Arc<Store>>> {
 }
 
 /// The ledger of `root`: its git ref in a git work tree, else its folder. One per root in a
-/// process, so every reader sees what was written before.
+/// process, so every reader sees what was written before. Each call asks git whether another process
+/// moved the refs, so what reads many entries keeps the store it opened: `verify::Context::ledger`.
 pub fn open(root: &Path) -> Result<Arc<Store>, String> {
     let at = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut all = stores().lock().map_err(|_| "the ledger stores are poisoned".to_string())?;
     if let Some(s) = all.get(&at) {
         let s = s.clone();
         drop(all);
-        if !HELD.with_borrow(|held| held.contains(&at)) {
-            s.with(|b| b.refresh())?;
-        }
+        s.with(|b| b.refresh())?;
         return Ok(s);
     }
     let backend: Box<dyn Backend> = match GitRef::open(&at)? {
@@ -204,26 +202,6 @@ pub fn open(root: &Path) -> Result<Arc<Store>, String> {
     let s = Arc::new(Store { backend: Mutex::new(backend) });
     all.insert(at, s.clone());
     Ok(s)
-}
-
-thread_local! {
-    static HELD: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Reads the ledger of `root` now and, until the guard drops, never again on this thread: what a
-/// listing that looks up every check holds, so it starts git for the refs once, not once per check.
-pub(crate) fn hold(root: &Path) -> Result<Held, String> {
-    open(root)?;
-    HELD.with_borrow_mut(|held| held.push(root.canonicalize().unwrap_or_else(|_| root.to_path_buf())));
-    Ok(Held)
-}
-
-pub(crate) struct Held;
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        HELD.with_borrow_mut(|held| held.pop());
-    }
 }
 
 /// Forgets the ledger of `root`: the next `open` reads it again. For a program that goes on after
@@ -338,12 +316,6 @@ struct View {
     unjoined: Vec<String>,
 }
 
-#[cfg(test)]
-thread_local! {
-    /// The folders whose ledger refs git listed on this thread.
-    pub(crate) static LISTED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
-}
-
 /// git, run in the root.
 struct Git {
     dir: PathBuf,
@@ -394,8 +366,6 @@ impl Git {
 
     /// Every ref below `refs/probata/` with its commit.
     fn refs(&self) -> Result<BTreeMap<String, String>, String> {
-        #[cfg(test)]
-        LISTED.with_borrow_mut(|listed| listed.push(self.dir.clone()));
         Ok(self.text(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/probata/"])?
             .lines()
             .filter_map(|l| l.split_once(' '))
