@@ -478,6 +478,7 @@ pub fn evaluation(cx: &Context, c: &Component, reference: &str) -> Result<Option
 /// The status of the units `keep` accepts (by reference). A parent's state comes from its
 /// children, so with nested rules every unit is computed and the rows are filtered after.
 pub fn status_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<RuleStatus>, String> {
+    let _ledger = ledger::store::hold(&cx.root)?;
     let mut out = vec![];
     let nested=cx.model.components.values().any(|c|c.rules.iter().any(|r|r.has_children));
     for (c, reference) in units(cx.model).into_iter().filter(|(_, r)| nested || keep(r)) {
@@ -568,6 +569,7 @@ pub struct Item {
 /// - `manual`: a reminder for a person; it never blocks.
 /// - `judgment`, `composition`: a judgement to make: `probata judge`.
 pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
+    let _ledger = ledger::store::hold(&cx.root)?;
     let mut out = vec![];
     for (c, reference) in units(cx.model) {
         if let Some(parent) = find_rule(cx.model, &reference).filter(|r| r.has_children) {
@@ -625,6 +627,7 @@ pub struct Check {
 /// Every check of the project, in the order `validate` lists those that are not valid. Never runs
 /// anything.
 pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
+    let _ledger = ledger::store::hold(&cx.root)?;
     let remote = ledger::store::open(&cx.root)?.remote()?;
     let mut out = vec![];
     for (c, subject) in units(cx.model) {
@@ -730,6 +733,24 @@ pub mod tests {
         let ws = crate::load(&[root.join("specs")], root);
         assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
         ws
+    }
+
+    #[test]
+    fn a_listing_of_every_check_lists_the_ledger_refs_once() {
+        let feature: String = "Feature: Docs\n".to_string() + &(0..5).map(|i| format!("\n  @look\n  Scenario: Page {i}\n    Criteria: The page reads well\n    Evidence: shots/*.png\n    When a buyer opens page {i}\n    Then it reads well\n")).collect::<String>();
+        let root = repo("listing", &[("specs/probata.toml", "[method.look]\njudged = \"capture\"\n"), ("specs/docs/docs.feature", &feature), ("shots/page.png", "page")]);
+        let ws = monorepo_model(&root);
+        let cx = context(&ws.model, &root).unwrap();
+        let listings = |run: &dyn Fn()| {
+            crate::ledger::store::close(&root);
+            crate::ledger::store::LISTED.with_borrow_mut(Vec::clear);
+            run();
+            crate::ledger::store::LISTED.with_borrow(Vec::len)
+        };
+        assert_eq!(listings(&|| assert_eq!(checks(&cx).unwrap().len(), 5)), 1);
+        assert_eq!(listings(&|| assert_eq!(validate(&cx).unwrap().len(), 5)), 1);
+        assert_eq!(listings(&|| assert_eq!(status(&cx).unwrap().len(), 5)), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/machine-events-are-checks [unit]
