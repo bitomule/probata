@@ -13,10 +13,10 @@
 //! `probata validate` lists every item that is not valid; a validator (an agent that did not write
 //! the work, per the validation skill) runs `validate` and records judgements with `probata judge`.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -180,9 +180,12 @@ pub struct Context<'a> {
     /// tests a convention reads of a rule it is checked on.
     pub mark_lines: BTreeMap<String, BTreeSet<(String, u32)>>,
     /// File hashes, kept once `memoize_hashes` is called: for commands that change nothing on disk.
-    hashes: RefCell<Option<HashMap<String, String>>>,
+    hashes: Mutex<Option<HashMap<String, String>>>,
+    /// Method → how it runs, the same for every unit it proves.
+    pub(crate) plans: Mutex<HashMap<String, Arc<crate::methods::Plan>>>,
+    ledger: OnceLock<Result<Arc<ledger::store::Store>, String>>,
     /// The folder where the extensions of this verification pass share their results.
-    pub pass: RefCell<Option<PathBuf>>,
+    pub pass: Mutex<Option<PathBuf>>,
 }
 
 /// The counted files and their marks (`coverage::counted_marks`).
@@ -202,6 +205,16 @@ pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String>
     cx.implementations = crate::impact::expand(model, &direct);
     cx.direct = direct;
     Ok(cx)
+}
+
+/// `context`, with the ledger read while the files are.
+pub fn context_with_ledger<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
+    std::thread::scope(|s| {
+        let ledger = s.spawn(|| ledger::store::open(root));
+        let cx = context(model, root)?;
+        let _ = cx.ledger.set(ledger.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        Ok(cx)
+    })
 }
 
 /// The context as `coverage::report` builds it, reading every counted file: what `context` is
@@ -224,8 +237,10 @@ impl<'a> Context<'a> {
             direct: Default::default(),
             method_links: BTreeMap::new(),
             mark_lines: BTreeMap::new(),
-            hashes: RefCell::new(None),
-            pass: RefCell::new(None),
+            hashes: Mutex::new(None),
+            plans: Default::default(),
+            ledger: OnceLock::new(),
+            pass: Mutex::new(None),
             files,
         }
     }
@@ -246,17 +261,27 @@ impl<'a> Context<'a> {
 }
 
 impl Context<'_> {
+    /// The ledger, read once per context however many entries are looked up. What this process
+    /// writes shows in it; what another process writes shows in the next context.
+    pub fn ledger(&self) -> Result<&ledger::store::Store, String> {
+        self.ledger.get_or_init(|| ledger::store::open(&self.root)).as_ref().map(|s| &**s).map_err(String::clone)
+    }
+
     /// From now on, each file is hashed once: for a command that changes nothing on disk while it runs.
     pub fn memoize_hashes(&self) {
-        self.hashes.borrow_mut().get_or_insert_with(HashMap::new);
+        self.hashes.lock().unwrap().get_or_insert_with(HashMap::new);
     }
 
     /// The hash of a counted file, as every fingerprint reads it.
     pub fn file_hash(&self, f: &str) -> String {
-        if let Some(memo) = self.hashes.borrow_mut().as_mut() {
-            return memo.entry(f.to_string()).or_insert_with(|| file_hash(&self.root, f)).clone();
+        if let Some(known) = self.hashes.lock().unwrap().as_ref().and_then(|memo| memo.get(f)) {
+            return known.clone();
         }
-        file_hash(&self.root, f)
+        let hash = file_hash(&self.root, f);
+        if let Some(memo) = self.hashes.lock().unwrap().as_mut() {
+            memo.insert(f.to_string(), hash.clone());
+        }
+        hash
     }
 }
 
@@ -480,8 +505,10 @@ pub fn evaluation(cx: &Context, c: &Component, reference: &str) -> Result<Option
 pub fn status_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<RuleStatus>, String> {
     let mut out = vec![];
     let nested=cx.model.components.values().any(|c|c.rules.iter().any(|r|r.has_children));
-    for (c, reference) in units(cx.model).into_iter().filter(|(_, r)| nested || keep(r)) {
-        match evaluation(cx, c, &reference)? {
+    let kept: Vec<_> = units(cx.model).into_iter().filter(|(_, r)| nested || keep(r)).collect();
+    let evaluated = crate::parallel::map(&kept, |(c, reference)| evaluation(cx, c, reference));
+    for ((_, reference), evaluated) in kept.into_iter().zip(evaluated) {
+        match evaluated? {
             Some(e) => out.push(e.status),
             None => out.push(RuleStatus { reference, state: State::Passed, by: vec![], why: None, checks: vec![] }),
         }
@@ -568,19 +595,21 @@ pub struct Item {
 /// - `manual`: a reminder for a person; it never blocks.
 /// - `judgment`, `composition`: a judgement to make: `probata judge`.
 pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
-    let mut out = vec![];
-    for (c, reference) in units(cx.model) {
-        if let Some(parent) = find_rule(cx.model, &reference).filter(|r| r.has_children) {
+    let units = units(cx.model);
+    let listed = crate::parallel::map(&units, |(c, reference)| -> Result<Vec<Item>, String> {
+        let mut out = vec![];
+        if let Some(parent) = find_rule(cx.model, reference).filter(|r| r.has_children) {
             let review = crate::reviews::composition(cx,c,parent)?;
             if review.state != "met" {
                 out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read, changed: review.changed, on: None });
             }
         }
-        if let Some(e) = evaluation(cx, c, &reference)? {
+        if let Some(e) = evaluation(cx, c, reference)? {
             out.extend(e.items);
         }
-    }
-    Ok(out)
+        Ok(out)
+    });
+    Ok(listed.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
 }
 
 /// One check of the project, valid or not.
@@ -625,10 +654,11 @@ pub struct Check {
 /// Every check of the project, in the order `validate` lists those that are not valid. Never runs
 /// anything.
 pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
-    let remote = ledger::store::open(&cx.root)?.remote()?;
-    let mut out = vec![];
-    for (c, subject) in units(cx.model) {
-        if let Some(parent) = find_rule(cx.model, &subject).filter(|r| r.has_children) {
+    let remote = cx.ledger()?.remote()?;
+    let units = units(cx.model);
+    let listed = crate::parallel::map(&units, |(c, subject)| -> Result<Vec<Check>, String> {
+        let mut out = vec![];
+        if let Some(parent) = find_rule(cx.model, subject).filter(|r| r.has_children) {
             let review = crate::reviews::composition(cx, c, parent)?;
             out.push(Check {
                 subject: subject.clone(),
@@ -645,11 +675,12 @@ pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
                 on: None,
             });
         }
-        if let Some(e) = evaluation(cx, c, &subject)? {
+        if let Some(e) = evaluation(cx, c, subject)? {
             out.extend(e.listed(remote.as_ref()));
         }
-    }
-    Ok(out)
+        Ok(out)
+    });
+    Ok(listed.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
 }
 
 #[cfg(test)]

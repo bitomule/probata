@@ -81,7 +81,7 @@ impl Workspace {
         if !matches!(how, Validation::List) {
             self.ensure_current()?;
         }
-        let cx = verify::context(&self.model, root)?;
+        let cx = verify::context_with_ledger(&self.model, root)?;
         cx.memoize_hashes();
         Ok(Validated { runs, items: verify::validate(&cx)?, retired })
     }
@@ -91,6 +91,7 @@ impl Workspace {
             return Err(format!("no component `{id}` in these specs"));
         }
         let cx = verify::context(&self.model, root)?;
+        cx.memoize_hashes();
         let mut runs = vec![];
         if !self.model.runners.is_empty() {
             self.ensure_current()?;
@@ -117,14 +118,14 @@ impl Workspace {
     /// Every check with its state and the fingerprint its result is recorded at, valid ones
     /// included. Runs and records nothing.
     pub fn checks(&self, root: &Path) -> Result<Vec<verify::Check>, String> {
-        let cx = verify::context(&self.model, root)?;
+        let cx = verify::context_with_ledger(&self.model, root)?;
         cx.memoize_hashes();
         verify::checks(&cx)
     }
 
     /// Every rule as passed, failed, stale or not verified, from the ledger.
     pub fn status(&self, root: &Path) -> Result<Vec<verify::RuleStatus>, String> {
-        let cx = verify::context(&self.model, root)?;
+        let cx = verify::context_with_ledger(&self.model, root)?;
         cx.memoize_hashes();
         verify::status(&cx)
     }

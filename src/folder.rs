@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -55,6 +56,25 @@ pub fn proposed_text(text: &str) -> String {
 /// The normalized bytes of the file `f` of `root`.
 pub fn read(root: &Path, f: &str) -> std::io::Result<Vec<u8>> {
     std::fs::read(root.join(f)).map(normalized)
+}
+
+/// The text of the file `f` of `root`, normalized; none when it holds a NUL byte or its normalized
+/// bytes are over `limit`. A binary file is told by its first bytes, without reading the rest.
+pub fn text_within(root: &Path, f: &str, limit: usize) -> std::io::Result<Option<String>> {
+    let mut file = std::fs::File::open(root.join(f))?;
+    let size = file.metadata()?.len();
+    let mut bytes = Vec::with_capacity(size.min(SNIFF as u64) as usize);
+    file.by_ref().take(SNIFF as u64).read_to_end(&mut bytes)?;
+    // Normalizing at most halves a file.
+    if bytes.contains(&0) || size > 2 * limit as u64 {
+        return Ok(None);
+    }
+    file.read_to_end(&mut bytes)?;
+    let bytes = normalized(bytes);
+    if bytes.len() > limit || bytes.contains(&0) {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())))
 }
 
 /// The `.probataignore` files above a default exclusion: whether one of them names it with `!`.

@@ -318,33 +318,26 @@ fn resolve(model: &Model, r: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A counted file's text, where marks are looked for: not a spec, not binary, not over 4 MiB
-/// (not code a spec answers for), and readable.
+/// The largest file marks are looked for in: a larger one is not code a spec answers for.
+const MARKABLE: usize = 4 << 20;
+
+/// A counted file's text, where marks are looked for: not a spec, not binary, not over
+/// `MARKABLE`, and readable.
 fn markable_text(root: &Path, f: &str) -> Option<String> {
     if crate::is_spec_name(f) {
         return None;
     }
-    let bytes = crate::folder::read(root, f).ok()?;
-    if bytes.len() > 4 << 20 || bytes.contains(&0) {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    crate::folder::text_within(root, f, MARKABLE).ok().flatten()
 }
 
-/// The marks of one counted file, unresolved, as `report` scans them; `None` when it cannot be
-/// read.
-fn scan_file(root: &Path, f: &str) -> Option<Vec<Mark>> {
-    if crate::is_spec_name(f) {
-        return Some(vec![]);
+/// The marks of one counted file, unresolved, as `report` scans them.
+fn scan_file(root: &Path, f: &str) -> Vec<Mark> {
+    let Some(text) = markable_text(root, f) else { return vec![] };
+    let mut marks = if text.contains("spec:") { scan_marks(f, &text).0 } else { vec![] };
+    if text.contains("implements:") {
+        marks.extend(crate::impact::scan(f, &text));
     }
-    let bytes = crate::folder::read(root, f).ok()?;
-    if bytes.len() > 4 << 20 || bytes.contains(&0) {
-        return Some(vec![]);
-    }
-    let text=String::from_utf8_lossy(&bytes);
-    let mut marks=scan_marks(f,&text).0;
-    marks.extend(crate::impact::scan(f,&text));
-    Some(marks)
+    marks
 }
 
 /// Whether a reference names something declared: the marks `report` keeps.
@@ -355,7 +348,7 @@ pub fn resolves(model: &Model, r: &str) -> bool {
 /// The files that count under `root` and the marks they hold.
 pub fn counted_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
     let files = crate::folder::files(root)?;
-    let marks = files.iter().flat_map(|f| scan_file(root, f).unwrap_or_default()).collect();
+    let marks = crate::parallel::map(&files, |f| scan_file(root, f)).into_iter().flatten().collect();
     Ok((files, marks))
 }
 

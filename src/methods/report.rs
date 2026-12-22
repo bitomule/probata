@@ -39,15 +39,15 @@ fn index(root: &Path, c: &Check) -> PathBuf {
         .join(format!("{}.json", c.fp))
 }
 
-fn save(root: &Path, c: &Check, passed: bool, files: &[Artifact]) -> Result<(), String> {
-    let path = index(root, c);
+fn save(cx: &Context, c: &Check, passed: bool, files: &[Artifact]) -> Result<(), String> {
+    let path = index(&cx.root, c);
     if !files.is_empty() || path.exists() {
-        let ignore = root.join(".probata/.gitignore");
+        let ignore = cx.root.join(".probata/.gitignore");
         std::fs::create_dir_all(ignore.parent().unwrap()).map_err(|e| e.to_string())?;
         if !ignore.exists() {
             std::fs::write(ignore, "*\n").map_err(|e| e.to_string())?;
         }
-        let local = root.join(".probata/runs/.gitignore");
+        let local = cx.root.join(".probata/runs/.gitignore");
         std::fs::create_dir_all(local.parent().unwrap()).map_err(|e| e.to_string())?;
         if !local.exists() {
             std::fs::write(local, "*\n").map_err(|e| e.to_string())?;
@@ -55,27 +55,28 @@ fn save(root: &Path, c: &Check, passed: bool, files: &[Artifact]) -> Result<(), 
         ledger::write_file(&path, &files)?;
     }
     record(
+        cx,
         c,
         if passed { "met" } else { "unmet" },
         files.iter().map(|a| a.digest.clone()).collect(),
     )
 }
 
-pub(super) fn prepare(
-    root: &Path,
+pub(super) fn prepare<'a>(
+    cx: &'a Context,
     reports: &[Report],
-) -> Result<impl Fn(&Check, &Report) -> Result<(), String>, String> {
+) -> Result<impl Fn(&Check, &Report) -> Result<(), String> + use<'a>, String> {
     let mut cache = BTreeMap::new();
     for r in reports {
         for p in &r.artifacts {
             if !cache.contains_key(p) {
-                cache.insert(p.clone(), artifact(root, p)?);
+                cache.insert(p.clone(), artifact(&cx.root, p)?);
             }
         }
     }
     Ok(move |c: &Check, r: &Report| {
         let files: Vec<_> = r.artifacts.iter().map(|p| cache[p].clone()).collect();
-        save(root, c, r.passed, &files)
+        save(cx, c, r.passed, &files)
     })
 }
 
@@ -93,18 +94,18 @@ fn lookup(root: &Path, c: &Check, j: &Judgement) -> Vec<Artifact> {
 impl Evaluation {
     pub fn artifacts(
         &self,
-        root: &Path,
+        cx: &Context,
         method: &str,
         cache: &mut BTreeMap<String, Option<String>>,
     ) -> Result<Vec<Value>, String> {
         let Some((_, c, _)) = self.checks.iter().find(|(m, _, _)| m == method) else {
             return Ok(vec![]);
         };
-        let entry = read_entry(&c.path)?;
+        let entry = read_entry(cx, &c.path)?;
         let Some(j) = entry.entries.iter().find(|j| j.fingerprint == c.fp) else {
             return Ok(vec![]);
         };
-        let files = lookup(root, c, j);
+        let files = lookup(&cx.root, c, j);
         Ok(j.evidence
             .iter()
             .enumerate()
@@ -113,7 +114,7 @@ impl Evaluation {
                 let available = path.is_some_and(|p| {
                     cache
                         .entry(p.clone())
-                        .or_insert_with(|| artifact(root, p).ok().map(|a| a.digest))
+                        .or_insert_with(|| artifact(&cx.root, p).ok().map(|a| a.digest))
                         .as_ref()
                         == Some(d)
                 });
@@ -161,7 +162,7 @@ pub fn publish(cx: &Context, export: Option<&Path>) -> Result<(), String> {
     };
     let mut results = vec![];
     for (id, c) in checks {
-        let entry = read_entry(&c.path)?;
+        let entry = read_entry(cx, &c.path)?;
         let Some(j) = entry
             .entries
             .iter()
@@ -250,7 +251,7 @@ pub fn import(
     }
     let mut rows = vec![];
     for (c, r) in validated {
-        save(&cx.root, &c, r.passed, &r.artifacts)?;
+        save(cx, &c, r.passed, &r.artifacts)?;
         rows.push(FileRun {
             file: r.id,
             passed: r.passed,

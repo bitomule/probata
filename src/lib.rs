@@ -19,6 +19,7 @@ pub mod methods;
 pub mod boundaries;
 pub mod rename;
 pub mod ledger;
+mod parallel;
 pub mod timing;
 pub mod rules;
 pub mod sidecar;

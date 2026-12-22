@@ -109,7 +109,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
                     lines.entry(file).or_default().push(line.parse().expect("line number"));
                 }
                 let runner = model.runners.get(method).map(|d| &d.path);
-                let artifacts = evaluation.artifacts(&cx.root, method, &mut artifact_cache)?;
+                let artifacts = evaluation.artifacts(cx, method, &mut artifact_cache)?;
                 for (file, numbers) in lines {
                     let mut link = json!({
                         "rule": reference, "method": method, "lines": numbers,

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub mod report;
@@ -18,7 +19,12 @@ pub mod package;
 
 const PROTOCOL: &str = "probata.methods/1";
 pub fn digest(v: Value) -> String {
-    blake3::hash(crate::canonical::json(&v).as_bytes()).to_hex()[..32].to_string()
+    digest_of(&crate::canonical::json(&v))
+}
+
+/// The digest of a text already canonical.
+pub(crate) fn digest_of(canonical: &str) -> String {
+    blake3::hash(canonical.as_bytes()).to_hex()[..32].to_string()
 }
 
 fn relative(p: &str) -> bool {
@@ -137,8 +143,8 @@ struct SubjectWire {
     code: Vec<String>,
 }
 
-fn read_entry(path: &Path) -> Result<JudgedEntry, String> {
-    let Some(text) = ledger::read_text(path)? else {
+fn read_entry(cx: &Context, path: &Path) -> Result<JudgedEntry, String> {
+    let Some(text) = ledger::read_text_in(cx.ledger()?, path)? else {
         return Ok(JudgedEntry::default());
     };
     let entry: JudgedEntry = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", ledger::shown(path)))?;
@@ -147,27 +153,25 @@ fn read_entry(path: &Path) -> Result<JudgedEntry, String> {
     }
     Ok(entry)
 }
-fn state(path: &Path, fp: &str) -> Result<&'static str, String> {
-    let entry = read_entry(path)?;
-    Ok(
-        match entry.entries.iter().find(|j| j.fingerprint == fp).map(|j| j.verdict.as_str()) {
-            Some("met") => "valid",
-            Some("unmet") => "unmet",
-            Some(_) => "incomplete",
-            None if entry.entries.is_empty() => "missing",
-            None => "stale",
-        },
-    )
+
+fn state(entry: &JudgedEntry, fp: &str) -> &'static str {
+    match entry.entries.iter().find(|j| j.fingerprint == fp).map(|j| j.verdict.as_str()) {
+        Some("met") => "valid",
+        Some("unmet") => "unmet",
+        Some(_) => "incomplete",
+        None if entry.entries.is_empty() => "missing",
+        None => "stale",
+    }
 }
 
 /// The state of a check at a fingerprint, and what changed since the newest recorded entry when it
 /// is stale.
-fn state_of(path: &Path, fp: &str, now: &Inputs) -> Result<(&'static str, Vec<String>), String> {
-    let s = state(path, fp)?;
+fn state_of(cx: &Context, path: &Path, fp: &str, now: &Inputs) -> Result<(&'static str, Vec<String>), String> {
+    let entry = read_entry(cx, path)?;
+    let s = state(&entry, fp);
     if s != "stale" {
         return Ok((s, vec![]));
     }
-    let entry = read_entry(path)?;
     let stored = entry.entries.first().map(|e| e.inputs.as_slice()).unwrap_or_default();
     Ok((s, if stored.is_empty() { vec!["recorded before Probata kept its inputs".into()] } else { ledger::changes(stored, &now.list()) }))
 }
@@ -278,6 +282,39 @@ pub fn affected_runners(model: &Model, given: &BTreeSet<String>) -> Result<BTree
 /// The code an agent or a person judge reads: the files that say they implement the unit.
 fn code_read(cx: &Context, c: &Component, reference: &str) -> BTreeSet<String> {
     cx.implementations.get(reference).or_else(|| cx.direct.get(&c.id)).cloned().unwrap_or_default()
+}
+
+/// How a method runs, the same for every unit it proves.
+pub(crate) struct Plan {
+    /// The settings without those that mean something to Probata.
+    config: Value,
+    selectors: Vec<String>,
+    /// `method_digest`.
+    digest: String,
+    /// `runner_roles`.
+    roles: Vec<(&'static str, String)>,
+    /// The files of `roles` that say which tests run, which an adequacy review reads.
+    selecting: Vec<String>,
+}
+
+impl Plan {
+    /// Whether `file` says which tests run, by the runner's selectors or its package's.
+    fn selects(&self, package: Option<&package::Package>, file: &str) -> bool {
+        // No host knowledge of an adapter's build files.
+        package.iter().flat_map(|pkg| &pkg.selectors).chain(&self.selectors).any(|pattern| path_matches(pattern, file))
+    }
+}
+
+/// The plan of `method`, made once per context: a project has many units and few methods.
+fn plan_of(cx: &Context, method: &str, d: &RunnerDecl) -> Result<Arc<Plan>, String> {
+    if let Some(plan) = cx.plans.lock().unwrap().get(method) {
+        return Ok(plan.clone());
+    }
+    let mut plan = Plan { config: settings(d)?.0, selectors: selectors(d)?, digest: method_digest(cx, method, d)?, roles: runner_roles(cx, method, d)?, selecting: vec![] };
+    plan.selecting = plan.roles.iter().map(|(_, f)| f).filter(|f| plan.selects(cx.model.packages.get(method), f)).cloned().collect();
+    let plan = Arc::new(plan);
+    cx.plans.lock().unwrap().insert(method.into(), plan.clone());
+    Ok(plan)
 }
 
 /// The files a run of `method` by runner `d` rests on beside the tests and code it checks: the
@@ -429,7 +466,8 @@ fn convention_checks(cx: &Context, c: &Component, reference: &str, ledger_id: &s
         let files: BTreeSet<String> = s.tests.iter().map(|l| l.file.clone()).collect();
         let mut roles: Vec<(&str, String)> = files.iter().map(|f| ("test", f.clone())).collect();
         roles.extend(s.code.iter().map(|f| ("implementation", f.clone())));
-        roles.extend(runner_roles(cx, method, d)?);
+        let plan = plan_of(cx, method, d)?;
+        roles.extend(plan.roles.iter().cloned());
         let mut fpi = Inputs::default();
         for (role, f) in &roles {
             let h = cx.file_hash(f);
@@ -440,12 +478,12 @@ fn convention_checks(cx: &Context, c: &Component, reference: &str, ledger_id: &s
         }
         let inputs: BTreeSet<String> = roles.into_iter().map(|(_, f)| f).collect();
         fpi.add("meaning", "rule", meaning);
-        fpi.add("method", method, method_digest(cx, method, d)?);
+        fpi.add("method", method, plan.digest.clone());
         fpi.add("decision", conv.decision.clone(), conv.decision_hash.clone());
         fpi.add("subject", s.reference.clone(), s.meaning.clone());
         let fp = fpi.fingerprint();
         let path = ledger::address(&cx.root, &crate::conventions::ledger_key(&c.id, ledger_id, method, &s.reference));
-        let (current, changed) = state_of(&path, &fp, &fpi)?;
+        let (current, changed) = state_of(cx, &path, &fp, &fpi)?;
         if current != "valid" {
             it.state = current;
             it.changed = changed;
@@ -530,7 +568,7 @@ fn convention_judgments(cx: &Context, c: &Component, m: &ConventionMethod, j: &c
                 read.push(format!("[{method}] {why}"));
                 ("missing", vec![])
             }
-            None => state_of(&path, &fp, &ji)?,
+            None => state_of(cx, &path, &fp, &ji)?,
         };
         judgments.push(Judgment { method: method.into(), by: j.by.clone(), path, fingerprint: fp, evidence: BTreeMap::new(), missing, read: read.clone(), inputs: ji.list(), on: Some(s.reference.clone()) });
         if state != "valid" {
@@ -732,7 +770,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                     "missing"
                 }
                 None => {
-                    let (s, changed) = state_of(&path, &fp, &ji)?;
+                    let (s, changed) = state_of(cx, &path, &fp, &ji)?;
                     item.changed = changed;
                     s
                 }
@@ -785,7 +823,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         if let Some(mapped) = cx.implementations.get(&reference).or_else(|| cx.direct.get(&c.id)) {
             roles.extend(mapped.iter().map(|f| ("implementation", f.clone())));
         }
-        roles.extend(runner_roles(cx, method, d)?);
+        let plan = plan_of(cx, method, d)?;
+        let own = roles.len();
+        roles.extend(plan.roles.iter().cloned());
         let package = cx.model.packages.get(method);
         let mut fpi = Inputs::default();
         for (role, f) in &roles {
@@ -795,6 +835,8 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             }
             fpi.add(role, f.clone(), h);
         }
+        let mut review_files = files.clone();
+        review_files.extend(roles[..own].iter().map(|(_, f)| f).filter(|f| plan.selects(package, f)).chain(&plan.selecting).cloned());
         let inputs: BTreeSet<String> = roles.into_iter().map(|(_, f)| f).collect();
         for (dep, b) in contracts(cx, c) {
             fpi.add("boundary", format!("{dep}/{}", b.id), digest(crate::rules::props_json(&b.props)));
@@ -811,27 +853,21 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         }
         let id = format!("{reference}[{method}]");
         fpi.add("meaning", "rule", meaning.clone());
-        fpi.add("method", method, method_digest(cx, method, d)?);
+        fpi.add("method", method, plan.digest.clone());
         let fp = fpi.fingerprint();
-        selection.insert(method, json!([d.path, settings(d)?.0, cx.file_hash(&d.path)]));
+        selection.insert(method, json!([d.path, plan.config, cx.file_hash(&d.path)]));
         read.push(format!("[{method}] runner {}:{}", d.loc.file, d.loc.line));
         let path = ledger::address(&cx.root, &format!("{}/methods/{ledger_id}/{method}.json", c.id));
-        let (current, changed) = state_of(&path, &fp, &fpi)?;
+        let (current, changed) = state_of(cx, &path, &fp, &fpi)?;
         if current != "valid" {
             item.kind = "test";
             item.state = current;
             item.changed = changed;
             gathered.items.push(item);
         }
-        let mut review_files = files.clone();
         if let Some(pkg)=package {
             review_files.extend(pkg.files().into_iter().cloned());
-            selection.insert(method,json!([pkg.uses,pkg.run,settings(d)?.0]));
-            // No host knowledge of an adapter's build files.
-            review_files.extend(inputs.iter().filter(|p|pkg.selectors.iter().any(|pattern|path_matches(pattern,p))).cloned());
-        }
-        for pattern in selectors(d)? {
-            review_files.extend(inputs.iter().filter(|f| path_matches(&pattern, f)).cloned());
+            selection.insert(method,json!([pkg.uses,pkg.run,plan.config]));
         }
         for f in &review_files {
             review_inputs.add(if files.contains(f) { "test" } else { "selection-file" }, f.clone(), cx.file_hash(f));
@@ -900,19 +936,9 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
 }
 
 fn evaluations(cx: &Context, only: Option<&str>) -> Result<Vec<Evaluation>, String> {
-    let mut out = vec![];
-    for c in cx.model.components.values().filter(|c| only.is_none_or(|id| c.id == id)) {
-        for r in c.rules.iter().filter(|r| r.methods().is_some()) {
-            out.push(evaluate(cx, c, r)?);
-        }
-        for m in c.machines.iter().filter(|m| !m.verify.is_empty()) {
-            let mut seen = BTreeSet::new();
-            for t in m.transitions.iter().filter(|t| seen.insert(t.event.as_str())) {
-                out.push(evaluate_event(cx, c, m, &t.event)?);
-            }
-        }
-    }
-    Ok(out)
+    let units: Vec<_> = verify::units(cx.model).into_iter().filter(|(c, _)| only.is_none_or(|id| c.id == id)).collect();
+    let evaluated = crate::parallel::map(&units, |(c, reference)| verify::evaluation(cx, c, reference));
+    evaluated.into_iter().filter_map(Result::transpose).collect()
 }
 
 #[derive(Deserialize, Serialize)]
@@ -945,7 +971,7 @@ fn call<T: serde::de::DeserializeOwned>(
     if let Some(t) = task {
         req["task"] = json!(t);
         req["limits"] = json!({ "execution": timeout.as_secs() });
-        if let Some(dir) = cx.pass.borrow().as_ref() {
+        if let Some(dir) = cx.pass.lock().unwrap().as_ref() {
             req["pass"] = json!(dir.display().to_string());
         }
     }
@@ -1000,8 +1026,8 @@ fn plan(cx: &Context, d: &RunnerDecl, checks: &[Check]) -> Result<Vec<Task>, Str
     Ok(tasks)
 }
 
-fn record(c: &Check, verdict: &str, evidence: Vec<String>) -> Result<(), String> {
-    let mut entry = read_entry(&c.path)?;
+fn record(cx: &Context, c: &Check, verdict: &str, evidence: Vec<String>) -> Result<(), String> {
+    let mut entry = read_entry(cx, &c.path)?;
     ledger::add_judgement(
         &mut entry,
         Judgement {
@@ -1012,7 +1038,7 @@ fn record(c: &Check, verdict: &str, evidence: Vec<String>) -> Result<(), String>
             model: None,
         },
     );
-    ledger::write_entry(&c.path, &entry)
+    ledger::write_entry_in(cx.ledger()?, &c.path, &entry)
 }
 
 fn run(cx: &Context, d: &RunnerDecl, checks: &[Check], task: &Task, ws: &crate::Workspace) -> Result<Vec<FileRun>, String> {
@@ -1027,7 +1053,7 @@ fn run(cx: &Context, d: &RunnerDecl, checks: &[Check], task: &Task, ws: &crate::
             return Err(format!("unexpected or repeated result {}", report.id));
         }
     }
-    let store = report::prepare(&cx.root, &reports)?;
+    let store = report::prepare(cx, &reports)?;
     // A changed file or newly introduced link must not receive credit for the previous run.
     ws.ensure_current()?;
     let fresh = verify::context(cx.model, &cx.root)?;
@@ -1077,9 +1103,9 @@ pub fn execute(cx: &Context, all: bool, only: Option<&str>, ws: &crate::Workspac
     if pass.exists() {
         std::fs::remove_dir_all(&pass).map_err(|e| e.to_string())?;
     }
-    *cx.pass.borrow_mut() = Some(pass.clone());
+    *cx.pass.lock().unwrap() = Some(pass.clone());
     let out = execute_pass(cx, all, only, ws);
-    *cx.pass.borrow_mut() = None;
+    *cx.pass.lock().unwrap() = None;
     let _ = std::fs::remove_dir_all(&pass);
     out
 }
@@ -1097,8 +1123,8 @@ fn execute_pass(cx: &Context, all: bool, only: Option<&str>, ws: &crate::Workspa
         let d = &cx.model.runners[&name];
         // An interrupted recheck must not leave the previous green result active.
         for c in &checks {
-            if matches!(state(&c.path, &c.fp)?, "valid" | "unmet") {
-                record(c, "incomplete", vec![])?;
+            if matches!(state(&read_entry(cx, &c.path)?, &c.fp), "valid" | "unmet") {
+                record(cx, c, "incomplete", vec![])?;
             }
         }
         // Saved before and after each task: an interrupted run leaves what it recorded.
@@ -1133,7 +1159,7 @@ fn execute_pass(cx: &Context, all: bool, only: Option<&str>, ws: &crate::Workspa
 /// Makes what was recorded durable in this clone (a commit of the ledger's ref); sharing it waits
 /// for the end of the command.
 fn save(cx: &Context) -> Result<(), String> {
-    for note in ledger::store::open(&cx.root)?.save()? {
+    for note in cx.ledger()?.save()? {
         eprintln!("ledger: {note}");
     }
     Ok(())
