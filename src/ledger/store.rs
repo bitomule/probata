@@ -173,6 +173,10 @@ impl Store {
     pub fn sharing(&self) -> Result<Vec<String>, String> {
         self.with(|b| b.sharing())
     }
+    /// Reads again what another process saved since; what is written here and not saved stays.
+    pub fn refresh(&self) -> Result<(), String> {
+        self.with(|b| b.refresh())
+    }
     pub fn remote(&self) -> Result<Option<BTreeMap<String, String>>, String> {
         self.with(|b| b.remote())
     }

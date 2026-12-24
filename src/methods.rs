@@ -1118,14 +1118,25 @@ fn execute_pass(cx: &Context, all: bool, only: Option<&str>, ws: &crate::Workspa
         }
     }
     let mut out = vec![];
-    for (name, checks) in groups {
+    for (name, group) in groups {
         ws.ensure_current()?;
         let d = &cx.model.runners[&name];
-        // An interrupted recheck must not leave the previous green result active.
-        for c in &checks {
-            if matches!(state(&read_entry(cx, &c.path)?, &c.fp), "valid" | "unmet") {
-                record(cx, c, "incomplete", vec![])?;
+        cx.ledger()?.refresh()?;
+        let mut checks = vec![];
+        for c in group {
+            let now = state(&read_entry(cx, &c.path)?, &c.fp);
+            // Another run passed it since this one chose what to run.
+            if now == "valid" && !all {
+                continue;
             }
+            // An interrupted recheck must not leave the previous green result active.
+            if matches!(now, "valid" | "unmet") {
+                record(cx, &c, "incomplete", vec![])?;
+            }
+            checks.push(c);
+        }
+        if checks.is_empty() {
+            continue;
         }
         // Saved before and after each task: an interrupted run leaves what it recorded.
         save(cx)?;

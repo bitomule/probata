@@ -165,7 +165,9 @@ the verdict. No video requirement follows from a method's name.
 
 ## Applying evidence
 
-A retry marks any previous completed result incomplete before resolving. Recheck
+Before the checks of each method, read the ledger again and, without `--all`,
+leave out those another run has passed since this one chose what to run. A
+retry marks any previous completed result incomplete before resolving. Recheck
 the spec snapshot and recompute linked files and fingerprints after execution.
 If a checked input changed, withhold credit. Store one verdict per reported
 check. See [runtime](contracts/runtime.md) for fingerprints. A rule passes once

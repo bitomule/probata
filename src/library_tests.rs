@@ -518,3 +518,145 @@ fn only_the_walk_of_a_folder_applies_ignore_files() {
     assert_eq!(names(&proposed), ["specs/draft/new.feature", "specs/keep.feature", "specs/plain.feature"].map(path));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Passes every check. In a worktree with `.probata/hold`, `lint` waits in the request `hold` names
+/// until `.probata/go` exists, then fails when it was resolving, and `unit` is always cut short.
+const HELD_RUNNER: &str = r#"#!/usr/bin/env python3
+import json, sys, time
+from pathlib import Path
+req = json.load(sys.stdin)
+hold, held, go = (Path(".probata") / n for n in ("hold", "held", "go"))
+if hold.exists():
+    if req["method"] == "unit":
+        Path(".probata/asked-unit").touch()
+        sys.exit("cut short")
+    if hold.read_text() == req["request"]:
+        held.touch()
+        end = time.monotonic() + 30
+        while not go.exists():
+            if time.monotonic() > end:
+                sys.exit("nobody let the held pass go")
+            time.sleep(0.01)
+        if req["request"] == "resolve":
+            sys.exit("cannot resolve")
+ids = [c["id"] for c in req["checks"]]
+reply = {"protocol": "probata.methods/1"}
+if req["request"] == "resolve":
+    reply["tasks"] = [{"id": "all", "satisfies": ids, "payload": {}}]
+else:
+    reply["results"] = [{"id": i, "passed": True, "detail": i} for i in ids]
+print(json.dumps(reply))
+"#;
+
+const PENDING: crate::Validation = crate::Validation::Run { all: false, component: None, report: None };
+
+/// Two worktrees of one repository, so one ledger. Removed when dropped, a failed test included.
+struct Worktrees {
+    slow: PathBuf,
+    fast: PathBuf,
+}
+
+impl Drop for Worktrees {
+    fn drop(&mut self) {
+        for root in [&self.slow, &self.fast] {
+            crate::ledger::store::close(root);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}
+
+/// A rule that `lint` and `unit` check, in two worktrees.
+fn two_worktrees(name: &str) -> Worktrees {
+    let root = repo(name, &[
+        (".gitignore", ".probata/\n"),
+        ("specs/probata.toml", "[method.lint]\n\n[method.unit]\n\n[runner.lint]\npath = \"tools/runner.py\"\n\n[runner.unit]\npath = \"tools/runner.py\"\n"),
+        ("specs/billing.feature", "Feature: Billing\n\n  @lint @unit\n  Scenario: Refund\n    When a buyer asks\n    Then it is paid\n"),
+        ("src/refund_test.rs", concat!("// ", "spec: billing/refund [lint]\n// ", "spec: billing/refund [unit]\n")),
+        ("tools/runner.py", HELD_RUNNER),
+    ]);
+    let trees = Worktrees { fast: root.with_extension("other"), slow: root };
+    let (root, other) = (&trees.slow, &trees.fast);
+    std::fs::create_dir_all(root.join(".probata")).unwrap();
+    with_runner(root);
+    stage(root, &["add", "-A"]);
+    stage(root, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "specs"]);
+    let _ = std::fs::remove_dir_all(other);
+    stage(root, &["worktree", "add", "-q", "--detach", other.to_str().unwrap()]);
+    trees
+}
+
+const UNIT_ENTRY: &str = "billing/methods/refund/unit.json";
+
+/// Turns the recorded pass of `billing/refund [unit]` into a failure and forgets the one of `lint`.
+fn fail_unit(root: &Path) {
+    let store = crate::ledger::store::open(root).unwrap();
+    let failed = store.read(UNIT_ENTRY).unwrap().unwrap().replace("\"met\"", "\"unmet\"");
+    store.write(UNIT_ENTRY, &failed).unwrap();
+    store.remove("billing/methods/refund/lint.json").unwrap();
+    store.save().unwrap();
+    assert_eq!(unit_verdict(root), "unmet");
+}
+
+/// The verdict of `billing/refund [unit]`, as a new process reads it.
+fn unit_verdict(root: &Path) -> String {
+    crate::ledger::store::close(root);
+    let text = crate::ledger::store::open(root).unwrap().read(UNIT_ENTRY).unwrap().unwrap();
+    serde_json::from_str::<Value>(&text).unwrap()["entries"][0]["verdict"].as_str().unwrap().to_string()
+}
+
+/// Starts a pass in `slow`, held in the `request` of `lint`, runs a whole pass in `fast` meanwhile,
+/// and lets the first one go on to its end.
+fn overlap(slow: &Path, fast: &Path, request: &str) {
+    let folder = slow.join(".probata");
+    std::fs::write(folder.join("hold"), request).unwrap();
+    std::thread::scope(|s| {
+        let held = s.spawn(|| with_runner(slow).validate(slow, PENDING).unwrap());
+        while !folder.join("held").exists() {
+            assert!(!held.is_finished(), "the slow pass ended before it was held");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let runs = with_runner(fast).validate(fast, PENDING).unwrap().runs;
+        assert!(!runs.is_empty() && runs.iter().all(|r| r.passed));
+        std::fs::write(folder.join("go"), "").unwrap();
+        held.join().unwrap();
+    });
+}
+
+// spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes [unit]
+#[test]
+fn a_pass_leaves_alone_what_another_passed_since_it_began() {
+    let trees = two_worktrees("overlapping-passes");
+    overlap(&trees.slow, &trees.fast, "run");
+    assert_eq!(unit_verdict(&trees.slow), "met", "the slow pass undid what the fast one passed");
+    assert!(!trees.slow.join(".probata/asked-unit").exists(), "a check already passed ran again");
+}
+
+// spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes [unit]
+#[test]
+fn a_pass_reads_the_ledger_again_before_it_retries_a_failure() {
+    let trees = two_worktrees("overlapping-retry");
+    with_runner(&trees.fast).validate(&trees.fast, PENDING).unwrap();
+    fail_unit(&trees.fast);
+    overlap(&trees.slow, &trees.fast, "resolve");
+    assert_eq!(unit_verdict(&trees.slow), "met", "the slow pass undid what the fast one passed");
+}
+
+// spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes [unit]
+#[test]
+fn a_check_started_over_and_cut_short_is_incomplete() {
+    let trees = two_worktrees("recheck-cut-short");
+    let root = &trees.slow;
+    let ws = with_runner(root);
+    let cut_short = |all| {
+        std::fs::write(root.join(".probata/hold"), "").unwrap();
+        ws.validate(root, crate::Validation::Run { all, component: None, report: None }).unwrap();
+        std::fs::remove_file(root.join(".probata/hold")).unwrap();
+        unit_verdict(root)
+    };
+    ws.validate(root, PENDING).unwrap();
+    assert_eq!(unit_verdict(root), "met");
+    assert_eq!(cut_short(true), "incomplete", "a pass checked again");
+    ws.validate(root, PENDING).unwrap();
+    fail_unit(root);
+    assert_eq!(cut_short(false), "incomplete", "a failure retried");
+}
