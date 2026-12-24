@@ -2,29 +2,34 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "fb976aacdd98f8da5b78e828537e2f16",
+      "fingerprint": "7f2a31e1a261c0e63910f345e972a711",
       "verdict": "met",
       "evidence": [],
       "inputs": [
         {
           "role": "implementation",
           "id": "src/api.rs",
-          "digest": "3e5da35c53a82cc70f2523cb7d69a0ec"
+          "digest": "c3ba1ce6416fd5c9da11d7853e45a47a"
         },
         {
           "role": "implementation",
           "id": "src/lib.rs",
-          "digest": "f8a4c9b27dbf3fff7247780c2859ae89"
+          "digest": "4858fa954adb9eb081e2590064882cee"
         },
         {
           "role": "implementation",
           "id": "src/library_tests.rs",
-          "digest": "40b3aa33f5bb2e49f1d045de7423987d"
+          "digest": "7a703c3f273b52132b0dfd3a7342ca01"
+        },
+        {
+          "role": "implementation",
+          "id": "src/limits.rs",
+          "digest": "f2ac26e180e629b1df02f3705beb9757"
         },
         {
           "role": "implementation",
           "id": "src/lint.rs",
-          "digest": "5b1b5d5d64286de5220002ab7f23d185"
+          "digest": "a9829666d404c310ff01e17c6a36c15c"
         },
         {
           "role": "meaning",
@@ -37,61 +42,21 @@
           "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
         },
         {
-          "role": "package",
-          "id": "extensions/bazel/extension.json",
-          "digest": "3b4f8d6e2347d50b60385f39998bd75c"
-        },
-        {
-          "role": "package",
-          "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
           "role": "runner",
           "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelignore",
-          "digest": "baa729fde44083bb15251a05d8df6913"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelrc",
-          "digest": "c4012614d3d13534a01f8cf2cadaf792"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelversion",
-          "digest": "026b821205f90f97817ce58292c3b4ef"
-        },
-        {
-          "role": "selector",
-          "id": "BUILD.bazel",
-          "digest": "33a1dece8c201a85300d8073463d03bf"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel",
-          "digest": "83d62de33c3dad2d81a83c6a9940ea12"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel.lock",
-          "digest": "7ce319c2fefa1e9510e881d5dfee76b9"
-        },
-        {
-          "role": "selector",
-          "id": "examples/shop/BUILD.bazel",
-          "digest": "c2f988f6ec20bb242feaf24d6d9ad45e"
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
         },
         {
           "role": "test",
           "id": "src/library_tests.rs",
-          "digest": "40b3aa33f5bb2e49f1d045de7423987d"
+          "digest": "7a703c3f273b52132b0dfd3a7342ca01"
         }
       ]
+    },
+    {
+      "fingerprint": "fb976aacdd98f8da5b78e828537e2f16",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "615f788457e64d7d2c75f10900eea057",

@@ -2,7 +2,7 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "bc68018a530c74113e8a050edc267c5b",
+      "fingerprint": "db4932fb457555d46c267bea8ea00994",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -19,32 +19,32 @@
         {
           "role": "implementation",
           "id": "src/feature.rs",
-          "digest": "367bd2a9b704724a3b8231908c9ff0ec"
+          "digest": "1d48bc9d198f0e1e939e23f1509a6366"
         },
         {
           "role": "implementation",
           "id": "src/links.rs",
-          "digest": "20825d398571ba0f1ab774794c1e05c0"
+          "digest": "129df0d5e1e7ca4338837f239c90007c"
         },
         {
           "role": "implementation",
           "id": "src/model.rs",
-          "digest": "89f4550fd21ee029407aa1a91d0c8a1c"
+          "digest": "42840c22f92a01f5bef1debc0ec2bd32"
         },
         {
           "role": "implementation",
           "id": "src/rename.rs",
-          "digest": "e000cdfc370543c158f55d15311a435e"
+          "digest": "2a135f690b6e46bc2e81e3afc34394a1"
         },
         {
           "role": "implementation",
           "id": "src/rules.rs",
-          "digest": "5fe34e0bfeb8709a359752d43e157b02"
+          "digest": "9cc135f770d282b4f8325ccb31093b91"
         },
         {
           "role": "implementation",
           "id": "src/sidecar.rs",
-          "digest": "17123cb88b6796370575cda862491bb9"
+          "digest": "a5de5f4c0ff133a2e050a6f537422fd2"
         },
         {
           "role": "meaning",
@@ -57,61 +57,21 @@
           "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
         },
         {
-          "role": "package",
-          "id": "extensions/bazel/extension.json",
-          "digest": "3b4f8d6e2347d50b60385f39998bd75c"
-        },
-        {
-          "role": "package",
-          "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
           "role": "runner",
           "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelignore",
-          "digest": "baa729fde44083bb15251a05d8df6913"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelrc",
-          "digest": "c4012614d3d13534a01f8cf2cadaf792"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelversion",
-          "digest": "026b821205f90f97817ce58292c3b4ef"
-        },
-        {
-          "role": "selector",
-          "id": "BUILD.bazel",
-          "digest": "33a1dece8c201a85300d8073463d03bf"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel",
-          "digest": "83d62de33c3dad2d81a83c6a9940ea12"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel.lock",
-          "digest": "7ce319c2fefa1e9510e881d5dfee76b9"
-        },
-        {
-          "role": "selector",
-          "id": "examples/shop/BUILD.bazel",
-          "digest": "c2f988f6ec20bb242feaf24d6d9ad45e"
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
         },
         {
           "role": "test",
           "id": "src/coverage.rs",
-          "digest": "4d07726e7ea2baff0da4431c6e81992e"
+          "digest": "b38bcd51da5c3ea44690373051e42566"
         }
       ]
+    },
+    {
+      "fingerprint": "bc68018a530c74113e8a050edc267c5b",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "e8e5b5a23312acc74afb685d36edb572",

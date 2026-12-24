@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "8aef4b9a473fabf0d6d6240b4c1c92a2",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": "docs/gherkin-pilot.md",
+          "digest": "cd5c3042f12b380350462d38df8c65da"
+        },
+        {
+          "role": "implementation",
+          "id": "src/diag.rs",
+          "digest": "bc6ea22afc6f293deb133db4d391db03"
+        },
+        {
+          "role": "implementation",
+          "id": "src/feature.rs",
+          "digest": "1d48bc9d198f0e1e939e23f1509a6366"
+        },
+        {
+          "role": "implementation",
+          "id": "src/links.rs",
+          "digest": "129df0d5e1e7ca4338837f239c90007c"
+        },
+        {
+          "role": "implementation",
+          "id": "src/model.rs",
+          "digest": "42840c22f92a01f5bef1debc0ec2bd32"
+        },
+        {
+          "role": "implementation",
+          "id": "src/rename.rs",
+          "digest": "2a135f690b6e46bc2e81e3afc34394a1"
+        },
+        {
+          "role": "implementation",
+          "id": "src/rules.rs",
+          "digest": "9cc135f770d282b4f8325ccb31093b91"
+        },
+        {
+          "role": "implementation",
+          "id": "src/sidecar.rs",
+          "digest": "a5de5f4c0ff133a2e050a6f537422fd2"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "67fdf06aaceb65d35c20a19b939528da"
+        },
+        {
+          "role": "method",
+          "id": "unit",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
+        },
+        {
+          "role": "test",
+          "id": "src/conventions.rs",
+          "digest": "11be65c53332e4dddafe30f860fff1b9"
+        }
+      ]
+    }
+  ]
+}

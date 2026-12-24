@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "dd9379b3d9b0ecb09bb18d6254164c96",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": "src/coverage.rs",
+          "digest": "b38bcd51da5c3ea44690373051e42566"
+        },
+        {
+          "role": "implementation",
+          "id": "src/impact.rs",
+          "digest": "d3d6104f01d2d9fe1d706c45c1c4b8fd"
+        },
+        {
+          "role": "implementation",
+          "id": "src/sections.rs",
+          "digest": "ce5f74a4fbc910bb45d193f74a07c016"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "06a8436d3a212db7a9fc208efa9094b6"
+        },
+        {
+          "role": "method",
+          "id": "unit",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
+        },
+        {
+          "role": "test",
+          "id": "src/sections.rs",
+          "digest": "ce5f74a4fbc910bb45d193f74a07c016"
+        }
+      ]
+    }
+  ]
+}
