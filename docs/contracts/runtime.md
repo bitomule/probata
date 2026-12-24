@@ -319,7 +319,9 @@ composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb
   Two units whose ledger paths differ only by letter case would share a file on some systems:
   `check` refuses them (`P127`).
   See [ledger rules](../../specs/ledger/ledger.feature) and `tools/ledger_sync_test.sh`.
-* A previous completed method result is marked incomplete before forced resolution.
+* Before the checks of each method the ledger is read again: without `--all`, a check another run passed
+  since keeps its result and does not run.
+* A previous completed method result is marked incomplete before it is resolved again.
   Verify the enumerated spec paths and their content before and after the task.
   Rebuild links and input digests before recording results. This guards against
   stale credit during a run. It does not provide a multi-writer transaction.

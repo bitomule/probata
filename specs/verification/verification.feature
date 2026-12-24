@@ -37,6 +37,11 @@ Feature: Verification
       When A rule requires only manual verification
       Then Show the reminder without blocking automated validation or strict status. Never record a pass in the ledger.
 
+    @unit
+    Scenario: Overlapping runs keep each other's passes
+      When Two runs of one project share a ledger, and one passes a check that the other found pending and has not started
+      Then The other reads the ledger again before the checks of each method, leaves that pass as it is and does not run the check again. A run with `--all` runs it all the same. A check with a result that a run starts over is incomplete until it finishes, so one cut short is never left passed.
+
   Rule: People and agents judge what tests cannot
 
     @unit @cli

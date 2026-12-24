@@ -775,9 +775,10 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 
 Each item is in one state: `missing` (nothing recorded yet), `stale` (recorded, but not at the
 current fingerprint), `unmet` (judged or run `unmet` at the current fingerprint), `incomplete`
-(an earlier run was interrupted), or `advice` (a `manual` item). The output lists one item per
-line, kind, state, subject and `[method]`, with what to read below it, then a count. On the shop,
-before anything ran (it declares no runner, so the two checks that tests cite are `unrun`):
+(a run that started it over was interrupted or has not finished), or `advice` (a `manual` item).
+The output lists one item per line, kind, state, subject and `[method]`, with what to read below it,
+then a count. On the shop, before anything ran (it declares no runner, so the two checks that tests
+cite are `unrun`):
 
 ```text
 manual   advice  checkout/buyer-completes-purchase [manual]
@@ -868,7 +869,7 @@ runs with the caller's permissions.
 | Option | Meaning |
 |---|---|
 | `--list` | Run nothing, only list. Takes neither `--all`, `--report` nor `--import`. |
-| `--all` | Run every check, even one that already passed at its current fingerprint. |
+| `--all` | Run every check, even one that already passed at its current fingerprint. Without it, a check that another run passes while this one works, and that this one has not started, keeps its result and does not run. |
 | `--root <dir>` | The repository root to measure, run from and write under (default `.`). |
 | `--report <file>` | Also write the complete method results to a new file for a CI job to exchange; never overwrites one. |
 | `--import <file>` | Restore the passes and failures a trusted CI job reported for identical inputs, without running anything or importing a judgement. Takes neither `--all` nor `--report`. |
