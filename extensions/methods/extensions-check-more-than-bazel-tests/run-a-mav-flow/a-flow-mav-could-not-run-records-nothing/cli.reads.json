@@ -1,0 +1,173 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "c8217ff5ed039e01c4255e8f6b2f4c65",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "eb9d7ff6c80d499144ca6060d608169f"
+        },
+        {
+          "role": "method",
+          "id": "cli",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/extension.json",
+          "digest": "69ae84d6aa6c9548efdd0a73a561086a"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "read",
+          "id": "./",
+          "digest": "f4fe57bd9a8b7001e21cb3b7c50fa148"
+        },
+        {
+          "role": "read",
+          "id": "BUILD.bazel",
+          "digest": "c35e9d4d54f37a6533ea3a1f6e65f6d1"
+        },
+        {
+          "role": "read",
+          "id": "extensions/",
+          "digest": "9ec906403b98a0e50e39a64e4d7787cd"
+        },
+        {
+          "role": "read",
+          "id": "extensions/README.md",
+          "digest": "221e036e59f818fea6b3dd1c510b9769"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/",
+          "digest": "c6a2819997a1b2d8c84d92915931ce16"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/README.md",
+          "digest": "580b2f641c7495bebc8e625c8f47615d"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/extension.json",
+          "digest": "69ae84d6aa6c9548efdd0a73a561086a"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/test_bazel.py",
+          "digest": "509181ee5830dd2a303b4a529fb93d5f"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/test_supervise.py",
+          "digest": "19c8cac0e1b59f118b62e4aca5928560"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/",
+          "digest": "b0dcb385531d7c6cc2175d1a5958a2a0"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/README.md",
+          "digest": "2276b8c1491029904e8dc38cdd3e3673"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/extension.json",
+          "digest": "d8dc4fd949517956aeb2ac38a1d84fae"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/probata-contract",
+          "digest": "e3133060603eaf13909efa2f29cf6163"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/",
+          "digest": "f200a1e6b62ba1c9c37c1b98b25318ed"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/README.md",
+          "digest": "3efea95ec22364e42b1dc0dfae0899ea"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/extension.json",
+          "digest": "55b47c8685d1d69091fbb6fb4f8d45de"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/probata-mav",
+          "digest": "c8022f5a267b97b540ea92e3de113d8c"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/test_mav.py",
+          "digest": "0bb9f475c74f3c979fd938922c3d7690"
+        },
+        {
+          "role": "read",
+          "id": "tools/",
+          "digest": "a448da0a2fdf61e9f602515b74e3b9bb"
+        },
+        {
+          "role": "read",
+          "id": "tools/extensions_test.sh",
+          "digest": "547512505ce2fce4f773dd92c5360a20"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "test",
+          "id": "tools/extensions_test.sh",
+          "digest": "547512505ce2fce4f773dd92c5360a20"
+        }
+      ],
+      "reads": "807547798a7dcb4073aa0b6a900e8aee"
+    }
+  ],
+  "lists": {
+    "807547798a7dcb4073aa0b6a900e8aee": [
+      "./",
+      "BUILD.bazel",
+      "extensions/",
+      "extensions/README.md",
+      "extensions/bazel/",
+      "extensions/bazel/README.md",
+      "extensions/bazel/extension.json",
+      "extensions/bazel/probata-bazel",
+      "extensions/bazel/test_bazel.py",
+      "extensions/bazel/test_supervise.py",
+      "extensions/contract/",
+      "extensions/contract/README.md",
+      "extensions/contract/extension.json",
+      "extensions/contract/probata-contract",
+      "extensions/mav/",
+      "extensions/mav/README.md",
+      "extensions/mav/extension.json",
+      "extensions/mav/probata-mav",
+      "extensions/mav/test_mav.py",
+      "tools/",
+      "tools/extensions_test.sh"
+    ]
+  }
+}

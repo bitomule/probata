@@ -1,0 +1,941 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "6e0cacc5e937a35a0b70758826f24181",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "73332d0a21929e105c4972f34741576a"
+        },
+        {
+          "role": "method",
+          "id": "cli",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/extension.json",
+          "digest": "69ae84d6aa6c9548efdd0a73a561086a"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "read",
+          "id": "./",
+          "digest": "f4fe57bd9a8b7001e21cb3b7c50fa148"
+        },
+        {
+          "role": "read",
+          "id": "BUILD.bazel",
+          "digest": "c35e9d4d54f37a6533ea3a1f6e65f6d1"
+        },
+        {
+          "role": "read",
+          "id": "README.md",
+          "digest": "015239dda75447d955d10bea40dba39c"
+        },
+        {
+          "role": "read",
+          "id": "corpus/parity/",
+          "digest": "4ce7b03a9ca42f20e023f8a3673657b2"
+        },
+        {
+          "role": "read",
+          "id": "corpus/parity/README.md",
+          "digest": "7b4896df61891996807ac21706676174"
+        },
+        {
+          "role": "read",
+          "id": "corpus/parity/specs/billing/adr/",
+          "digest": "6048698f3da7322ea609a6cf3649250b"
+        },
+        {
+          "role": "read",
+          "id": "corpus/parity/specs/billing/adr/refund-to-balance.md",
+          "digest": "8e8b458c11eff06d7308ef7aeaaee895"
+        },
+        {
+          "role": "read",
+          "id": "corpus/parity/specs/billing/adr/refund-to-card.md",
+          "digest": "27389c0c02b13a276b2fafa603c65ed2"
+        },
+        {
+          "role": "read",
+          "id": "docs/",
+          "digest": "d571258c5c1dc7401093950edc2cdee5"
+        },
+        {
+          "role": "read",
+          "id": "docs/LICENSE",
+          "digest": "171185fd2d72408415345b11dc57c803"
+        },
+        {
+          "role": "read",
+          "id": "docs/README.md",
+          "digest": "c3e6cecfb7f8911cff66d57caf6a4e2d"
+        },
+        {
+          "role": "read",
+          "id": "docs/boundaries.md",
+          "digest": "dd3c122c94194f358a24e6072fd012bf"
+        },
+        {
+          "role": "read",
+          "id": "docs/context.md",
+          "digest": "744aef1069244bc23b5e8fa091fee090"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/",
+          "digest": "8b3960bbf2bda923f569bd70f78c3dc3"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/clients.md",
+          "digest": "aef19e5b37e0270c6032a6bbf29ad4b1"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/",
+          "digest": "cbc8029e5d5084375016814992f9a626"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/README.md",
+          "digest": "398853d0837fa787670d6956198dc04f"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/canonical-json.json",
+          "digest": "6ebfd8ece29dfac14116b2adf31a1d48"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/folders.json",
+          "digest": "ff0a977e1161876cbe70d08e6225439d"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/marks.json",
+          "digest": "68ea26c8c7eb93827b95861d5520b74a"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/projects.json",
+          "digest": "af381b79516311c4cf230c14c33bbf8c"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/language.md",
+          "digest": "0f5fe211112e0a8232a6f8acc6e0936f"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/projections.md",
+          "digest": "9b3cee9b609c8be975e5cd691cb180db"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/rebuild.md",
+          "digest": "f044a127f9037b315bbf7f0b90d09ad8"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/runtime.md",
+          "digest": "fcc2fa9bf0d6facd1ce1a3dcc7e6f306"
+        },
+        {
+          "role": "read",
+          "id": "docs/gherkin-pilot.md",
+          "digest": "cd5c3042f12b380350462d38df8c65da"
+        },
+        {
+          "role": "read",
+          "id": "docs/guide.md",
+          "digest": "db9290470589e5f61ec427e7eef8ea62"
+        },
+        {
+          "role": "read",
+          "id": "docs/impact.md",
+          "digest": "5c37d38af289d70bdd49114900d69a5b"
+        },
+        {
+          "role": "read",
+          "id": "docs/ledger-contention.md",
+          "digest": "6e4108d3b26962465f4432f66349a5e8"
+        },
+        {
+          "role": "read",
+          "id": "docs/library.md",
+          "digest": "0e339cd8e96f11e304ad97d86529f9df"
+        },
+        {
+          "role": "read",
+          "id": "docs/method-protocol.md",
+          "digest": "adde1a3e73df1b55763782f5c784d4e1"
+        },
+        {
+          "role": "read",
+          "id": "docs/principles.md",
+          "digest": "f91c98216f7a87cfa021ed7ea9a5c063"
+        },
+        {
+          "role": "read",
+          "id": "docs/reference.md",
+          "digest": "70a5e2471e70a5edb1d76423bc11d54d"
+        },
+        {
+          "role": "read",
+          "id": "docs/release-notes/",
+          "digest": "3a7e3e68118bbc53f7985652854e2911"
+        },
+        {
+          "role": "read",
+          "id": "docs/release-notes/0.5.0.md",
+          "digest": "d79ecf7d664da63ed56d494c1c96638e"
+        },
+        {
+          "role": "read",
+          "id": "docs/release-notes/0.5.1.md",
+          "digest": "264a7495b21ae8409ceb8eb0f2cc7a8a"
+        },
+        {
+          "role": "read",
+          "id": "docs/release-notes/0.6.0.md",
+          "digest": "8712a291df74e04bb946bfed616ce088"
+        },
+        {
+          "role": "read",
+          "id": "docs/release-notes/0.7.0.md",
+          "digest": "19726be0d2c675d56b4bd01cd5ec2fca"
+        },
+        {
+          "role": "read",
+          "id": "docs/release-notes/0.8.0.md",
+          "digest": "79a4680df2abbd68e5051efee05f69aa"
+        },
+        {
+          "role": "read",
+          "id": "docs/release-notes/0.8.1.md",
+          "digest": "c7eadadd2a1540c98d4e9a074c1d4dc3"
+        },
+        {
+          "role": "read",
+          "id": "docs/release-notes/0.8.2.md",
+          "digest": "cd9b91c7aabfed0a20f790eacfac8c95"
+        },
+        {
+          "role": "read",
+          "id": "docs/release-notes/0.8.3.md",
+          "digest": "b02be349cff7335ba6abcf0b389ce4cf"
+        },
+        {
+          "role": "read",
+          "id": "editors/vscode/",
+          "digest": "ad3898c953dcca06966a19228e7a7c8a"
+        },
+        {
+          "role": "read",
+          "id": "editors/vscode/README.md",
+          "digest": "489bb195622f6b3d3fcf867d1e20f2f7"
+        },
+        {
+          "role": "read",
+          "id": "editors/vscode/extension.js",
+          "digest": "e619f8ae76f4584538e18e58a6d56df7"
+        },
+        {
+          "role": "read",
+          "id": "editors/vscode/package-lock.json",
+          "digest": "1ae31f523625a335d2d5bf02acb13646"
+        },
+        {
+          "role": "read",
+          "id": "editors/vscode/package.json",
+          "digest": "4e03d313f1b6f4683297db934be6291e"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/",
+          "digest": "778a494e3f5de6e8e392afdacecf877d"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/adr/",
+          "digest": "5c7817997734b46d9715d477a2268403"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/adr/hold-payments.md",
+          "digest": "5d313c2266b437632a1d1405430d95e2"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/checkout.feature",
+          "digest": "257ac6f4ed8c91d4f1e395fc47f9588e"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/checkout.toml",
+          "digest": "6846e8633d97a6eecdd9c981f4872b11"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/probata.toml",
+          "digest": "b5431e77450d53217f053c335cb82430"
+        },
+        {
+          "role": "read",
+          "id": "extensions/",
+          "digest": "9ec906403b98a0e50e39a64e4d7787cd"
+        },
+        {
+          "role": "read",
+          "id": "extensions/README.md",
+          "digest": "221e036e59f818fea6b3dd1c510b9769"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/",
+          "digest": "c6a2819997a1b2d8c84d92915931ce16"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/README.md",
+          "digest": "580b2f641c7495bebc8e625c8f47615d"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/extension.json",
+          "digest": "69ae84d6aa6c9548efdd0a73a561086a"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/test_bazel.py",
+          "digest": "509181ee5830dd2a303b4a529fb93d5f"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/test_supervise.py",
+          "digest": "19c8cac0e1b59f118b62e4aca5928560"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/",
+          "digest": "b0dcb385531d7c6cc2175d1a5958a2a0"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/README.md",
+          "digest": "2276b8c1491029904e8dc38cdd3e3673"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/extension.json",
+          "digest": "d8dc4fd949517956aeb2ac38a1d84fae"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/probata-contract",
+          "digest": "e3133060603eaf13909efa2f29cf6163"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/",
+          "digest": "f200a1e6b62ba1c9c37c1b98b25318ed"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/README.md",
+          "digest": "3efea95ec22364e42b1dc0dfae0899ea"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/extension.json",
+          "digest": "55b47c8685d1d69091fbb6fb4f8d45de"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/probata-mav",
+          "digest": "c8022f5a267b97b540ea92e3de113d8c"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/test_mav.py",
+          "digest": "0bb9f475c74f3c979fd938922c3d7690"
+        },
+        {
+          "role": "read",
+          "id": "renderers/web/",
+          "digest": "0d14fc3d40a7b2845b4a42dbe38f51dc"
+        },
+        {
+          "role": "read",
+          "id": "renderers/web/README.md",
+          "digest": "947f1b27e5b24ee85a62492c333ca0a4"
+        },
+        {
+          "role": "read",
+          "id": "renderers/web/index.html",
+          "digest": "635a6b22b6bed7dfb4517b767627042f"
+        },
+        {
+          "role": "read",
+          "id": "renderers/web/review.html",
+          "digest": "414c603a05fd6ecb629b3d58eeff6dd2"
+        },
+        {
+          "role": "read",
+          "id": "renderers/web/sample/",
+          "digest": "c65eb331d09b11c18396e7c57aa9280c"
+        },
+        {
+          "role": "read",
+          "id": "renderers/web/sample/graph.json",
+          "digest": "1a5480c251b1872a6b42576dc80ff075"
+        },
+        {
+          "role": "read",
+          "id": "skills/probata-authoring/",
+          "digest": "95b12a72d6b7a261b03198c69435836b"
+        },
+        {
+          "role": "read",
+          "id": "skills/probata-authoring/SKILL.md",
+          "digest": "7628f28c59d4a83f5161815740e8b038"
+        },
+        {
+          "role": "read",
+          "id": "skills/probata-validation/",
+          "digest": "95b12a72d6b7a261b03198c69435836b"
+        },
+        {
+          "role": "read",
+          "id": "skills/probata-validation/SKILL.md",
+          "digest": "3682bc27e8ac9e79be599a2f891db3f1"
+        },
+        {
+          "role": "read",
+          "id": "specs/",
+          "digest": "c1beea827a868ad7a7a9d69a9b0f4661"
+        },
+        {
+          "role": "read",
+          "id": "specs/adapters/",
+          "digest": "5330146519e8670ad1ff3dcab867426e"
+        },
+        {
+          "role": "read",
+          "id": "specs/adapters/adapters.feature",
+          "digest": "5a8c2a1e780ca2c3ea08206fa7d4cec4"
+        },
+        {
+          "role": "read",
+          "id": "specs/adapters/projects-can-choose-how-to-run-each-kind-of-check.feature",
+          "digest": "fed57f7f828722cc4e8267e0359b8e88"
+        },
+        {
+          "role": "read",
+          "id": "specs/boundaries/",
+          "digest": "16f26f7ee9e68e0e71a1a65e13009778"
+        },
+        {
+          "role": "read",
+          "id": "specs/boundaries/boundaries.feature",
+          "digest": "78323e6a31fa9b41d98a9e293f6ef463"
+        },
+        {
+          "role": "read",
+          "id": "specs/clients/",
+          "digest": "0c57bbd86e078c119dbbe8ebc5bb9e96"
+        },
+        {
+          "role": "read",
+          "id": "specs/clients/authors-can-edit-specs-and-follow-references-in-their-editor.feature",
+          "digest": "a8101b1212dc4ff6b78b11c84dbfccf6"
+        },
+        {
+          "role": "read",
+          "id": "specs/clients/clients.feature",
+          "digest": "a8d92c02428884590568c1e6e2466846"
+        },
+        {
+          "role": "read",
+          "id": "specs/discovery/",
+          "digest": "355df07783d25f6cde0f958ae2548251"
+        },
+        {
+          "role": "read",
+          "id": "specs/discovery/discovery.feature",
+          "digest": "6a9d0119388cdf3a7dc4a0de20118210"
+        },
+        {
+          "role": "read",
+          "id": "specs/distribution/",
+          "digest": "b825ba9e610902a64b53ac66906f993c"
+        },
+        {
+          "role": "read",
+          "id": "specs/distribution/distribution.feature",
+          "digest": "f24d7ec5b588a7ef80a68b960e4d72f5"
+        },
+        {
+          "role": "read",
+          "id": "specs/extensions/",
+          "digest": "9547df75a0dd07ec7daa40f6abe7e8aa"
+        },
+        {
+          "role": "read",
+          "id": "specs/extensions/extensions-check-more-than-bazel-tests.feature",
+          "digest": "bebebb5e5c84d89a6e89d450bf2c70ad"
+        },
+        {
+          "role": "read",
+          "id": "specs/extensions/extensions.feature",
+          "digest": "6eb9a03cb4c1c3ce62a6c19c5ed95730"
+        },
+        {
+          "role": "read",
+          "id": "specs/language/",
+          "digest": "07c1c02ac710c1ee049d0a5d786e4a0c"
+        },
+        {
+          "role": "read",
+          "id": "specs/language/adr/",
+          "digest": "cc29cbad03033f76ef1930e3cc134702"
+        },
+        {
+          "role": "read",
+          "id": "specs/language/adr/specs-are-gherkin.md",
+          "digest": "bad37885d64a86eeef3e3bbc6b45c360"
+        },
+        {
+          "role": "read",
+          "id": "specs/language/language.feature",
+          "digest": "9151ca8ca47db4b36770604e4aaedf8d"
+        },
+        {
+          "role": "read",
+          "id": "specs/ledger/",
+          "digest": "f6fb74602f4ad864728cae70af9f214d"
+        },
+        {
+          "role": "read",
+          "id": "specs/ledger/ledger.feature",
+          "digest": "79491082f7650992f846124fe909249a"
+        },
+        {
+          "role": "read",
+          "id": "specs/library/",
+          "digest": "0f7be7c73ff174da9666c8fd7898b9ae"
+        },
+        {
+          "role": "read",
+          "id": "specs/library/library.feature",
+          "digest": "ccaa2222e16a75a2827668835cd83edb"
+        },
+        {
+          "role": "read",
+          "id": "specs/probata.toml",
+          "digest": "4f2e7296427db6050798acc8dfa2e370"
+        },
+        {
+          "role": "read",
+          "id": "specs/projections/",
+          "digest": "eb76bcd02539d24890ecc6626571bd2b"
+        },
+        {
+          "role": "read",
+          "id": "specs/projections/projections.feature",
+          "digest": "9377ad208e1535851d8927b936fcea7f"
+        },
+        {
+          "role": "read",
+          "id": "specs/projections/reviewers-can-explore-behavior-and-see-what-changed.feature",
+          "digest": "689c622c33a8115e14bd512d29c8ebff"
+        },
+        {
+          "role": "read",
+          "id": "specs/protocol/",
+          "digest": "b30e51087742ddbf2917f0a2e1bb1ce5"
+        },
+        {
+          "role": "read",
+          "id": "specs/protocol/adr/",
+          "digest": "5b38c893c4e973c08e26e2ea1aa0c8bc"
+        },
+        {
+          "role": "read",
+          "id": "specs/protocol/adr/separate-media.md",
+          "digest": "1216c75a556383828ce0af0569e9efbe"
+        },
+        {
+          "role": "read",
+          "id": "specs/protocol/protocol.feature",
+          "digest": "c7333ee2909099e4efc85e9a705b01d2"
+        },
+        {
+          "role": "read",
+          "id": "specs/repository/",
+          "digest": "a8582a3fe5aadb2bbfb8a63a56fb7888"
+        },
+        {
+          "role": "read",
+          "id": "specs/repository/repository.feature",
+          "digest": "f6ed8d21d514b230ff230e4b856f8217"
+        },
+        {
+          "role": "read",
+          "id": "specs/repository/repository.toml",
+          "digest": "5d76c06de5486f256ed925b48b5a0f42"
+        },
+        {
+          "role": "read",
+          "id": "specs/runtime/",
+          "digest": "9c3ff66a6ac33a3ccd780c52b23abeb9"
+        },
+        {
+          "role": "read",
+          "id": "specs/runtime/runtime.feature",
+          "digest": "33276a89a8fafd42e68ef3aa19127711"
+        },
+        {
+          "role": "read",
+          "id": "specs/testing/",
+          "digest": "30f5af94c33d405a6de92fc7173f6d88"
+        },
+        {
+          "role": "read",
+          "id": "specs/testing/testing.feature",
+          "digest": "ee4779f59337682feff3af66a3300365"
+        },
+        {
+          "role": "read",
+          "id": "specs/verification/",
+          "digest": "d4f5f8df0c727f5d228b326012e49e12"
+        },
+        {
+          "role": "read",
+          "id": "specs/verification/verification.feature",
+          "digest": "f7eaf2cb7b94c081471f5bb9620ce161"
+        },
+        {
+          "role": "read",
+          "id": "tools/",
+          "digest": "a448da0a2fdf61e9f602515b74e3b9bb"
+        },
+        {
+          "role": "read",
+          "id": "tools/boundaries_test.sh",
+          "digest": "8be3d35516769c35ef10fb0a6c15caa4"
+        },
+        {
+          "role": "read",
+          "id": "tools/clients_contract_test.sh",
+          "digest": "319b4437ba8bf88bd03f6f860f333292"
+        },
+        {
+          "role": "read",
+          "id": "tools/conventions_test.sh",
+          "digest": "40a06de1150af40b3186d2ded4e371c3"
+        },
+        {
+          "role": "read",
+          "id": "tools/corpus_test.sh",
+          "digest": "bb06c847617b4809ddcbd4ad2cebdec5"
+        },
+        {
+          "role": "read",
+          "id": "tools/docs_links_test.sh",
+          "digest": "4341fa8ff43e6064d5668e8adcd51973"
+        },
+        {
+          "role": "read",
+          "id": "tools/dogfood_test.sh",
+          "digest": "6c5887d33f578312659c045f6106bff9"
+        },
+        {
+          "role": "read",
+          "id": "tools/examples_test.sh",
+          "digest": "84c8c4c499104624b9f38a76a0656895"
+        },
+        {
+          "role": "read",
+          "id": "tools/extensions_cli_test.sh",
+          "digest": "53fb1ed8fa5c732f1601de28836452b7"
+        },
+        {
+          "role": "read",
+          "id": "tools/extensions_test.sh",
+          "digest": "547512505ce2fce4f773dd92c5360a20"
+        },
+        {
+          "role": "read",
+          "id": "tools/fingerprints_test.sh",
+          "digest": "f6582962941f99ed8174a75b9673b9ca"
+        },
+        {
+          "role": "read",
+          "id": "tools/git_processes_test.sh",
+          "digest": "2a7bf5886eac855d7bb8a99fd8b4dc85"
+        },
+        {
+          "role": "read",
+          "id": "tools/help_test.sh",
+          "digest": "4b4d07c9e12345b08b4e1d0915734da0"
+        },
+        {
+          "role": "read",
+          "id": "tools/init_test.sh",
+          "digest": "7bda8b0d6ecd2a780954b076e21cb4df"
+        },
+        {
+          "role": "read",
+          "id": "tools/judgments_test.sh",
+          "digest": "79f8c4f042a12a35e34f9f2ca0ce9a01"
+        },
+        {
+          "role": "read",
+          "id": "tools/language_contract_test.sh",
+          "digest": "52b8073d8ac8d770b028ceadfbbacfb9"
+        },
+        {
+          "role": "read",
+          "id": "tools/ledger_contention.sh",
+          "digest": "85d17d277d9ae4b0878213d95d9399d7"
+        },
+        {
+          "role": "read",
+          "id": "tools/ledger_sync_test.sh",
+          "digest": "59e13d443a96d282ef4afe51347c4994"
+        },
+        {
+          "role": "read",
+          "id": "tools/make_vsix.py",
+          "digest": "a4de76e45235a610dbe1e64525220f4a"
+        },
+        {
+          "role": "read",
+          "id": "tools/method_safety_test.sh",
+          "digest": "aad133c4a26a77211be2993439ec8076"
+        },
+        {
+          "role": "read",
+          "id": "tools/methods_test.sh",
+          "digest": "35be2214c7e043df95adbcf029313753"
+        },
+        {
+          "role": "read",
+          "id": "tools/packaging_test.sh",
+          "digest": "30f27967559f8287892d24d756a5b9e5"
+        },
+        {
+          "role": "read",
+          "id": "tools/projections_contract_test.sh",
+          "digest": "f92c3f944f8f42bd12dd352b9538ac29"
+        },
+        {
+          "role": "read",
+          "id": "tools/protocol_test.sh",
+          "digest": "5ddde759b6e0253f1a97037ee5d89715"
+        },
+        {
+          "role": "read",
+          "id": "tools/reads_test.sh",
+          "digest": "073cfd1a4868b1fc4cb2d8d335a2485f"
+        },
+        {
+          "role": "read",
+          "id": "tools/rename_cli_test.sh",
+          "digest": "ae4f60fb6a6f92ed322bc1f44a2db407"
+        },
+        {
+          "role": "read",
+          "id": "tools/runtime_contract_test.sh",
+          "digest": "39e993bb28401eeb054e7c9ebb31ac0a"
+        },
+        {
+          "role": "read",
+          "id": "tools/specs_test.sh",
+          "digest": "f8912ffe38afe35155a48cf7d17f5deb"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "test",
+          "id": "tools/docs_links_test.sh",
+          "digest": "4341fa8ff43e6064d5668e8adcd51973"
+        }
+      ],
+      "reads": "5cd049fb1a2e9c00d9de65322f4e54f7"
+    }
+  ],
+  "lists": {
+    "5cd049fb1a2e9c00d9de65322f4e54f7": [
+      "./",
+      "BUILD.bazel",
+      "README.md",
+      "corpus/parity/",
+      "corpus/parity/README.md",
+      "corpus/parity/specs/billing/adr/",
+      "corpus/parity/specs/billing/adr/refund-to-balance.md",
+      "corpus/parity/specs/billing/adr/refund-to-card.md",
+      "docs/",
+      "docs/LICENSE",
+      "docs/README.md",
+      "docs/boundaries.md",
+      "docs/context.md",
+      "docs/contracts/",
+      "docs/contracts/clients.md",
+      "docs/contracts/conformance/",
+      "docs/contracts/conformance/README.md",
+      "docs/contracts/conformance/canonical-json.json",
+      "docs/contracts/conformance/folders.json",
+      "docs/contracts/conformance/marks.json",
+      "docs/contracts/conformance/projects.json",
+      "docs/contracts/language.md",
+      "docs/contracts/projections.md",
+      "docs/contracts/rebuild.md",
+      "docs/contracts/runtime.md",
+      "docs/gherkin-pilot.md",
+      "docs/guide.md",
+      "docs/impact.md",
+      "docs/ledger-contention.md",
+      "docs/library.md",
+      "docs/method-protocol.md",
+      "docs/principles.md",
+      "docs/reference.md",
+      "docs/release-notes/",
+      "docs/release-notes/0.5.0.md",
+      "docs/release-notes/0.5.1.md",
+      "docs/release-notes/0.6.0.md",
+      "docs/release-notes/0.7.0.md",
+      "docs/release-notes/0.8.0.md",
+      "docs/release-notes/0.8.1.md",
+      "docs/release-notes/0.8.2.md",
+      "docs/release-notes/0.8.3.md",
+      "editors/vscode/",
+      "editors/vscode/README.md",
+      "editors/vscode/extension.js",
+      "editors/vscode/package-lock.json",
+      "editors/vscode/package.json",
+      "examples/shop/specs/",
+      "examples/shop/specs/adr/",
+      "examples/shop/specs/adr/hold-payments.md",
+      "examples/shop/specs/checkout.feature",
+      "examples/shop/specs/checkout.toml",
+      "examples/shop/specs/probata.toml",
+      "extensions/",
+      "extensions/README.md",
+      "extensions/bazel/",
+      "extensions/bazel/README.md",
+      "extensions/bazel/extension.json",
+      "extensions/bazel/probata-bazel",
+      "extensions/bazel/test_bazel.py",
+      "extensions/bazel/test_supervise.py",
+      "extensions/contract/",
+      "extensions/contract/README.md",
+      "extensions/contract/extension.json",
+      "extensions/contract/probata-contract",
+      "extensions/mav/",
+      "extensions/mav/README.md",
+      "extensions/mav/extension.json",
+      "extensions/mav/probata-mav",
+      "extensions/mav/test_mav.py",
+      "renderers/web/",
+      "renderers/web/README.md",
+      "renderers/web/index.html",
+      "renderers/web/review.html",
+      "renderers/web/sample/",
+      "renderers/web/sample/graph.json",
+      "skills/probata-authoring/",
+      "skills/probata-authoring/SKILL.md",
+      "skills/probata-validation/",
+      "skills/probata-validation/SKILL.md",
+      "specs/",
+      "specs/adapters/",
+      "specs/adapters/adapters.feature",
+      "specs/adapters/projects-can-choose-how-to-run-each-kind-of-check.feature",
+      "specs/boundaries/",
+      "specs/boundaries/boundaries.feature",
+      "specs/clients/",
+      "specs/clients/authors-can-edit-specs-and-follow-references-in-their-editor.feature",
+      "specs/clients/clients.feature",
+      "specs/discovery/",
+      "specs/discovery/discovery.feature",
+      "specs/distribution/",
+      "specs/distribution/distribution.feature",
+      "specs/extensions/",
+      "specs/extensions/extensions-check-more-than-bazel-tests.feature",
+      "specs/extensions/extensions.feature",
+      "specs/language/",
+      "specs/language/adr/",
+      "specs/language/adr/specs-are-gherkin.md",
+      "specs/language/language.feature",
+      "specs/ledger/",
+      "specs/ledger/ledger.feature",
+      "specs/library/",
+      "specs/library/library.feature",
+      "specs/probata.toml",
+      "specs/projections/",
+      "specs/projections/projections.feature",
+      "specs/projections/reviewers-can-explore-behavior-and-see-what-changed.feature",
+      "specs/protocol/",
+      "specs/protocol/adr/",
+      "specs/protocol/adr/separate-media.md",
+      "specs/protocol/protocol.feature",
+      "specs/repository/",
+      "specs/repository/repository.feature",
+      "specs/repository/repository.toml",
+      "specs/runtime/",
+      "specs/runtime/runtime.feature",
+      "specs/testing/",
+      "specs/testing/testing.feature",
+      "specs/verification/",
+      "specs/verification/verification.feature",
+      "tools/",
+      "tools/boundaries_test.sh",
+      "tools/clients_contract_test.sh",
+      "tools/conventions_test.sh",
+      "tools/corpus_test.sh",
+      "tools/docs_links_test.sh",
+      "tools/dogfood_test.sh",
+      "tools/examples_test.sh",
+      "tools/extensions_cli_test.sh",
+      "tools/extensions_test.sh",
+      "tools/fingerprints_test.sh",
+      "tools/git_processes_test.sh",
+      "tools/help_test.sh",
+      "tools/init_test.sh",
+      "tools/judgments_test.sh",
+      "tools/language_contract_test.sh",
+      "tools/ledger_contention.sh",
+      "tools/ledger_sync_test.sh",
+      "tools/make_vsix.py",
+      "tools/method_safety_test.sh",
+      "tools/methods_test.sh",
+      "tools/packaging_test.sh",
+      "tools/projections_contract_test.sh",
+      "tools/protocol_test.sh",
+      "tools/reads_test.sh",
+      "tools/rename_cli_test.sh",
+      "tools/runtime_contract_test.sh",
+      "tools/specs_test.sh"
+    ]
+  }
+}

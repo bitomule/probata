@@ -1,0 +1,455 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "427a4d226b3ab7473e3170f09dc36b93",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "3a75c679378825e034dffa64fc4ef2da"
+        },
+        {
+          "role": "method",
+          "id": "cli",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/extension.json",
+          "digest": "69ae84d6aa6c9548efdd0a73a561086a"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "read",
+          "id": "./",
+          "digest": "f4fe57bd9a8b7001e21cb3b7c50fa148"
+        },
+        {
+          "role": "read",
+          "id": "BUILD.bazel",
+          "digest": "c35e9d4d54f37a6533ea3a1f6e65f6d1"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/",
+          "digest": "778a494e3f5de6e8e392afdacecf877d"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/adr/",
+          "digest": "5c7817997734b46d9715d477a2268403"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/adr/hold-payments.md",
+          "digest": "5d313c2266b437632a1d1405430d95e2"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/checkout.feature",
+          "digest": "257ac6f4ed8c91d4f1e395fc47f9588e"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/checkout.toml",
+          "digest": "6846e8633d97a6eecdd9c981f4872b11"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/probata.toml",
+          "digest": "b5431e77450d53217f053c335cb82430"
+        },
+        {
+          "role": "read",
+          "id": "extensions/",
+          "digest": "9ec906403b98a0e50e39a64e4d7787cd"
+        },
+        {
+          "role": "read",
+          "id": "extensions/README.md",
+          "digest": "221e036e59f818fea6b3dd1c510b9769"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/",
+          "digest": "c6a2819997a1b2d8c84d92915931ce16"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/README.md",
+          "digest": "580b2f641c7495bebc8e625c8f47615d"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/extension.json",
+          "digest": "69ae84d6aa6c9548efdd0a73a561086a"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/test_bazel.py",
+          "digest": "509181ee5830dd2a303b4a529fb93d5f"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/test_supervise.py",
+          "digest": "19c8cac0e1b59f118b62e4aca5928560"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/",
+          "digest": "b0dcb385531d7c6cc2175d1a5958a2a0"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/README.md",
+          "digest": "2276b8c1491029904e8dc38cdd3e3673"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/extension.json",
+          "digest": "d8dc4fd949517956aeb2ac38a1d84fae"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/probata-contract",
+          "digest": "e3133060603eaf13909efa2f29cf6163"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/",
+          "digest": "f200a1e6b62ba1c9c37c1b98b25318ed"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/README.md",
+          "digest": "3efea95ec22364e42b1dc0dfae0899ea"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/extension.json",
+          "digest": "55b47c8685d1d69091fbb6fb4f8d45de"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/probata-mav",
+          "digest": "c8022f5a267b97b540ea92e3de113d8c"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/test_mav.py",
+          "digest": "0bb9f475c74f3c979fd938922c3d7690"
+        },
+        {
+          "role": "read",
+          "id": "src/",
+          "digest": "413badb286a8dcd0f7ca3dc54bd57f74"
+        },
+        {
+          "role": "read",
+          "id": "src/api.rs",
+          "digest": "c3ba1ce6416fd5c9da11d7853e45a47a"
+        },
+        {
+          "role": "read",
+          "id": "src/boundaries.rs",
+          "digest": "fb22e1c6a0ccbb133951bbc698054c4c"
+        },
+        {
+          "role": "read",
+          "id": "src/canonical.rs",
+          "digest": "986c776fb9f5350f48301d9258217d99"
+        },
+        {
+          "role": "read",
+          "id": "src/changes.rs",
+          "digest": "a8325f30207c453d5b8ea947437c9ce7"
+        },
+        {
+          "role": "read",
+          "id": "src/conformance.rs",
+          "digest": "711d9c539d9d3f0a83159dbcaacfcaba"
+        },
+        {
+          "role": "read",
+          "id": "src/context.rs",
+          "digest": "75cbdadf9877513cad1c06e5784f71f4"
+        },
+        {
+          "role": "read",
+          "id": "src/convention_tests.rs",
+          "digest": "9952de4b4762a9205c48eb782951cb44"
+        },
+        {
+          "role": "read",
+          "id": "src/conventions.rs",
+          "digest": "11be65c53332e4dddafe30f860fff1b9"
+        },
+        {
+          "role": "read",
+          "id": "src/coverage.rs",
+          "digest": "b38bcd51da5c3ea44690373051e42566"
+        },
+        {
+          "role": "read",
+          "id": "src/diag.rs",
+          "digest": "bc6ea22afc6f293deb133db4d391db03"
+        },
+        {
+          "role": "read",
+          "id": "src/feature.rs",
+          "digest": "1d48bc9d198f0e1e939e23f1509a6366"
+        },
+        {
+          "role": "read",
+          "id": "src/folder.rs",
+          "digest": "4937e0f8007d362c3cb04676dc141b10"
+        },
+        {
+          "role": "read",
+          "id": "src/graph.rs",
+          "digest": "d59d31142258a4d1f1ca04b9a7be2193"
+        },
+        {
+          "role": "read",
+          "id": "src/impact.rs",
+          "digest": "d3d6104f01d2d9fe1d706c45c1c4b8fd"
+        },
+        {
+          "role": "read",
+          "id": "src/ledger.rs",
+          "digest": "deefa522adc0a7b751c477fdd91ace38"
+        },
+        {
+          "role": "read",
+          "id": "src/ledger/",
+          "digest": "0b0e56fc2cf20e542f4bf8f42212cc15"
+        },
+        {
+          "role": "read",
+          "id": "src/ledger/store.rs",
+          "digest": "5fc09659fc7f909204c2853aa3317f51"
+        },
+        {
+          "role": "read",
+          "id": "src/lib.rs",
+          "digest": "4858fa954adb9eb081e2590064882cee"
+        },
+        {
+          "role": "read",
+          "id": "src/library_tests.rs",
+          "digest": "7a703c3f273b52132b0dfd3a7342ca01"
+        },
+        {
+          "role": "read",
+          "id": "src/limits.rs",
+          "digest": "f2ac26e180e629b1df02f3705beb9757"
+        },
+        {
+          "role": "read",
+          "id": "src/links.rs",
+          "digest": "129df0d5e1e7ca4338837f239c90007c"
+        },
+        {
+          "role": "read",
+          "id": "src/lint.rs",
+          "digest": "a9829666d404c310ff01e17c6a36c15c"
+        },
+        {
+          "role": "read",
+          "id": "src/lsp.rs",
+          "digest": "7ef0fa4073b8fc1079bba2a1f67a785a"
+        },
+        {
+          "role": "read",
+          "id": "src/main.rs",
+          "digest": "560cfa2fb0306d585afed328d07616d2"
+        },
+        {
+          "role": "read",
+          "id": "src/methods.rs",
+          "digest": "e1f234e941a53915fa60bf587da75dfd"
+        },
+        {
+          "role": "read",
+          "id": "src/methods/",
+          "digest": "9ccb64ae9d93c393293c609e66ebb671"
+        },
+        {
+          "role": "read",
+          "id": "src/methods/package.rs",
+          "digest": "091db690dc82a26f6eee0c1109860786"
+        },
+        {
+          "role": "read",
+          "id": "src/methods/reads.rs",
+          "digest": "3a8ed710aee5fa09933b69542538f9b7"
+        },
+        {
+          "role": "read",
+          "id": "src/methods/report.rs",
+          "digest": "12a83f0ff61004dd0eb2b9dc9abf82c9"
+        },
+        {
+          "role": "read",
+          "id": "src/model.rs",
+          "digest": "42840c22f92a01f5bef1debc0ec2bd32"
+        },
+        {
+          "role": "read",
+          "id": "src/parallel.rs",
+          "digest": "375a3050a990ef1efc0827b65eca538b"
+        },
+        {
+          "role": "read",
+          "id": "src/process.rs",
+          "digest": "6cb3e756147477f1db4a79d65bd94c97"
+        },
+        {
+          "role": "read",
+          "id": "src/rename.rs",
+          "digest": "2a135f690b6e46bc2e81e3afc34394a1"
+        },
+        {
+          "role": "read",
+          "id": "src/reviews.rs",
+          "digest": "639254fc3f0cb2e6f724ea0ff8aaf02f"
+        },
+        {
+          "role": "read",
+          "id": "src/rules.rs",
+          "digest": "9cc135f770d282b4f8325ccb31093b91"
+        },
+        {
+          "role": "read",
+          "id": "src/sections.rs",
+          "digest": "ce5f74a4fbc910bb45d193f74a07c016"
+        },
+        {
+          "role": "read",
+          "id": "src/sidecar.rs",
+          "digest": "a5de5f4c0ff133a2e050a6f537422fd2"
+        },
+        {
+          "role": "read",
+          "id": "src/timing.rs",
+          "digest": "a9d9b36b72e40445d2a8917f9c25c2a8"
+        },
+        {
+          "role": "read",
+          "id": "src/verify.rs",
+          "digest": "ff8c7dfb074d805f3db9cfe8be3aaa2b"
+        },
+        {
+          "role": "read",
+          "id": "src/view.rs",
+          "digest": "d81598f1e8f0f70bf8dfe16bc7e0a77d"
+        },
+        {
+          "role": "read",
+          "id": "tools/",
+          "digest": "a448da0a2fdf61e9f602515b74e3b9bb"
+        },
+        {
+          "role": "read",
+          "id": "tools/examples_test.sh",
+          "digest": "84c8c4c499104624b9f38a76a0656895"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "test",
+          "id": "tools/examples_test.sh",
+          "digest": "84c8c4c499104624b9f38a76a0656895"
+        }
+      ],
+      "reads": "24bdfa470540011c8361f00b47c64f80"
+    }
+  ],
+  "lists": {
+    "24bdfa470540011c8361f00b47c64f80": [
+      "./",
+      "BUILD.bazel",
+      "examples/shop/specs/",
+      "examples/shop/specs/adr/",
+      "examples/shop/specs/adr/hold-payments.md",
+      "examples/shop/specs/checkout.feature",
+      "examples/shop/specs/checkout.toml",
+      "examples/shop/specs/probata.toml",
+      "extensions/",
+      "extensions/README.md",
+      "extensions/bazel/",
+      "extensions/bazel/README.md",
+      "extensions/bazel/extension.json",
+      "extensions/bazel/probata-bazel",
+      "extensions/bazel/test_bazel.py",
+      "extensions/bazel/test_supervise.py",
+      "extensions/contract/",
+      "extensions/contract/README.md",
+      "extensions/contract/extension.json",
+      "extensions/contract/probata-contract",
+      "extensions/mav/",
+      "extensions/mav/README.md",
+      "extensions/mav/extension.json",
+      "extensions/mav/probata-mav",
+      "extensions/mav/test_mav.py",
+      "src/",
+      "src/api.rs",
+      "src/boundaries.rs",
+      "src/canonical.rs",
+      "src/changes.rs",
+      "src/conformance.rs",
+      "src/context.rs",
+      "src/convention_tests.rs",
+      "src/conventions.rs",
+      "src/coverage.rs",
+      "src/diag.rs",
+      "src/feature.rs",
+      "src/folder.rs",
+      "src/graph.rs",
+      "src/impact.rs",
+      "src/ledger.rs",
+      "src/ledger/",
+      "src/ledger/store.rs",
+      "src/lib.rs",
+      "src/library_tests.rs",
+      "src/limits.rs",
+      "src/links.rs",
+      "src/lint.rs",
+      "src/lsp.rs",
+      "src/main.rs",
+      "src/methods.rs",
+      "src/methods/",
+      "src/methods/package.rs",
+      "src/methods/reads.rs",
+      "src/methods/report.rs",
+      "src/model.rs",
+      "src/parallel.rs",
+      "src/process.rs",
+      "src/rename.rs",
+      "src/reviews.rs",
+      "src/rules.rs",
+      "src/sections.rs",
+      "src/sidecar.rs",
+      "src/timing.rs",
+      "src/verify.rs",
+      "src/view.rs",
+      "tools/",
+      "tools/examples_test.sh"
+    ]
+  }
+}
