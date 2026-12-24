@@ -2,19 +2,19 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "b31ac0a2b1efb21ec40d8cd07b091660",
+      "fingerprint": "30c6d702385c84b27f3eca00a1d0bd88",
       "verdict": "met",
       "evidence": [],
       "inputs": [
         {
           "role": "implementation",
-          "id": "docs/contracts/clients.md",
-          "digest": "7a7f0219979889eb1c6a4119186ccdb0"
+          "id": "docs/contracts/clients.md#Probata clients > Reproduction and limits",
+          "digest": "20f2a48e3690f84e73b1123cd5d03908"
         },
         {
           "role": "implementation",
-          "id": "editors/vscode/README.md",
-          "digest": "489bb195622f6b3d3fcf867d1e20f2f7"
+          "id": "editors/vscode/README.md#Probata for VS Code > Settings",
+          "digest": "803f2bac6b2903e5f63e1838b1f3a790"
         },
         {
           "role": "implementation",
@@ -23,8 +23,8 @@
         },
         {
           "role": "implementation",
-          "id": "renderers/web/README.md",
-          "digest": "947f1b27e5b24ee85a62492c333ca0a4"
+          "id": "renderers/web/README.md#Demo web renderers > `review.html`: levels and changes",
+          "digest": "c013730241b4a49f0c3a0fdad9e75518"
         },
         {
           "role": "implementation",
@@ -34,17 +34,22 @@
         {
           "role": "implementation",
           "id": "renderers/web/review.html",
-          "digest": "2b5ce8bd8478a7f3e0a8bf189062ec89"
+          "digest": "414c603a05fd6ecb629b3d58eeff6dd2"
         },
         {
           "role": "implementation",
-          "id": "skills/probata-validation/SKILL.md",
-          "digest": "5c8f8aacf38f62b6989aae505e2c9534"
+          "id": "skills/probata-authoring/SKILL.md#Write and edit specs > Hand over",
+          "digest": "ffddb3bf2b5303ec1a1fe0d26c8174e6"
+        },
+        {
+          "role": "implementation",
+          "id": "skills/probata-validation/SKILL.md#Validate work against its specs > Close the round",
+          "digest": "8f6d2935aa3e473b82412d90525d3a37"
         },
         {
           "role": "implementation",
           "id": "src/lsp.rs",
-          "digest": "40df052584ec66c2f6f9e52159789c70"
+          "digest": "7ef0fa4073b8fc1079bba2a1f67a785a"
         },
         {
           "role": "meaning",
@@ -57,61 +62,21 @@
           "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
         },
         {
-          "role": "package",
-          "id": "extensions/bazel/extension.json",
-          "digest": "3b4f8d6e2347d50b60385f39998bd75c"
-        },
-        {
-          "role": "package",
-          "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
           "role": "runner",
           "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelignore",
-          "digest": "baa729fde44083bb15251a05d8df6913"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelrc",
-          "digest": "c4012614d3d13534a01f8cf2cadaf792"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelversion",
-          "digest": "026b821205f90f97817ce58292c3b4ef"
-        },
-        {
-          "role": "selector",
-          "id": "BUILD.bazel",
-          "digest": "33a1dece8c201a85300d8073463d03bf"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel",
-          "digest": "83d62de33c3dad2d81a83c6a9940ea12"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel.lock",
-          "digest": "7ce319c2fefa1e9510e881d5dfee76b9"
-        },
-        {
-          "role": "selector",
-          "id": "examples/shop/BUILD.bazel",
-          "digest": "c2f988f6ec20bb242feaf24d6d9ad45e"
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
         },
         {
           "role": "test",
           "id": "tools/clients_contract_test.sh",
-          "digest": "36bec05d9c573769acd75cf92364df54"
+          "digest": "319b4437ba8bf88bd03f6f860f333292"
         }
       ]
+    },
+    {
+      "fingerprint": "b31ac0a2b1efb21ec40d8cd07b091660",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "4b0a489511d63c2369c9665ba7428171",

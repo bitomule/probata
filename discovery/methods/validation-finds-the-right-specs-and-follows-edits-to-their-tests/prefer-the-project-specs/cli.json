@@ -2,19 +2,24 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "319bea98c308c6a9a4bae74240b0e010",
+      "fingerprint": "4d6b5250dcdfaa22c1be5c66f12b14c9",
       "verdict": "met",
       "evidence": [],
       "inputs": [
         {
           "role": "implementation",
           "id": "src/coverage.rs",
-          "digest": "4d07726e7ea2baff0da4431c6e81992e"
+          "digest": "b38bcd51da5c3ea44690373051e42566"
         },
         {
           "role": "implementation",
           "id": "src/impact.rs",
-          "digest": "dd491f4944646c8bb46ab36885fae8df"
+          "digest": "d3d6104f01d2d9fe1d706c45c1c4b8fd"
+        },
+        {
+          "role": "implementation",
+          "id": "src/sections.rs",
+          "digest": "ce5f74a4fbc910bb45d193f74a07c016"
         },
         {
           "role": "meaning",
@@ -27,54 +32,9 @@
           "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
         },
         {
-          "role": "package",
-          "id": "extensions/bazel/extension.json",
-          "digest": "3b4f8d6e2347d50b60385f39998bd75c"
-        },
-        {
-          "role": "package",
-          "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
           "role": "runner",
           "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelignore",
-          "digest": "baa729fde44083bb15251a05d8df6913"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelrc",
-          "digest": "c4012614d3d13534a01f8cf2cadaf792"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelversion",
-          "digest": "026b821205f90f97817ce58292c3b4ef"
-        },
-        {
-          "role": "selector",
-          "id": "BUILD.bazel",
-          "digest": "33a1dece8c201a85300d8073463d03bf"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel",
-          "digest": "83d62de33c3dad2d81a83c6a9940ea12"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel.lock",
-          "digest": "7ce319c2fefa1e9510e881d5dfee76b9"
-        },
-        {
-          "role": "selector",
-          "id": "examples/shop/BUILD.bazel",
-          "digest": "c2f988f6ec20bb242feaf24d6d9ad45e"
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
         },
         {
           "role": "test",
@@ -82,6 +42,11 @@
           "digest": "6c5887d33f578312659c045f6106bff9"
         }
       ]
+    },
+    {
+      "fingerprint": "319bea98c308c6a9a4bae74240b0e010",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "5f5dae638987ab22795346d000ae3be7",

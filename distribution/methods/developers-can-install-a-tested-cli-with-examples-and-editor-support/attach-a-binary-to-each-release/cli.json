@@ -2,7 +2,7 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "aba95a376bca341cb407c4c9bcf147af",
+      "fingerprint": "f620fe00a2168ea4ffb9e0ad2fece6ed",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -19,22 +19,22 @@
         {
           "role": "implementation",
           "id": ".github/workflows/release.yml",
-          "digest": "cfb34eb401d6ff62685e59eff43a62e4"
+          "digest": "25ff69bdf59f48d6b74491563a71c4ea"
         },
         {
           "role": "implementation",
           "id": "BUILD.bazel",
-          "digest": "33a1dece8c201a85300d8073463d03bf"
+          "digest": "b23251f70d94aa7d9ffaffc8c16b1f4e"
         },
         {
           "role": "implementation",
           "id": "Cargo.toml",
-          "digest": "d952e4dce255a400cce5ce0cd566ad74"
+          "digest": "c8435826e576fa06610643e8c9a93096"
         },
         {
           "role": "implementation",
           "id": "MODULE.bazel",
-          "digest": "83d62de33c3dad2d81a83c6a9940ea12"
+          "digest": "5fb4a0c857df773830b61e84bef289f2"
         },
         {
           "role": "implementation",
@@ -49,7 +49,7 @@
         {
           "role": "meaning",
           "id": "rule",
-          "digest": "cd0a18310cb7345967b8957bac88b322"
+          "digest": "03bc92e682df2105d1ade411c836d0eb"
         },
         {
           "role": "method",
@@ -57,61 +57,21 @@
           "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
         },
         {
-          "role": "package",
-          "id": "extensions/bazel/extension.json",
-          "digest": "3b4f8d6e2347d50b60385f39998bd75c"
-        },
-        {
-          "role": "package",
-          "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
           "role": "runner",
           "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelignore",
-          "digest": "baa729fde44083bb15251a05d8df6913"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelrc",
-          "digest": "c4012614d3d13534a01f8cf2cadaf792"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelversion",
-          "digest": "026b821205f90f97817ce58292c3b4ef"
-        },
-        {
-          "role": "selector",
-          "id": "BUILD.bazel",
-          "digest": "33a1dece8c201a85300d8073463d03bf"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel",
-          "digest": "83d62de33c3dad2d81a83c6a9940ea12"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel.lock",
-          "digest": "7ce319c2fefa1e9510e881d5dfee76b9"
-        },
-        {
-          "role": "selector",
-          "id": "examples/shop/BUILD.bazel",
-          "digest": "c2f988f6ec20bb242feaf24d6d9ad45e"
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
         },
         {
           "role": "test",
           "id": "tools/packaging_test.sh",
-          "digest": "daba22df29d475c2c2e877666fcba402"
+          "digest": "30f27967559f8287892d24d756a5b9e5"
         }
       ]
+    },
+    {
+      "fingerprint": "aba95a376bca341cb407c4c9bcf147af",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "bb3445077413e5c7e5bd20d03fca5e5b",

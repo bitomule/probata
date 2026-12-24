@@ -2,7 +2,7 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "2126e2b45e11d1953fa79d9acf81f26b",
+      "fingerprint": "bc207f247821cde40931000d2664a193",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -13,48 +13,48 @@
         },
         {
           "role": "implementation",
-          "id": "docs/README.md",
-          "digest": "cfb21fe368d13f6397457bd7f581f26a"
+          "id": "docs/README.md#Probata documentation",
+          "digest": "9aab6c4ee321c340f592c8dec5886bfb"
         },
         {
           "role": "implementation",
-          "id": "docs/boundaries.md",
-          "digest": "a35f7218372acb342be592ce9f267875"
+          "id": "docs/boundaries.md#Boundaries in Probata > Client and verification contract",
+          "digest": "c259535ef10689018749d1e5af8389cb"
         },
         {
           "role": "implementation",
-          "id": "docs/context.md",
-          "digest": "cb33737d9f0eec51bf3050a2c9993047"
+          "id": "docs/context.md#`probata context` and `probata.context/0` > Integrating",
+          "digest": "705e244c49366a4ce02996723bb31c1c"
         },
         {
           "role": "implementation",
-          "id": "docs/contracts/language.md",
-          "digest": "6e2597da94ac001b3bbbfd9a0fc4c99c"
+          "id": "docs/contracts/language.md#Language contract > Fingerprints do not see layout",
+          "digest": "bbdb11a93981c5b283c6dd200fcaa864"
         },
         {
           "role": "implementation",
-          "id": "docs/contracts/projections.md",
-          "digest": "b12cb4b9ee7aac7545e60e2f35e80370"
+          "id": "docs/contracts/projections.md#Rebuilding the read commands > Project method evidence",
+          "digest": "630de2a6f8fb4a1fc4d1caceef00fb61"
         },
         {
           "role": "implementation",
-          "id": "docs/contracts/rebuild.md",
-          "digest": "f044a127f9037b315bbf7f0b90d09ad8"
+          "id": "docs/contracts/rebuild.md#Reconstructing Probata > Decisions and evidence",
+          "digest": "0632be0d1f44ce5ee046249660e06cdb"
         },
         {
           "role": "implementation",
-          "id": "docs/library.md",
-          "digest": "6fb286f368bfc27d16e44b59475ceeba"
+          "id": "docs/library.md#Probata as a library > Operations",
+          "digest": "3f5f21c984e67fb39b867ac2aacff332"
         },
         {
           "role": "implementation",
-          "id": "docs/method-protocol.md",
-          "digest": "d62de573de5fa5f5c6c978e8d674a5c2"
+          "id": "docs/method-protocol.md#Project methods · probata.methods/1 > Installed capabilities",
+          "digest": "9423154586dc36fe23a4960bddb528af"
         },
         {
           "role": "implementation",
-          "id": "docs/principles.md",
-          "digest": "9811937af14fdd5f33289c83a069af49"
+          "id": "docs/principles.md#What Probata is for > The portability test",
+          "digest": "1009ca88231990a9cf3287a69b5bee18"
         },
         {
           "role": "meaning",
@@ -67,54 +67,9 @@
           "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
         },
         {
-          "role": "package",
-          "id": "extensions/bazel/extension.json",
-          "digest": "3b4f8d6e2347d50b60385f39998bd75c"
-        },
-        {
-          "role": "package",
-          "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
           "role": "runner",
           "id": "extensions/bazel/probata-bazel",
-          "digest": "1addd4bfc8ebbe8416f161bcfda84f6c"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelignore",
-          "digest": "baa729fde44083bb15251a05d8df6913"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelrc",
-          "digest": "c4012614d3d13534a01f8cf2cadaf792"
-        },
-        {
-          "role": "selector",
-          "id": ".bazelversion",
-          "digest": "026b821205f90f97817ce58292c3b4ef"
-        },
-        {
-          "role": "selector",
-          "id": "BUILD.bazel",
-          "digest": "33a1dece8c201a85300d8073463d03bf"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel",
-          "digest": "83d62de33c3dad2d81a83c6a9940ea12"
-        },
-        {
-          "role": "selector",
-          "id": "MODULE.bazel.lock",
-          "digest": "7ce319c2fefa1e9510e881d5dfee76b9"
-        },
-        {
-          "role": "selector",
-          "id": "examples/shop/BUILD.bazel",
-          "digest": "c2f988f6ec20bb242feaf24d6d9ad45e"
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
         },
         {
           "role": "test",
@@ -122,6 +77,11 @@
           "digest": "f8912ffe38afe35155a48cf7d17f5deb"
         }
       ]
+    },
+    {
+      "fingerprint": "2126e2b45e11d1953fa79d9acf81f26b",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "7c3347e6b8b141507a45aec5c728baaf",

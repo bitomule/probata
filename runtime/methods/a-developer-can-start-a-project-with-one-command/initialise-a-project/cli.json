@@ -1,0 +1,57 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "40873013db54fd3f385781db3e7f9104",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": "src/main.rs",
+          "digest": "560cfa2fb0306d585afed328d07616d2"
+        },
+        {
+          "role": "implementation",
+          "id": "src/parallel.rs",
+          "digest": "375a3050a990ef1efc0827b65eca538b"
+        },
+        {
+          "role": "implementation",
+          "id": "src/process.rs",
+          "digest": "6cb3e756147477f1db4a79d65bd94c97"
+        },
+        {
+          "role": "implementation",
+          "id": "src/timing.rs",
+          "digest": "a9d9b36b72e40445d2a8917f9c25c2a8"
+        },
+        {
+          "role": "implementation",
+          "id": "src/verify.rs",
+          "digest": "4dc59dbc4fccc6d012c0becaab7c1e7a"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "8db862ee65c834bcb6196bb7ffe2e2f3"
+        },
+        {
+          "role": "method",
+          "id": "cli",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
+        },
+        {
+          "role": "test",
+          "id": "tools/init_test.sh",
+          "digest": "7bda8b0d6ecd2a780954b076e21cb4df"
+        }
+      ]
+    }
+  ]
+}

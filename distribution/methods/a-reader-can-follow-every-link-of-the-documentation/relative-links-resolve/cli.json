@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "c2d86a02ed7862e511357db3f18fa148",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": ".bazelignore",
+          "digest": "baa729fde44083bb15251a05d8df6913"
+        },
+        {
+          "role": "implementation",
+          "id": ".bazelrc",
+          "digest": "c4012614d3d13534a01f8cf2cadaf792"
+        },
+        {
+          "role": "implementation",
+          "id": ".github/workflows/release.yml",
+          "digest": "25ff69bdf59f48d6b74491563a71c4ea"
+        },
+        {
+          "role": "implementation",
+          "id": "BUILD.bazel",
+          "digest": "b23251f70d94aa7d9ffaffc8c16b1f4e"
+        },
+        {
+          "role": "implementation",
+          "id": "Cargo.toml",
+          "digest": "c8435826e576fa06610643e8c9a93096"
+        },
+        {
+          "role": "implementation",
+          "id": "MODULE.bazel",
+          "digest": "5fb4a0c857df773830b61e84bef289f2"
+        },
+        {
+          "role": "implementation",
+          "id": "install.sh",
+          "digest": "8405eed9d30440deca7bf1d2b8c15061"
+        },
+        {
+          "role": "implementation",
+          "id": "tools/make_vsix.py",
+          "digest": "a4de76e45235a610dbe1e64525220f4a"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "73332d0a21929e105c4972f34741576a"
+        },
+        {
+          "role": "method",
+          "id": "cli",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
+        },
+        {
+          "role": "test",
+          "id": "tools/docs_links_test.sh",
+          "digest": "4341fa8ff43e6064d5668e8adcd51973"
+        }
+      ]
+    }
+  ]
+}
