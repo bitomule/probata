@@ -1,0 +1,743 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "39fc16291a7b2bd6aa9e0ce0a68a1c58",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "7004dbb0dd46636420ad51c7da8ae563"
+        },
+        {
+          "role": "method",
+          "id": "unit",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/extension.json",
+          "digest": "69ae84d6aa6c9548efdd0a73a561086a"
+        },
+        {
+          "role": "package",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "read",
+          "id": "./",
+          "digest": "f4fe57bd9a8b7001e21cb3b7c50fa148"
+        },
+        {
+          "role": "read",
+          "id": "BUILD.bazel",
+          "digest": "c35e9d4d54f37a6533ea3a1f6e65f6d1"
+        },
+        {
+          "role": "read",
+          "id": "docs/",
+          "digest": "d571258c5c1dc7401093950edc2cdee5"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/",
+          "digest": "8b3960bbf2bda923f569bd70f78c3dc3"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/",
+          "digest": "cbc8029e5d5084375016814992f9a626"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/canonical-json.json",
+          "digest": "6ebfd8ece29dfac14116b2adf31a1d48"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/folders.json",
+          "digest": "ff0a977e1161876cbe70d08e6225439d"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/marks.json",
+          "digest": "68ea26c8c7eb93827b95861d5520b74a"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/conformance/projects.json",
+          "digest": "af381b79516311c4cf230c14c33bbf8c"
+        },
+        {
+          "role": "read",
+          "id": "docs/contracts/runtime.md",
+          "digest": "fcc2fa9bf0d6facd1ce1a3dcc7e6f306"
+        },
+        {
+          "role": "read",
+          "id": "docs/reference.md",
+          "digest": "70a5e2471e70a5edb1d76423bc11d54d"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/",
+          "digest": "778a494e3f5de6e8e392afdacecf877d"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/adr/",
+          "digest": "5c7817997734b46d9715d477a2268403"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/adr/hold-payments.md",
+          "digest": "5d313c2266b437632a1d1405430d95e2"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/checkout.feature",
+          "digest": "257ac6f4ed8c91d4f1e395fc47f9588e"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/checkout.toml",
+          "digest": "6846e8633d97a6eecdd9c981f4872b11"
+        },
+        {
+          "role": "read",
+          "id": "examples/shop/specs/probata.toml",
+          "digest": "b5431e77450d53217f053c335cb82430"
+        },
+        {
+          "role": "read",
+          "id": "extensions/",
+          "digest": "9ec906403b98a0e50e39a64e4d7787cd"
+        },
+        {
+          "role": "read",
+          "id": "extensions/README.md",
+          "digest": "221e036e59f818fea6b3dd1c510b9769"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/",
+          "digest": "c6a2819997a1b2d8c84d92915931ce16"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/README.md",
+          "digest": "580b2f641c7495bebc8e625c8f47615d"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/extension.json",
+          "digest": "69ae84d6aa6c9548efdd0a73a561086a"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/test_bazel.py",
+          "digest": "509181ee5830dd2a303b4a529fb93d5f"
+        },
+        {
+          "role": "read",
+          "id": "extensions/bazel/test_supervise.py",
+          "digest": "19c8cac0e1b59f118b62e4aca5928560"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/",
+          "digest": "b0dcb385531d7c6cc2175d1a5958a2a0"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/README.md",
+          "digest": "2276b8c1491029904e8dc38cdd3e3673"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/extension.json",
+          "digest": "d8dc4fd949517956aeb2ac38a1d84fae"
+        },
+        {
+          "role": "read",
+          "id": "extensions/contract/probata-contract",
+          "digest": "e3133060603eaf13909efa2f29cf6163"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/",
+          "digest": "f200a1e6b62ba1c9c37c1b98b25318ed"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/README.md",
+          "digest": "3efea95ec22364e42b1dc0dfae0899ea"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/extension.json",
+          "digest": "55b47c8685d1d69091fbb6fb4f8d45de"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/probata-mav",
+          "digest": "c8022f5a267b97b540ea92e3de113d8c"
+        },
+        {
+          "role": "read",
+          "id": "extensions/mav/test_mav.py",
+          "digest": "0bb9f475c74f3c979fd938922c3d7690"
+        },
+        {
+          "role": "read",
+          "id": "specs/",
+          "digest": "c1beea827a868ad7a7a9d69a9b0f4661"
+        },
+        {
+          "role": "read",
+          "id": "specs/adapters/",
+          "digest": "5330146519e8670ad1ff3dcab867426e"
+        },
+        {
+          "role": "read",
+          "id": "specs/adapters/adapters.feature",
+          "digest": "5a8c2a1e780ca2c3ea08206fa7d4cec4"
+        },
+        {
+          "role": "read",
+          "id": "specs/adapters/projects-can-choose-how-to-run-each-kind-of-check.feature",
+          "digest": "fed57f7f828722cc4e8267e0359b8e88"
+        },
+        {
+          "role": "read",
+          "id": "specs/boundaries/",
+          "digest": "16f26f7ee9e68e0e71a1a65e13009778"
+        },
+        {
+          "role": "read",
+          "id": "specs/boundaries/boundaries.feature",
+          "digest": "78323e6a31fa9b41d98a9e293f6ef463"
+        },
+        {
+          "role": "read",
+          "id": "specs/clients/",
+          "digest": "0c57bbd86e078c119dbbe8ebc5bb9e96"
+        },
+        {
+          "role": "read",
+          "id": "specs/clients/authors-can-edit-specs-and-follow-references-in-their-editor.feature",
+          "digest": "a8101b1212dc4ff6b78b11c84dbfccf6"
+        },
+        {
+          "role": "read",
+          "id": "specs/clients/clients.feature",
+          "digest": "a8d92c02428884590568c1e6e2466846"
+        },
+        {
+          "role": "read",
+          "id": "specs/discovery/",
+          "digest": "355df07783d25f6cde0f958ae2548251"
+        },
+        {
+          "role": "read",
+          "id": "specs/discovery/discovery.feature",
+          "digest": "6a9d0119388cdf3a7dc4a0de20118210"
+        },
+        {
+          "role": "read",
+          "id": "specs/distribution/",
+          "digest": "b825ba9e610902a64b53ac66906f993c"
+        },
+        {
+          "role": "read",
+          "id": "specs/distribution/distribution.feature",
+          "digest": "f24d7ec5b588a7ef80a68b960e4d72f5"
+        },
+        {
+          "role": "read",
+          "id": "specs/extensions/",
+          "digest": "9547df75a0dd07ec7daa40f6abe7e8aa"
+        },
+        {
+          "role": "read",
+          "id": "specs/extensions/extensions-check-more-than-bazel-tests.feature",
+          "digest": "bebebb5e5c84d89a6e89d450bf2c70ad"
+        },
+        {
+          "role": "read",
+          "id": "specs/extensions/extensions.feature",
+          "digest": "6eb9a03cb4c1c3ce62a6c19c5ed95730"
+        },
+        {
+          "role": "read",
+          "id": "specs/language/",
+          "digest": "07c1c02ac710c1ee049d0a5d786e4a0c"
+        },
+        {
+          "role": "read",
+          "id": "specs/language/adr/",
+          "digest": "cc29cbad03033f76ef1930e3cc134702"
+        },
+        {
+          "role": "read",
+          "id": "specs/language/adr/specs-are-gherkin.md",
+          "digest": "bad37885d64a86eeef3e3bbc6b45c360"
+        },
+        {
+          "role": "read",
+          "id": "specs/language/language.feature",
+          "digest": "9151ca8ca47db4b36770604e4aaedf8d"
+        },
+        {
+          "role": "read",
+          "id": "specs/ledger/",
+          "digest": "f6fb74602f4ad864728cae70af9f214d"
+        },
+        {
+          "role": "read",
+          "id": "specs/ledger/ledger.feature",
+          "digest": "79491082f7650992f846124fe909249a"
+        },
+        {
+          "role": "read",
+          "id": "specs/library/",
+          "digest": "0f7be7c73ff174da9666c8fd7898b9ae"
+        },
+        {
+          "role": "read",
+          "id": "specs/library/library.feature",
+          "digest": "ccaa2222e16a75a2827668835cd83edb"
+        },
+        {
+          "role": "read",
+          "id": "specs/probata.toml",
+          "digest": "4f2e7296427db6050798acc8dfa2e370"
+        },
+        {
+          "role": "read",
+          "id": "specs/projections/",
+          "digest": "eb76bcd02539d24890ecc6626571bd2b"
+        },
+        {
+          "role": "read",
+          "id": "specs/projections/projections.feature",
+          "digest": "9377ad208e1535851d8927b936fcea7f"
+        },
+        {
+          "role": "read",
+          "id": "specs/projections/reviewers-can-explore-behavior-and-see-what-changed.feature",
+          "digest": "689c622c33a8115e14bd512d29c8ebff"
+        },
+        {
+          "role": "read",
+          "id": "specs/protocol/",
+          "digest": "b30e51087742ddbf2917f0a2e1bb1ce5"
+        },
+        {
+          "role": "read",
+          "id": "specs/protocol/adr/",
+          "digest": "5b38c893c4e973c08e26e2ea1aa0c8bc"
+        },
+        {
+          "role": "read",
+          "id": "specs/protocol/adr/separate-media.md",
+          "digest": "1216c75a556383828ce0af0569e9efbe"
+        },
+        {
+          "role": "read",
+          "id": "specs/protocol/protocol.feature",
+          "digest": "c7333ee2909099e4efc85e9a705b01d2"
+        },
+        {
+          "role": "read",
+          "id": "specs/repository/",
+          "digest": "a8582a3fe5aadb2bbfb8a63a56fb7888"
+        },
+        {
+          "role": "read",
+          "id": "specs/repository/repository.feature",
+          "digest": "f6ed8d21d514b230ff230e4b856f8217"
+        },
+        {
+          "role": "read",
+          "id": "specs/repository/repository.toml",
+          "digest": "5d76c06de5486f256ed925b48b5a0f42"
+        },
+        {
+          "role": "read",
+          "id": "specs/runtime/",
+          "digest": "9c3ff66a6ac33a3ccd780c52b23abeb9"
+        },
+        {
+          "role": "read",
+          "id": "specs/runtime/runtime.feature",
+          "digest": "33276a89a8fafd42e68ef3aa19127711"
+        },
+        {
+          "role": "read",
+          "id": "specs/testing/",
+          "digest": "30f5af94c33d405a6de92fc7173f6d88"
+        },
+        {
+          "role": "read",
+          "id": "specs/testing/testing.feature",
+          "digest": "ee4779f59337682feff3af66a3300365"
+        },
+        {
+          "role": "read",
+          "id": "specs/verification/",
+          "digest": "d4f5f8df0c727f5d228b326012e49e12"
+        },
+        {
+          "role": "read",
+          "id": "specs/verification/verification.feature",
+          "digest": "f7eaf2cb7b94c081471f5bb9620ce161"
+        },
+        {
+          "role": "read",
+          "id": "src/",
+          "digest": "413badb286a8dcd0f7ca3dc54bd57f74"
+        },
+        {
+          "role": "read",
+          "id": "src/api.rs",
+          "digest": "c3ba1ce6416fd5c9da11d7853e45a47a"
+        },
+        {
+          "role": "read",
+          "id": "src/boundaries.rs",
+          "digest": "fb22e1c6a0ccbb133951bbc698054c4c"
+        },
+        {
+          "role": "read",
+          "id": "src/canonical.rs",
+          "digest": "986c776fb9f5350f48301d9258217d99"
+        },
+        {
+          "role": "read",
+          "id": "src/changes.rs",
+          "digest": "a8325f30207c453d5b8ea947437c9ce7"
+        },
+        {
+          "role": "read",
+          "id": "src/conformance.rs",
+          "digest": "711d9c539d9d3f0a83159dbcaacfcaba"
+        },
+        {
+          "role": "read",
+          "id": "src/context.rs",
+          "digest": "75cbdadf9877513cad1c06e5784f71f4"
+        },
+        {
+          "role": "read",
+          "id": "src/convention_tests.rs",
+          "digest": "9952de4b4762a9205c48eb782951cb44"
+        },
+        {
+          "role": "read",
+          "id": "src/conventions.rs",
+          "digest": "11be65c53332e4dddafe30f860fff1b9"
+        },
+        {
+          "role": "read",
+          "id": "src/coverage.rs",
+          "digest": "b38bcd51da5c3ea44690373051e42566"
+        },
+        {
+          "role": "read",
+          "id": "src/diag.rs",
+          "digest": "bc6ea22afc6f293deb133db4d391db03"
+        },
+        {
+          "role": "read",
+          "id": "src/feature.rs",
+          "digest": "1d48bc9d198f0e1e939e23f1509a6366"
+        },
+        {
+          "role": "read",
+          "id": "src/folder.rs",
+          "digest": "4937e0f8007d362c3cb04676dc141b10"
+        },
+        {
+          "role": "read",
+          "id": "src/graph.rs",
+          "digest": "d59d31142258a4d1f1ca04b9a7be2193"
+        },
+        {
+          "role": "read",
+          "id": "src/impact.rs",
+          "digest": "d3d6104f01d2d9fe1d706c45c1c4b8fd"
+        },
+        {
+          "role": "read",
+          "id": "src/ledger.rs",
+          "digest": "deefa522adc0a7b751c477fdd91ace38"
+        },
+        {
+          "role": "read",
+          "id": "src/ledger/",
+          "digest": "0b0e56fc2cf20e542f4bf8f42212cc15"
+        },
+        {
+          "role": "read",
+          "id": "src/ledger/store.rs",
+          "digest": "5fc09659fc7f909204c2853aa3317f51"
+        },
+        {
+          "role": "read",
+          "id": "src/lib.rs",
+          "digest": "4858fa954adb9eb081e2590064882cee"
+        },
+        {
+          "role": "read",
+          "id": "src/library_tests.rs",
+          "digest": "7a703c3f273b52132b0dfd3a7342ca01"
+        },
+        {
+          "role": "read",
+          "id": "src/limits.rs",
+          "digest": "f2ac26e180e629b1df02f3705beb9757"
+        },
+        {
+          "role": "read",
+          "id": "src/links.rs",
+          "digest": "129df0d5e1e7ca4338837f239c90007c"
+        },
+        {
+          "role": "read",
+          "id": "src/lint.rs",
+          "digest": "a9829666d404c310ff01e17c6a36c15c"
+        },
+        {
+          "role": "read",
+          "id": "src/lsp.rs",
+          "digest": "7ef0fa4073b8fc1079bba2a1f67a785a"
+        },
+        {
+          "role": "read",
+          "id": "src/main.rs",
+          "digest": "560cfa2fb0306d585afed328d07616d2"
+        },
+        {
+          "role": "read",
+          "id": "src/methods.rs",
+          "digest": "e1f234e941a53915fa60bf587da75dfd"
+        },
+        {
+          "role": "read",
+          "id": "src/methods/",
+          "digest": "9ccb64ae9d93c393293c609e66ebb671"
+        },
+        {
+          "role": "read",
+          "id": "src/methods/package.rs",
+          "digest": "091db690dc82a26f6eee0c1109860786"
+        },
+        {
+          "role": "read",
+          "id": "src/methods/reads.rs",
+          "digest": "3a8ed710aee5fa09933b69542538f9b7"
+        },
+        {
+          "role": "read",
+          "id": "src/methods/report.rs",
+          "digest": "12a83f0ff61004dd0eb2b9dc9abf82c9"
+        },
+        {
+          "role": "read",
+          "id": "src/model.rs",
+          "digest": "42840c22f92a01f5bef1debc0ec2bd32"
+        },
+        {
+          "role": "read",
+          "id": "src/parallel.rs",
+          "digest": "375a3050a990ef1efc0827b65eca538b"
+        },
+        {
+          "role": "read",
+          "id": "src/process.rs",
+          "digest": "6cb3e756147477f1db4a79d65bd94c97"
+        },
+        {
+          "role": "read",
+          "id": "src/rename.rs",
+          "digest": "2a135f690b6e46bc2e81e3afc34394a1"
+        },
+        {
+          "role": "read",
+          "id": "src/reviews.rs",
+          "digest": "639254fc3f0cb2e6f724ea0ff8aaf02f"
+        },
+        {
+          "role": "read",
+          "id": "src/rules.rs",
+          "digest": "9cc135f770d282b4f8325ccb31093b91"
+        },
+        {
+          "role": "read",
+          "id": "src/sections.rs",
+          "digest": "ce5f74a4fbc910bb45d193f74a07c016"
+        },
+        {
+          "role": "read",
+          "id": "src/sidecar.rs",
+          "digest": "a5de5f4c0ff133a2e050a6f537422fd2"
+        },
+        {
+          "role": "read",
+          "id": "src/timing.rs",
+          "digest": "a9d9b36b72e40445d2a8917f9c25c2a8"
+        },
+        {
+          "role": "read",
+          "id": "src/verify.rs",
+          "digest": "ff8c7dfb074d805f3db9cfe8be3aaa2b"
+        },
+        {
+          "role": "read",
+          "id": "src/view.rs",
+          "digest": "d81598f1e8f0f70bf8dfe16bc7e0a77d"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "87318139471549f1bba264c8b906a4bf"
+        },
+        {
+          "role": "test",
+          "id": "src/library_tests.rs",
+          "digest": "7a703c3f273b52132b0dfd3a7342ca01"
+        }
+      ],
+      "reads": "9517bc53e2cecc4832410a8608377f41"
+    }
+  ],
+  "lists": {
+    "9517bc53e2cecc4832410a8608377f41": [
+      "./",
+      "BUILD.bazel",
+      "docs/",
+      "docs/contracts/",
+      "docs/contracts/conformance/",
+      "docs/contracts/conformance/canonical-json.json",
+      "docs/contracts/conformance/folders.json",
+      "docs/contracts/conformance/marks.json",
+      "docs/contracts/conformance/projects.json",
+      "docs/contracts/runtime.md",
+      "docs/reference.md",
+      "examples/shop/specs/",
+      "examples/shop/specs/adr/",
+      "examples/shop/specs/adr/hold-payments.md",
+      "examples/shop/specs/checkout.feature",
+      "examples/shop/specs/checkout.toml",
+      "examples/shop/specs/probata.toml",
+      "extensions/",
+      "extensions/README.md",
+      "extensions/bazel/",
+      "extensions/bazel/README.md",
+      "extensions/bazel/extension.json",
+      "extensions/bazel/probata-bazel",
+      "extensions/bazel/test_bazel.py",
+      "extensions/bazel/test_supervise.py",
+      "extensions/contract/",
+      "extensions/contract/README.md",
+      "extensions/contract/extension.json",
+      "extensions/contract/probata-contract",
+      "extensions/mav/",
+      "extensions/mav/README.md",
+      "extensions/mav/extension.json",
+      "extensions/mav/probata-mav",
+      "extensions/mav/test_mav.py",
+      "specs/",
+      "specs/adapters/",
+      "specs/adapters/adapters.feature",
+      "specs/adapters/projects-can-choose-how-to-run-each-kind-of-check.feature",
+      "specs/boundaries/",
+      "specs/boundaries/boundaries.feature",
+      "specs/clients/",
+      "specs/clients/authors-can-edit-specs-and-follow-references-in-their-editor.feature",
+      "specs/clients/clients.feature",
+      "specs/discovery/",
+      "specs/discovery/discovery.feature",
+      "specs/distribution/",
+      "specs/distribution/distribution.feature",
+      "specs/extensions/",
+      "specs/extensions/extensions-check-more-than-bazel-tests.feature",
+      "specs/extensions/extensions.feature",
+      "specs/language/",
+      "specs/language/adr/",
+      "specs/language/adr/specs-are-gherkin.md",
+      "specs/language/language.feature",
+      "specs/ledger/",
+      "specs/ledger/ledger.feature",
+      "specs/library/",
+      "specs/library/library.feature",
+      "specs/probata.toml",
+      "specs/projections/",
+      "specs/projections/projections.feature",
+      "specs/projections/reviewers-can-explore-behavior-and-see-what-changed.feature",
+      "specs/protocol/",
+      "specs/protocol/adr/",
+      "specs/protocol/adr/separate-media.md",
+      "specs/protocol/protocol.feature",
+      "specs/repository/",
+      "specs/repository/repository.feature",
+      "specs/repository/repository.toml",
+      "specs/runtime/",
+      "specs/runtime/runtime.feature",
+      "specs/testing/",
+      "specs/testing/testing.feature",
+      "specs/verification/",
+      "specs/verification/verification.feature",
+      "src/",
+      "src/api.rs",
+      "src/boundaries.rs",
+      "src/canonical.rs",
+      "src/changes.rs",
+      "src/conformance.rs",
+      "src/context.rs",
+      "src/convention_tests.rs",
+      "src/conventions.rs",
+      "src/coverage.rs",
+      "src/diag.rs",
+      "src/feature.rs",
+      "src/folder.rs",
+      "src/graph.rs",
+      "src/impact.rs",
+      "src/ledger.rs",
+      "src/ledger/",
+      "src/ledger/store.rs",
+      "src/lib.rs",
+      "src/library_tests.rs",
+      "src/limits.rs",
+      "src/links.rs",
+      "src/lint.rs",
+      "src/lsp.rs",
+      "src/main.rs",
+      "src/methods.rs",
+      "src/methods/",
+      "src/methods/package.rs",
+      "src/methods/reads.rs",
+      "src/methods/report.rs",
+      "src/model.rs",
+      "src/parallel.rs",
+      "src/process.rs",
+      "src/rename.rs",
+      "src/reviews.rs",
+      "src/rules.rs",
+      "src/sections.rs",
+      "src/sidecar.rs",
+      "src/timing.rs",
+      "src/verify.rs",
+      "src/view.rs"
+    ]
+  }
+}
