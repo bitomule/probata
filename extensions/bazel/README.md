@@ -140,6 +140,14 @@ Within one `probata validate`, a target that two tasks share runs once when both
 use the same command and flags: the later task reuses its summary. The next
 verification runs it again.
 
+## What a test reads
+
+The capability declares `"reads": true`, so a result says what its targets read and only that reopens
+its check: each target's sources, the module it tests (its `crate` and what it depends on in its own
+package), its data, the BUILD file of its package and the folders of all of those, from the same
+`bazel query` as the fingerprints. A change further away does not reopen the check. Tag a target
+`probata-all-deps` when it measures code of many packages: it then reads every file it depends on.
+
 ## What does not count
 
 A marked test that a filter leaves out, or that Bazel skips, has no passing

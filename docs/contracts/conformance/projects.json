@@ -1198,5 +1198,92 @@
       "specs/probata.toml": "[method.review]\njudged = \"agent\"\n",
       "specs/sections.feature": "Feature: Sections\n\n  @review\n  Scenario: Open\n    Criteria: Reads the states\n    When A caller asks\n    Then Nothing is allowed\n"
     }
+  },
+  {
+    "about": "An extension that says what its tests read: the check rests on the files and folders it named, never on the code that implements the rule.",
+    "name": "reads",
+    "project": {
+      "specs/probata.toml": "[method.unit]\nuses = \"toy/test\"\n",
+      "specs/shop/shop.feature": "Feature: Shop\n\n  Rule: Buying\n    @unit\n    Scenario: A buyer pays the price\n      When a buyer buys\n      Then they pay the price\n",
+      "tests/buy.sh": "# spec: shop/buying/a-buyer-pays-the-price [unit]\n",
+      "src/buy.rs": "// implements: shop\nfn buy() {}\n",
+      "data/price.txt": "10\n",
+      "extensions/toy/extension.json": "{\"name\":\"toy\",\"version\":\"1\",\"protocol\":\"probata.methods/1\",\"capabilities\":{\"test\":{\"resolve\":\"toy\",\"run\":\"toy\",\"evidence\":\"toy\",\"reads\":true}}}\n",
+      "extensions/toy/toy": "#!/bin/sh\n"
+    },
+    "reads": [
+      "data/",
+      "data/price.txt",
+      "tests/buy.sh"
+    ],
+    "entries": [
+      {
+        "fingerprint": "ed5697806b7b696c8d2b679f6dc8b92b",
+        "inputs": [
+          {
+            "digest": "225aac9449a91e76bf537e894006b3e8e47665ea2b6847d0d4d41175a4a5bcd4",
+            "id": "shop/buying/a-buyer-pays-the-price",
+            "role": "child"
+          },
+          {
+            "digest": "e96ef87427b956afef8d207dd60fa95d52940a5097cce3512859dc697d5ba8da",
+            "id": "rule",
+            "role": "parent"
+          }
+        ],
+        "ledger": "shop/composition/buying.json"
+      },
+      {
+        "fingerprint": "b7df9ef1d6c3f2814da7038aa753d324",
+        "inputs": [
+          {
+            "digest": "5f1d0810be1a3ee07f0154ce93b399cc",
+            "id": "rule",
+            "role": "meaning"
+          },
+          {
+            "digest": "c9b084b539887035472601a21649c162",
+            "id": "unit",
+            "role": "method"
+          },
+          {
+            "digest": "dc72c8b9a8bf494c6fcd90a060ba8440",
+            "id": "extensions/toy/extension.json",
+            "role": "package"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "extensions/toy/toy",
+            "role": "package"
+          },
+          {
+            "digest": "1922c110816a92f8bc929ebc7bf4e339",
+            "id": "data/",
+            "role": "read"
+          },
+          {
+            "digest": "a8f966533b0b432ea13bbfb7e7ca13e5",
+            "id": "data/price.txt",
+            "role": "read"
+          },
+          {
+            "digest": "9a92ebf0e16dcce5d34f33fa86e453a6",
+            "id": "tests/buy.sh",
+            "role": "read"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "extensions/toy/toy",
+            "role": "runner"
+          },
+          {
+            "digest": "9a92ebf0e16dcce5d34f33fa86e453a6",
+            "id": "tests/buy.sh",
+            "role": "test"
+          }
+        ],
+        "ledger": "shop/methods/buying/a-buyer-pays-the-price/unit.reads.json"
+      }
+    ]
   }
 ]

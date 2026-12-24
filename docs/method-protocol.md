@@ -163,6 +163,24 @@ tracked output file remains tracked. Probata never stages, uploads, downloads
 or deletes a recording. The graph exposes local availability separately from
 the verdict. No video requirement follows from a method's name.
 
+## Saying what tests read
+
+A capability that declares `"reads": true` answers each passing result with `reads`: the
+project-relative files and folders (`dir/`, `./` for the root) its tests depend on.
+
+```json
+{"id":"cart/buy[unit]","passed":true,"detail":"passed","artifacts":[],
+ "reads":["cart/","cart/buy.rs","cart/buy_test.rs"]}
+```
+
+Only those reopen the check, with the rule, its decisions and contracts, the runner and the extension:
+the code that says `implements:` the rule no longer does, nor do the capability's `selectors`. The host
+keeps the list with the result and compares it on its own, without calling the extension. A folder
+counts by the names it holds. A pass records nothing, and its check stays pending, when the list is
+empty, leaves out a file that cites the rule, names anything that is not a file or folder of the project,
+or names something that changed while the run lasted. A capability without `reads` behaves as before,
+and its `reads` are ignored.
+
 ## Applying evidence
 
 Before the checks of each method, read the ledger again and, without `--all`,

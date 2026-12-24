@@ -27,6 +27,9 @@ struct Commands {
     /// `execution`: the extension takes the run's `timeout` as a limit on execution alone.
     #[serde(default)]
     limits: Vec<String>,
+    /// Each passing result says what its tests read, and only that reopens them.
+    #[serde(default)]
+    reads: bool,
 }
 
 #[derive(Debug)]
@@ -38,6 +41,7 @@ pub struct Package {
     pub evidence: String,
     pub selectors: Vec<String>,
     pub measures_execution: bool,
+    pub declares_reads: bool,
 }
 
 impl Package {
@@ -85,6 +89,7 @@ fn read(root: &Path, uses: &str) -> Result<Option<Package>, String> {
         run: command(c.run)?,
         evidence: command(c.evidence)?,
         selectors: c.selectors,
+        declares_reads: c.reads,
     }))
 }
 

@@ -16,6 +16,7 @@ use std::time::Duration;
 
 pub mod report;
 pub mod package;
+mod reads;
 
 const PROTOCOL: &str = "probata.methods/1";
 pub fn digest(v: Value) -> String {
@@ -128,6 +129,33 @@ struct Check {
     /// For a check of a convention, the rule it is checked on.
     #[serde(skip)]
     on: Option<String>,
+    /// For an extension that says what its tests read, `fp` and `fingerprint_inputs` leave that
+    /// out and this is what a result adds to them.
+    #[serde(skip)]
+    reads: Option<Reads>,
+}
+
+#[derive(Clone)]
+struct Reads {
+    base: Inputs,
+    held: Option<reads::Held>,
+}
+
+impl Check {
+    /// The fingerprint and inputs its recorded result holds.
+    fn recorded(&self) -> (&str, &[ledger::Input]) {
+        match self.reads.as_ref().and_then(|r| r.held.as_ref()) {
+            Some(h) => (&h.fingerprint, &h.inputs),
+            None => (&self.fp, &self.fingerprint_inputs),
+        }
+    }
+
+    fn state_in(&self, cx: &Context, entry: &JudgedEntry) -> &'static str {
+        match &self.reads {
+            Some(r) => reads::find(cx, entry, &r.base).state,
+            None => state(entry, &self.fp),
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -176,6 +204,17 @@ fn state_of(cx: &Context, path: &Path, fp: &str, now: &Inputs) -> Result<(&'stat
     Ok((s, if stored.is_empty() { vec!["recorded before Probata kept its inputs".into()] } else { ledger::changes(stored, &now.list()) }))
 }
 
+/// Where a check records, its state, and what a result of a check with reads holds.
+fn recorded_state(cx: &Context, path: PathBuf, base: &Inputs, with_reads: bool) -> Result<(PathBuf, &'static str, Vec<String>, Option<Reads>), String> {
+    if !with_reads {
+        let (current, changed) = state_of(cx, &path, &base.fingerprint(), base)?;
+        return Ok((path, current, changed, None));
+    }
+    let path = reads::ledger_file(path);
+    let found = reads::find(cx, &read_entry(cx, &path)?, base);
+    Ok((path, found.state, found.changed, Some(Reads { base: base.clone(), held: found.held })))
+}
+
 /// The boundaries of the components a component depends on: a change there reopens its checks
 /// through the boundary and its contract file, not through the other component's code.
 fn contracts<'a>(cx: &Context<'a>, c: &Component) -> Vec<(&'a str, &'a crate::model::Boundary)> {
@@ -220,8 +259,11 @@ impl Evaluation {
             let judgment = self.judgments.iter().find(|j| j.method == *method && j.on.as_ref() == on);
             let check = self.checks.iter().find(|(m, c, _)| m == method && c.on.as_ref() == on).map(|(_, check, _)| check);
             let recorded = match judgment {
-                Some(j) => j.missing.is_none().then_some((&j.path, &j.fingerprint, &j.inputs)),
-                None => check.map(|c| (&c.path, &c.fp, &c.fingerprint_inputs)),
+                Some(j) => j.missing.is_none().then_some((&j.path, j.fingerprint.as_str(), j.inputs.as_slice())),
+                None => check.map(|c| {
+                    let (fingerprint, inputs) = c.recorded();
+                    (&c.path, fingerprint, inputs)
+                }),
             };
             let links = || check.iter().flat_map(|c| &c.links).map(|l| format!("{}:{}", l.file, l.line)).collect();
             verify::Check {
@@ -229,8 +271,8 @@ impl Evaluation {
                 method: Some(method.clone()),
                 kind: item.map_or(if judgment.is_some() { "judgment" } else { "test" }, |i| i.kind),
                 state: item.map_or("valid", |i| i.state),
-                fingerprint: recorded.map(|(_, fingerprint, _)| fingerprint.clone()),
-                inputs: recorded.map(|(_, _, inputs)| inputs.clone()).unwrap_or_default(),
+                fingerprint: recorded.map(|(_, fingerprint, _)| fingerprint.to_string()),
+                inputs: recorded.map(|(_, _, inputs)| inputs.to_vec()).unwrap_or_default(),
                 shared: recorded.zip(remote).map(|((path, fingerprint, _), files)| ledger::holds(files, path, fingerprint)),
                 by: judgment.map(|j| j.by.clone()),
                 evidence: judgment.iter().flat_map(|j| j.evidence.keys().cloned()).collect(),
@@ -252,13 +294,21 @@ impl Evaluation {
     /// Where each check records its result, and at which fingerprint.
     #[cfg(test)]
     pub fn fingerprints(&self) -> impl Iterator<Item = (&Path, &str)> {
-        self.checks.iter().map(|(_, check, _)| (check.path.as_path(), check.fp.as_str()))
+        self.checks.iter().map(|(_, check, _)| (check.path.as_path(), check.recorded().0))
+    }
+
+    /// Records a pass of each check whose extension says what its tests read, having read `list`.
+    #[cfg(test)]
+    pub fn pass_reading(&self, cx: &Context, list: &[String]) {
+        for (_, check, _) in self.checks.iter().filter(|(_, check, _)| check.reads.is_some()) {
+            record(cx, cx, check, "met", vec![], list).unwrap();
+        }
     }
 
     /// What each check's fingerprint rests on.
     #[cfg(test)]
     pub fn inputs(&self) -> Vec<&[ledger::Input]> {
-        self.checks.iter().map(|(_, check, _)| check.fingerprint_inputs.as_slice()).collect()
+        self.checks.iter().map(|(_, check, _)| check.recorded().1).collect()
     }
 
     /// The exact hashed inputs of each runnable method. Keep the execution protocol private.
@@ -295,6 +345,8 @@ pub(crate) struct Plan {
     roles: Vec<(&'static str, String)>,
     /// The files of `roles` that say which tests run, which an adequacy review reads.
     selecting: Vec<String>,
+    /// Its extension says what each test reads.
+    reads: bool,
 }
 
 impl Plan {
@@ -310,7 +362,7 @@ fn plan_of(cx: &Context, method: &str, d: &RunnerDecl) -> Result<Arc<Plan>, Stri
     if let Some(plan) = cx.plans.lock().unwrap().get(method) {
         return Ok(plan.clone());
     }
-    let mut plan = Plan { config: settings(d)?.0, selectors: selectors(d)?, digest: method_digest(cx, method, d)?, roles: runner_roles(cx, method, d)?, selecting: vec![] };
+    let mut plan = Plan { config: settings(d)?.0, selectors: selectors(d)?, digest: method_digest(cx, method, d)?, roles: runner_roles(cx, method, d)?, selecting: vec![], reads: cx.model.packages.get(method).is_some_and(|p| p.declares_reads) };
     plan.selecting = plan.roles.iter().map(|(_, f)| f).filter(|f| plan.selects(cx.model.packages.get(method), f)).cloned().collect();
     let plan = Arc::new(plan);
     cx.plans.lock().unwrap().insert(method.into(), plan.clone());
@@ -331,10 +383,12 @@ fn runner_roles(cx: &Context, method: &str, d: &RunnerDecl) -> Result<Vec<(&'sta
     }
     // A rule checked with Bazel rests on what is its own: Bazel decides which targets a change
     // reaches, so the build files and the extension are not inputs of every rule.
-    if let Some(pkg) = cx.model.packages.get(method).filter(|pkg| pkg.uses != BAZEL_TEST) {
-        roles.extend(cx.files.iter().filter(|f| {
-            !f.starts_with(".probata/") && !crate::is_spec_name(f) && pkg.selectors.iter().any(|p| path_matches(p, f))
-        }).map(|f| ("selector", f.clone())));
+    if let Some(pkg) = cx.model.packages.get(method).filter(|pkg| pkg.declares_reads || pkg.uses != BAZEL_TEST) {
+        if !pkg.declares_reads {
+            roles.extend(cx.files.iter().filter(|f| {
+                !f.starts_with(".probata/") && !crate::is_spec_name(f) && pkg.selectors.iter().any(|p| path_matches(p, f))
+            }).map(|f| ("selector", f.clone())));
+        }
         roles.extend(pkg.files().into_iter().map(|f| ("package", f.clone())));
     }
     roles.push(("runner", d.path.clone()));
@@ -465,8 +519,10 @@ fn convention_checks(cx: &Context, c: &Component, reference: &str, ledger_id: &s
         }
         let files: BTreeSet<String> = s.tests.iter().map(|l| l.file.clone()).collect();
         let mut roles: Vec<(&str, String)> = files.iter().map(|f| ("test", f.clone())).collect();
-        roles.extend(s.code.iter().map(|f| ("implementation", f.clone())));
         let plan = plan_of(cx, method, d)?;
+        if !plan.reads {
+            roles.extend(s.code.iter().map(|f| ("implementation", f.clone())));
+        }
         roles.extend(plan.roles.iter().cloned());
         let mut fpi = Inputs::default();
         for (role, f) in &roles {
@@ -483,7 +539,7 @@ fn convention_checks(cx: &Context, c: &Component, reference: &str, ledger_id: &s
         fpi.add("subject", s.reference.clone(), s.meaning.clone());
         let fp = fpi.fingerprint();
         let path = ledger::address(&cx.root, &crate::conventions::ledger_key(&c.id, ledger_id, method, &s.reference));
-        let (current, changed) = state_of(cx, &path, &fp, &fpi)?;
+        let (path, current, changed, reads) = recorded_state(cx, path, &fpi, plan.reads)?;
         if current != "valid" {
             it.state = current;
             it.changed = changed;
@@ -502,6 +558,7 @@ fn convention_checks(cx: &Context, c: &Component, reference: &str, ledger_id: &s
             inputs,
             fingerprint_inputs: fpi.list(),
             on: Some(s.reference.clone()),
+            reads,
         }, current == "valid"));
     }
     Ok(())
@@ -820,10 +877,10 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             .collect();
         let files: BTreeSet<_> = links.iter().map(|l| l.file.clone()).collect();
         let mut roles: Vec<(&str, String)> = files.iter().map(|f| ("test", f.clone())).collect();
-        if let Some(mapped) = cx.implementations.get(&reference).or_else(|| cx.direct.get(&c.id)) {
+        let plan = plan_of(cx, method, d)?;
+        if let Some(mapped) = cx.implementations.get(&reference).or_else(|| cx.direct.get(&c.id)).filter(|_| !plan.reads) {
             roles.extend(mapped.iter().map(|f| ("implementation", f.clone())));
         }
-        let plan = plan_of(cx, method, d)?;
         let own = roles.len();
         roles.extend(plan.roles.iter().cloned());
         let package = cx.model.packages.get(method);
@@ -858,7 +915,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
         selection.insert(method, json!([d.path, plan.config, cx.file_hash(&d.path)]));
         read.push(format!("[{method}] runner {}:{}", d.loc.file, d.loc.line));
         let path = ledger::address(&cx.root, &format!("{}/methods/{ledger_id}/{method}.json", c.id));
-        let (current, changed) = state_of(cx, &path, &fp, &fpi)?;
+        let (path, current, changed, reads) = recorded_state(cx, path, &fpi, plan.reads)?;
         if current != "valid" {
             item.kind = "test";
             item.state = current;
@@ -888,6 +945,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                 inputs,
                 fingerprint_inputs: fpi.list(),
                 on: None,
+                reads,
             },
             current == "valid",
         ));
@@ -956,6 +1014,8 @@ struct Report {
     detail: String,
     #[serde(default)]
     artifacts: Vec<String>,
+    #[serde(default)]
+    reads: Vec<String>,
 }
 
 fn call<T: serde::de::DeserializeOwned>(
@@ -1026,18 +1086,18 @@ fn plan(cx: &Context, d: &RunnerDecl, checks: &[Check]) -> Result<Vec<Task>, Str
     Ok(tasks)
 }
 
-fn record(cx: &Context, c: &Check, verdict: &str, evidence: Vec<String>) -> Result<(), String> {
+/// Records a result of `c`; `list` is what its tests read, when its extension says it, digested as
+/// `now`, the files the tests ran on, hold them.
+fn record(cx: &Context, now: &Context, c: &Check, verdict: &str, evidence: Vec<String>, list: &[String]) -> Result<(), String> {
     let mut entry = read_entry(cx, &c.path)?;
-    ledger::add_judgement(
-        &mut entry,
-        Judgement {
-            fingerprint: c.fp.clone(),
-            verdict: verdict.into(),
-            evidence,
-            inputs: c.fingerprint_inputs.clone(),
-            model: None,
-        },
-    );
+    let (fingerprint, inputs) = match &c.reads {
+        Some(r) => {
+            let inputs = reads::with(now, &r.base, list);
+            (inputs.fingerprint(), inputs.list())
+        }
+        None => (c.fp.clone(), c.fingerprint_inputs.clone()),
+    };
+    entry.add_with_reads(Judgement { fingerprint, verdict: verdict.into(), evidence, inputs, model: None, reads: None }, list);
     ledger::write_entry_in(cx.ledger()?, &c.path, &entry)
 }
 
@@ -1045,6 +1105,7 @@ fn run(cx: &Context, d: &RunnerDecl, checks: &[Check], task: &Task, ws: &crate::
     ws.ensure_current()?;
     // Progress goes to stderr: stdout stays the command's answer, JSON included.
     eprintln!("▶ {} / {} ({} checks)", d.name, task.id, checks.len());
+    let before = checks.iter().any(|c| c.reads.is_some()).then(|| reads::Before::new(cx));
     let reports: Vec<Report> = call(cx, d, checks, Some(task))?;
     let mut seen = BTreeSet::new();
     let mut results = vec![];
@@ -1074,14 +1135,26 @@ fn run(cx: &Context, d: &RunnerDecl, checks: &[Check], task: &Task, ws: &crate::
         let detail = r
             .map(|r| r.detail.clone())
             .unwrap_or_else(|| "extension omitted result".into());
+        let mut row = FileRun { file: c.id.clone(), passed, detail };
         if let Some(r) = r {
-            store(c, r)?;
+            let list: Vec<String> = r.reads.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect();
+            let said = match &before {
+                Some(before) if c.reads.is_some() => {
+                    reads::verify(&fresh, &c.files, &list).and_then(|()| before.unchanged(&fresh, &list)).map(|()| list)
+                }
+                _ => Ok(vec![]),
+            };
+            match said {
+                Ok(list) => store(&fresh, c, r, &list)?,
+                // A failure counts without its list; a pass would never be reopened.
+                Err(_) if !r.passed => store(&fresh, c, r, &[])?,
+                Err(why) => {
+                    row.passed = false;
+                    row.detail = format!("{why}: nothing recorded");
+                }
+            }
         }
-        results.push(FileRun {
-            file: c.id.clone(),
-            passed,
-            detail,
-        });
+        results.push(row);
     }
     Ok(results)
 }
@@ -1124,14 +1197,16 @@ fn execute_pass(cx: &Context, all: bool, only: Option<&str>, ws: &crate::Workspa
         cx.ledger()?.refresh()?;
         let mut checks = vec![];
         for c in group {
-            let now = state(&read_entry(cx, &c.path)?, &c.fp);
+            let entry = read_entry(cx, &c.path)?;
+            let now = c.state_in(cx, &entry);
             // Another run passed it since this one chose what to run.
             if now == "valid" && !all {
                 continue;
             }
             // An interrupted recheck must not leave the previous green result active.
             if matches!(now, "valid" | "unmet") {
-                record(cx, &c, "incomplete", vec![])?;
+                let held = c.reads.as_ref().and_then(|r| r.held.as_ref()).map(|h| h.list.clone());
+                record(cx, cx, &c, "incomplete", vec![], &held.unwrap_or_default())?;
             }
             checks.push(c);
         }

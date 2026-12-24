@@ -34,13 +34,17 @@ fn artifact(root: &Path, path: &str) -> Result<Artifact, String> {
     })
 }
 
-fn index(root: &Path, c: &Check) -> PathBuf {
+fn index(root: &Path, fingerprint: &str) -> PathBuf {
     root.join(".probata/runs/artifacts")
-        .join(format!("{}.json", c.fp))
+        .join(format!("{fingerprint}.json"))
 }
 
-fn save(cx: &Context, c: &Check, passed: bool, files: &[Artifact]) -> Result<(), String> {
-    let path = index(&cx.root, c);
+fn save(cx: &Context, now: &Context, c: &Check, passed: bool, files: &[Artifact], list: &[String]) -> Result<(), String> {
+    let fingerprint = match &c.reads {
+        Some(r) => reads::with(now, &r.base, list).fingerprint(),
+        None => c.fp.clone(),
+    };
+    let path = index(&cx.root, &fingerprint);
     if !files.is_empty() || path.exists() {
         let ignore = cx.root.join(".probata/.gitignore");
         std::fs::create_dir_all(ignore.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -56,16 +60,18 @@ fn save(cx: &Context, c: &Check, passed: bool, files: &[Artifact]) -> Result<(),
     }
     record(
         cx,
+        now,
         c,
         if passed { "met" } else { "unmet" },
         files.iter().map(|a| a.digest.clone()).collect(),
+        list,
     )
 }
 
 pub(super) fn prepare<'a>(
     cx: &'a Context,
     reports: &[Report],
-) -> Result<impl Fn(&Check, &Report) -> Result<(), String> + use<'a>, String> {
+) -> Result<impl Fn(&Context, &Check, &Report, &[String]) -> Result<(), String> + use<'a>, String> {
     let mut cache = BTreeMap::new();
     for r in reports {
         for p in &r.artifacts {
@@ -74,14 +80,14 @@ pub(super) fn prepare<'a>(
             }
         }
     }
-    Ok(move |c: &Check, r: &Report| {
+    Ok(move |now: &Context, c: &Check, r: &Report, list: &[String]| {
         let files: Vec<_> = r.artifacts.iter().map(|p| cache[p].clone()).collect();
-        save(cx, c, r.passed, &files)
+        save(cx, now, c, r.passed, &files, list)
     })
 }
 
-fn lookup(root: &Path, c: &Check, j: &Judgement) -> Vec<Artifact> {
-    let files: Vec<Artifact> = ledger::read_file(&index(root, c)).unwrap_or_default();
+fn lookup(root: &Path, j: &Judgement) -> Vec<Artifact> {
+    let files: Vec<Artifact> = ledger::read_file(&index(root, &j.fingerprint)).unwrap_or_default();
     if files.iter().all(|a| path_ok(&a.path))
         && files.iter().map(|a| &a.digest).eq(j.evidence.iter())
     {
@@ -102,10 +108,10 @@ impl Evaluation {
             return Ok(vec![]);
         };
         let entry = read_entry(cx, &c.path)?;
-        let Some(j) = entry.entries.iter().find(|j| j.fingerprint == c.fp) else {
+        let Some(j) = entry.entries.iter().find(|j| j.fingerprint == c.recorded().0) else {
             return Ok(vec![]);
         };
-        let files = lookup(&cx.root, c, j);
+        let files = lookup(&cx.root, j);
         Ok(j.evidence
             .iter()
             .enumerate()
@@ -138,6 +144,8 @@ struct Outcome {
     fingerprint: String,
     passed: bool,
     artifacts: Vec<Artifact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reads: Vec<String>,
 }
 
 fn current(cx: &Context) -> Result<BTreeMap<String, Check>, String> {
@@ -166,22 +174,23 @@ pub fn publish(cx: &Context, export: Option<&Path>) -> Result<(), String> {
         let Some(j) = entry
             .entries
             .iter()
-            .find(|j| j.fingerprint == c.fp && j.verdict != "incomplete")
+            .find(|j| j.fingerprint == c.recorded().0 && j.verdict != "incomplete")
         else {
             if export.is_some() {
                 return Err(format!("no completed result for {id}"));
             }
             return Ok(());
         };
-        let artifacts = lookup(&cx.root, &c, j);
+        let artifacts = lookup(&cx.root, j);
         if artifacts.len() != j.evidence.len() && export.is_some() {
             return Err(format!("missing artifact index for {id}"));
         }
         results.push(Outcome {
             id,
-            fingerprint: c.fp,
+            fingerprint: j.fingerprint.clone(),
             passed: j.verdict == "met",
             artifacts,
+            reads: entry.read_list(j).to_vec(),
         });
     }
     let report = Bundle {
@@ -225,7 +234,14 @@ pub fn import(
         let c = checks
             .remove(&r.id)
             .ok_or_else(|| format!("unknown or duplicate check {}", r.id))?;
-        if r.fingerprint != c.fp {
+        let now = match &c.reads {
+            Some(base) if !(r.reads.is_empty() && !r.passed) => {
+                reads::verify(cx, &c.files, &r.reads).map_err(|e| format!("{}: {e}", r.id))?;
+                reads::with(cx, &base.base, &r.reads).fingerprint()
+            }
+            _ => c.fp.clone(),
+        };
+        if r.fingerprint != now {
             return Err(format!("stale result for {}", r.id));
         }
         for a in &r.artifacts {
@@ -251,7 +267,7 @@ pub fn import(
     }
     let mut rows = vec![];
     for (c, r) in validated {
-        save(cx, &c, r.passed, &r.artifacts)?;
+        save(cx, cx, &c, r.passed, &r.artifacts, &r.reads)?;
         rows.push(FileRun {
             file: r.id,
             passed: r.passed,

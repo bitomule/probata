@@ -76,7 +76,7 @@ class SuperviseTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         records, fingerprints = bazel.RECORDS, bazel.fingerprints
         bazel.RECORDS = Path(scratch.name) / "records.json"
-        bazel.fingerprints = lambda command, targets, flags: {t: t for t in targets}
+        bazel.fingerprints = lambda command, targets, flags: ({t: t for t in targets}, {t: [] for t in targets})
         self.addCleanup(setattr, bazel, "RECORDS", records)
         self.addCleanup(setattr, bazel, "fingerprints", fingerprints)
 

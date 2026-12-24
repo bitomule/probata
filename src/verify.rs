@@ -184,6 +184,10 @@ pub struct Context<'a> {
     /// Method → how it runs, the same for every unit it proves.
     pub(crate) plans: Mutex<HashMap<String, Arc<crate::methods::Plan>>>,
     ledger: OnceLock<Result<Arc<ledger::store::Store>, String>>,
+    /// What tests read, each file and folder digested once: as the checks of this context see it.
+    read_digests: Mutex<HashMap<String, String>>,
+    /// Folder (`dir/`, `./` for the root) → the names of the files that count in it.
+    folders: OnceLock<BTreeMap<String, BTreeSet<String>>>,
     /// The folder where the extensions of this verification pass share their results.
     pub pass: Mutex<Option<PathBuf>>,
 }
@@ -240,6 +244,8 @@ impl<'a> Context<'a> {
             hashes: Mutex::new(None),
             plans: Default::default(),
             ledger: OnceLock::new(),
+            read_digests: Default::default(),
+            folders: OnceLock::new(),
             pass: Mutex::new(None),
             files,
         }
@@ -265,6 +271,41 @@ impl Context<'_> {
     /// writes shows in it; what another process writes shows in the next context.
     pub fn ledger(&self) -> Result<&ledger::store::Store, String> {
         self.ledger.get_or_init(|| ledger::store::open(&self.root)).as_ref().map(|s| &**s).map_err(String::clone)
+    }
+
+    pub(crate) fn folders(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        self.folders.get_or_init(|| {
+            let mut folders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for file in &self.files {
+                let mut folder = String::from("./");
+                let mut parts = file.split('/').peekable();
+                while let Some(part) = parts.next() {
+                    let below = parts.peek().is_some();
+                    folders.entry(folder.clone()).or_default().insert(if below { format!("{part}/") } else { part.to_string() });
+                    if folder == "./" {
+                        folder.clear();
+                    }
+                    folder.push_str(part);
+                    folder.push('/');
+                }
+            }
+            folders
+        })
+    }
+
+    /// The digest of something a test reads: a file by its content, a folder (`dir/`) by the
+    /// names it holds.
+    pub(crate) fn read_digest(&self, path: &str) -> String {
+        if let Some(known) = self.read_digests.lock().unwrap().get(path) {
+            return known.clone();
+        }
+        let digest = if path.ends_with('/') {
+            self.folders().get(path).map_or_else(|| MISSING.into(), |names| crate::methods::digest(serde_json::json!(names)))
+        } else {
+            self.file_hash(path)
+        };
+        self.read_digests.lock().unwrap().insert(path.to_string(), digest.clone());
+        digest
     }
 
     /// From now on, each file is hashed once: for a command that changes nothing on disk while it runs.
@@ -405,7 +446,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
     let Some(path) = path else { return Ok(judged) };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry = ledger::read_judged(&path)?;
-    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs, model: a.model.clone() });
+    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs, model: a.model.clone(), reads: None });
     ledger::write_entry(&path, &entry)?;
     let runs = cx.root.join(".probata/runs");
     std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
@@ -1037,7 +1078,7 @@ pub mod tests {
         let pay = find_rule(&ws.model, "x/pay").unwrap();
         let evaluation = crate::methods::evaluate(&cx, &ws.model.components["x"], pay).unwrap();
         let (file, fingerprint) = evaluation.fingerprints().next().unwrap();
-        ledger::write_entry(file, &ledger::JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] }).unwrap();
+        ledger::write_entry(file, &ledger::JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None, reads: None }], ..Default::default() }).unwrap();
 
         let cx = context(&ws.model, &root).unwrap();
         assert!(validate(&cx).unwrap().is_empty(), "a passed check leaves nothing to judge");

@@ -51,8 +51,12 @@ fn entries(case: &Value) -> Vec<Value> {
     let units = verify::units(&ws.model);
     for (c, reference) in &units {
         if let Some(evaluation) = verify::evaluation(&cx, c, reference).unwrap() {
+            if let Some(list) = case.get("reads") {
+                evaluation.pass_reading(&cx, &serde_json::from_value::<Vec<String>>(list.clone()).unwrap());
+                continue;
+            }
             for (file, fingerprint) in evaluation.fingerprints() {
-                let passed = JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.to_string(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] };
+                let passed = JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.to_string(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None, reads: None }], ..Default::default() };
                 ledger::write_entry(file, &passed).unwrap();
             }
         }

@@ -16,7 +16,8 @@
       ],
       "limits": [
         "execution"
-      ]
+      ],
+      "reads": true
     }
   }
 }

@@ -34,6 +34,11 @@ Feature: Projects can choose how to run each kind of check
       Then Credit it from the record and run only the targets whose fingerprint changed, which includes the dependents of a changed package. Never record a target from a refused or failing report.
 
     @cli
+    Scenario: Say what each test reads
+      When The Bazel extension reports the targets of a check
+      Then It says what they read directly: their sources, the module they test (the `crate` they compile and what they depend on in their package), their data, the build file of their package and the folders of all of those. A target tagged `probata-all-deps` reads every file it depends on.
+
+    @cli
     Scenario: Run shared targets once
       When Several checks or methods require the same target
       Then Run it once. Later requests find its pass recorded at the same fingerprint.

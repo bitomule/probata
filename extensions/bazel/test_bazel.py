@@ -48,6 +48,9 @@ import json
 from pathlib import Path
 import sys
 args = sys.argv[1:]
+if args[0] == "query" and args[-1].startswith("deps(") and Path("deps.xml").exists():
+    print(Path("deps.xml").read_text())
+    sys.exit(0)
 if args[0] == "query" and args[-1].startswith("deps("):
     import re
     with open("deps-queries", "a") as log:
@@ -305,6 +308,38 @@ class TargetFingerprintTests(unittest.TestCase):
 
     def ran(self, calls):
         return sorted({a for call in calls for a in call if a.startswith("//")})
+
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/say-what-each-test-reads [cli]
+    def test_a_result_says_what_its_tests_read_directly(self):
+        self.write_graph(tags="")
+        results, _ = self.execute()
+        self.assertEqual(results[0]["reads"], [
+            "a/", "a/BUILD.bazel", "a/lib.rs", "a/test.rs", "data/", "data/in", "helper/", "helper/tool.rs"])
+
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/say-what-each-test-reads [cli]
+    def test_a_tagged_target_reads_everything_it_depends_on(self):
+        self.write_graph(tags='<list name="tags"><string value="probata-all-deps"/></list>')
+        results, _ = self.execute()
+        self.assertIn("far/deep.rs", results[0]["reads"])
+
+    def write_graph(self, tags):
+        for file in ("a/BUILD.bazel", "a/lib.rs", "a/test.rs", "data/in", "helper/tool.rs", "far/deep.rs"):
+            (self.root / file).parent.mkdir(exist_ok=True)
+            (self.root / file).write_text("v1")
+        def rule(kind, name, **lists):
+            inputs = [i for values in lists.values() for i in values]
+            body = "".join(f'<list name="{a}">' + "".join(f'<label value="{v}"/>' for v in values) + "</list>"
+                           for a, values in lists.items())
+            body += "".join(f'<rule-input name="{i}"/>' for i in inputs)
+            return f'<rule class="{kind}" name="{name}">{body}</rule>'
+        test = rule("rust_test", "//a:test", srcs=["//a:test.rs"], deps=["//a:lib"], data=["//data:files", "//helper:tool"])
+        test = test.replace("</rule>", tags + "</rule>")
+        graph = [test, rule("rust_library", "//a:lib", srcs=["//a:lib.rs"], deps=["//far:lib"]),
+                 rule("filegroup", "//data:files", srcs=["//data:in"]),
+                 rule("rust_binary", "//helper:tool", srcs=["//helper:tool.rs"], deps=["//far:lib"]),
+                 rule("rust_library", "//far:lib", srcs=["//far:deep.rs"])]
+        (self.root / "deps.xml").write_text('<query version="2">' + "".join(graph) + "</query>")
+        self.cfg["targets"] = ["//a:test"]
 
     # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reuse-unchanged-targets [cli]
     def test_rebase_repeats_only_changed_packages_and_their_dependents(self):

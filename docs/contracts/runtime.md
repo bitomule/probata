@@ -216,6 +216,13 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
     that stop the command (exit 2).
   * For each component this one `depends on`: `boundary` `<component>/<boundary>`, H(J) of the boundary's
     properties as an object, and `contract`, the digest of the contract file it names.
+* A check, or a convention check, of a method whose extension declares `reads`: the file is
+  `<...>.reads.json` in place of `<...>.json`. Its fingerprint takes no `implementation` or `selector`
+  input, it takes the package's files also for `bazel/test`, and it adds `read` `<path>` for each file
+  and folder of the entry's list: a file's digest as any other, a folder's (`dir/`, `./` for the root)
+  H(J(names)), the sorted names of the files that count directly in it and of its folders, each ending in `/`.
+  The list is `lists[<reads>]` of the ledger file: a current entry is one whose fingerprint is what its own
+  list gives now.
 * A **convention check** (`conventions/<rule>/<method>/<subject>.json`, one per automated method of a
   convention and rule it is checked on, the rules that rest on the ADR the convention `applies to`):
   * `meaning` `rule`, the convention's meaning, and `method` `<method>`, as for a check.
@@ -303,6 +310,8 @@ composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb
   * `inputs` (optional): `[{"role", "id", "digest"}, ...]`, each key a string and no other key, the list
     the fingerprint was computed from, in role and id order with the real ids. Only the newest entry keeps
     it; an older one drops it, and a writer leaves the field out when the list is empty.
+  * `reads` (optional): the key in the file's `lists` of the paths the entry's tests read. `lists` is an
+    object of arrays of strings, beside `format` and `entries`, holding only the lists an entry names.
 
   Entries are newest first. Replace a same-fingerprint verdict locally. In a folder, write via a sibling temporary
   file and rename. Retain up to sixty-four distinct fingerprints. Join a file changed on both sides alternating

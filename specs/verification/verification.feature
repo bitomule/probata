@@ -97,6 +97,16 @@ Feature: Verification
       Then It reopens no check: the entry holds the files that mark the rule, the files of its tests and the runner, and Bazel decides what a change reaches. A method of any other package still rests on its selected files and its own files.
 
     @cli
+    Scenario: A check rests on what its tests read
+      When A method's extension declares `reads` and a rule's check passes
+      Then The result keeps the files and folders the extension says the tests read, and only a change there, in the rule, its decisions or contracts, the runner or the extension reopens it: a change to the code that says `implements:` the rule does not. A folder counts by the names it holds, so a new file in it reopens the check. Validate compares them without calling the extension, the result is kept apart from the files a Probata that knows nothing of reads looks at, and a report carries the list.
+
+    @cli
+    Scenario: Reads that do not fit record nothing
+      When The extension gives no list for a pass, one that leaves out a test that cites the rule, one that names what is not a file or folder of the project, or one that changed while the tests ran
+      Then The check records no pass and stays pending, and the run says why. A failure counts even without a list.
+
+    @cli
     Scenario: A controlled change reopens only what it touches
       When One thing changes after every check, composition review and judgment was recorded
       Then Changed production code reopens its rules' checks; a changed test file reopens the checks of every rule whose tests it holds; a changed child reopens its own check and its parent's review, not its siblings; a comment in a spec or a file nothing rests on reopens nothing; a changed asset reopens the rules that name it; a lost mark leaves its check untested; and validating again right after recording reopens nothing.
