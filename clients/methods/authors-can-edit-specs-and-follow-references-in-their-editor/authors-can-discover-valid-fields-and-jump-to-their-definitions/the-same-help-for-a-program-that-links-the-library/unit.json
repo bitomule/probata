@@ -1,0 +1,82 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "4f3401ee2d194b012fd0721b6ade4ff2",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": "docs/contracts/clients.md#Probata clients > Reproduction and limits",
+          "digest": "20f2a48e3690f84e73b1123cd5d03908"
+        },
+        {
+          "role": "implementation",
+          "id": "editors/vscode/README.md#Probata for VS Code > Settings",
+          "digest": "803f2bac6b2903e5f63e1838b1f3a790"
+        },
+        {
+          "role": "implementation",
+          "id": "editors/vscode/extension.js",
+          "digest": "e619f8ae76f4584538e18e58a6d56df7"
+        },
+        {
+          "role": "implementation",
+          "id": "renderers/web/README.md#Demo web renderers > `review.html`: levels and changes",
+          "digest": "c013730241b4a49f0c3a0fdad9e75518"
+        },
+        {
+          "role": "implementation",
+          "id": "renderers/web/index.html",
+          "digest": "635a6b22b6bed7dfb4517b767627042f"
+        },
+        {
+          "role": "implementation",
+          "id": "renderers/web/review.html",
+          "digest": "414c603a05fd6ecb629b3d58eeff6dd2"
+        },
+        {
+          "role": "implementation",
+          "id": "skills/probata-authoring/SKILL.md#Write and edit specs > Hand over",
+          "digest": "ffddb3bf2b5303ec1a1fe0d26c8174e6"
+        },
+        {
+          "role": "implementation",
+          "id": "skills/probata-validation/SKILL.md#Validate work against its specs > Close the round",
+          "digest": "8f6d2935aa3e473b82412d90525d3a37"
+        },
+        {
+          "role": "implementation",
+          "id": "src/editor.rs",
+          "digest": "e16f2cebed317c760b8e1857b469cec4"
+        },
+        {
+          "role": "implementation",
+          "id": "src/lsp.rs",
+          "digest": "6ad49375c64210f276c50dd41ddd799b"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "4025adf7f7f577d8da34b3a9e794d48c"
+        },
+        {
+          "role": "method",
+          "id": "unit",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
+        },
+        {
+          "role": "test",
+          "id": "src/editor.rs",
+          "digest": "e16f2cebed317c760b8e1857b469cec4"
+        }
+      ]
+    }
+  ]
+}
