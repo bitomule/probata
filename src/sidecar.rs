@@ -2,7 +2,7 @@
 //! What a `.feature` file has no place for: the project's methods and runners, a component's
 //! dependencies, exemptions, terms, boundaries and state machines, and its ADRs.
 //!
-//! - `probata.toml` holds `[method.<name>]` (`uses = "package/capability"`, or
+//! - `probata.toml` holds `global` (paths or globs of the files every test rests on), `[method.<name>]` (`uses = "package/capability"`, or
 //!   `judged = "agent" | "person" | "capture" | "video"` and `by`) and `[runner.<method>]`
 //!   (`path`, and every other key a setting).
 //! - `<name>.toml` beside `<name>.feature` holds, for that feature's component, `depends`, `exempt`,
@@ -75,8 +75,15 @@ pub fn project(b: &mut Builder, src: &str) {
     let Some(table) = parse(b, src) else { return };
     for (key, value) in &table {
         let line = line_of(src, &[key]);
+        if key == "global" {
+            match strings(value).filter(|paths| paths.iter().all(|p| crate::methods::is_project_path(p))) {
+                Some(paths) => b.model.global.extend(paths),
+                None => b.err(at(line), "G011", "`global` is a list of paths or globs relative to the root"),
+            }
+            continue;
+        }
         let Some(entries) = value.as_table().filter(|_| matches!(key.as_str(), "method" | "runner")) else {
-            b.err(at(line), "G011", format!("`{key}`: {PROJECT} holds `[method.<name>]` and `[runner.<method>]` tables"));
+            b.err(at(line), "G011", format!("`{key}`: {PROJECT} holds `global`, `[method.<name>]` and `[runner.<method>]` tables"));
             continue;
         };
         for (name, entry) in entries {
@@ -398,6 +405,17 @@ mod tests {
         let runner = &model.runners["e2e"];
         assert_eq!(runner.path, "tools/e2e");
         assert_eq!(runner.settings[0].value.to_json(), serde_json::json!(["--config=testing"]));
+    }
+
+    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]
+    #[test]
+    fn the_project_file_names_the_global_files() {
+        let (model, diags) = read(&[("probata.toml", &format!("global = [\"MODULE.bazel\", \"**/*.bzl\"]\n\n{PROJECT}"))]);
+        assert_eq!(diags, Vec::<String>::new(), "{diags:?}");
+        assert_eq!(model.global, ["MODULE.bazel", "**/*.bzl"]);
+        for wrong in ["global = [1]", "global = [\"/etc/hosts\"]", "global = [\"../out\"]", "[global]\nfiles = \"x\""] {
+            assert_eq!(read(&[("probata.toml", wrong)]).1, ["G011@probata.toml:1"], "{wrong}");
+        }
     }
 
     // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]

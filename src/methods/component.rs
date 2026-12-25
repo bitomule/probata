@@ -9,7 +9,7 @@ use crate::ledger::local::Record;
 pub(crate) struct ComponentState {
     /// Where the results of its tests are recorded.
     pub fp: String,
-    /// The same without the contracts of the components it depends on: what the review of a parent
+    /// The same without the contracts of the components it depends on and the global files: what the review of a parent
     /// rule in a component that depends on this one rests on.
     pub own: String,
     pub inputs: Arc<Vec<ledger::Input>>,

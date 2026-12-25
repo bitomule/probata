@@ -253,6 +253,24 @@ whole call when the extension applies `timeout` to execution alone, [method
 protocol](method-protocol.md)); every other setting is sent to the runner as JSON. A setting is a
 text, a number, `true` or `false`, or a list of them (`G011` otherwise).
 
+### Global files
+
+```toml
+# probata.toml, before its tables
+global = ["MODULE.bazel", ".bazelversion", "**/*.bzl"]
+```
+
+`global` lists the files every test of the project rests on whatever component it is in, such as the
+version of the compiler or the build rules, as paths or globs relative to the root (`G011` otherwise).
+A change to one of them, a file added or removed that a pattern matches, or a change to the list reopens
+every check a runner runs, and `validate --why` says `global` and the file. Judgments and
+composition reviews do not reopen: they rest on what they cite. A pattern that matches no file that
+counts stops `validate` (exit 2) and names it.
+
+Keep the list short, since each change to it runs everything again. What only one method rests on
+goes in the `inputs` of its runner, and code goes in no list: it says `implements:`. TOML reads a key written
+below a table as part of that table, so `global` comes first in the file.
+
 ### Boundaries
 
 ```toml
@@ -1460,7 +1478,8 @@ read the same ledger.
   (`implementation`) and, for each method that runs its tests, the runner and its settings
   (`method`, `runner`) and its `inputs` and `selectors` (`runner-input`).
   For an extension method, also the package's own files (`package`) and the files its selectors
-  match (`selector`). So one change to any of them reopens every test of the component, and of no
+  match (`selector`). When a runner runs any of its tests, also the global files of the project
+  (`global`, §4). So one change to any of them reopens every test of the component, and of no
   other. The only link between code and a component is an `implements:` mark: rules, tests and code
   count by content, so moving a file or renaming a rule reopens nothing, and a file that no mark claims and no
   pattern matches is in no component. Another component
@@ -1475,7 +1494,7 @@ read the same ledger.
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
   its direct children (their properties and the ADRs they rest on, never their titles) and the state
   of each component its own `depends on` (`dependency`), without the contracts that one rests on in
-  turn. So a change in a component reopens the reviews of the components that depend on it directly, not
+  turn nor the global files. So a change in a component reopens the reviews of the components that depend on it directly, not
   of those that reach it through another.
 - A **convention check's fingerprint**, for one convention, one of its methods and one subject (§5,
   *Conventions*), covers the meaning of the convention (`meaning`), the ADR it applies to
@@ -1483,7 +1502,7 @@ read the same ledger.
   `given` and its own ADRs (`subject`, counted by its meaning, not its reference, so renaming the
   subject keeps it), the files of the tests that cite the subject or a rule under it (`test`), the
   files that say they implement the subject, a parent or its component (`implementation`), and the
-  method, runner and package as for a component. A change to one subject's tests or code reopens
+  method, runner, package and global files as for a component. A change to one subject's tests or code reopens
   only the checks on that subject; a change to the convention or its ADR reopens all of them.
 - A **convention judgment's fingerprint**, for one convention, one judgment method of an `agent`
   or a `person` and one subject, covers the same `meaning`, `decision` and `subject`, the
@@ -1676,16 +1695,31 @@ A diagnostic is printed with the file and line it is found at (§9).
 | `W117` | convention `r` applies to `c/d`, and no rule rests on it | A convention whose ADR no rule rests on: it has nothing to check and cannot pass (§5, *Conventions*). |
 | `W118` | `f` has N lines and its `implements:` marks bind it whole | A Markdown document of more than 500 lines whose `implements:` marks all sit before its first heading: any edit to it reopens everything that cites it. Put each mark under the heading of the section it implements ([implementation links](impact.md)). Reported by `probata check`, which reads the files of the root. |
 
-### Size limits (`P150`–`P152`)
+### Size limits (`W119`, `P150`–`P152`)
 
-`check` reads the files of the root and fails on a component too large to validate on its own,
-because a change to anything it rests on reopens its results.
+`check` reads the files of the root and warns about a component that has grown past what one component
+should hold, or fails on one too large to validate on its own, because a change to anything it
+rests on reopens its results.
 
 | Code | Message (abridged) | Meaning |
 |---|---|---|
+| `W119` | component `c` has n rules, or n files that say `implements:` it; split it by spec file… | More than 30 rules or more than 40 files. A rule a method proves counts, and so does each event of a machine; a parent rule no method proves does not. The message says [how to split it](#how-w119-says-to-split-a-component). |
 | `P150` | component `c` has n files that say `implements:` it | More than 100 files mark the component or one of its rules. Split it. |
 | `P151` | `f` is an input of n components | A file implements or tests more than 3 components. A method's runner, inputs, selectors and package are declared in `probata.toml` and do not count. |
 | `P152` | rule `r` is judged but no file says `implements:` it | An agent or person judgment with no mark on the rule or a parent rule would read the code of the whole component. Mark the files that implement the rule. |
+
+#### How `W119` says to split a component
+
+The parts are its spec files, joined two by two, those that changed together most first, while the result
+has at most 30 rules and 40 files. Two spec files changed together in a commit that changed both, or the
+code marked as implementing their rules. They are joined when at least a third of the commits of either
+are of both, or when one has fewer than 10 rules and they share any. A file that marks the whole component
+goes to the part it changed most with, and one that changed with none is named as `still to place`. When all
+the rules are in one spec file, the message names the implementing files that changed together instead.
+
+It reads the last 1000 commits that are not merges, and leaves out those that changed more than half of the
+parts. A folder without git, or a clone without history, gives one part per spec file. It is a
+suggestion: whether two rules are about the same thing is for the author to decide.
 
 ### Coverage problems (`C`)
 

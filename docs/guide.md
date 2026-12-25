@@ -589,7 +589,7 @@ Code is tied to a spec by a comment in the file itself, on its own line:
 - A file belongs to the component named by its marks. Two components in one file is error `C002`.
 
 A check rests on the tests that cite the rule, the files that `implements:` the rule, its parent or
-its component, the runner's `inputs` and `selectors`, and the boundary and contract of the
+its component, the project's `global` files, the runner's `inputs` and `selectors`, and the boundary and contract of the
 components it `depends` on. A component is verified as a whole: a change to one of those files
 re-opens every test check of the component, not only those of the rule it names. A judgment of the
 code with no implementing file is refused: "no code to read".

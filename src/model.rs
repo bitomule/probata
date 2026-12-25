@@ -49,6 +49,9 @@ pub struct Model {
     /// The `probata.toml` files read: specs that belong to no component.
     #[serde(skip)]
     pub project_files: Vec<String>,
+    /// The files every test of the project rests on, as paths or globs: the `global` of `probata.toml`.
+    #[serde(skip)]
+    pub global: Vec<String>,
     pub components: BTreeMap<String, Component>,
 }
 

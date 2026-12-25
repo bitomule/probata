@@ -469,7 +469,7 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
             if units.iter().flat_map(runs).any(|(method, _)| settings(before, method) != settings(after, method)) {
                 reopened.insert(c.id.clone());
             }
-            if reopened.contains(&c.id) {
+            if reopened.contains(&c.id) || before.global != after.global {
                 tests.extend(units.iter().flat_map(runs).flat_map(|(_, locations)| locations).map(|l| l.rsplit_once(':').expect("file:line").0.to_owned()));
             }
         }

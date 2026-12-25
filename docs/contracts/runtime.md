@@ -220,7 +220,8 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
   * The digest of each file, by role: `test` (marks a unit of the component for one of its methods; a mark in a file the
     component exempts is a sample and marks nothing), `implementation` (a file that says `implements:` the component or any rule of it)
     and, for each of those methods, `runner-input` (matches `inputs` or `selectors`) and `runner` (the executable). For a package also
-    `package` (its files) and `selector` (files other than specs that match the package's selectors). A
+    `package` (its files) and `selector` (files other than specs that match the package's selectors). When
+    a runner runs any of its tests, also `global` (matches the `global` of `probata.toml`). A
     file that no role names is not an input: a file that nobody claims changes no component. An input or an asset
     that matches no file, a contract that is not a file that counts, and a file that cannot be read are errors
     that stop the command (exit 2).
@@ -243,7 +244,7 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
     `meaning` above. Its id is left out of the fingerprint, as a `child`'s is, so renaming the rule keeps it.
   * `test`, each file whose `spec:` marks cite the subject or a rule under it, whatever their method;
     `implementation`, each file that says `implements:` the subject, one of its parents or its
-    component; and `runner-input`, `runner`, `package` and `selector` as for a check. No `boundary`
+    component; and `runner-input`, `runner`, `package`, `selector` and `global` as for a check. No `boundary`
     or `contract`.
 * A **judgment** (`methods/<unit>/<method>.json`, for a `judged` method): `meaning` `rule`; `method` `<method>`,
   H(J(["judgment/1", kind, by])); `criteria` `rule`, H(J) of the list of criteria; `instructions` `<path>`, the digest of the file the method's `instructions` names (only when it names one); `evidence`, each file

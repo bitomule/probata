@@ -66,6 +66,23 @@ Feature: Library
       When A rule judged by an agent or a person has no file that says `implements:` it or a parent rule, so it would read the code of all its component
       Then Check fails with P152 at the rule. A mark on the rule or on a parent rule, or a judgment of a capture or a video, which names its evidence, passes.
 
+  Rule: Check says how to split a component that is too large
+
+    @unit
+    Scenario: Too many rules or files
+      When A component has more than 30 rules, or more than 40 files say `implements:` it or one of its rules
+      Then Check warns W119 at the component, with how many it has and how to split it, and does not fail. An event of a machine counts as a rule, and a parent rule counts only when a method proves it. A component with 30 rules and 40 files passes.
+
+    @unit
+    Scenario: The parts are the spec files that change together
+      When A component that is too large is written in several spec files
+      Then The warning lists the parts it would have: its spec files, joined by how often they and the code of their rules changed in the same commits, never past 30 rules or 40 files. A part of fewer than 10 rules joins the one it changed most with. A file that marks the whole component goes to the part it changed most with, or is named as still to place. A commit that changed most of the parts does not count, and without history each spec file is a part.
+
+    @unit
+    Scenario: One spec file
+      When All the rules of a component that is too large are in one spec file
+      Then The warning says to split that file and names the files that implement the component and changed in the same commits
+
   Rule: A synthetic corpus holds the hard cases of a migration
 
     @cli
