@@ -93,7 +93,7 @@ mod tests {
 }
 "#;
 
-    /// The same entry as versions before 0.9 recorded it, with what it rests on.
+    /// The same entry as versions before 0.10 recorded it, with what it rests on.
     const LEDGER_WITH_INPUTS: &str = r#"{
   "format": 1,
   "entries": [

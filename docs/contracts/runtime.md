@@ -228,7 +228,7 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
     properties as an object, and `contract`, the digest of the contract file it names. Only a component with
     a test that a runner runs has them.
 
-  Versions before 0.9 recorded each test apart, in `methods/<unit>/<method>.json`, at H(J(list)) of the
+  Versions before 0.10 recorded each test apart, in `methods/<unit>/<method>.json`, at H(J(list)) of the
   unit's own `meaning` (with the id `rule`), its `method`, the files that mark it (`test`), the files that say
   `implements:` it, one of its parents or its component (`implementation`) and the roles of its runner, boundaries and
   contracts above. A reader takes such a `met` entry as a pass of the test while the component has no line, and
@@ -264,7 +264,7 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
   J([meaning, adrs]): meaning is `{"props": {name: value}}`, without title or parent, and adrs is, for each ADR the
   rule rests on, `{"ref", "digest"}`. And one `dependency` `<component>` for each component its own `depends on`: the
   state of that component, computed without its `boundary` and `contract` inputs. So a change in a component reopens the
-  reviews of those that depend on it directly, and of no other. Versions before 0.9 left `dependency` out: their
+  reviews of those that depend on it directly, and of no other. Versions before 0.10 left `dependency` out: their
   entry counts until a command that writes records it again at the fingerprint with it.
 
 ### Worked example
@@ -339,7 +339,7 @@ composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb
     the runner reported; for a capture or video judgment, `<path> <digest>` of each evidence file judged;
     empty for any other.
   * `inputs` (optional): `[{"role", "id", "digest"}, ...]`, each key a string and no other key, the list
-    the fingerprint was computed from, as versions before 0.9 wrote it on the newest entry. A writer leaves it out: each
+    the fingerprint was computed from, as versions before 0.10 wrote it on the newest entry. A writer leaves it out: each
     clone keeps its own.
 
   Entries are newest first. Replace a same-fingerprint verdict locally. In a folder, write via a sibling temporary

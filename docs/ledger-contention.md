@@ -5,7 +5,7 @@ Every `validate`, `judge` and `rename` that records a result shares the ledger: 
 between ([reference §14](reference.md), *The ledger in git*).
 
 > The tables below were measured before 0.9, when each test had a ledger file that kept 64
-> fingerprints. Since 0.9 a component has one line with its last sixteen states: see
+> fingerprints. Since 0.10 a component has one line with its last sixteen states: see
 > [the last section](#since-09-one-line-per-component).
  This page measures what happens when
 many clones do it at the same moment, and how the number of retries, the wait between them and the
@@ -95,7 +95,7 @@ from, so `KEEP` went from 32 to 64:
 
 The main branch's pass is kept after (b).
 
-## Since 0.9: one line per component
+## Since 0.10: one line per component
 
 The tests of a component have one line with the last sixteen states they all passed at, so the ledger
 stays small whatever the number of tests. Clones that verify different components change different

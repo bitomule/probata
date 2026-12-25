@@ -292,7 +292,7 @@ pub(super) fn shared(files: &BTreeMap<String, String>, check: &Check) -> bool {
     lines::holds(files, component, &check.fp) || check.carried.as_ref().is_some_and(|old| ledger::holds(files, &check.path, old))
 }
 
-/// Where versions before 0.9 recorded each test of `components`, and at which fingerprint.
+/// Where versions before 0.10 recorded each test of `components`, and at which fingerprint.
 #[cfg(test)]
 pub(crate) fn before(cx: &Context, components: &[&str]) -> Vec<(PathBuf, String)> {
     components.iter().flat_map(|id| {

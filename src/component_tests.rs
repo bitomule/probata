@@ -420,7 +420,7 @@ fn two_clones_are_not_joined_when_a_state_would_go_and_the_default_branch_is_not
     [ours, remote, theirs].iter().for_each(|root| drop(root));
 }
 
-/// Records every test of `components` as versions before 0.9 did: an entry per test, at the
+/// Records every test of `components` as versions before 0.10 did: an entry per test, at the
 /// fingerprint of the test alone, and the reviews at the one without dependencies.
 fn recorded_before(root: &Path, components: &[&str]) {
     let ws = specs(root);

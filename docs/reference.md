@@ -1365,7 +1365,7 @@ as a whole, carries a digest: what is damaged is not used. A change to a spec, t
 runs validates the whole project. The cache can be deleted at any moment, and its format is not
 one another program can rely on. Outside git there is none.
 
-**Ledgers of earlier versions.** Versions before 0.9 wrote one `methods/…` file for each test. Nothing
+**Ledgers of earlier versions.** Versions before 0.10 wrote one `methods/…` file for each test. Nothing
 reopens on upgrading: such a pass counts for its test until the component has a line. The next command that
 records results writes the line of each component whose tests all hold, moves each composition review to its new
 fingerprint, and removes the files of the tests once the line holds sixteen states. An earlier version
