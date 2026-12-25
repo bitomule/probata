@@ -15,7 +15,7 @@ Run `probata context <path>…` (or `--component <id>`, or `--changed`) on the c
 
 Repeat until the three commands agree with what you meant.
 
-1. **Write or edit** the `.feature`, TOML or ADR file. One scenario is one rule: its title is the rule and its slug is its reference. Give it a `When`, a `Then` and a method tag that names a declared method (`@unit`). `probata fmt` puts the file in the canonical layout; `probata fmt --check` only lists what would change.
+1. **Write or edit** the `.feature`, TOML or ADR file. One scenario is one rule: its title is the rule and its slug is its reference. Give it a `When`, a `Then` and a method tag that names a declared method (`@unit`).
 2. **`probata check`** parses and lints every spec file. Exit 0 means no errors, 1 at least one error, 2 no spec file found. Fix every error; read each warning, since a typo in a tag or a key is a warning (`W115`, `W116`) and would otherwise be silent. Use `--against <git-rev>` before a pull request: it reports an ADR that was removed or edited (`P125`).
 3. **Write or update the test** and mark it with a comment line that has `spec:` after a comment opener, then the rule's reference and the method in brackets (reference §11). A bare reference supplies no method and satisfies none. A mark on a parent rule does not cite its children.
 4. **`probata coverage`** shows which tests cite which rules and which code answers to no spec. A rule shown as `— no artifact cites it` needs a mark. Production code links itself with `// implements: component` or `component/rule` on its own comment line; it is never a test.
