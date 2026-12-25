@@ -4,7 +4,7 @@ The `probata` crate is a library first. The command line and the language server
 feature, on by default; a program that only needs the library leaves them out:
 
 ```toml
-probata = { git = "https://github.com/bitomule/probata", tag = "v0.8.3", default-features = false }
+probata = { git = "https://github.com/bitomule/probata", tag = "v0.9.0", default-features = false }
 ```
 
 ## Reading
@@ -46,6 +46,7 @@ out with `git worktree add` and validate that folder.
 | `ws.graph(&root, base)` / `ws.views(&root, only, base)` | `probata.graph/0` and `probata.views/0`, marked against a baseline when given. |
 | `probata::baseline(&source, &spec_paths, "main")` and `ws.diff(&root, &base)` | What changed by meaning: new, changed, renamed, moved, removed and unchanged, and what it reopens. |
 | `ws.context(&root, &scope)` | `probata.context/0` for some paths, a component, one rule (`Scope::Rule`) or what changed. |
+| `probata::editor::completions(&model, path, text, at)` and `probata::editor::symbol(&model, path, text, at)` | What an editor shows at a position of a `.feature` file: the completions, and the Markdown and defining line of what is under it. `text` is what is on screen, `path` the file's name as the model has it and `at` a line and a column counted from one, in characters, as diagnostics give them. A client filters the completions by what is already typed. The language server answers with these. |
 | `probata::conventions::subjects(&model, component, rule)` / `applying_to(&model, component, rule)` | The rules a convention is checked on, and the conventions that apply to a rule, from the specs alone. |
 | `ws.rename(&root, "c/rule", target)` | Renames a rule, rewriting its marks and moving its ledger files. |
 | `probata::ledger::sharing(&root)` | What `status` says about the ledger: files not shared yet, a remote not read yet. `validate`, `judge` and `rename` share what they write by themselves; `probata::ledger::store::set_offline(true)` keeps it in the clone. |
