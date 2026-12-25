@@ -18,7 +18,7 @@ rust_library(
     crate_name = "probata",
     crate_root = "src/lib.rs",
     edition = "2024",
-    version = "0.9.0",
+    version = "0.10.0",
     deps = [
         "@crates//:blake3",
         "@crates//:gherkin",
@@ -39,7 +39,7 @@ rust_binary(
     crate_features = ["cli"],
     crate_root = "src/main.rs",
     edition = "2024",
-    version = "0.9.0",
+    version = "0.10.0",
     deps = [
         ":lib",
         "@crates//:lsp-server",
@@ -103,6 +103,21 @@ sh_test(
     srcs = ["tools/git_processes_test.sh"],
     args = ["$(rootpath :probata)"],
     data = [":probata"],
+)
+
+# How long validation takes with 1,000, 100,000 and 1,000,000 checks. Run by hand
+# (docs/validate-benchmark.md).
+rust_binary(
+    name = "validate_bench",
+    srcs = ["tools/validate_bench.rs"],
+    args = [
+        "--probata",
+        "$(rootpath :probata)",
+    ],
+    data = [":probata"],
+    edition = "2024",
+    tags = ["manual"],
+    deps = [":lib"],
 )
 
 # Eight clones write the ledger at the same moment and no result is lost. The same script with 40

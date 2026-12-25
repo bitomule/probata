@@ -47,11 +47,11 @@ Commands take `[paths…] --root <dir>`; pass the same ones to each when the spe
 
 ## Size rules: keep a component small
 
-A component is the unit that reopens: any change to a file it rests on reopens its rules, tests and judgments. An oversized component, or one that reads files shared with many others, makes unrelated changes reopen the same results and slows every review. Eight rules keep it small.
+A component is the unit that reopens: any change to its rules, its tests or a file that says `implements:` it or one of its rules reopens all its tests, and the composition reviews of the components that name it in `depends`. A judgment reopens only by what it cites. An oversized component, or one that reads files shared with many others, makes unrelated changes reopen the same results and slows every review. Eight rules keep it small.
 
 1. **A component is a piece that changes on its own: at most 100 files that say `implements:` it** (`P150`). Split a larger one by Bazel package or module. *Why*: a catch-all component reopens on almost every change.
 2. **A file is an input of at most 3 components** (`P151`). What is truly global (tool versions, the lock file) is declared once in `probata.toml` as part of a method (runner, `inputs`, `selectors`, package) and does not count. *Why*: each shared input reopens every component that reads it.
-3. **A rule checked with Bazel fingerprints only what it owns**: the files that say `implements:` it, the files of its test and the command. Never everything the code uses. *Why*: Bazel already knows what a test depends on; the rule only needs to know what it is about.
+3. **A component checked with Bazel fingerprints only what it owns**: its rules, the files that say `implements:` it or one of them, the files of its tests and the command. Never everything the code uses. *Why*: Bazel already knows what a test depends on; the rule only needs to know what it is about.
 4. **Choose a deterministic test over a judgment.** If a script can check a rule, write it as a test (a Bazel target, a command) and keep the judgment for what only a reader can decide. A judgment reads its own document and its table of exceptions, and `implements:` marks exactly those files (`P152`). *Why*: a test gives the same answer every run and costs no reviewer; a judgment is slower, varies with the reader and reopens whenever a file it reads changes.
 5. **No catch-all component.** Code with no rule is covered by the project's tests, one Bazel target at a time, never by a component named "the rest".
 6. **A Bazel test target appears once**, even when several rules use it: list it once in `probata.toml` and let each rule cite it. *Why*: a target repeated in several components reopens once per component.
@@ -71,7 +71,7 @@ Worked example: a `reads` component that owned 60 files and whose judgment watch
 
 ## What an edit reopens
 
-A rule's fingerprint covers its meaning, so changing a rule, an ADR it rests on or a background it inherits reopens its tests and judgments. Run `probata check --against <git-rev>` and `probata context --changed` to see what a change reopens before you hand it over. Retitle through `probata rename <component/rule> --title "…"`, not by hand, so what passed stays passed.
+Changing a rule, an ADR it rests on or a background it inherits reopens every test of its component and the judgments of that rule. Run `probata check --against <git-rev>` and `probata context --changed` to see what a change reopens before you hand it over. Retitle through `probata rename <component/rule> --title "…"`, not by hand, so what passed stays passed.
 
 ## Never
 

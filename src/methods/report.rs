@@ -34,9 +34,15 @@ fn artifact(root: &Path, path: &str) -> Result<Artifact, String> {
     })
 }
 
+/// Where the paths of the artifacts of a check at its fingerprint are. The tests of a component
+/// share its state, so each has its own name.
 fn index(root: &Path, c: &Check) -> PathBuf {
-    root.join(".probata/runs/artifacts")
-        .join(format!("{}.json", c.fp))
+    let name = if c.on.is_some() { c.fp.clone() } else { digest(json!([c.id, c.fp])) };
+    indexed(root, &name)
+}
+
+fn indexed(root: &Path, name: &str) -> PathBuf {
+    root.join(".probata/runs/artifacts").join(format!("{name}.json"))
 }
 
 fn save(cx: &Context, c: &Check, passed: bool, files: &[Artifact]) -> Result<(), String> {
@@ -81,7 +87,11 @@ pub(super) fn prepare<'a>(
 }
 
 fn lookup(root: &Path, c: &Check, j: &Judgement) -> Vec<Artifact> {
-    let files: Vec<Artifact> = ledger::read_file(&index(root, c)).unwrap_or_default();
+    let mut path = index(root, c);
+    if let Some(old) = c.carried.as_ref().filter(|_| !path.exists()) {
+        path = indexed(root, old);
+    }
+    let files: Vec<Artifact> = ledger::read_file(&path).unwrap_or_default();
     if files.iter().all(|a| path_ok(&a.path))
         && files.iter().map(|a| &a.digest).eq(j.evidence.iter())
     {
@@ -101,11 +111,10 @@ impl Evaluation {
         let Some((_, c, _)) = self.checks.iter().find(|(m, _, _)| m == method) else {
             return Ok(vec![]);
         };
-        let entry = read_entry(cx, &c.path)?;
-        let Some(j) = entry.entries.iter().find(|j| j.fingerprint == c.fp) else {
+        let Some(j) = recorded(cx, c)? else {
             return Ok(vec![]);
         };
-        let files = lookup(&cx.root, c, j);
+        let files = lookup(&cx.root, c, &j);
         Ok(j.evidence
             .iter()
             .enumerate()
@@ -162,18 +171,13 @@ pub fn publish(cx: &Context, export: Option<&Path>) -> Result<(), String> {
     };
     let mut results = vec![];
     for (id, c) in checks {
-        let entry = read_entry(cx, &c.path)?;
-        let Some(j) = entry
-            .entries
-            .iter()
-            .find(|j| j.fingerprint == c.fp && j.verdict != "incomplete")
-        else {
+        let Some(j) = recorded(cx, &c)?.filter(|j| j.verdict != "incomplete") else {
             if export.is_some() {
                 return Err(format!("no completed result for {id}"));
             }
             return Ok(());
         };
-        let artifacts = lookup(&cx.root, &c, j);
+        let artifacts = lookup(&cx.root, &c, &j);
         if artifacts.len() != j.evidence.len() && export.is_some() {
             return Err(format!("missing artifact index for {id}"));
         }

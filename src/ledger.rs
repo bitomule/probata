@@ -1,8 +1,10 @@
 // implements: ledger
-//! The ledger: what verified each check and judged each unit, as fingerprints only (no dates, no
+//! The ledger: what verified each component and judged each unit, as fingerprints only (no dates, no
 //! names, no free text), in small files:
 //!
+//!   _components-2/<xx>.txt                    a line per component: the states its tests passed at (`lines`)
 //!   <component>/methods/<unit>/<method>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
+//!                                             a judgment of a unit
 //!   <component>/composition/<rule>.json       the review of a parent by its children
 //!   <component>/conventions/<rule>/<method>/<component>/<rule>.json
 //!                                             a convention's check on a rule that follows it
@@ -17,11 +19,19 @@
 //!
 //! A unit is a rule's id, or `Machine/event`.
 //!
-//! Each file keeps the last `KEEP` fingerprints, newest first, so branches that verify in parallel
+//! Earlier versions recorded each test as a judgment is recorded. Those files are read until the
+//! component has passed at `lines::KEEP_STATES` states (`methods::settle`).
+//!
+//! What a clone knows and never shares (the results of a component that has not passed whole, and
+//! what each result rested on) is in `local`.
+//!
+//! Each JSON file keeps the last `KEEP` fingerprints, newest first, so branches that verify in parallel
 //! add to each other instead of overwriting. Two versions of a file join (`join_texts`) newest of
 //! each side in turn, duplicates once, and on the same fingerprint `unmet` wins over `incomplete`,
 //! which wins over `met`.
 
+pub mod lines;
+pub(crate) mod local;
 pub mod store;
 
 use std::path::{Path, PathBuf};
@@ -43,8 +53,8 @@ pub struct Judgement {
     /// judgment: `<path> <digest>` of each evidence file. Empty for other judgements.
     #[serde(default)]
     pub evidence: Vec<String>,
-    /// What went into the fingerprint, kept on the newest entry only: `validate --why` compares it
-    /// with what goes in now.
+    /// What went into the fingerprint, as earlier versions recorded it. Now each clone keeps it
+    /// (`remember`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<Input>,
     /// The model that judged, for a judgment recorded with one. Not part of the fingerprint.
@@ -70,8 +80,11 @@ pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 /// Every role an input of a recorded fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
     "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "selector", "boundary", "contract",
-    "criteria", "instructions", "evidence", "code", "parent", "child", "decision", "subject",
+    "criteria", "instructions", "evidence", "code", "parent", "child", "decision", "subject", "check", "dependency",
 ];
+
+/// What starts the text a component's state is the digest of.
+const COMPONENT: &str = "probata.component/1";
 
 /// The roles only an on-demand adequate review has: it is printed, never recorded.
 pub const REVIEW_ROLES: &[&str] = &["selection", "selection-file"];
@@ -96,9 +109,39 @@ impl Inputs {
         // The text `canonical::json` writes of a list of lists of strings.
         crate::methods::digest_of(&serde_json::to_string(&canonical).unwrap())
     }
+
+    /// The state of a component whose inputs these are, with the contracts it depends on or without
+    /// them. Its rules, tests and code count by their content, not by their names or paths.
+    pub fn state(&self, contracts: bool) -> String {
+        let mut canonical: Vec<(&str, &str, &str)> = self.0.iter()
+            .filter(|((role, _), _)| contracts || !matches!(role.as_str(), "boundary" | "contract"))
+            .map(|((role, id), digest)| (role.as_str(), if counts_by_content(role) { "" } else { id.as_str() }, digest.as_str()))
+            .collect();
+        canonical.sort();
+        crate::methods::digest_of(&serde_json::to_string(&(COMPONENT, canonical)).unwrap())[..lines::STATE].to_string()
+    }
 }
 
-/// What changed between the inputs stored with the newest entry and the current ones, as
+/// Whether an input of a component's state counts by its digest alone.
+fn counts_by_content(role: &str) -> bool {
+    matches!(role, "meaning" | "check" | "test" | "implementation")
+}
+
+/// `changes` of a component's state: what only moved or was renamed is left out, and so is which
+/// test cites which rule unless nothing else says why.
+pub(crate) fn component_changes(stored: &[Input], now: &[Input]) -> Vec<String> {
+    let without = |list: &[Input], other: &[Input]| -> Vec<Input> {
+        let same_place = |i: &Input, o: &Input| i.role == o.role && i.id == o.id;
+        list.iter().filter(|i| {
+            !counts_by_content(&i.role) || other.iter().any(|o| same_place(i, o)) || !other.iter().any(|o| o.role == i.role && o.digest == i.digest)
+        }).cloned().collect()
+    };
+    let changed = changes(&without(stored, now), &without(now, stored));
+    let (links, rest): (Vec<String>, Vec<String>) = changed.into_iter().partition(|c| c.split(' ').nth(1) == Some("check"));
+    if rest.is_empty() { links } else { rest }
+}
+
+/// What changed between the inputs a result rested on and the current ones, as
 /// `added|removed|changed <role> <id>`, in role and id order.
 pub fn changes(stored: &[Input], now: &[Input]) -> Vec<String> {
     use std::collections::BTreeMap;
@@ -146,6 +189,24 @@ pub(crate) fn holds(files: &std::collections::BTreeMap<String, String>, path: &P
     locate(path).ok()
         .and_then(|(_, key)| serde_json::from_str::<JudgedEntry>(files.get(&key)?).ok())
         .is_some_and(|entry| entry.entries.iter().any(|j| j.fingerprint == fingerprint))
+}
+
+/// Keeps in this clone what the last result of a ledger file rests on.
+pub(crate) fn remember(store: &store::Store, path: &Path, fingerprint: &str, inputs: &[Input]) -> Result<(), String> {
+    store.local()?.rest(&locate(path)?.1, fingerprint, inputs)
+}
+
+/// What the results of a ledger file rested on: those of this clone's last one, or those an
+/// earlier version recorded with the newest entry; none when neither says.
+pub(crate) fn rested_on(store: &store::Store, path: &Path, entry: &JudgedEntry) -> Result<Vec<Input>, String> {
+    let kept = store.local()?.rested(&locate(path)?.1);
+    let recorded = entry.entries.first();
+    Ok(match (kept, recorded) {
+        (Some(kept), Some(newest)) if newest.inputs.is_empty() || kept.fingerprint == newest.fingerprint => kept.inputs,
+        (Some(kept), None) => kept.inputs,
+        (_, Some(newest)) => newest.inputs.clone(),
+        (None, None) => vec![],
+    })
 }
 
 /// The text of a ledger file, `None` when there is none.
@@ -261,8 +322,8 @@ pub(crate) fn write_file_text(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Newest of each side in turn (ours first), each key once, at most KEEP.
-fn alternate<T: Clone>(ours: &[T], theirs: &[T], key: impl Fn(&T) -> String) -> Vec<T> {
+/// Newest of each side in turn (ours first), each key once, at most `keep`.
+fn alternate<T: Clone>(ours: &[T], theirs: &[T], keep: usize, key: impl Fn(&T) -> String) -> Vec<T> {
     let mut out: Vec<T> = vec![];
     let mut seen = std::collections::HashSet::new();
     for i in 0..ours.len().max(theirs.len()) {
@@ -274,12 +335,12 @@ fn alternate<T: Clone>(ours: &[T], theirs: &[T], key: impl Fn(&T) -> String) -> 
             }
         }
     }
-    out.truncate(KEEP);
+    out.truncate(keep);
     out
 }
 
 pub fn join_judged(ours: &JudgedEntry, theirs: &JudgedEntry) -> JudgedEntry {
-    let mut entries = alternate(&ours.entries, &theirs.entries, |j| j.fingerprint.clone());
+    let mut entries = alternate(&ours.entries, &theirs.entries, KEEP, |j| j.fingerprint.clone());
     // The same fingerprint judged both ways: unmet wins, and the evidence of both is kept.
     for e in &mut entries {
         for other in ours.entries.iter().chain(&theirs.entries).filter(|o| o.fingerprint == e.fingerprint) {
@@ -324,6 +385,20 @@ pub fn join_texts(ours: &str, theirs: &str) -> Result<String, String> {
     }
 }
 
+/// `join_texts` of two versions of the file `key` whose common base is known, for any file of the
+/// ledger: what either side took out of the base stays out.
+pub(crate) fn join_from(key: &str, base: &str, ours: &str, theirs: &str) -> Result<String, String> {
+    if lines::is_key(key) {
+        return lines::join(base, ours, theirs);
+    }
+    let mut joined = parse_text(&join_texts(ours, theirs)?).ok_or("invalid_ledger: the join is not a ledger entry")?;
+    if let (Some(was), Some(a), Some(b)) = (parse_text(base), parse_text(ours), parse_text(theirs)) {
+        let in_all = |fingerprint: &str| [&a, &b].iter().all(|side| side.entries.iter().any(|j| j.fingerprint == fingerprint));
+        joined.entries.retain(|j| in_all(&j.fingerprint) || !was.entries.iter().any(|w| w.fingerprint == j.fingerprint));
+    }
+    Ok(serde_json::to_string_pretty(&joined).unwrap() + "\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,8 +420,7 @@ mod tests {
         let rule = |reference: &str| crate::verify::find_rule(&ws.model, reference).unwrap();
         let (buy, refund) = (rule("shop/buy"), rule("shop/buy/refund"));
         let evaluate = |r| crate::methods::evaluate(&cx, shop, r).unwrap();
-        let (file, passed) = evaluate(buy).fingerprints().map(|(p, fp)| (p.to_path_buf(), fp.to_string())).next().unwrap();
-        write_entry(&file, &JudgedEntry { format: FORMAT, entries: vec![Judgement { fingerprint: passed, verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] }).unwrap();
+        evaluate(buy).pass(&cx);
         let (bought, refunded) = (evaluate(buy), evaluate(refund));
         let composed = crate::reviews::composition(&cx, shop, buy).unwrap();
         let mut computed = vec![
@@ -358,12 +432,12 @@ mod tests {
             ("meaning of shop/buy/refund".into(), refunded.judgments[0].inputs.iter().find(|i| i.role == "meaning").unwrap().digest.clone()),
         ];
         let entries = [
-            ("check shop/buy[unit]", bought.fingerprints().next().unwrap().1.to_string(), bought.inputs()[0].to_vec()),
+            ("component shop", bought.fingerprints().next().unwrap().1.to_string(), bought.inputs()[0].to_vec()),
             ("judgment shop/buy/refund[review]", refunded.judgments[0].fingerprint.clone(), refunded.judgments[0].inputs.clone()),
             ("composition shop/buy", composed.fingerprint, composed.inputs),
         ];
         for (name, fingerprint, inputs) in entries {
-            let values = inputs.into_iter().filter(|i| matches!(i.role.as_str(), "method" | "selection" | "criteria" | "parent" | "child"));
+            let values = inputs.into_iter().filter(|i| matches!(i.role.as_str(), "method" | "selection" | "criteria" | "parent" | "child" | "check"));
             computed.extend(values.map(|i| (format!("{name}: {} {}", i.role, i.id), i.digest)));
             computed.push((name.into(), fingerprint));
         }
@@ -384,7 +458,7 @@ mod tests {
 
     // spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs [unit]
     #[test]
-    fn inputs_explain_the_fingerprint_and_only_the_newest_entry_keeps_them() {
+    fn inputs_explain_the_fingerprint_and_only_the_newest_entry_of_an_earlier_version_keeps_them() {
         let mut a = Inputs::default();
         a.add("meaning", "rule", "m1");
         a.add("child", "shop/a", "c1");
@@ -409,6 +483,38 @@ mod tests {
         assert_eq!((entry.entries[0].inputs.len(), entry.entries[1].inputs.len()), (4, 0));
         let text = serde_json::to_string(&entry).unwrap();
         assert!(!text.contains(r#""inputs":[]"#), "{text}");
+    }
+
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [unit]
+    #[test]
+    fn what_either_side_took_out_of_the_common_base_stays_out() {
+        let text = |p: &[&str]| serde_json::to_string(&s(p)).unwrap();
+        let joined = join_from("x/composition/r.json", &text(&["old", "older"]), &text(&["new", "older"]), &text(&["other", "old", "older"])).unwrap();
+        assert_eq!(fps(&parse_text(&joined).unwrap()), ["new", "other", "older"]);
+        let without_base = join_from("x/composition/r.json", "", &text(&["new"]), &text(&["other", "old"])).unwrap();
+        assert_eq!(fps(&parse_text(&without_base).unwrap()), ["new", "other", "old"]);
+    }
+
+    // spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component [unit]
+    #[test]
+    fn a_component_counts_its_rules_tests_and_code_by_content() {
+        let state = |rows: &[(&str, &str, &str)]| {
+            let mut inputs = Inputs::default();
+            rows.iter().for_each(|(role, id, digest)| inputs.add(role, *id, *digest));
+            inputs
+        };
+        let rows = [("meaning", "shop/pay", "m"), ("test", "tests/a.rs", "t"), ("implementation", "src/a.rs", "i"), ("runner", "run.sh", "r"), ("contract", "docs/c.md", "c")];
+        let mut moved = rows;
+        (moved[0].1, moved[1].1, moved[2].1) = ("shop/charge", "tests/b.rs", "src/b.rs");
+        assert_eq!(state(&rows).state(true), state(&moved).state(true));
+        assert!(component_changes(&state(&rows).list(), &state(&moved).list()).is_empty(), "a move is no change");
+        for at in 0..rows.len() {
+            let mut changed = rows;
+            changed[at].2 = "other";
+            assert_ne!(state(&rows).state(true), state(&changed).state(true), "{:?}", rows[at]);
+            assert_eq!(state(&rows).state(false) == state(&changed).state(false), rows[at].0 == "contract", "{:?}", rows[at]);
+            assert_eq!(component_changes(&state(&rows).list(), &state(&changed).list()), [format!("changed {} {}", rows[at].0, rows[at].1)]);
+        }
     }
 
     fn s(p: &[&str]) -> JudgedEntry {

@@ -67,6 +67,8 @@ title: Store a receipt
 Legal
 '''
 PAY = "shop/take-payment"
+# The bank depends on the shop, so the review of its parent rule reopens with the shop.
+FEES = {"ref": "bank/fees", "kind": "composition"}
 PROPS = {"when": "Ready", "then": "Pay", "verify": ["unit", "cli"]}
 MARK = "# " + "spec: "
 IMPLEMENTS = "# " + "implements: "
@@ -387,7 +389,7 @@ print(json.dumps(reply))
             spec.write_text(old.replace('inputs = ["settings"]', 'inputs = ["settings"]\n' + setting))
             for command in ("graph", "view"):
                 changes = self.cli(command, "--against", "HEAD")["against"]
-                self.assertEqual(changes["reopens"], {"tests":["test.py"], "judgements": []})
+                self.assertEqual(changes["reopens"], {"tests":["test.py"], "judgements": [FEES]})
 
     # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/inspect-shared-method-evidence [cli]
     def test_graph_methods(self):
@@ -404,17 +406,14 @@ print(json.dumps(reply))
         spec.write_text(spec.read_text().replace("Then Pay", "Then Wait"))
         for command in ("graph", "view"):
             changes = self.cli(command, "--against", "HEAD")["against"]
-            self.assertEqual(changes["reopens"], {"tests": ["test.py"], "judgements": []})
+            self.assertEqual(changes["reopens"], {"tests": ["test.py"], "judgements": [FEES]})
 
     # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/explain-method-invalidation [cli]
     def test_reopens(self):
         self.configure()
         self.cli("validate", exit=1, output=False)
-        for file, expected in [
-            ("settings", [("run", PAY + "[unit]")]),
-            ("runner", [("run", PAY + "[unit]")]),
-            ("test.py", [("run", PAY + "[unit]"), ("run", PAY + "[cli]")]),
-        ]:
+        expected = [("run", PAY + "[unit]"), ("run", PAY + "[cli]")]
+        for file in ("settings", "runner", "test.py"):
             with self.subTest(file=file):
                 [shop] = self.cli("context", file, "--json")["components"]
                 self.assertEqual(shop["id"], "shop")

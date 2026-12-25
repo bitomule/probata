@@ -29,14 +29,14 @@ The project chooses how to run each method. The rule stays readable before any c
 Read the [design principles](docs/principles.md), [boundaries](docs/boundaries.md)
 and [reconstruction procedure](docs/contracts/rebuild.md).
 
-## Try 0.9.0 in a project
+## Try 0.10.0 in a project
 
-Download the [release](https://github.com/bitomule/probata/releases/tag/v0.9.0)
+Download the [release](https://github.com/bitomule/probata/releases/tag/v0.10.0)
 for Apple Silicon, or build from source with `cargo build --release --locked`:
 
 ```sh
-curl -fLO https://github.com/bitomule/probata/releases/download/v0.9.0/probata-darwin-arm64
-curl -fLO https://github.com/bitomule/probata/releases/download/v0.9.0/probata-darwin-arm64.sha256
+curl -fLO https://github.com/bitomule/probata/releases/download/v0.10.0/probata-darwin-arm64
+curl -fLO https://github.com/bitomule/probata/releases/download/v0.10.0/probata-darwin-arm64.sha256
 shasum -a 256 -c probata-darwin-arm64.sha256 && install -m 755 probata-darwin-arm64 ~/.local/bin/probata
 ```
 
@@ -171,7 +171,7 @@ Specs are not a wall of text. `buyer-completes-purchase` and `refund-window` `re
 was turned down; a later record can supersede it without editing it. The convention that applies
 to it is written once and reaches every rule that rests on it, without naming a file:
 `probata context --rule checkout/refund-window --root examples/shop` shows it beside the rule. `shipping-price` has two child
-rules that prove it together. A file that starts with `// implements: checkout` ties its code to the component, so editing it re-opens the checks. Draw the specs at three zoom levels (an
+rules that prove it together. A file that starts with `// implements: checkout` ties its code to the component, so editing it re-opens the component's checks. Draw the specs at three zoom levels (an
 overview per component, short explanations per rule, full detail on demand), and review a spec
 change as marked sheets rather than a diff of text. The sample graph is generated with the shop as
 its own git repository, in a copy of `examples/shop`:
@@ -203,7 +203,7 @@ the usual diagnostics and what never to do to get a pass.
 | **The specs** | Gherkin `.feature` files: scenarios are rules (`When`, `Then`, method tags, nested `Rule:` children), with `probata.toml` for methods and runners, a `<name>.toml` per component for state machines whose events are checks, terms, boundaries, `depends` and `exempt`, and `adr/<id>.md` decisions that rules rest on (`Rests on:`, `@decision:`). A convention, a rule that `Applies to:` a decision, is written once and checked on every rule that rests on it, with the files the marks give and no path in the spec. `[[references]]` in prose. Every construct earns its place: a test cites it, a check analyses it or a reviewer reads it; terms nothing uses are warnings. |
 | **`check`** | Errors and warnings with stable codes and positions, across files and components. |
 | **`coverage`** | Links from `spec:` marks in any comment and `implements:` links in production code, which also say which component a file belongs to; the deletion test over the files that count; `exempt` for files that cannot carry a comment. |
-| **`validate` / `judge` / `status`** | One round of validation over rules and machine events: `validate` runs the pending checks through the runner of each method (Bazel, a contract, a mav flow, any executable that speaks the method protocol), writes a pass per check, and lists what is still not valid (tests nobody wrote, checks that failed, parents to judge against their children); `judge` records that a parent and its children say what it promises (`composition`), or, on demand and without recording anything, says whether a unit's tests really check it (`adequate`). A ledger of fingerprints, per check and judgement, so a change re-opens only what rests on it; in a git project it lives in the ref `refs/probata/ledger`, outside every branch, and each write fetches, joins and pushes it, so it never shows in a pull request; a CI with read-only access runs `PROBATA_NO_SHARE=1 probata validate`, which reads it and pushes nothing. Passed ✓, failed ✗, stale ⟳, not verified ·, manual reminder !. |
+| **`validate` / `judge` / `status`** | One round of validation over rules and machine events: `validate` runs the pending checks through the runner of each method (Bazel, a contract, a mav flow, any executable that speaks the method protocol), writes the state of each component whose tests all pass, and lists what is still not valid (tests nobody wrote, checks that failed, parents to judge against their children); `judge` records that a parent and its children say what it promises (`composition`), or, on demand and without recording anything, says whether a unit's tests really check it (`adequate`). A ledger of fingerprints, a line per component and a file per judgement, so a change re-opens only what rests on it; in a git project it lives in the ref `refs/probata/ledger`, outside every branch, and each write fetches, joins and pushes it, so it never shows in a pull request; a CI with read-only access runs `PROBATA_NO_SHARE=1 probata validate`, which reads it and pushes nothing. Passed ✓, failed ✗, stale ⟳, not verified ·, manual reminder !. |
 | **Methods** | A project declares how its rules are proven (`[method.unit]` with `uses = "bazel/test"`, `[runner.e2e]` with `path = "tools/e2e.sh"`) and which executables run them: see `extensions/` and the [method protocol](docs/method-protocol.md). |
 | **`view`** | The model's views as JSON (`probata.views/0`); a demo web renderer in `renderers/web/`. |
 | **`graph`** | The specs as one graph: components, rules and their parents, the decisions rules rest on, machine events, tests and runners, with every state (`probata.graph/0`). With `--against <git-rev>` (also on `view`), every item is marked against that revision, by meaning, with what the change re-opens. `renderers/web/review.html` draws it at three zoom levels, and a change review as marked sheets. |

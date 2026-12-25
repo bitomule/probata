@@ -40,6 +40,14 @@ pub fn path_matches(pattern: &str, path: &str) -> bool {
     segments(&p, &s)
 }
 
+/// The files of `files`, sorted, that `pattern` matches: only those that start as it does are
+/// compared.
+pub(crate) fn matching<'a>(pattern: &'a str, files: &'a [String]) -> impl Iterator<Item = &'a String> {
+    let fixed = &pattern[..pattern.find(['*', '?']).unwrap_or(pattern.len())];
+    let from = files.partition_point(|f| f.as_str() < fixed);
+    files[from..].iter().take_while(move |f| f.starts_with(fixed)).filter(move |f| path_matches(pattern, f))
+}
+
 fn segments(p: &[&str], s: &[&str]) -> bool {
     match (p.first(), s.first()) {
         (None, None) => true,
@@ -270,7 +278,7 @@ fn unmatched_paths(model: &Model, files: &[String]) -> Vec<Problem> {
     let mut out = vec![];
     for c in model.components.values() {
         for b in &c.boundaries {
-            if let Some(contract) = crate::boundaries::contract(b).filter(|p| !files.contains(p)) {
+            if let Some(contract) = crate::boundaries::contract(b).filter(|p| files.binary_search(p).is_err()) {
                 out.push(Problem::error(b.loc.file.clone(), b.loc.line, "C014", format!("contract `{contract}` of boundary `{}` is not a file that counts", b.id)));
             }
         }
@@ -318,26 +326,13 @@ fn resolve(model: &Model, r: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The largest file marks are looked for in: a larger one is not code a spec answers for.
-const MARKABLE: usize = 4 << 20;
-
 /// A counted file's text, where marks are looked for: not a spec, not binary, not over
-/// `MARKABLE`, and readable.
+/// `survey::MARKABLE`, and readable.
 fn markable_text(root: &Path, f: &str) -> Option<String> {
     if crate::is_spec_name(f) {
         return None;
     }
-    crate::folder::text_within(root, f, MARKABLE).ok().flatten()
-}
-
-/// The marks of one counted file, unresolved, as `report` scans them.
-fn scan_file(root: &Path, f: &str) -> Vec<Mark> {
-    let Some(text) = markable_text(root, f) else { return vec![] };
-    let mut marks = if text.contains("spec:") { scan_marks(f, &text).0 } else { vec![] };
-    if text.contains("implements:") {
-        marks.extend(crate::impact::scan(f, &text));
-    }
-    marks
+    crate::folder::text_within(root, f, crate::survey::MARKABLE).ok().flatten()
 }
 
 /// Whether a reference names something declared: the marks `report` keeps.
@@ -345,11 +340,11 @@ pub fn resolves(model: &Model, r: &str) -> bool {
     resolve(model, r).is_ok()
 }
 
-/// The files that count under `root` and the marks they hold.
+/// The files that count under `root` and the marks they hold, unresolved, as `report` scans them.
 pub fn counted_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
-    let files = crate::folder::files(root)?;
-    let marks = crate::parallel::map(&files, |f| scan_file(root, f)).into_iter().flatten().collect();
-    Ok((files, marks))
+    let survey = crate::survey::of(root)?;
+    let marks = survey.marks().map(|(file, noted)| noted.mark(file)).collect();
+    Ok((survey.files, marks))
 }
 
 pub fn report(model: &Model, root: &Path) -> Result<Report, String> {

@@ -108,11 +108,11 @@ print(json.dumps(reply))
     cli(1,'validate')
     log=P('log').read_text().splitlines()
     assert len(log)==5 and len([l for l in log if l.startswith('run flow ')])==2,log
-    entry=json.loads(ledger('cart/methods/buy/flow.json'))['entries'][0]
+    assert not ledger_files(),'a component with a failing test has nothing in the ledger'
+    evidence=['blake3:6437b3ac38465133ffb63b75273a8db5','blake3:af1349b9f5f9a1a6a0404dea36dcc949']
     status=subprocess.run(['git','status','--porcelain','--untracked-files=all'],text=True,capture_output=True).stdout
     assert not P('.probata/ledger').exists(),list(P('.probata').rglob('*'))
     assert not [l for l in status.splitlines() if l[3:].startswith('.probata/')],status
-    assert entry['evidence']==['blake3:6437b3ac38465133ffb63b75273a8db5','blake3:af1349b9f5f9a1a6a0404dea36dcc949'],entry
     judge=['judge','cart/buy','met','--kind','adequate','--reasoning','paid delivery','--nearest-wrong','unpaid delivery']
     assert [(i['kind'],i['method']) for i in pending() if i['subject']=='cart/buy']==[('test','unit')]
     assert 'every automated method must pass' in subprocess.run([binary,*judge],text=True,capture_output=True).stderr
@@ -121,6 +121,7 @@ print(json.dumps(reply))
     cli(0,'validate')
     assert P('log').read_text().splitlines()==['resolve unit cart/buy[unit]','run unit cart/buy[unit]']
     assert pending(0)==[], 'both methods passed: nothing is left to judge'
+    assert len(ledger_files())==1 and ledger(ledger_files()[0]).startswith('cart '),ledger_files()
     before=tree()
     assert 'adequate met' in cli(0,*judge)
     assert 'adequate unmet' in cli(1,*[('unmet' if a=='met' else a) for a in judge])
@@ -132,9 +133,9 @@ print(json.dumps(reply))
                     for m in t.get('methods',[]) if m['rule']=='cart/buy' and m['method']=='flow')
     def artifact():
         return artifacts()[0]
-    second={'available':True,'path':'empty','digest':entry['evidence'][1]}
-    assert artifacts()==[{'available': True,'path':'proof','digest':entry['evidence'][0]},second]
-    assert artifact()=={'available': True,'path':'proof','digest':entry['evidence'][0]},artifact()
+    second={'available':True,'path':'empty','digest':evidence[1]}
+    assert artifacts()==[{'available': True,'path':'proof','digest':evidence[0]},second]
+    assert artifact()=={'available': True,'path':'proof','digest':evidence[0]},artifact()
     P('proof').write_bytes(b'changed')
     assert not artifact()['available']
     P('proof').unlink()
@@ -172,6 +173,7 @@ print(json.dumps(reply))
     import shutil, copy
     shutil.move('.probata','baseline')
     subprocess.run(['git','update-ref','-d','refs/probata/ledger'],check=True)
+    shutil.rmtree('.git/probata')
     P('proof').unlink()
     P('.probata').mkdir()
     P('.probata/.gitignore').write_text('custom/\n')

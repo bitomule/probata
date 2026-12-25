@@ -768,7 +768,7 @@ What a test proves on its own is a **unit**: a rule (`component/rule`), or a mac
 |---|---|---|---|
 | `untested` | A check no test cites: no file has a `spec:` mark with that method. | A test cites it. Its author writes that test: no validator can. | The rule or machine event (`file:line`). |
 | `unrun` | A check that a test cites but whose method has no runner. | The project declares a runner for the method (§4). | The test locations. |
-| `test` | A check that a test cites and a runner runs. | The ledger holds a pass at its current fingerprint. | The test locations. |
+| `test` | A check that a test cites and a runner runs. | The ledger holds the current state of its component, or this clone recorded a pass of the check at it. | The test locations. |
 | `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
 | `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or that there is no code to read; or a file it reads that cannot be read. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
@@ -853,17 +853,17 @@ judgment missing checkout/tests-of-a-held-payment-give-the-time [review] on chec
                  [review] code src/checkout/refund.rs
 ```
 
-A `stale` item carries `changed`: what was added, removed or changed since its newest entry
-(§14), each `added|removed|changed <role> <id>`, such as `changed implementation src/shop/total.rs` or
+A `stale` item carries `changed`: what was added, removed or changed since the last result this
+clone recorded (§14; for a `test` item, of its component), each `added|removed|changed <role> <id>`, such as `changed implementation src/shop/total.rs` or
 `changed test tests/shop_test.rs`. `--why` prints the same lines under each item as
-`why: …`. An entry recorded before Probata kept its inputs says `recorded before Probata kept its
-inputs`.
+`why: …`. An item this clone never recorded says `recorded without what it rested on: another clone,
+or an earlier version, recorded it`.
 
 #### Running checks
 
 For each method with pending `test` checks, `validate` asks the runner to resolve them into tasks,
-runs each task ([method protocol](method-protocol.md)) and writes a pass to the ledger (§14) for
-each check that passes. Nothing runs when no `test` item is pending. A runner is trusted code and
+runs each task ([method protocol](method-protocol.md)) and keeps each result in this clone. Once
+every `test` check of a component has passed at its present state, it writes that state to the ledger (§14). Nothing runs when no `test` item is pending. A runner is trusted code and
 runs with the caller's permissions.
 
 | Option | Meaning |
@@ -1042,9 +1042,8 @@ holds results is refused and nothing is written; so is a non-UTF-8 file that nam
 (a reference to a rule that does not exist) do not stop it; any other error does.
 
 A `[[reference]]` is not part of a rule's meaning, so rewriting one never reopens the rule that
-holds it. The rule's own meaning does not change either, but its fingerprints cover the files that
-say they implement it: after a move to another component, results stay valid only if those files
-name the new component or rule.
+holds it. A move to another component changes what both components hold, so the tests of both run
+again.
 
 ### `extensions` and `install`
 
@@ -1300,8 +1299,9 @@ spec are `null` (single values) or `[]` (lists).
 
 ## 14. Ledger
 
-`probata validate`, `probata judge` and `probata rename` (§10) write what verified each check and
-each judgement, one small JSON file each, in the ledger of the root. There is no database.
+`probata validate`, `probata judge` and `probata rename` (§10) write what verified each component and
+each judgement in the ledger of the root: one line per component and one small JSON file per
+judgement. There is no database.
 
 - In a git work tree the ledger is the ref `refs/probata/ledger`: a history of commits whose tree
   holds the files below, under the root's path in the work tree. It is never in the work tree, the
@@ -1314,11 +1314,65 @@ run logs and the reasoning of judgements (`judgements.jsonl`); `<root>/.probata/
 the whole of `.probata/` out of git.
 
 ```text
+_components-2/<xx>.txt
 <component>/methods/<rule>/<method>.json
-<component>/methods/<Machine>/<event>/<method>.json
 <component>/composition/<rule>.json
 <component>/conventions/<rule>/<method>/<subject component>/<subject rule>.json
 ```
+
+**Tests: one line per component.** `<xx>` are the first two hexadecimal digits of the BLAKE3 of the
+component's id, so there are 256 files at most and components verified in parallel rarely share one.
+A line is the component and the last sixteen states at which every one of its tests passed, newest first:
+
+```text
+_components-2/fc.txt    checkout 0c1f6d1e8a3b4f6a9e2d7c5b 4b8e2a6c0d9f1e3a5c7b9d1f
+```
+
+- There is a line only for a state every test passed at. While one fails or has not run, the results
+  of the others stay in the clone that ran them, and that clone does not run them again.
+- A test that fails, or starts again, at a state in the line takes that state out.
+- Going back to a state in the line (a revert, another branch) runs nothing.
+- When there is no room the oldest goes, but never the default branch's.
+
+**The state of the default branch.** Only when a state has to go out of a line, Probata works out which one the
+component has on the default branch: what its files, specs and extensions give at that branch's last commit, whoever
+recorded it and on whatever branch. It reads that commit from git and from what the clone keeps to go faster, and
+checks nothing out. The branch is the remote's `HEAD`, or its `main` or `master`, asked of the remote, and its last commit is
+fetched if the clone lacks it, with no branch or ref moved. Offline, or when the remote does not answer, it is the one the
+clone last fetched. Without a remote it is `main`, `master` or the only branch.
+
+- **What it guarantees.** The state of the default branch at that commit does not go out of the line for a
+  newer one.
+- **When it cannot be told** (no copy of the branch, specs with errors there, another repository inside at another
+  commit), no state goes. A new state of a component whose line is full stays in the clone that ran the
+  tests, and a join that would take one out is not pushed; the command says so, and the next write that can tell records
+  and shares it.
+- **What it does not.** The state a pull request will leave is not the default branch's until it is merged: if
+  more than fifteen newer ones are recorded before that, it can go, and the tests run again on the default branch. Two pull requests that
+  change one component and are merged leave a state nobody has verified yet. A clone that works
+  offline knows the branch as it last fetched it, so it can take out the state of a later commit. A test that fails takes its state
+  out, the default branch's too. Outside git there are no branches, and the oldest goes.
+
+**What a clone keeps to itself.** The results of a component that has not passed whole, and the
+inputs of each last result, which `--why` reads, are in `probata/` in the git folder that every
+worktree shares, or in `<root>/.probata/runs/local/` outside git. They are never pushed, and
+deleting them loses no pass of the ledger.
+
+**What a clone keeps to go faster.** Also there, in `probata/cache/`: what each file it read holds, by its
+content, and what the last validation of each worktree listed. `validate` does not read again a file git says is as it
+was, and `validate --list` evaluates again only the components a change reaches. Each line, and each list
+as a whole, carries a digest: what is damaged is not used. A change to a spec, to an ignore file or to how a method
+runs validates the whole project. The cache can be deleted at any moment, and its format is not
+one another program can rely on. Outside git there is none.
+
+**Ledgers of earlier versions.** Versions before 0.10 wrote one `methods/…` file for each test. Nothing
+reopens on upgrading: such a pass counts for its test until the component has a line. The next command that
+records results writes the line of each component whose tests all hold, moves each composition review to its new
+fingerprint, and removes the files of the tests once the line holds sixteen states. An earlier version
+does not read the lines, so upgrade every clone and CI job that shares the ledger together.
+
+**Judgements: one file each.** `methods/` holds the judgments of a rule by an agent or a person,
+`composition/` the reviews of parent rules and `conventions/` the checks and judgments of conventions.
 
 A convention's check or judgment on a subject (§5, *Conventions*) is kept under the convention's
 component and names the subject by its reference: `rename` moves it with the convention or with the
@@ -1331,11 +1385,7 @@ subject.
     {
       "fingerprint": "de93cafe5a25b0162fb2c8cf17a158b9",
       "verdict": "met",
-      "evidence": ["blake3:9fafd6fe91f750989258917441e63e7c"],
-      "inputs": [
-        { "role": "meaning", "id": "rule", "digest": "0c1f6d1e8a3b4f6a9e2d7c5b3a1f0e9d" },
-        { "role": "test", "id": "tests/shipping_test.rs", "digest": "4b8e2a6c0d9f1e3a5c7b9d1f3e5a7c9b" }
-      ]
+      "evidence": ["captures/cart.png 9fafd6fe91f750989258917441e63e7c"]
     }
   ]
 }
@@ -1344,18 +1394,16 @@ subject.
 - `format` is `1`. A file with any other field, or that is not JSON, is not a ledger file: the
   commands that read it fail.
 - `entries` holds the verdicts, newest first, each with its fingerprint, `met`, `unmet` or (for a
-  method check) `incomplete`, and its `evidence`: for a method check, `blake3:<hash>` of every
+  convention's check) `incomplete`, and its `evidence`: for a convention's check, `blake3:<hash>` of every
   artifact the runner reported; for a capture or video judgment, `<path> <digest>` of each
   evidence file it judged; empty for any other judgement.
 - Only fingerprints: no dates, no names, no free text.
-- Each file keeps the last 64 fingerprints: every branch writes the same ledger, and the passes of
-  many branches must not push out the one of the main branch (40 branches at once keep it:
-  [ledger contention](ledger-contention.md)). A new verdict at a fingerprint
-  already listed replaces the earlier one.
-- The newest entry keeps `inputs`: what its fingerprint was computed from, each a `role`, an `id` (a
-  path, a name, a reference, or `rule` for the unit itself) and a `digest`, never content. Older
-  entries keep only their fingerprints, so the file stays small. `validate --why` (§10) compares
-  the stored list with the current one.
+- Each file keeps the last 64 fingerprints, since every branch writes the same ledger. A new verdict
+  at a fingerprint already listed replaces the earlier one.
+- What a fingerprint was computed from (its inputs) is not in the ledger: a `role`, an `id` (a
+  path, a name, a reference, or `rule` for the unit itself) and a `digest` each, never content, kept
+  by the clone that recorded it. `validate --why` (§10) compares that list with the current one.
+  An entry of an earlier version may hold an `inputs` list, which is still read.
 
 ### Files and bytes
 
@@ -1391,8 +1439,8 @@ and validate that folder.
 
 ### Fingerprints
 
-Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs the entry stores,
-sorted by role and id; a child counts in its parent's composition by its meaning, not its
+Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs of the entry,
+sorted by role and id (24 digits for the state of a component); a child counts in its parent's composition by its meaning, not its
 reference, so renaming it keeps the parent's. A rule's meaning is hashed over its
 model without source locations, so moving a rule, reformatting the file or editing a comment
 keeps it, and so does changing its id, its title or its parent; changing any property or the ADRs
@@ -1406,14 +1454,16 @@ depth and arrays in their order, whatever serde_json features the program that l
 on, so the command line and any program that links the library compute the same fingerprints and
 read the same ledger.
 
-- A **method check's fingerprint**, for one rule or event and one method, covers the check's
-  identity, the meaning of the rule or event, the runner and its settings, and every file that counts and
-  file the check can depend on: the test files that cite it for that method (`test`), the files
-  the files that say they implement the rule, one of its parents or its component (`implementation`),
-  the runner's `inputs` and `selectors` (`runner-input`) and the runner executable (`runner`).
+- A **component's state** is the fingerprint of every check its tests prove. It covers the meaning of every
+  rule and event of the component (`meaning`), which tests prove which rule (`check`), the test
+  files (`test`), every file that says it implements the component or one of its rules
+  (`implementation`) and, for each method that runs its tests, the runner and its settings
+  (`method`, `runner`) and its `inputs` and `selectors` (`runner-input`).
   For an extension method, also the package's own files (`package`) and the files its selectors
-  match (`selector`). A file that no mark claims and no pattern matches is not an input, so
-  changing it reopens no check. Another component
+  match (`selector`). So one change to any of them reopens every test of the component, and of no
+  other. The only link between code and a component is an `implements:` mark: rules, tests and code
+  count by content, so moving a file or renaming a rule reopens nothing, and a file that no mark claims and no
+  pattern matches is in no component. Another component
   counts only through its contract: for each component this one `depends on`, each of its
   boundaries (`boundary`) and the contract file each names (`contract`), never its code. A
   contract that is not a file that counts
@@ -1423,37 +1473,38 @@ read the same ledger.
   replacement), the selection of runners and every test that cites it. A test counts as the whole
   file that marks it (`test`).
 - A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
-  its direct children: their properties and the ADRs they rest on, never their titles.
+  its direct children (their properties and the ADRs they rest on, never their titles) and the state
+  of each component its own `depends on` (`dependency`), without the contracts that one rests on in
+  turn. So a change in a component reopens the reviews of the components that depend on it directly, not
+  of those that reach it through another.
 - A **convention check's fingerprint**, for one convention, one of its methods and one subject (§5,
   *Conventions*), covers the meaning of the convention (`meaning`), the ADR it applies to
   (`decision`, its status, texts and replacement), the meaning of the subject with its parents'
   `given` and its own ADRs (`subject`, counted by its meaning, not its reference, so renaming the
   subject keeps it), the files of the tests that cite the subject or a rule under it (`test`), the
   files that say they implement the subject, a parent or its component (`implementation`), and the
-  method, runner and package as for a method check. A change to one subject's tests or code reopens
+  method, runner and package as for a component. A change to one subject's tests or code reopens
   only the checks on that subject; a change to the convention or its ADR reopens all of them.
 - A **convention judgment's fingerprint**, for one convention, one judgment method of an `agent`
   or a `person` and one subject, covers the same `meaning`, `decision` and `subject`, the
   convention's `criteria`, the method with its kind and judge (`method`), the files of the tests
-  that cite the subject (`test`) and the subject's code (`code`). The ledger entry keeps them as
-  its `inputs`.
+  that cite the subject (`test`) and the subject's code (`code`).
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
-A change to one component's code, tests or rules re-opens that component's checks; every other
-check stays valid. A change to the code re-opens the checks; a change to
-a test re-opens the checks of the units it cites; a change to a file that says `implements:` a rule re-opens the checks of
-that rule; a change to an ADR, part of the meaning of the rules that
-rest on it, re-opens their checks and judgements; a change to a child rule re-opens the composition
-judgement of its parent.
+A change to one component's code, tests or rules re-opens all the tests of that component and the
+composition judgements of the components that depend on it; every other check stays valid. A change to an ADR, part of the
+meaning of the rules that rest on it, re-opens the tests of their components and their judgements; a
+change to a child rule re-opens the composition judgement of its parent. A judgment reopens only by
+what it cites.
 
 ### States
 
 `probata status` gives every unit (rule or machine event) one state from its parts:
 
 - Each check of each method the unit requires (for a convention, each check of each automated
-  method and each judgment of an agent or a person on each subject, §5): **passed** when the ledger holds a `met` verdict at
-  its current fingerprint; **failed** when the verdict there is `unmet`; **stale** when the ledger
-  has history but nothing at the current fingerprint; **not verified** when the ledger has none, or
+  method and each judgment of an agent or a person on each subject, §5): **passed** when it has a `met` verdict at
+  its current fingerprint, or the ledger holds the state of its component; **failed** when the verdict there is `unmet`; **stale** when there
+  is history (for a test, of its component) but nothing at the current fingerprint; **not verified** when there is none, or
   when no test cites the check (`untested`) or no runner runs it (`unrun`).
 - A unit that requires `manual` shows the reminder as **manual**: it blocks nothing, is not a
   pass and is never written to the ledger.
@@ -1522,10 +1573,14 @@ squash, a rebase or `git clean -fdx` loses nothing.
 Two versions of the ledger, the local ref and the remote's, are joined file by file against their
 common base: a file changed on one side only takes that side, a file removed on one side and
 unchanged on the other is removed (so what `rename` moved stays moved), and a file removed on one
-side and changed on the other keeps the change. A file changed on both sides is joined:
+side and changed on the other keeps the change. A file changed on both sides is joined, a file of components
+line by line:
 
 - The result takes the newest fingerprint of each side in turn, ours first, then the next of each,
-  and so on; each fingerprint once; at most 32.
+  and so on; each fingerprint once; at most 64, or 16 states in the line of a component, and among them the default
+  branch's (*The state of the default branch*).
+- What either side took out since the common base stays out, so a state a test failed at on one side
+  does not come back from the other.
 - When the same fingerprint was recorded on both sides, `unmet` wins over `incomplete`, which wins
   over `met`, and the evidence of both is kept.
 - Joining a file with itself changes nothing.
@@ -1766,11 +1821,12 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
 }
 ```
 
-`reopens` says what the change opens again in validation, in the working tree (§14): for each rule
-that is new, changed, renamed or moved, the test files a runner runs that cite it, and the
-composition of its parent, or its own when it has children; for each event new or changed, its
-tests; for each ADR new, changed or removed, the tests of every rule that rests on it; for each rule
-whose runner settings changed, its tests. When the files under the root cannot be read, it is empty.
+`reopens` says what the change opens again in validation, in the working tree (§14). A component
+reopens when a rule or an event of it is new, changed or removed, a rule moves into or out of it, an ADR one of its
+rules rests on changes, or the settings of a runner of its tests change: `tests` then has every test file of it that
+a runner runs, and `judgements` the composition of each parent rule of the components that depend on
+it. A rule that is new, changed, renamed or moved also reopens the composition of its parent, or its own when it has
+children. When the files under the root cannot be read, it is empty.
 
 The specs at the revision may have errors: they are compared as far as they can be read, with a
 note on stderr. A revision git does not know exits `2`.

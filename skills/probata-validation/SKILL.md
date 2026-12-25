@@ -35,7 +35,7 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 
 What the lint cannot see, you can: a judgment whose `read` list is much larger than its rule (hundreds of files for one sentence) will clash with every other pull request. Report it, with the count, even when the lint is silent. And when the rule is checked by a script, say it should be a test.
 
-A rule checked with Bazel (`bazel/test`) is fingerprinted by the files that mark it, the files of its test and its command, and the result is recorded per test target. After a rebase, run `probata validate` once: only the targets whose code changed run again. A result that expired without a change to those files is a finding: report the file that reopened it.
+A component checked with Bazel (`bazel/test`) is fingerprinted by its rules, the files that mark it or one of them, the files of its tests and the command. A change to any of them lists all its tests again, and the extension records the result per test target. After a rebase, run `probata validate` once: only the targets whose code changed run again. A result that expired without a change to those files is a finding: report the file that reopened it.
 
 ## Run pending tests
 

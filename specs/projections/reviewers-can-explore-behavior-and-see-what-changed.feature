@@ -41,9 +41,9 @@ Feature: Reviewers can explore behavior and see what changed
     @cli
     Scenario: Explain method invalidation
       When Two methods have passed
-      Then Show in context which runs a shared test, a runner executable or its input would reopen: the runs whose fingerprints hash that file, and nothing else.
+      Then Show in context which runs a shared test, a runner executable or its input would reopen: every run of the components whose state holds that file, and nothing else.
 
     @cli
     Scenario: Compare runner configuration
       When A runner setting changes without editing any rule
-      Then List affected tests under reopens, for a test selection change and for a timeout change alone, and no judgement to make again.
+      Then List affected tests under reopens, for a test selection change and for a timeout change alone, and the composition reviews of the components that depend on theirs.

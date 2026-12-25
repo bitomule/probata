@@ -99,6 +99,13 @@ def entry(cwd, ref, key):
     return json.loads(git(cwd, "show", f"{ref}:{key}"))["entries"]
 
 
+def states(cwd, ref, component):
+    """The states a component passed at, newest first, as its line in the ledger says."""
+    files = git(cwd, "ls-tree", "-r", "--name-only", ref, "_components-2/").split()
+    lines = [line.split() for f in files for line in git(cwd, "show", f"{ref}:{f}").splitlines()]
+    return next((line[1:] for line in lines if line[0] == component), [])
+
+
 def pending(cwd):
     p = subprocess.run([PROBATA, "validate", "--list", "--json"], cwd=cwd, env=ENV, capture_output=True, text=True)
     return sorted((i["kind"], i["subject"], i["state"]) for i in json.loads(p.stdout)["items"])
@@ -155,13 +162,18 @@ judge(b, "unmet", env=offline)
 if "not shared with origin yet" not in cli(a, 0, "status").stderr:
     fail("status does not say what is left to share")
 
-# Both share at the same time. The remote holds A's push for a moment, B pushes meanwhile, and A
-# finds the ref moved: it fetches, joins and pushes again.
+# Both share at the same time. The remote holds A's push until B's has landed, however long B takes,
+# and A finds the ref moved: it fetches, joins and pushes again.
 hook = remote / "hooks/pre-receive"
 hook.write_text(f'''#!/bin/sh
 if [ ! -e "{work}/held" ]; then
+  before=$(git rev-parse -q --verify {REF})
   touch "{work}/held"
-  sleep 3
+  tries=0
+  while [ "$(git rev-parse -q --verify {REF})" = "$before" ] && [ $tries -lt 300 ]; do
+    tries=$((tries + 1))
+    sleep 0.1
+  done
 fi
 cat > /dev/null
 ''')
@@ -197,9 +209,8 @@ for clone in (a, b):
     verdicts = [e["verdict"] for e in entry(clone, ref, "shop/composition/checkout.json")]
     if verdicts != ["unmet"]:
         fail(f"unmet did not win in {clone.name}: {verdicts}")
-total = entry(a, REF, "shop/methods/checkout/total/unit.json")
-if not total or total[0]["verdict"] != "met":
-    fail(f"a pass was lost: {total}")
+if len(states(a, REF, "shop")) != 1:
+    fail(f"the pass of the component was lost: {states(a, REF, 'shop')}")
 if ("composition", "shop/checkout", "unmet") not in pending(b):
     fail(f"B does not read the joined objection: {pending(b)}")
 
@@ -210,6 +221,8 @@ git(a, "commit", "-q", "-am", "four")
 cli(a, 1, "validate")
 if sorted(runs()[-2:]) != ["shop/checkout/shipping[unit]", "shop/checkout/total[unit]"]:
     fail("the changed code did not reopen its checks")
+if len(states(a, REF, "shop")) != 2:
+    fail(f"the branch's pass took the place of the main branch's: {states(a, REF, 'shop')}")
 git(a, "push", "-q", "origin", "feature")
 changed = git(a, "diff", "--name-only", "main...feature").split()
 if changed != ["src/total.rs"]:

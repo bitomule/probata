@@ -99,7 +99,7 @@ class Corpus(unittest.TestCase):
         self.assertEqual(self.items(), [])
         refunds = self.root / "tests" / "refunds_test.py"
         refunds.write_text(refunds.read_text().replace('"order-1", 20', '"order-2", 20'))
-        self.assertEqual(sorted(k for k, *_ in self.items()), ["test", "test"], "the shared test reopens its checks, nothing else")
+        self.assertEqual(sorted(k for k, *_ in self.items()), ["test"] * 4, "the shared test reopens the checks of its two components, nothing else")
         self.cli(0, "validate")
         self.assertEqual(self.items(), [])
 

@@ -1,8 +1,9 @@
 // implements: library
 //! Probata as a library: read specs from a folder, a git revision or proposed files, check them,
 //! say what is left to validate, run and record it.
-//! Reading never runs a method nor writes a file. The command line and the language server are
-//! the `cli` feature's binary.
+//! Reading never runs a method nor writes a file of the project; what a validation read is kept in
+//! the git folder, for the next one. The command line and the language server are the `cli`
+//! feature's binary.
 
 pub mod canonical;
 pub mod changes;
@@ -21,6 +22,10 @@ pub mod boundaries;
 pub mod rename;
 pub mod ledger;
 mod parallel;
+mod blob;
+mod mainline;
+mod snapshot;
+mod survey;
 pub mod timing;
 pub mod rules;
 pub mod sidecar;
@@ -43,6 +48,9 @@ mod conformance;
 #[cfg(test)]
 mod convention_tests;
 
+#[cfg(test)]
+mod component_tests;
+
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -51,6 +59,7 @@ use diag::Diagnostic;
 use model::{Builder, Model};
 
 pub use api::*;
+pub use snapshot::pending;
 
 /// A folder no reader enters: hidden ones, and build or package output.
 pub(crate) fn skipped_dir(name: &OsStr) -> bool {
@@ -106,7 +115,8 @@ pub(crate) fn candidate(name: &Path) -> bool {
 /// beside it, and an ADR a feature in the folder above its `adr` folder. Others are not specs.
 pub(crate) fn specs_among(names: &[PathBuf]) -> Vec<bool> {
     let all: std::collections::BTreeSet<PathBuf> = names.iter().map(|n| lexical(n)).collect();
-    let features_in = |dir: &Path| all.iter().any(|n| n.parent() == Some(dir) && n.extension().is_some_and(|e| e == "feature"));
+    let with_features: std::collections::BTreeSet<&Path> = all.iter().filter(|n| n.extension().is_some_and(|e| e == "feature")).filter_map(|n| n.parent()).collect();
+    let features_in = |dir: &Path| with_features.contains(dir);
     names
         .iter()
         .map(|n| {
@@ -260,13 +270,14 @@ pub fn analyze(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
 /// names are read from `root`.
 pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diagnostic>) {
     let (mut model, mut diags) = declarations(sources);
+    timing::mark("parse specs");
     diags.extend(links::resolve_adrs(&mut model));
     diags.extend(model::check_components(&model));
     diags.extend(links::check(&model));
     diags.extend(methods::package::load(&mut model, root));
     diags.extend(rules::check(&model));
     diags.extend(boundaries::check(&model));
-    timing::mark("parse and check specs");
+    timing::mark("check specs");
     (model, diags)
 }
 
@@ -278,6 +289,7 @@ pub fn declarations(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
     // `probata.toml` first: it declares the methods the tags of a `.feature` name. Then the
     // features, then what hangs from them: `<name>.toml` and the ADRs.
     let mut features: std::collections::BTreeMap<PathBuf, String> = Default::default();
+    let mut of_folder: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>> = Default::default();
     for pass in 0..3 {
         for (name, src) in sources {
             let kind = Kind::of(name);
@@ -291,6 +303,7 @@ pub fn declarations(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
                 Kind::Project => sidecar::project(&mut b, src),
                 Kind::Feature => {
                     if let Some(id) = feature::read(&mut b, src) {
+                        of_folder.entry(at.parent().unwrap_or(Path::new("")).to_path_buf()).or_default().insert(id.clone());
                         features.insert(at.with_extension(""), id);
                     }
                 }
@@ -300,9 +313,7 @@ pub fn declarations(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
                 },
                 Kind::Adr => {
                     if let Some(adr) = sidecar::read_adr(&mut b, src) {
-                        let mut beside: Vec<&String> = features.iter().filter(|(f, _)| f.parent() == at.parent().and_then(Path::parent)).map(|(_, id)| id).collect();
-                        beside.sort();
-                        beside.dedup();
+                        let beside: Vec<&String> = at.parent().and_then(Path::parent).and_then(|d| of_folder.get(d)).into_iter().flatten().collect();
                         let id = at.file_stem().and_then(OsStr::to_str).unwrap_or_default().to_string();
                         match (adr.component.clone(), beside.as_slice()) {
                             (Some(c), _) => sidecar::decision(&mut b, &c.clone(), &id, adr),

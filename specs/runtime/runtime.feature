@@ -23,3 +23,34 @@ Feature: Runtime
     Scenario: Initialise a project
       When A developer runs init in a folder without specs/probata.toml
       Then It writes specs/probata.toml declaring the unit and manual methods and an example feature that passes check, and the same call in a folder with specs/probata.toml refuses with a failure and leaves every file as it was.
+
+  Rule: Validation reads only what changed
+
+    @unit
+    Scenario: A file read once is not read again
+      When A clone validates again, in any of its worktrees
+      Then It reads only the files whose content it had not read, and finds in every file what reading all of them finds.
+
+    @unit
+    Scenario: A damaged cache changes no answer
+      Given What the clone keeps of earlier validations is altered, cut short or removed, or git is told not to look at a file
+      When The project is validated
+      Then The answer is the one of reading every file.
+
+    @unit
+    Scenario: A change is followed from the last validation
+      Given A validated project
+      When Files change, are added, moved, removed or committed, or a result is recorded or taken out of the ledger
+      Then Listing what is left evaluates only the components the change reaches and gives what validating the whole project gives.
+
+    @unit
+    Scenario: What the last validation cannot answer is validated whole
+      Given A validated project
+      When A spec, an ignore file or how a method runs changes, or a file marks a component that does not exist
+      Then The whole project is validated again.
+
+    @cli
+    Scenario: A new worktree starts from what the clone validated
+      Given A validated project
+      When A worktree is added to the clone and what is left is listed there
+      Then It gives what the first one gave without evaluating every check.

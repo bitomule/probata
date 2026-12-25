@@ -133,7 +133,7 @@ fn a_convention_is_one_check_per_method_and_rule_that_follows_it_with_its_finger
         let key = format!("shop/conventions/held-payments-are-tested-on-a-given-time/{}/{on}.json", c.method.as_deref().unwrap());
         let entry: crate::ledger::JudgedEntry = serde_json::from_str(&ledger.read(&key).unwrap().unwrap_or_else(|| panic!("{key}"))).unwrap();
         assert_eq!(Some(&entry.entries[0].fingerprint), c.fingerprint.as_ref());
-        assert_eq!(entry.entries[0].inputs, c.inputs);
+        assert!(entry.entries[0].inputs.is_empty(), "what a check rests on stays in this clone");
     }
     // The fingerprint rests on the convention, its decision, the rule it is on, the tests that cite
     // it, its code and the runner.
@@ -335,7 +335,7 @@ fn an_agent_judges_a_convention_on_each_rule_that_follows_it_reading_its_tests_a
     let key = "shop/conventions/held-payments-are-tested-on-a-given-time/review/pay/charge/card.json";
     let entry: crate::ledger::JudgedEntry = serde_json::from_str(&ledger.read(key).unwrap().unwrap_or_else(|| panic!("{key}"))).unwrap();
     assert_eq!((Some(&entry.entries[0].fingerprint), entry.entries[0].verdict.as_str()), (check.fingerprint.as_ref(), "met"));
-    assert_eq!(entry.entries[0].inputs, check.inputs);
+    assert!(entry.entries[0].inputs.is_empty());
     let row = ws.status(&root).unwrap().into_iter().find(|r| r.reference == CONVENTION).unwrap();
     assert_eq!(row.state, crate::verify::State::Passed);
     // A change to the tests of one rule reopens the judgment on that rule only.

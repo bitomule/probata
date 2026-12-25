@@ -8,7 +8,7 @@ Feature: Discovery
   @cli
   Scenario: Inherit implementation inputs
     When A parent or component is linked from production code
-    Then Include its inputs for every descendant, expose them in the graph and keep the design review separate from code changes. Reopen composition when a direct child contract changes.
+    Then Include its inputs for every descendant, expose them in the graph and keep the design review separate from the code of its own component. Reopen composition when a direct child contract changes.
 
   Rule: Validation finds the right specs and follows edits to their tests
 

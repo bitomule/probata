@@ -3,15 +3,17 @@
 //! below a prefix, and save and share what was written.
 //!
 //! - In a git work tree it lives in the ref `refs/probata/ledger`, a history of commits whose tree
-//!   holds the files (`<component>/methods/<unit>/<method>.json`, `…/composition/<rule>.json`),
-//!   below the root's path in the work tree. It never touches the index, HEAD or a branch, so it
+//!   holds the files (`_components-2/<xx>.txt`, `<component>/composition/<rule>.json`…), below
+//!   the root's path in the work tree. It never touches the index, HEAD or a branch, so it
 //!   never shows in a pull request. Reading joins the local ref with the copy of the remote's,
 //!   `refs/probata/remotes/<remote>/ledger`, without the network. Writing commits with plumbing and
 //!   a compare-and-swap of the ref; sharing fetches the remote's, joins file by file against their
-//!   common base (`join_texts` where both sides changed one), and pushes fast-forward, again when
+//!   common base (`join_from` where both sides changed one), and pushes fast-forward, again when
 //!   someone pushed in between, never forced, after a short wait that grows with each try.
 //!   A read-only clone (`--no-share`, `PROBATA_NO_SHARE=1`, a CI whose token can only read) fetches
 //!   and commits to its local ref, but never pushes.
+//!   A line of a component that the join leaves with too many states loses its oldest, never the one
+//!   of the default branch; when that one cannot be told, nothing is pushed.
 //! - Anywhere else it is the folder `.probata/ledger/` of the root.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -112,9 +114,18 @@ pub trait Backend: Send {
     fn remote(&mut self) -> Result<Option<BTreeMap<String, String>>, String> {
         Ok(None)
     }
+    /// The folder of what this clone knows and never shares.
+    fn local(&self) -> PathBuf;
     /// Reads again what another process may have written since.
     fn refresh(&mut self) -> Result<(), String> {
         Ok(())
+    }
+    /// The paths the specs of the project are read from; `specs/`, or else the root, until told.
+    fn read_specs(&mut self, _specs: &[PathBuf]) {}
+    /// The state on the default branch of each of `components` that is there; none outside git. An
+    /// error when it cannot be told.
+    fn on_main(&mut self, _components: &BTreeSet<String>) -> Result<BTreeMap<String, String>, String> {
+        Ok(BTreeMap::new())
     }
 }
 
@@ -126,6 +137,8 @@ fn under(key: &str, prefix: &str) -> bool {
 /// The ledger of one root.
 pub struct Store {
     backend: Mutex<Box<dyn Backend>>,
+    /// The files of lines as they were last parsed: every test of every component asks for one.
+    parsed: Mutex<HashMap<String, Arc<super::lines::Lines>>>,
 }
 
 impl Store {
@@ -134,14 +147,46 @@ impl Store {
         f(b.as_mut())
     }
 
+    /// `with` for what may change a file. A reader parses under the lock this takes afterwards, so
+    /// what it kept of the text before is forgotten.
+    fn changing<T>(&self, f: impl FnOnce(&mut dyn Backend) -> Result<T, String>) -> Result<T, String> {
+        let done = self.with(f);
+        self.parsed.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        done
+    }
+
+    /// The lines of the file `key`, none when there is no such file.
+    pub(crate) fn lines(&self, key: &str) -> Result<Arc<super::lines::Lines>, String> {
+        let mut parsed = self.parsed.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(lines) = parsed.get(key) {
+            return Ok(lines.clone());
+        }
+        let lines = match self.read(key)? {
+            Some(text) => super::lines::parse_joined(&text).map_err(|e| format!("invalid ledger: {}: {e}", self.shown(key)))?,
+            None => Default::default(),
+        };
+        Ok(parsed.entry(key.into()).or_insert(Arc::new(lines)).clone())
+    }
+
+    /// Every file with a digest of its text.
+    pub(crate) fn digests(&self) -> Result<BTreeMap<String, String>, String> {
+        self.with(|b| {
+            b.keys()?.into_iter().map(|key| {
+                let text = b.read(&key)?.unwrap_or_default();
+                let digest = blake3::hash(text.as_bytes()).to_hex()[..32].to_string();
+                Ok((key, digest))
+            }).collect()
+        })
+    }
+
     pub fn read(&self, key: &str) -> Result<Option<String>, String> {
         self.with(|b| b.read(key))
     }
     pub fn write(&self, key: &str, text: &str) -> Result<(), String> {
-        self.with(|b| b.write(key, Some(text)))
+        self.changing(|b| b.write(key, Some(text)))
     }
     pub fn remove(&self, key: &str) -> Result<(), String> {
-        self.with(|b| b.write(key, None))
+        self.changing(|b| b.write(key, None))
     }
     pub fn keys(&self) -> Result<Vec<String>, String> {
         self.with(|b| b.keys())
@@ -154,17 +199,17 @@ impl Store {
         self.with(|b| Ok(b.shown(key))).unwrap_or_else(|_| key.to_string())
     }
     pub fn move_prefix(&self, from: &str, to: &str) -> Result<Vec<(String, String)>, String> {
-        self.with(|b| b.move_prefix(from, to))
+        self.changing(|b| b.move_prefix(from, to))
     }
     pub fn save(&self) -> Result<Vec<String>, String> {
-        self.with(|b| b.save())
+        self.changing(|b| b.save())
     }
     pub fn fetch(&self) -> Result<Vec<String>, String> {
-        self.with(|b| b.fetch())
+        self.changing(|b| b.fetch())
     }
     /// Saves and shares: what a command that wrote does before it ends.
     pub fn finish(&self) -> Result<Vec<String>, String> {
-        self.with(|b| {
+        self.changing(|b| {
             let mut notes = b.save()?;
             notes.extend(b.share()?);
             Ok(notes)
@@ -175,10 +220,23 @@ impl Store {
     }
     /// Reads again what another process saved since; what is written here and not saved stays.
     pub fn refresh(&self) -> Result<(), String> {
-        self.with(|b| b.refresh())
+        self.changing(|b| b.refresh())
     }
     pub fn remote(&self) -> Result<Option<BTreeMap<String, String>>, String> {
         self.with(|b| b.remote())
+    }
+    /// Says where the specs of the project are read from.
+    pub fn read_specs(&self, specs: &[PathBuf]) {
+        let _ = self.with(|b| {
+            b.read_specs(specs);
+            Ok(())
+        });
+    }
+    pub(crate) fn on_main(&self, components: &BTreeSet<String>) -> Result<BTreeMap<String, String>, String> {
+        self.with(|b| b.on_main(components))
+    }
+    pub(crate) fn local(&self) -> Result<super::local::Local, String> {
+        self.with(|b| Ok(super::local::Local { dir: b.local() }))
     }
 }
 
@@ -196,14 +254,14 @@ pub fn open(root: &Path) -> Result<Arc<Store>, String> {
     if let Some(s) = all.get(&at) {
         let s = s.clone();
         drop(all);
-        s.with(|b| b.refresh())?;
+        s.refresh()?;
         return Ok(s);
     }
     let backend: Box<dyn Backend> = match GitRef::open(&at)? {
         Some(g) => Box::new(g),
         None => Box::new(Folder { root: root.to_path_buf() }),
     };
-    let s = Arc::new(Store { backend: Mutex::new(backend) });
+    let s = Arc::new(Store { backend: Mutex::new(backend), parsed: Default::default() });
     all.insert(at, s.clone());
     Ok(s)
 }
@@ -226,7 +284,7 @@ impl Folder {
     }
 }
 
-/// Every `.json` file below `dir`, relative and `/`-separated, in order.
+/// Every ledger file below `dir`, relative and `/`-separated, in order.
 fn walk(dir: &Path) -> Result<Vec<String>, String> {
     fn go(base: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), String> {
         let entries = match std::fs::read_dir(dir) {
@@ -238,7 +296,7 @@ fn walk(dir: &Path) -> Result<Vec<String>, String> {
             let path = e.map_err(|e| e.to_string())?.path();
             if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
                 go(base, &path, out)?;
-            } else if path.extension().is_some_and(|x| x == "json") {
+            } else if path.extension().is_some_and(|x| x == "json" || x == "txt") {
                 let rel = path.strip_prefix(base).unwrap();
                 out.push(rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
             }
@@ -289,6 +347,10 @@ impl Backend for Folder {
         format!("{FOLDER}/{key}")
     }
 
+    fn local(&self) -> PathBuf {
+        self.root.join(".probata/runs/local")
+    }
+
     fn move_prefix(&mut self, from: &str, to: &str) -> Result<Vec<(String, String)>, String> {
         let (src, dst) = (self.dir().join(from), self.dir().join(to));
         if !src.exists() {
@@ -303,7 +365,7 @@ impl Backend for Folder {
 }
 
 /// One file of the ref's tree: its blob when git has it as it is, and its text.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Entry {
     oid: Option<String>,
     text: String,
@@ -324,6 +386,8 @@ struct View {
 struct Git {
     dir: PathBuf,
     git_dir: PathBuf,
+    /// The git folder every worktree shares.
+    common_dir: PathBuf,
 }
 
 static SCRATCH: AtomicUsize = AtomicUsize::new(0);
@@ -489,6 +553,45 @@ impl Git {
     fn tree_of(&self, commit: &str) -> Result<String, String> {
         self.text(&["rev-parse", &format!("{commit}^{{tree}}")])
     }
+
+    /// The last commit of the default branch: what the remote answers now, or else what this clone last
+    /// fetched of it. None in a repository with no remote and no branch yet.
+    fn main_commit(&self, remote: Option<&str>) -> Result<Option<String>, String> {
+        if let Some(commit) = remote.filter(|_| !offline()).and_then(|r| self.main_on(r)) {
+            return Ok(Some(commit));
+        }
+        let of_remote = remote.into_iter().flat_map(|r| ["HEAD", "main", "master"].map(|b| format!("refs/remotes/{r}/{b}")));
+        for name in of_remote.chain(["refs/heads/main".into(), "refs/heads/master".into()]) {
+            if let Ok(commit) = self.text(&["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]) {
+                return Ok(Some(commit));
+            }
+        }
+        let branches = self.text(&["for-each-ref", "--format=%(objectname)", "refs/heads/"])?;
+        match (remote, &branches.lines().collect::<Vec<_>>()[..]) {
+            (None, []) => Ok(None),
+            (None, [only]) => Ok(Some(only.to_string())),
+            _ => Err("this clone has no copy of the default branch".into()),
+        }
+    }
+
+    /// The commit the default branch of `remote` is at, fetched when this clone does not have it. No
+    /// ref moves.
+    fn main_on(&self, remote: &str) -> Option<String> {
+        let said = self.text(&["ls-remote", remote, "HEAD", "refs/heads/main", "refs/heads/master"]).ok()?;
+        let tips: HashMap<&str, &str> = said.lines().filter_map(|l| l.split_once('\t')).map(|(id, name)| (name, id)).collect();
+        let commit = ["HEAD", "refs/heads/main", "refs/heads/master"].iter().find_map(|name| tips.get(name))?.to_string();
+        let here = || self.run(&["cat-file", "-e", &format!("{commit}^{{tree}}")], None, &[]).is_ok();
+        if !here() {
+            let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head"];
+            // A shallow clone would bring the whole history. In any other this would cut it.
+            if self.text(&["rev-parse", "--is-shallow-repository"]).is_ok_and(|said| said == "true") {
+                args.push("--depth=1");
+            }
+            args.extend([remote, commit.as_str()]);
+            self.run(&args, None, &[]).ok()?;
+        }
+        here().then_some(commit)
+    }
 }
 
 /// The ledger in `refs/probata/ledger`.
@@ -506,6 +609,17 @@ pub struct GitRef {
     written: bool,
     /// The remote was read in this process.
     fetched: bool,
+    /// Where the specs are read from, when a command said.
+    specs: Option<Vec<PathBuf>>,
+    main: Main,
+}
+
+/// The states worked out of the default branch at a commit, by the root's path in the work tree and
+/// component; none for a component that is not there.
+#[derive(Default)]
+struct Main {
+    commit: String,
+    states: BTreeMap<(String, String), Option<String>>,
 }
 
 /// What a push gave.
@@ -518,7 +632,7 @@ enum Pushed {
 impl GitRef {
     /// The ledger of `root` when it is in a git work tree.
     fn open(root: &Path) -> Result<Option<GitRef>, String> {
-        let probe = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-inside-work-tree", "--git-dir", "--show-prefix"]).output();
+        let probe = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-inside-work-tree", "--git-dir", "--git-common-dir", "--show-prefix"]).output();
         let Ok(out) = probe else { return Ok(None) };
         let said = String::from_utf8_lossy(&out.stdout).to_string();
         let lines: Vec<&str> = said.lines().collect();
@@ -526,12 +640,13 @@ impl GitRef {
             return Ok(None);
         }
         let git_dir = root.join(lines.get(1).copied().unwrap_or(".git"));
-        let prefix = lines.get(2).copied().unwrap_or("").to_string();
-        let git = Git { dir: root.to_path_buf(), git_dir };
+        let common_dir = root.join(lines.get(2).copied().unwrap_or(".git"));
+        let prefix = lines.get(3).copied().unwrap_or("").to_string();
+        let git = Git { dir: root.to_path_buf(), git_dir, common_dir };
         let remotes = git.text(&["remote"])?;
         let remotes: Vec<&str> = remotes.lines().collect();
         let remote = if remotes.contains(&"origin") { Some("origin".to_string()) } else if remotes.len() == 1 { Some(remotes[0].to_string()) } else { None };
-        let mut g = GitRef { git, prefix, remote, local: None, tracking: None, view: View::default(), written: false, fetched: false };
+        let mut g = GitRef { git, prefix, remote, local: None, tracking: None, view: View::default(), written: false, fetched: false, specs: None, main: Main::default() };
         g.reload()?;
         Ok(Some(g))
     }
@@ -570,7 +685,8 @@ impl GitRef {
             None => BTreeMap::new(),
         };
         let (a, b) = (self.git.tree(ours)?, self.git.tree(theirs)?);
-        let texts = self.git.cat(&a.values().chain(b.values()).cloned().collect())?;
+        let bases = base.iter().filter(|(path, oid)| a.get(*path) != Some(*oid) && b.get(*path) != Some(*oid)).map(|(_, oid)| oid);
+        let texts = self.git.cat(&a.values().chain(b.values()).chain(bases).cloned().collect())?;
         let entry = |oid: &String| Entry { oid: Some(oid.clone()), text: texts.get(oid).cloned().unwrap_or_default() };
         let paths: BTreeSet<&String> = base.keys().chain(a.keys()).chain(b.keys()).collect();
         let mut files = BTreeMap::new();
@@ -582,16 +698,22 @@ impl GitRef {
             } else if x == o {
                 y.map(entry)
             } else {
+                let was = o.map(entry).unwrap_or_default().text;
                 match (x, y) {
                     // Changed on both sides: joined entry by entry, unmet winning.
                     // One Probata cannot read stays as this clone has it; both stay in the history.
-                    (Some(x), Some(y)) => Some(match super::join_texts(&entry(x).text, &entry(y).text) {
+                    (Some(x), Some(y)) => Some(match super::join_from(path, &was, &entry(x).text, &entry(y).text) {
                         Ok(text) => Entry { oid: None, text },
                         Err(_) => {
                             unjoined.push(format!("{path}: one side is not a ledger entry Probata can read, so this clone's version is kept (the other is in the ref's history, {theirs})"));
                             entry(x)
                         }
                     }),
+                    // The last line of a file of components went on one side: the other's join it.
+                    (Some(left), None) | (None, Some(left)) if super::lines::is_key(path) => {
+                        let text = super::lines::join(&was, "", &entry(left).text).unwrap_or_else(|_| entry(left).text);
+                        (!text.is_empty()).then_some(Entry { oid: None, text })
+                    }
                     // Removed on one side, changed on the other: the change is kept.
                     (Some(x), None) => Some(entry(x)),
                     (None, Some(y)) => Some(entry(y)),
@@ -603,6 +725,81 @@ impl GitRef {
             }
         }
         Ok(View { files, parents: vec![ours.to_string(), theirs.to_string()], unjoined })
+    }
+
+    /// The state of `components` at `commit`, of the project at `prefix` in the work tree.
+    fn states_at(&mut self, commit: &str, prefix: &str, components: &BTreeSet<String>) -> Result<BTreeMap<String, String>, String> {
+        if self.main.commit != commit {
+            self.main = Main { commit: commit.into(), states: BTreeMap::new() };
+        }
+        let of = |component: &String| (prefix.to_string(), component.clone());
+        let unknown: BTreeSet<String> = components.iter().filter(|c| !self.main.states.contains_key(&of(c))).cloned().collect();
+        if !unknown.is_empty() {
+            let top = self.git.dir.ancestors().nth(self.prefix.matches('/').count()).unwrap_or(&self.git.dir);
+            let root = if prefix.is_empty() { top.to_path_buf() } else { top.join(prefix.trim_end_matches('/')) };
+            let specs = self.specs.as_deref().filter(|_| prefix == self.prefix);
+            let found = crate::mainline::states(&root, specs, commit, &self.git.scratch("main"), &unknown)?;
+            crate::timing::mark("states of the default branch");
+            self.main.states.extend(found.into_iter().map(|(c, state)| (of(&c), state)));
+        }
+        Ok(components.iter().filter_map(|c| Some((c.clone(), self.main.states.get(&of(c))?.clone()?))).collect())
+    }
+
+    /// The files whose join left a line with more states than it keeps.
+    fn over(&self) -> BTreeMap<String, Vec<String>> {
+        self.view.files.iter().filter(|(path, e)| e.oid.is_none() && super::lines::is_key(path))
+            .map(|(path, e)| (path.clone(), super::lines::over(&e.text))).filter(|(_, over)| !over.is_empty()).collect()
+    }
+
+    /// Leaves in each line of the view the states it keeps. An error, with the view as it was, when the
+    /// state of the default branch cannot be told: any of them could be it.
+    fn trim(&mut self) -> Result<(), String> {
+        let over = self.over();
+        if over.is_empty() {
+            return Ok(());
+        }
+        let mut full: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (path, components) in &over {
+            full.entry(super::lines::prefix(path).into()).or_default().extend(components.iter().cloned());
+        }
+        let unknown = |why: String| format!("a line has no room, and which of its states is the default branch's cannot be told: {}", first_line(&why));
+        let commit = self.git.main_commit(self.remote.as_deref()).map_err(unknown)?;
+        let mut main = BTreeMap::new();
+        for (prefix, components) in full {
+            let states = match &commit {
+                Some(commit) => self.states_at(commit, &prefix, &components).map_err(unknown)?,
+                None => BTreeMap::new(),
+            };
+            main.insert(prefix, states);
+        }
+        for path in over.into_keys() {
+            let text = super::lines::trimmed(&self.view.files[&path].text, &main[super::lines::prefix(&path)])?;
+            self.view.files.insert(path, Entry { oid: None, text });
+        }
+        Ok(())
+    }
+
+    /// Goes back on the join of the lines with too many states, to save the rest: they keep what this
+    /// clone has, and the remote's version is joined again by the next write.
+    fn keep_ours(&mut self, why: String) -> Result<(), String> {
+        let [ours, theirs] = &self.view.parents[..] else { return Err(why) };
+        if self.local.as_ref() != Some(ours) {
+            return Err(why);
+        }
+        let (ours, theirs) = (ours.clone(), theirs.clone());
+        for path in self.over().into_keys() {
+            let lines_at = |commit: &str| -> Result<super::lines::Lines, String> {
+                let Some(oid) = self.git.tree(commit)?.remove(&path) else { return Ok(Default::default()) };
+                super::lines::parse(&self.git.cat(&BTreeSet::from([oid.clone()]))?.remove(&oid).unwrap_or_default())
+            };
+            let text = super::lines::without_theirs(&self.view.files[&path].text, &lines_at(&ours)?, &lines_at(&theirs)?)?;
+            self.view.files.insert(path, Entry { oid: None, text });
+        }
+        if !self.over().is_empty() {
+            return Err(why);
+        }
+        self.view.parents = vec![ours];
+        Ok(())
     }
 
     fn load(&self, commit: &str) -> Result<View, String> {
@@ -643,6 +840,7 @@ impl GitRef {
                     let (now, _) = self.current()?;
                     self.view = self.combine(Some(&commit), now.as_deref())?;
                     self.local = now;
+                    self.trim()?;
                 }
             }
         }
@@ -740,8 +938,15 @@ impl Backend for GitRef {
         format!("{REF}:{}{key}", self.prefix)
     }
 
+    fn local(&self) -> PathBuf {
+        self.git.common_dir.join("probata").join(&blake3::hash(self.prefix.as_bytes()).to_hex()[..16])
+    }
+
     fn save(&mut self) -> Result<Vec<String>, String> {
         if self.written {
+            if let Err(why) = self.trim() {
+                self.keep_ours(why)?;
+            }
             self.commit_view("probata: record results")?;
         }
         Ok(vec![])
@@ -805,6 +1010,9 @@ impl Backend for GitRef {
                 }
                 if !self.git.is_ancestor(t, &local)? {
                     self.view = self.combine(Some(&local), Some(t))?;
+                    if let Err(why) = self.trim() {
+                        return Ok([notes, self.kept(&remote, &why)].concat());
+                    }
                     notes.extend(self.view.unjoined.drain(..).map(|u| format!("not joined: {u}")));
                     self.commit_view(&format!("probata: join the ledger of {remote}"))?;
                 }
@@ -858,6 +1066,20 @@ impl Backend for GitRef {
             n => notes.push(format!("{n} ledger files not shared with {remote} yet: the next write shares them")),
         }
         Ok(notes)
+    }
+
+    fn read_specs(&mut self, specs: &[PathBuf]) {
+        let specs: Option<Vec<PathBuf>> = (!specs.is_empty()).then(|| specs.iter().map(|p| p.canonicalize().unwrap_or_else(|_| p.clone())).collect());
+        if self.specs != specs {
+            self.specs = specs;
+            self.main = Main::default();
+        }
+    }
+
+    fn on_main(&mut self, components: &BTreeSet<String>) -> Result<BTreeMap<String, String>, String> {
+        let Some(commit) = self.git.main_commit(self.remote.as_deref())? else { return Ok(BTreeMap::new()) };
+        let prefix = self.prefix.clone();
+        self.states_at(&commit, &prefix, components)
     }
 
     fn refresh(&mut self) -> Result<(), String> {

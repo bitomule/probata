@@ -11,6 +11,16 @@ fn on() -> bool {
     *ON.get_or_init(|| std::env::var("PROBATA_TIMING").is_ok_and(|v| !v.is_empty() && v != "0"))
 }
 
+/// What `f` gives, and prints how long it took: for a part of a phase that runs beside others.
+pub(crate) fn of<T>(part: &str, f: impl FnOnce() -> T) -> T {
+    let start = Instant::now();
+    let done = f();
+    if on() {
+        eprintln!("timing:   {part:30} {:8.1} ms", start.elapsed().as_secs_f64() * 1e3);
+    }
+    done
+}
+
 /// Ends a phase: prints its name and how long it took since the previous mark (or the first one).
 pub fn mark(phase: &str) {
     if !on() {

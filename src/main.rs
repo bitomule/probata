@@ -7,7 +7,7 @@ mod lsp;
 
 use probata::diag::{self, Diagnostic, Severity};
 use probata::model;
-use probata::{changes, context, coverage, ledger, lint, links, rename, timing, verify};
+use probata::{changes, context, coverage, ledger, links, rename, timing, verify};
 use probata::{Validation, Workspace, default_specs, load};
 
 const USAGE: &str = "\
@@ -379,11 +379,14 @@ fn cmd_validate(args: &[String]) -> ExitCode {
     let import = io.first().filter(|(k, _)| k == "--import").map(|(_, p)| Path::new(p));
     let report = io.first().filter(|(k, _)| k == "--report").map(|(_, p)| Path::new(p));
     let (root, specs) = root_and_specs(&opts, &pos);
-    let Some(ws) = load_checked(&specs, &root) else { return ExitCode::from(2) };
-    if let Err(code) = verification(&ws, &root) {
-        return code;
+    if list && let Some(items) = probata::pending(&root, &specs) {
+        return left(&[], &items, json, why, false);
     }
+    let Some(ws) = load_checked(&specs, &root) else { return ExitCode::from(2) };
     if !list {
+        if let Err(code) = verification(&ws, &root) {
+            return code;
+        }
         // What a teammate already passed is not pending here.
         match ledger::fetch(&root) {
             Ok(notes) => notes.iter().for_each(|n| eprintln!("ledger: {n}")),
@@ -428,8 +431,13 @@ fn cmd_validate(args: &[String]) -> ExitCode {
         eprintln!("removed {r}: adequate reviews are made on demand and no longer recorded");
     }
     failed |= ran.iter().any(|r| !r.passed);
+    left(&ran, &items, json, why, failed)
+}
+
+/// Prints what ran and what is left, and the exit code that says whether anything is.
+fn left(ran: &[verify::FileRun], items: &[verify::Item], json: bool, why: bool, failed: bool) -> ExitCode {
     if !json {
-        for r in &ran {
+        for r in ran {
             println!("{} {}  {}", if r.passed { "✓" } else { "✗" }, r.file, r.detail);
         }
     }
@@ -438,7 +446,7 @@ fn cmd_validate(args: &[String]) -> ExitCode {
         let ran: Vec<_> = ran.iter().map(|r| serde_json::json!({ "check": r.file, "passed": r.passed, "detail": r.detail })).collect();
         println!("{}", serde_json::json!({ "status": if pending { "pending" } else { "clean" }, "ran": ran, "items": items }));
     } else {
-        for i in &items { print_item(i, why); }
+        for i in items { print_item(i, why); }
         if !pending {
             println!("clean: no automated checks or judgements pending");
         } else {

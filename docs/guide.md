@@ -590,7 +590,8 @@ Code is tied to a spec by a comment in the file itself, on its own line:
 
 A check rests on the tests that cite the rule, the files that `implements:` the rule, its parent or
 its component, the runner's `inputs` and `selectors`, and the boundary and contract of the
-components it `depends` on. A change to one of those files re-opens the check. A judgment of the
+components it `depends` on. A component is verified as a whole: a change to one of those files
+re-opens every test check of the component, not only those of the rule it names. A judgment of the
 code with no implementing file is refused: "no code to read".
 
 A file that cannot carry a comment (JSON, a lock file, a licence) cannot be tied to a rule. List it
@@ -783,9 +784,9 @@ After those lines, `validate` prints the list again, without the items that just
 `lint` checks are the shop's convention, run by its own small runner, `tools/fake-clock`, on each
 rule that rests on `hold-payments`.
 `validate` asks the runner to group the pending checks into
-tasks, runs each task, and writes a pass to the ledger for each check that passes. The fingerprint
-of a check covers the test files that cite it, the files that `implements:` the rule, its parent or
-its component, the runner and the meaning of the rule. Run it again with nothing changed and
+tasks, runs each task and, once every test of a component passes, writes the state of that component
+to the ledger. That state covers the component's rules, the files that `implements:` it or
+one of its rules, its test files and the runners. Run it again with nothing changed and
 nothing runs. `--all` runs every check, even those that already passed. The complete results of
 each run go to `.probata/runs/results.json`, which `validate` keeps out of git. A check that fails
 or runs out of time is recorded `unmet` at its fingerprint, so `validate` lists it as unmet, does
@@ -1008,8 +1009,8 @@ Change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs`, which `impl
 probata validate --list --root examples/shop
 ```
 
-Every check that rests on that file is `test stale` again and needs a run, because every pass
-belongs to the old fingerprint and no longer counts: the tests of `refund-window`,
+Every test check of the component is `test stale` again and needs a run, because the pass
+belongs to the old state and no longer counts: the tests of `refund-window`,
 `heavy-parcels`, `free-over-50` and `Order/pay`, and the convention's checks on both rules it
 covers, whose code includes the component's files:
 
@@ -1036,8 +1037,8 @@ test     stale   checkout/Order/pay [unit]
                  tests/order_test.rs:3
 ```
 
-`probata validate` runs the checks again; the order and refund tests pass, the shipping tests fail
-and nothing is written for them, and the convention holds:
+`probata validate` runs the checks again; the order and refund tests pass and do not run again in this
+clone, the shipping tests fail, so the component gets no pass in the ledger, and the convention holds:
 
 ```text
 ▶ lint / fake-clock (2 checks)
@@ -1051,37 +1052,38 @@ and nothing is written for them, and the convention holds:
 ```
 
 Put `12.0` back and the checks are valid again without running anything, because the ledger still
-holds the pass of that fingerprint.
+holds the state the component had then: it keeps the last sixteen, and always the default branch's.
 
-Validation is **incremental**. Fingerprints are per check and per unit, and each covers only what
-that item rests on:
+Validation is **incremental**. Each fingerprint covers only what its item rests on:
 
-- a check's pass: the tests that cite it, the files that `implements:` the rule, its parent or its
-  component, the runner and the meaning of the rule or event;
-- a composition judgement: the contracts of the parent and of its direct children;
+- the tests of a component, all together: its rules and events, the files that `implements:` it or one of
+  its rules, its test files and its runners;
+- a composition judgement: the contracts of the parent and of its direct children, and the components
+  its own `depends` on, by name and not through another;
+- a judgment: what it cites, such as a file of evidence or a section of a document;
 - a convention's check on a rule: the convention, its ADR, the rule it is on, that rule's tests and
   code, and the runner.
 
 So a change re-opens only the items that rest on it. Above, the code changed but neither the rule
-nor the tests did: only the checks must run again. Changing one component re-opens only that
-component's items; everything else stays valid. An ADR is part of the meaning of the rules that rest
+nor the tests did: only the checks must run again. Changing one component re-opens its tests and the
+composition judgements of the components that depend on it; everything else stays valid. An ADR is part of the meaning of the rules that rest
 on it, so a change to it re-opens their checks and judgements. Moving a rule or reordering a file
 changes nothing, because a rule's meaning is its model without positions. Nothing stays green by
 inertia.
 
 ### The ledger and merges
 
-The ledger is a few small files, one per check and per judgement:
+The ledger is a few small files: a line per component with the last sixteen states its tests passed at,
+and a file per judgement:
 
 ```text
-checkout/methods/heavy-parcels/unit.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
-checkout/methods/Order/pay/unit.json       {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
+_components-2/fc.txt                       checkout <state> <state> …
 checkout/composition/shipping-price.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 checkout/conventions/tests-of-a-held-payment-give-the-time/lint/checkout/refund-window.json
                                            {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 ```
 
-The files hold fingerprints only: no dates, no names, no free text. Each keeps its last 64
+The files hold fingerprints only: no dates, no names, no free text. A judgement keeps its last 64
 fingerprints, newest first, so branches that verify in parallel add to each other instead of
 overwriting.
 
@@ -1093,7 +1095,7 @@ ignored or shown in a pull request, and there is nothing to set up:
 - `status`, `context`, `graph` and `validate --list` read the ledger without the network: your ref
   joined with the copy of the remote's that `git fetch` brings.
 - `validate`, `judge` and `rename` share what they write: they fetch the remote's ledger, join it
-  with yours file by file (the newest of each side in turn, each fingerprint once and, when the
+  with yours file by file, and component by component (the newest of each side in turn, each fingerprint once and, when the
   same fingerprint was recorded both ways, `unmet` wins) and push it. If someone pushed in
   between, they join and push again. There is never a conflict.
 - Offline, in a fork or with a read-only token, a write says so, keeps the result in your clone and
