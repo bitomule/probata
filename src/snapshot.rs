@@ -6,15 +6,16 @@
 //! counts was, what each component rests on and the items it left, and it is believed only for what
 //! is shown to be as it was:
 //!
-//! - git says which files changed since. Those, the ones git does not track or cannot compare, and
-//!   the ones that were so when it was written, are read again;
+//! - git says which tracked files changed since, and the files are listed again to find new ones.
+//!   Those, the ones git does not track or cannot compare, and the ones that were so when it was
+//!   written, are read again;
 //! - the ledger is compared file by file, and the results of this clone tell the components
 //!   written since (`ledger::local`);
 //! - a component is evaluated again, by the same code as in a whole validation, when a file that
 //!   marks it, or that it names, changed, when its results did, or when a component it depends on is.
 //!
 //! Anything else (a change to a spec, an ignore file or how a method runs, a convention, another
-//! repository inside, a file that is not whole) leaves no answer here and the whole project is validated.
+//! repository git tracks inside, a file that is not whole) leaves no answer here and the whole project is validated.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -53,7 +54,7 @@ struct Head {
     exempt: Vec<String>,
     /// The files git does not say when they change.
     loose: BTreeSet<String>,
-    /// The files git knows or shows that an ignore file keeps from counting.
+    /// The files git tracks that an ignore file keeps from counting.
     uncounted: HashSet<String>,
     parts: usize,
 }
@@ -168,12 +169,6 @@ fn below(root: &Path, name: &Path) -> Option<String> {
     parts.map(|p| p.join("/"))
 }
 
-/// Whether git ignores files of the root by a `.gitignore` above it, which Probata does not read.
-fn ignored_from_above(repo: &Repo, root: &Path) -> bool {
-    let above = repo.prefix.split_terminator('/').count();
-    above > 0 && root.canonicalize().map_or(true, |at| at.ancestors().skip(1).take(above).any(|dir| dir.join(".gitignore").exists()))
-}
-
 fn is_ignore_file(path: &str) -> bool {
     matches!(path.rsplit('/').next(), Some(".gitignore" | folder::IGNORE_FILE))
 }
@@ -203,7 +198,6 @@ impl Snapshot {
         if ws.files.is_empty()
             || ws.errors().next().is_some()
             || tree.tracked.iter().any(|t| t.repository)
-            || ignored_from_above(&tree.repo, &cx.root)
             || survey.files.iter().any(|f| f.contains(['\n', '\r']))
             || model.components.values().any(|c| c.rules.iter().any(|r| r.applies_to.is_some()))
         {
@@ -213,15 +207,11 @@ impl Snapshot {
         if specs.iter().any(|(_, path)| !cx.counts(path)) {
             return None;
         }
-        let untracked = tree.repo.untracked()?;
-        if untracked.iter().any(|f| f.ends_with('/')) {
-            return None;
-        }
         let mut loose: BTreeSet<String> = survey.files.iter().zip(&survey.reads).filter(|(_, r)| !r.clean).map(|(f, _)| f.clone()).collect();
         loose.extend(tree.tracked.iter().filter(|t| !tree.is_clean(&t.path)).map(|t| t.path.clone()));
-        let absent: BTreeSet<String> = tree.tracked.iter().map(|t| &t.path).filter(|f| tree.is_clean(f)).chain(&untracked).filter(|f| !cx.counts(f)).cloned().collect();
+        let absent: BTreeSet<String> = tree.tracked.iter().map(|t| &t.path).filter(|f| tree.is_clean(f)).filter(|f| !cx.counts(f)).cloned().collect();
         // A file made since the list, or a link whose target can appear, is not kept out by a rule.
-        let counted = folder::counted(&cx.root, &absent).ok()?;
+        let counted = timing::of("tracked files that do not count", || folder::counted(&cx.root, &absent)).ok()?;
         let (uncounted, seen_again): (HashSet<String>, HashSet<String>) = absent.into_iter().partition(|f| !counted.contains(f) && survey::size(&cx.root, f).is_some());
         loose.extend(seen_again);
         if loose.len() > MANY {
@@ -272,7 +262,7 @@ impl Snapshot {
             parts: parts.len(),
         };
         // The model is of the specs as they were before the files were listed.
-        ws.ensure_current().ok()?;
+        timing::of("specs read again", || ws.ensure_current()).ok()?;
         Some(Snapshot { head, parts: parts.into_values().collect(), rows: Arc::new(rows) })
     }
 
@@ -351,7 +341,8 @@ pub(crate) fn save(ws: &Workspace, cx: &Context, position: Position, items: &[It
 /// What git says of the work tree now.
 struct Now {
     changed: HashSet<String>,
-    untracked: Vec<String>,
+    /// The files that count, in byte order.
+    files: Vec<String>,
     /// The tracked files, when the index is not the one of the snapshot.
     tracked: Option<Vec<survey::Tracked>>,
 }
@@ -359,8 +350,10 @@ struct Now {
 /// The files that may not be what they were; none when git cannot see all of them.
 fn candidates(root: &Path, snapshot: &Snapshot, now: &Now) -> Option<BTreeSet<String>> {
     let Snapshot { head, rows, .. } = snapshot;
-    let fresh = now.untracked.iter().filter(|f| !head.uncounted.contains(*f));
-    let mut out: BTreeSet<String> = head.loose.iter().chain(&now.changed).chain(fresh).cloned().collect();
+    let before = || rows.iter().map(|r| r.path.as_str());
+    let counted = || now.files.iter().map(String::as_str);
+    let mut out: BTreeSet<String> = head.loose.iter().chain(&now.changed).cloned().collect();
+    out.extend(only_in(counted(), before()).chain(only_in(before(), counted())).map(str::to_string));
     let Some(tracked) = &now.tracked else { return Some(out) };
     if tracked.iter().any(|t| t.repository) {
         return None;
@@ -374,6 +367,15 @@ fn candidates(root: &Path, snapshot: &Snapshot, now: &Now) -> Option<BTreeSet<St
     let known: HashSet<&str> = tracked.iter().map(|t| t.path.as_str()).collect();
     out.extend(rows.iter().filter(|r| !known.contains(r.path.as_str())).map(|r| r.path.clone()));
     Some(out)
+}
+
+/// The names of `one` that `other` does not have, both in order.
+fn only_in<'a>(one: impl Iterator<Item = &'a str>, other: impl Iterator<Item = &'a str>) -> impl Iterator<Item = &'a str> {
+    let mut other = other.peekable();
+    one.filter(move |name| {
+        while other.next_if(|o| o < name).is_some() {}
+        other.peek() != Some(name)
+    })
 }
 
 fn row<'a>(rows: &'a [Row], path: &str) -> Option<&'a Row> {
@@ -451,23 +453,20 @@ pub fn pending(root: &Path, specs: &[PathBuf]) -> Option<Vec<Item>> {
     let repo = Repo::open(root)?;
     let place = folder_of(&repo, root, specs);
     let (file, own) = newest(&repo, &place)?;
-    if ignored_from_above(&repo, root) {
-        return None;
-    }
     let index = repo.index_id()?;
     let (snapshot, now, names, store) = std::thread::scope(|s| {
-        let store = s.spawn(|| ledger::store::open(root).ok());
-        let names = s.spawn(|| crate::spec_files(specs));
-        let changed = s.spawn(|| repo.changed());
-        let untracked = s.spawn(|| repo.untracked());
+        let store = s.spawn(|| timing::of("read the ledger", || ledger::store::open(root).ok()));
+        let names = s.spawn(|| timing::of("list the specs", || crate::spec_files(specs)));
+        let changed = s.spawn(|| timing::of("git diff-files", || repo.changed()));
+        let files = s.spawn(|| timing::of("list the files", || folder::files(root).ok()));
         let snapshot = Snapshot::load(&file)?;
         timing::mark("snapshot read");
-        let tracked = if own && snapshot.head.index == index { None } else { Some(repo.tracked()?) };
-        let now = Now { changed: changed.join().ok()??, untracked: untracked.join().ok()??, tracked };
+        let tracked = if own && snapshot.head.index == index { None } else { Some(timing::of("git ls-files", || repo.tracked())?) };
+        let now = Now { changed: changed.join().ok()??, files: files.join().ok()??, tracked };
         Some((snapshot, now, names.join().ok()?, store.join().ok()??))
     })?;
     timing::mark("what git and the ledger say");
-    if now.untracked.iter().any(|f| f.ends_with('/')) || !names.iter().map(|n| n.display().to_string()).eq(snapshot.head.specs.iter().map(|(name, _)| name.clone())) {
+    if !names.iter().map(|n| n.display().to_string()).eq(snapshot.head.specs.iter().map(|(name, _)| name.clone())) {
         return None;
     }
     let candidates = candidates(root, &snapshot, &now)?;

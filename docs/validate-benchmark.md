@@ -45,5 +45,5 @@ The disk's own cache is warm in all of them, since the project was just written.
 It marks each one missed and then exits 1. It also prints, without a target, the time with nothing
 changed and after a change to a spec, which validates the whole project.
 
-With a million checks, listing what changed makes git look at every tracked file and every folder. Git's
-file system monitor (`git config core.fsmonitor true`) spares it the first.
+With a million checks, listing what changed makes git look at every tracked file and Probata list every
+folder. Git's file system monitor (`git config core.fsmonitor true`) spares the first.

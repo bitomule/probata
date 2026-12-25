@@ -206,14 +206,6 @@ impl Repo {
     pub fn changed(&self) -> Option<HashSet<String>> {
         Some(self.names(&["diff-files", "-z", "--name-only", "--relative", "--no-renames", "--ignore-submodules=all"])?.into_iter().collect())
     }
-
-    /// The files git does not track and no `.gitignore` of the project ignores, an ignore file always
-    /// among them. What only this machine ignores is here, since it counts, and so are names written
-    /// as the disk has them.
-    pub fn untracked(&self) -> Option<Vec<String>> {
-        self.names(&["-c", "core.ignorecase=false", "-c", "core.precomposeunicode=false", "ls-files", "-z", "-o",
-            "--exclude-per-directory=.gitignore", "-x", "!.gitignore", "-x", "!.probataignore"])
-    }
 }
 
 /// A work tree as git knew it when its files were listed.
@@ -462,7 +454,8 @@ mod tests {
         let root = project("survey-assumed");
         of(&root).unwrap();
         stage(&root, &["update-index", "--assume-unchanged", "src/a.rs"]);
-        std::fs::write(root.join("src/a.rs"), "fn other() {}\n").unwrap();
+        // As long as it was: its size does not give it away.
+        std::fs::write(root.join("src/a.rs"), CODE.replace("fn code", "fn kode")).unwrap();
         let survey = of(&root).unwrap();
         assert_eq!(fresh(&survey), ["src/a.rs"]);
         exact(&root, &survey);

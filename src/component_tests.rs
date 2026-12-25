@@ -387,6 +387,40 @@ fn changes_pile_up_on_the_same_snapshot() {
     drop(&root);
 }
 
+// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation [unit]
+#[test]
+fn files_left_out_by_an_ignore_file_that_does_not_count_are_missed() {
+    let root = verified("snapshot-ignores-itself");
+    std::fs::write(root.join(".gitignore"), ".gitignore\n").unwrap();
+    commit(&root);
+    items(&root);
+    std::fs::write(root.join(".gitignore"), ".gitignore\nsrc/hold.rs\n").unwrap();
+    assert_eq!(items_at_once(&root, "a file left out").len(), SHOP_TESTS.len());
+    drop(&root);
+}
+
+// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation [unit]
+#[test]
+fn a_file_git_does_not_show_is_followed_too() {
+    let root = verified("snapshot-hidden");
+    commit(&root);
+    std::fs::create_dir_all(root.join(".git/info")).unwrap();
+    std::fs::write(root.join(".git/info/exclude"), "local.rs\n").unwrap();
+    std::fs::create_dir_all(root.join("vendor")).unwrap();
+    stage(&root.join("vendor"), &["init", "-q"]);
+    items(&root);
+    let bank = concat!("// ", "implements: bank\nfn more() {}\n");
+    for file in ["src/local.rs", "vendor/part.rs"] {
+        std::fs::write(root.join(file), bank).unwrap();
+        assert_eq!(subjects(&items_at_once(&root, file)), ["bank/transfer", "pay/charge"], "{file}");
+        edit(&root, file, "{}", "{ again() }");
+        assert_eq!(subjects(&items_at_once(&root, file)), ["bank/transfer", "pay/charge"], "{file}");
+        std::fs::remove_file(root.join(file)).unwrap();
+        assert!(items_at_once(&root, file).is_empty(), "{file}");
+    }
+    drop(&root);
+}
+
 // spec: runtime/validation-reads-only-what-changed/what-the-last-validation-cannot-answer-is-validated-whole [unit]
 #[test]
 fn a_change_that_can_reach_any_component_validates_the_whole_project() {
@@ -436,13 +470,17 @@ fn a_snapshot_that_is_not_whole_is_not_believed() {
     let folder = std::fs::read_dir(root.join(".git/probata/cache/snapshots")).unwrap().next().unwrap().unwrap().path();
     let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
     let whole = std::fs::read_to_string(&file).unwrap();
-    edit(&root, "src/hold.rs", "{}", "{ wait() }");
-    for damaged in [whole.replacen("src/hold.rs", "src/held.rs", 1), whole[..whole.len() / 2].to_string(), String::new()] {
+    // It reads as well as before, and would leave out the review of the payments.
+    let forgetful = whole.replacen(r#""depends":["bank"]"#, r#""depends":[]"#, 1);
+    assert_ne!(forgetful, whole);
+    edit(&root, "src/bank.rs", "{}", "{ agree() }");
+    let left = stale(&["test bank/transfer", "composition pay/charge"]);
+    for damaged in [forgetful, whole[..whole.len() / 2].to_string(), String::new()] {
         std::fs::write(&file, damaged).unwrap();
         assert!(from_the_last(&root).is_none());
-        assert_eq!(pending(&root), stale(&SHOP_TESTS));
+        assert_eq!(pending(&root), left);
     }
     std::fs::remove_dir_all(root.join(".git/probata/cache")).unwrap();
-    assert_eq!(pending(&root), stale(&SHOP_TESTS), "the cache can be deleted at any moment");
+    assert_eq!(pending(&root), left, "the cache can be deleted at any moment");
     drop(&root);
 }
