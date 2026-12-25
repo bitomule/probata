@@ -163,13 +163,13 @@ fn component_of(reference: &str) -> &str {
 }
 
 /// The path of `name` from the root, both as given.
-fn below(root: &Path, name: &Path) -> Option<String> {
+pub(crate) fn below(root: &Path, name: &Path) -> Option<String> {
     let name = crate::lexical(name);
     let parts: Option<Vec<&str>> = name.strip_prefix(crate::lexical(root)).ok()?.components().map(|c| c.as_os_str().to_str()).collect();
     parts.map(|p| p.join("/"))
 }
 
-fn is_ignore_file(path: &str) -> bool {
+pub(crate) fn is_ignore_file(path: &str) -> bool {
     matches!(path.rsplit('/').next(), Some(".gitignore" | folder::IGNORE_FILE))
 }
 
@@ -197,7 +197,7 @@ impl Snapshot {
         let model = cx.model;
         if ws.files.is_empty()
             || ws.errors().next().is_some()
-            || tree.tracked.iter().any(|t| t.repository)
+            || tree.tracked.iter().any(|t| t.repository.is_some())
             || survey.files.iter().any(|f| f.contains(['\n', '\r']))
             || model.components.values().any(|c| c.rules.iter().any(|r| r.applies_to.is_some()))
         {
@@ -355,7 +355,7 @@ fn candidates(root: &Path, snapshot: &Snapshot, now: &Now) -> Option<BTreeSet<St
     let mut out: BTreeSet<String> = head.loose.iter().chain(&now.changed).cloned().collect();
     out.extend(only_in(counted(), before()).chain(only_in(before(), counted())).map(str::to_string));
     let Some(tracked) = &now.tracked else { return Some(out) };
-    if tracked.iter().any(|t| t.repository) {
+    if tracked.iter().any(|t| t.repository.is_some()) {
         return None;
     }
     let same = parallel::map(tracked, |t| match (row(rows, &t.path), &t.id) {

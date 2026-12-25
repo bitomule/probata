@@ -5,7 +5,7 @@ Every `validate`, `judge` and `rename` that records a result shares the ledger: 
 between ([reference §14](reference.md), *The ledger in git*).
 
 > The tables below were measured before 0.9, when each test had a ledger file that kept 64
-> fingerprints. Since 0.9 a component has one line with its last four states: see
+> fingerprints. Since 0.9 a component has one line with its last sixteen states: see
 > [the last section](#since-09-one-line-per-component).
  This page measures what happens when
 many clones do it at the same moment, and how the number of retries, the wait between them and the
@@ -37,7 +37,8 @@ clone's own, without the network:
 | extra rounds | rounds of writing again until every result was shared |
 
 It exits 1 when a result is lost, other than what newer ones push out on purpose, or when the line of
-the shared component does not hold four states after (b). `bazelisk test //:ledger_contention_test` runs it with 8 clones;
+the shared component does not hold sixteen states after (b), or one for each clone and the main branch's when they are fewer, or
+when the main branch's is not among them. `bazelisk test //:ledger_contention_test` runs it with 8 clones;
 the 40-clone run is by hand:
 
 ```sh
@@ -96,11 +97,12 @@ The main branch's pass is kept after (b).
 
 ## Since 0.9: one line per component
 
-The tests of a component have one line with the last four states they all passed at, so the ledger
+The tests of a component have one line with the last sixteen states they all passed at, so the ledger
 stays small whatever the number of tests. Clones that verify different components change different
 lines, and never push each other out. Clones that verify different code of the same component share its
-line: after four newer states, an older one is gone, the main branch's included. Whoever needs that
-state then runs the tests of that component again; no result is wrong for it.
+line: after sixteen newer states an older one is gone, and whoever needs it runs the tests of that component
+again; no result is wrong for it. The state of the default branch never goes for a newer one
+([reference §14](reference.md), *The state of the default branch*).
 
 Judgments, composition reviews and the checks of conventions keep 64 fingerprints each, as before.
 
@@ -108,7 +110,7 @@ Judgments, composition reviews and the checks of conventions keep 64 fingerprint
 
 - No result is lost: a write that did not get through keeps its commit in the clone and the next
   write shares it.
-- Three branches can verify their own changes to a component after the main branch before its pass is
-  pushed out by the next; judgements allow 63.
+- The main branch's pass of a component stays however many branches verify their own changes to it. The
+  line keeps the last fifteen of theirs; a judgement has no such exception, and keeps the last 64 of all.
 - A CI that only reads the ledger (`PROBATA_NO_SHARE=1`) adds no writes at all
   ([guide](guide.md), *The ledger in CI*).

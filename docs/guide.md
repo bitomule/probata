@@ -1052,7 +1052,7 @@ clone, the shipping tests fail, so the component gets no pass in the ledger, and
 ```
 
 Put `12.0` back and the checks are valid again without running anything, because the ledger still
-holds the state the component had then: it keeps the last four.
+holds the state the component had then: it keeps the last sixteen, and always the default branch's.
 
 Validation is **incremental**. Each fingerprint covers only what its item rests on:
 
@@ -1073,11 +1073,11 @@ inertia.
 
 ### The ledger and merges
 
-The ledger is a few small files: a line per component with the last four states its tests passed at,
+The ledger is a few small files: a line per component with the last sixteen states its tests passed at,
 and a file per judgement:
 
 ```text
-_components-2/fc.txt                       checkout <state> <state> <state> <state>
+_components-2/fc.txt                       checkout <state> <state> …
 checkout/composition/shipping-price.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 checkout/conventions/tests-of-a-held-payment-give-the-time/lint/checkout/refund-window.json
                                            {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}

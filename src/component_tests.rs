@@ -238,20 +238,186 @@ fn a_failure_at_a_recorded_state_takes_it_out_of_the_ledger() {
 
 // spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at [unit]
 #[test]
-fn a_component_keeps_its_last_four_states_and_the_ledger_holds_no_entry_per_test() {
+fn a_component_keeps_its_last_states_and_the_ledger_holds_no_entry_per_test() {
     let root = verified("component-keeps");
     let first = states(&root, "shop");
-    let mut seen = first.clone();
-    for i in 1..=lines::KEEP_STATES {
+    let older = made('a', lines::KEEP_STATES - 1);
+    record(&root, "shop", [first.clone(), older.clone()].concat());
+    store::open(&root).unwrap().save().unwrap();
+    let mut seen = [first, older].concat();
+    for i in 1..=2 {
         std::fs::write(root.join("src/hold.rs"), format!(concat!("// ", "implements: shop/hold\nfn hold() {{ {} }}\n"), i)).unwrap();
         run(&root);
         seen.insert(0, states(&root, "shop").remove(0));
     }
     assert_eq!(states(&root, "shop"), seen[..lines::KEEP_STATES]);
-    assert!(!states(&root, "shop").contains(&first[0]));
     let keys = store::open(&root).unwrap().keys().unwrap();
     assert!(keys.iter().all(|k| !k.contains("/methods/")), "{keys:?}");
     drop(&root);
+}
+
+/// States no project gives, told apart by `letter`.
+fn made(letter: char, count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("{letter}{i:023x}")).collect()
+}
+
+/// Gives `component` a line, without saving it.
+fn record(root: &Path, component: &str, states: Vec<String>) {
+    let store = store::open(root).unwrap();
+    let key = lines::key(component);
+    let mut of_file = lines::parse(&store.read(&key).unwrap().unwrap_or_default()).unwrap();
+    of_file.insert(component.into(), states);
+    store.write(&key, &lines::text(&of_file)).unwrap();
+}
+
+/// Gives `component` a full line that ends with `oldest`, and returns the others.
+fn fill(root: &Path, component: &str, oldest: &[String]) -> Vec<String> {
+    let newer = made('a', lines::KEEP_STATES - oldest.len());
+    record(root, component, [newer.clone(), oldest.to_vec()].concat());
+    store::open(root).unwrap().save().unwrap();
+    newer
+}
+
+/// `verified`, committed on `branch`, the only one there is.
+fn verified_on(branch: &str, name: &str) -> PathBuf {
+    let root = verified(name);
+    stage(&root, &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")]);
+    commit(&root);
+    root
+}
+
+/// A project verified on `branch`, its remote, whose default branch is `main`, and another clone of it.
+fn clones(branch: &str, name: &str) -> [PathBuf; 3] {
+    let ours = verified_on(branch, name);
+    let beside = |what: &str| ours.with_file_name(format!("{}-{what}", ours.file_name().unwrap().to_str().unwrap()));
+    let (remote, theirs) = (beside("remote"), beside("clone"));
+    for left in [&remote, &theirs] {
+        let _ = std::fs::remove_dir_all(left);
+    }
+    let (at_remote, at_theirs) = (remote.to_str().unwrap(), theirs.to_str().unwrap());
+    stage(&ours, &["init", "-q", "--bare", "-b", "main", at_remote]);
+    stage(&ours, &["remote", "add", "origin", at_remote]);
+    stage(&ours, &["push", "-q", "origin", branch]);
+    store::close(&ours);
+    assert_eq!(store::open(&ours).unwrap().finish().unwrap(), Vec::<String>::new());
+    stage(&ours, &["clone", "-q", at_remote, at_theirs]);
+    stage(&theirs, &["checkout", "-q", branch]);
+    store::open(&theirs).unwrap().fetch().unwrap();
+    [ours, remote, theirs]
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    String::from_utf8(crate::changes::git(root, args, None).unwrap()).unwrap()
+}
+
+// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+#[test]
+fn a_full_line_keeps_the_state_of_the_default_branch_and_loses_the_oldest_other() {
+    let root = verified_on("main", "main-stays");
+    let main = states(&root, "shop");
+    let newer = fill(&root, "shop", &main);
+    stage(&root, &["checkout", "-q", "-b", "work"]);
+    std::fs::rename(root.join("tests/refund.rs"), root.join("tests/repaid.rs")).unwrap();
+    std::fs::write(root.join(".gitignore"), "src/refund.rs\n").unwrap();
+    edit(&root, "specs/shop.feature", "Then it is paid", "Then it is paid at once");
+    edit(&root, "tools/runner.py", "\"ran\"", "\"done\"");
+    commit(&root);
+    edit(&root, "src/hold.rs", "{}", "{ wait() }");
+    let before = git(&root, &["status", "--porcelain", "--branch"]);
+    run(&root);
+    let now = states(&root, "shop");
+    assert_eq!(now[1..], [&newer[..newer.len() - 1], &main[..]].concat());
+    assert!(!newer.contains(&now[0]) && now[0] != main[0]);
+    assert_eq!(git(&root, &["status", "--porcelain", "--branch"]), before);
+    let left: Vec<_> = std::fs::read_dir(root.join(".git")).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_str().unwrap().starts_with("probata-")).collect();
+    assert!(left.is_empty(), "{left:?}");
+    drop(&root);
+}
+
+// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+#[test]
+fn a_full_line_takes_no_state_while_the_default_branch_is_not_known() {
+    let root = verified_on("work", "main-unknown");
+    stage(&root, &["branch", "other"]);
+    let first = states(&root, "shop");
+    fill(&root, "shop", &first);
+    let full = states(&root, "shop");
+    edit(&root, "src/hold.rs", "{}", "{ wait() }");
+    assert_eq!(run(&root).len(), SHOP_TESTS.len());
+    assert_eq!(states(&root, "shop"), full);
+    assert!(pending(&root).is_empty(), "this clone keeps what passed: {:?}", pending(&root));
+    stage(&root, &["branch", "main"]);
+    assert!(run(&root).is_empty(), "what passed ran again");
+    let now = states(&root, "shop");
+    assert_eq!((now.len(), &now[1..3], now.last()), (full.len(), &full[..2], first.last()));
+    drop(&root);
+}
+
+// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+#[test]
+fn the_default_branch_is_the_one_the_remote_has_now() {
+    let [ours, remote, theirs] = clones("main", "main-moves");
+    let old = states(&ours, "shop").remove(0);
+    edit(&ours, "src/hold.rs", "{}", "{ wait() }");
+    commit(&ours);
+    run(&ours);
+    let new = states(&ours, "shop").remove(0);
+    stage(&ours, &["push", "-q", "origin", "main"]);
+    let refs = |root: &Path| git(root, &["for-each-ref", "refs/heads/", "refs/remotes/"]);
+    let before = refs(&theirs);
+
+    // A store reads its remote once: another command would read it again.
+    store::close(&theirs);
+    store::open(&theirs).unwrap().fetch().unwrap();
+    assert_eq!(states(&theirs, "shop"), [new.clone(), old.clone()]);
+    let newer = fill(&theirs, "shop", &[new.clone(), old.clone()]);
+    edit(&theirs, "src/refund.rs", "{}", "{ pay() }");
+    run(&theirs);
+    let now = states(&theirs, "shop");
+    assert_eq!(now[1..], [newer, vec![new]].concat(), "the state of the remote's branch stays, and the one of this clone's copy goes");
+    assert!(now[0] != old);
+    assert_eq!(refs(&theirs), before, "asking the remote moved a branch");
+    [ours, remote, theirs].iter().for_each(|root| drop(root));
+}
+
+// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+#[test]
+fn joining_two_clones_keeps_the_state_of_the_default_branch() {
+    let [ours, remote, theirs] = clones("main", "main-joined");
+    let main = states(&ours, "shop");
+    for (root, letter) in [(&ours, 'a'), (&theirs, 'b')] {
+        record(root, "shop", [made(letter, 12), main.clone()].concat());
+        assert_eq!(store::open(root).unwrap().finish().unwrap(), Vec::<String>::new());
+    }
+    let shared = store::open(&theirs).unwrap().remote().unwrap().unwrap();
+    let line = lines::parse(&shared[&lines::key("shop")]).unwrap().remove("shop").unwrap();
+    assert_eq!((line.len(), line.last()), (lines::KEEP_STATES, main.last()));
+    assert_eq!(line[..2], [made('b', 1), made('a', 1)].concat());
+    [ours, remote, theirs].iter().for_each(|root| drop(root));
+}
+
+// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+#[test]
+fn two_clones_are_not_joined_when_a_state_would_go_and_the_default_branch_is_not_known() {
+    let [ours, remote, theirs] = clones("work", "main-unjoined");
+    let first = states(&ours, "shop");
+    let of = |letter| [made(letter, 12), first.clone()].concat();
+    record(&ours, "shop", of('a'));
+    store::open(&ours).unwrap().finish().unwrap();
+    record(&theirs, "shop", of('b'));
+    let store = store::open(&theirs).unwrap();
+    let said = store.finish().unwrap();
+    assert!(said.len() == 1 && said[0].starts_with("could not share the ledger with origin (a line has no room"), "{said:?}");
+    let key = lines::key("shop");
+    let line = |text: &str| lines::parse(text).unwrap().remove("shop").unwrap();
+    assert_eq!(line(&store.remote().unwrap().unwrap()[&key]), of('a'), "the remote's line changed");
+    assert_eq!(states(&theirs, "shop").len(), 25, "this clone reads what both have");
+
+    lines::add(&store, "bank", &made('c', 1)[0], None).unwrap();
+    store.save().unwrap();
+    assert_eq!(line(&git(&theirs, &["show", &format!("{}:{key}", store::REF)])), of('b'));
+    assert_eq!(states(&theirs, "bank")[0], made('c', 1)[0]);
+    [ours, remote, theirs].iter().for_each(|root| drop(root));
 }
 
 /// Records every test of `components` as versions before 0.9 did: an entry per test, at the

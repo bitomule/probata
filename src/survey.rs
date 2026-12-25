@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use crate::coverage::{self, Mark};
 use crate::{blob, folder, impact, sections, verify};
 
+pub(crate) mod commit;
+
 /// Raised when what is kept of a file, or how it is computed, changes.
 const FORMAT: u32 = 1;
 /// The largest file marks are looked for in: a larger one is not code a spec answers for.
@@ -156,8 +158,8 @@ pub(crate) struct Tracked {
     /// The id of its content, when git compares the file on disk with it: a regular file, not
     /// marked to be left alone and not in conflict.
     pub id: Option<String>,
-    /// Another repository, whose files this one does not know.
-    pub repository: bool,
+    /// The commit of another repository, whose files this one does not know.
+    pub repository: Option<String>,
 }
 
 impl Repo {
@@ -198,7 +200,7 @@ impl Repo {
             let (about, path) = record.split_once('\t')?;
             let [tag, mode, id, stage] = about.split(' ').collect::<Vec<_>>()[..] else { return None };
             let compared = tag == "H" && mode.starts_with("100") && stage == "0" && id.len() == 40;
-            Some(Tracked { path: path.into(), id: compared.then(|| id.to_string()), repository: mode == "160000" })
+            Some(Tracked { path: path.into(), id: compared.then(|| id.to_string()), repository: (mode == "160000").then(|| id.to_string()) })
         }).collect()
     }
 

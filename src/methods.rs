@@ -1094,7 +1094,7 @@ fn recorded(cx: &Context, c: &Check) -> Result<Option<Judgement>, String> {
 
 /// Writes in the ledger what the results of this clone add up to: the state of each component whose
 /// tests all pass, and what earlier versions recorded, in the form it has now. `only` one component,
-/// or every one.
+/// or every one. A state that would push out one that could be the default branch's stays in this clone.
 pub fn settle(cx: &Context, only: Option<&str>) -> Result<(), String> {
     let mut passed: BTreeMap<String, bool> = BTreeMap::new();
     for e in evaluations(cx, only)? {
@@ -1105,8 +1105,24 @@ pub fn settle(cx: &Context, only: Option<&str>) -> Result<(), String> {
         }
     }
     let mut earlier: Option<Vec<String>> = None;
-    for id in passed.into_iter().filter(|(_, whole)| *whole).map(|(id, _)| id) {
-        if component::settle(cx, &cx.model.components[&id])? < ledger::lines::KEEP_STATES {
+    let states: BTreeMap<String, String> = passed.into_iter().filter(|(_, whole)| *whole)
+        .map(|(id, _)| (id.clone(), cx.component_state(&cx.model.components[&id]).fp.clone())).collect();
+    let mut full = ledger::lines::full(cx.ledger()?, &states)?;
+    let mut main = BTreeMap::new();
+    if !full.is_empty() {
+        match cx.ledger()?.on_main(&full) {
+            Ok(known) => {
+                main = known;
+                full.clear();
+            }
+            Err(why) => eprintln!(
+                "ledger: the lines of {} have no room, and which of their states is the default branch's cannot be told ({why}): what passed is kept in this clone, recorded by the next write that can tell",
+                full.iter().map(String::as_str).collect::<Vec<_>>().join(", "),
+            ),
+        }
+    }
+    for id in states.into_keys().filter(|id| !full.contains(id)) {
+        if component::settle(cx, &cx.model.components[&id], main.get(&id).map(String::as_str))? < ledger::lines::KEEP_STATES {
             continue;
         }
         if earlier.is_none() {

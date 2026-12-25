@@ -19,7 +19,7 @@ use crate::verify::Context;
 
 pub type Fields = Map<String, Value>;
 
-fn git(dir: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+pub(crate) fn git(dir: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
     use std::io::Write as _;
     let mut child = Command::new("git")
         .arg("-C")
@@ -121,7 +121,7 @@ pub fn sources_at(rev: &str, paths: &[PathBuf]) -> Result<(Vec<(String, String)>
 }
 
 /// The objects of `git cat-file --batch`: `<sha> <type> <size>\n<bytes>\n` each.
-fn split_batch(mut out: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+pub(crate) fn split_batch(mut out: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut texts = vec![];
     while !out.is_empty() {
         let nl = out.iter().position(|b| *b == b'\n').ok_or("git cat-file: a header without its end")?;

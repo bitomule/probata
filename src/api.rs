@@ -64,7 +64,9 @@ impl Workspace {
             Validation::List => vec![],
             _ => {
                 // What a teammate already passed does not run again.
-                tell(ledger::fetch(root)?);
+                let store = ledger::store::open(root)?;
+                store.read_specs(&self.spec_roots);
+                tell(store.fetch()?);
                 ledger::retire_adequate(root)?
             }
         };
@@ -129,7 +131,9 @@ impl Workspace {
         self.ensure_current()?;
         let judged = verify::judge(&verify::context(&self.model, root)?, args)?;
         if judged.recorded.is_some() {
-            tell(ledger::finish(root)?);
+            let store = ledger::store::open(root)?;
+            store.read_specs(&self.spec_roots);
+            tell(store.finish()?);
         }
         Ok(judged)
     }

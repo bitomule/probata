@@ -81,7 +81,7 @@ pub(crate) const MISSING: &str = "missing";
 
 /// The hash of a file, or of one section of a Markdown file (`docs/design.md#States`), which is
 /// the text of that section alone.
-fn file_hash(root: &Path, f: &str) -> String {
+pub(crate) fn file_hash(root: &Path, f: &str) -> String {
     let (file, section) = crate::sections::split(f);
     let Ok(bytes) = crate::folder::read(root, file) else { return MISSING.into() };
     match section {

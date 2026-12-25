@@ -233,7 +233,7 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
   `implements:` it, one of its parents or its component (`implementation`) and the roles of its runner, boundaries and
   contracts above. A reader takes such a `met` entry as a pass of the test while the component has no line, and
   once it has one only when every test of the component has such a pass. A writer adds the line of a
-  component whose tests all pass, by either record, and removes these files when the line holds four states.
+  component whose tests all pass, by either record, and removes these files when the line holds sixteen states.
 * A **convention check** (`conventions/<rule>/<method>/<subject>.json`, one per automated method of a
   convention and rule it is checked on, the rules that rest on the ADR the convention `applies to`):
   * `meaning` `rule`, the convention's meaning, and `method` `<method>`, as for a check.
@@ -313,7 +313,7 @@ composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb
   with plumbing and a compare-and-swap of the ref, then fetches, joins file by file against the
   common base and pushes fast-forward, up to 3 more times, never forced (reference §14).
 * `_components-2/<xx>.txt` holds the components whose id has a BLAKE3 that starts with the two digits `xx`, one line each,
-  in byte order of the id: the id, then the states at which every test of the component passed, newest first, four at most,
+  in byte order of the id: the id, then the states at which every test of the component passed, newest first, sixteen at most,
   with one space before each. Any other text is not a ledger file. A writer adds the state once every test passes at it, and
   removes it when a test fails there or starts again; a component with no state has no line, and a file with no
   line is removed. A failing or partial component is never written: its results stay in the clone
@@ -321,7 +321,12 @@ composition shop/buy = a1778aa5953db24f02aed55437da5689 [["child","","f1330acbeb
   clients may rely on.
   Join two versions of a file line by line against their common base: a line only one side changed is that side's; one both
   changed alternates their states newest first, ours first, leaves out a state of the base that either side removed,
-  and keeps four.
+  and keeps sixteen.
+  When a state has to go, for a new one or in a join, it is the oldest other than the component's state on the default
+  branch: the fingerprint its files, specs and extensions give at that branch's last commit. The default branch is the remote's
+  `HEAD`, or its `main` or `master`, asked of the remote unless offline, else as the clone last fetched it; without a remote, the local
+  `main` or `master`, or the only branch. A writer that cannot tell that state takes none out: it does not add the
+  new one, and does not push a join that would have more than sixteen.
 * Below `<component>/` use `methods/<rule>/<method>.json` for a judgment,
   `composition/<rule>.json` for a parent rule, and `conventions/<rule>/<method>/<component>/<rule>.json`
   for the check of a convention on a rule of a component; for an event, `<Machine>/<event>`

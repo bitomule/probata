@@ -33,9 +33,9 @@ struct Target {
 }
 
 const TARGETS: [Target; 3] = [
-    Target { checks: 1_000, first: 1.0, worktree: 0.3, hot: 0.1, ledger: 6e3 },
-    Target { checks: 100_000, first: 30.0, worktree: 2.0, hot: 0.3, ledger: 0.6e6 },
-    Target { checks: 1_000_000, first: 300.0, worktree: 10.0, hot: 1.0, ledger: 6e6 },
+    Target { checks: 1_000, first: 1.0, worktree: 0.3, hot: 0.1, ledger: 21e3 },
+    Target { checks: 100_000, first: 30.0, worktree: 2.0, hot: 0.3, ledger: 2.1e6 },
+    Target { checks: 1_000_000, first: 300.0, worktree: 10.0, hot: 1.0, ledger: 21e6 },
 ];
 
 struct Options {
@@ -185,7 +185,7 @@ fn generate(root: &Path, components: usize) -> Result<usize, String> {
     Ok(files + 2)
 }
 
-/// Records that every component passed at its present state, after three earlier ones.
+/// Records that every component passed at its present state, with a full line of earlier ones.
 fn seed(root: &Path, components: usize) -> Result<(), String> {
     let ws = probata::read(&Source::Folder, &[root.join("specs")], root)?;
     if let Some(error) = ws.errors().next() {

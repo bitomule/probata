@@ -1322,7 +1322,7 @@ _components-2/<xx>.txt
 
 **Tests: one line per component.** `<xx>` are the first two hexadecimal digits of the BLAKE3 of the
 component's id, so there are 256 files at most and components verified in parallel rarely share one.
-A line is the component and the last four states at which every one of its tests passed, newest first:
+A line is the component and the last sixteen states at which every one of its tests passed, newest first:
 
 ```text
 _components-2/fc.txt    checkout 0c1f6d1e8a3b4f6a9e2d7c5b 4b8e2a6c0d9f1e3a5c7b9d1f
@@ -1332,6 +1332,26 @@ _components-2/fc.txt    checkout 0c1f6d1e8a3b4f6a9e2d7c5b 4b8e2a6c0d9f1e3a5c7b9d
   of the others stay in the clone that ran them, and that clone does not run them again.
 - A test that fails, or starts again, at a state in the line takes that state out.
 - Going back to a state in the line (a revert, another branch) runs nothing.
+- When there is no room the oldest goes, but never the default branch's.
+
+**The state of the default branch.** Only when a state has to go out of a line, Probata works out which one the
+component has on the default branch: what its files, specs and extensions give at that branch's last commit, whoever
+recorded it and on whatever branch. It reads that commit from git and from what the clone keeps to go faster, and
+checks nothing out. The branch is the remote's `HEAD`, or its `main` or `master`, asked of the remote, and its last commit is
+fetched if the clone lacks it, with no branch or ref moved. Offline, or when the remote does not answer, it is the one the
+clone last fetched. Without a remote it is `main`, `master` or the only branch.
+
+- **What it guarantees.** The state of the default branch at that commit does not go out of the line for a
+  newer one.
+- **When it cannot be told** (no copy of the branch, specs with errors there, another repository inside at another
+  commit), no state goes. A new state of a component whose line is full stays in the clone that ran the
+  tests, and a join that would take one out is not pushed; the command says so, and the next write that can tell records
+  and shares it.
+- **What it does not.** The state a pull request will leave is not the default branch's until it is merged: if
+  more than fifteen newer ones are recorded before that, it can go, and the tests run again on the default branch. Two pull requests that
+  change one component and are merged leave a state nobody has verified yet. A clone that works
+  offline knows the branch as it last fetched it, so it can take out the state of a later commit. A test that fails takes its state
+  out, the default branch's too. Outside git there are no branches, and the oldest goes.
 
 **What a clone keeps to itself.** The results of a component that has not passed whole, and the
 inputs of each last result, which `--why` reads, are in `probata/` in the git folder that every
@@ -1348,7 +1368,7 @@ one another program can rely on. Outside git there is none.
 **Ledgers of earlier versions.** Versions before 0.9 wrote one `methods/…` file for each test. Nothing
 reopens on upgrading: such a pass counts for its test until the component has a line. The next command that
 records results writes the line of each component whose tests all hold, moves each composition review to its new
-fingerprint, and removes the files of the tests once the line holds four states. An earlier version
+fingerprint, and removes the files of the tests once the line holds sixteen states. An earlier version
 does not read the lines, so upgrade every clone and CI job that shares the ledger together.
 
 **Judgements: one file each.** `methods/` holds the judgments of a rule by an agent or a person,
@@ -1557,7 +1577,8 @@ side and changed on the other keeps the change. A file changed on both sides is 
 line by line:
 
 - The result takes the newest fingerprint of each side in turn, ours first, then the next of each,
-  and so on; each fingerprint once; at most 64, or 4 states in the line of a component.
+  and so on; each fingerprint once; at most 64, or 16 states in the line of a component, and among them the default
+  branch's (*The state of the default branch*).
 - What either side took out since the common base stays out, so a state a test failed at on one side
   does not come back from the other.
 - When the same fingerprint was recorded on both sides, `unmet` wins over `incomplete`, which wins

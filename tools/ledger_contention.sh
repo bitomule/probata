@@ -12,7 +12,8 @@
 # Then the clones whose results were not shared write again. Prints, for each round, the clones
 # that gave up, the results lost, those newer states pushed out, the retries and the time each write
 # took to share (from PROBATA_TIMING). Exits 1 when a result is lost, other than what newer states
-# push out on purpose, or when the line does not hold as many states as it can.
+# push out on purpose, when the line does not hold as many states as it can, or when the main branch's
+# state is not in it.
 set -euo pipefail
 n=40
 bin=probata
@@ -42,7 +43,7 @@ ENV = dict(os.environ, HOME=str(work), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME=
 for k in ("PROBATA_OFFLINE", "PROBATA_NO_SHARE"):
     ENV.pop(k, None)
 REF = "refs/probata/ledger"
-KEEP_STATES = 4
+KEEP_STATES = 16
 
 # The project of tools/ledger_sync_test.sh: two checks and a runner that passes them.
 SHOP = '''Feature: Shop
@@ -253,6 +254,8 @@ if lost_a or lost_b:
     problems.append(f"results lost: {lost_a + lost_b}")
 if held != [min(KEEP_STATES, N + 1)]:
     problems.append(f"the line of the shared component holds {held} states")
+if not main_kept:
+    problems.append("the main branch's pass was pushed out")
 if problems:
     fail("; ".join(problems))
 print(f"ok: {N} clones wrote the ledger at once and nothing was lost")

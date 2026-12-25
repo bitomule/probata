@@ -274,11 +274,12 @@ fn take_back(cx: &Context, c: &Component, check: &Check, verdict: &str) -> Resul
     ledger::write_entry_in(cx.ledger()?, &check.path, &entry)
 }
 
-/// Writes the line of a component whose tests all pass, and returns how many states it holds.
-pub(super) fn settle(cx: &Context, c: &Component) -> Result<usize, String> {
+/// Writes the line of a component whose tests all pass, and returns how many states it holds. `main` is
+/// its state on the default branch, asked for when the line has no room.
+pub(super) fn settle(cx: &Context, c: &Component, main: Option<&str>) -> Result<usize, String> {
     let store = cx.ledger()?;
     let now = cx.component_state(c);
-    let held = lines::add(store, &c.id, &now.fp)?;
+    let held = lines::add(store, &c.id, &now.fp, main)?;
     let local = store.local()?;
     local.rest(&c.id, &now.fp, &now.inputs)?;
     local.share(&c.id, &now.fp)?;
