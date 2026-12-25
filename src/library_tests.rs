@@ -187,13 +187,14 @@ fn running_one_component_runs_only_its_checks() {
     let asked = std::fs::read_to_string(root.join("asked.txt")).unwrap();
     assert!(asked.lines().all(|id| id.starts_with("billing/")), "{asked}");
     let ledger = crate::ledger::store::open(&root).unwrap();
-    assert!(ledger.exists("billing").unwrap());
-    assert!(!ledger.exists("shipping").unwrap(), "shipping's check reached the ledger");
+    let states = |component: &str| crate::ledger::lines::states(&ledger, component).unwrap().len();
+    assert_eq!((states("billing"), states("shipping")), (1, 0), "shipping's check reached the ledger");
     let left: Vec<_> = validated.items.iter().filter(|i| i.method.as_deref() == Some("unit")).map(|i| i.subject.as_str()).collect();
     assert_eq!(left, ["shipping/label"]);
 
     let whole = ws.validate(&root, crate::Validation::Run { all: false, component: None, report: None }).unwrap();
     assert!(whole.runs.iter().any(|r| !r.passed), "the whole project runs shipping's failing check");
+    assert_eq!((states("billing"), states("shipping")), (1, 0), "a component with a failing check has no state in the ledger");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -307,7 +308,7 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
 
     let seen: Vec<_> = checks.iter().map(|c| (c.subject.as_str(), c.method.as_deref(), c.kind, c.state, c.fingerprint.is_some())).collect();
     assert_eq!(seen, [
-        ("shop/charge", Some("unit"), "test", "valid", true),
+        ("shop/charge", Some("unit"), "test", "stale", true),
         ("shop/receipt", Some("unit"), "test", "stale", true),
         ("shop/refund", Some("unit"), "untested", "missing", false),
         ("shop/wording", Some("lint"), "unrun", "missing", false),
@@ -315,8 +316,8 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
         ("shop/badge", Some("look"), "judgment", "valid", true),
         ("shop/banner", Some("look"), "judgment", "missing", false),
         ("shop/parcels-arrive", None, "composition", "valid", true),
-        ("shop/parcels-arrive/label", Some("unit"), "test", "valid", true),
-        ("shop/Order/pay", Some("unit"), "test", "valid", true),
+        ("shop/parcels-arrive/label", Some("unit"), "test", "stale", true),
+        ("shop/Order/pay", Some("unit"), "test", "stale", true),
     ]);
     for c in &checks {
         assert_eq!(c.by.as_deref(), (c.method.as_deref() == Some("look")).then_some("person"), "{c:?}");
@@ -324,16 +325,26 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
     }
     assert_eq!(checks[0].read, ["src/charge_test.rs:1"]);
     let rests_on = |at: usize| checks[at].inputs.iter().map(|i| (i.role.as_str(), i.id.as_str())).collect::<Vec<_>>();
-    assert_eq!(rests_on(0), [("meaning", "rule"), ("method", "unit"), ("runner", "tools/runner.py"), ("runner-input", "state.txt"), ("test", "src/charge_test.rs")]);
+    assert_eq!(rests_on(0), [
+        ("check", "shop/Order/pay[unit]"), ("check", "shop/charge[unit]"), ("check", "shop/parcels-arrive/label[unit]"), ("check", "shop/receipt[unit]"), ("check", "shop/wording[lint]"),
+        ("meaning", "shop/Order/pay"), ("meaning", "shop/badge"), ("meaning", "shop/banner"), ("meaning", "shop/charge"), ("meaning", "shop/packing"),
+        ("meaning", "shop/parcels-arrive"), ("meaning", "shop/parcels-arrive/label"), ("meaning", "shop/receipt"), ("meaning", "shop/refund"), ("meaning", "shop/wording"),
+        ("method", "unit"), ("runner", "tools/runner.py"), ("runner-input", "state.txt"),
+        ("test", "src/charge_test.rs"), ("test", "src/label_test.rs"), ("test", "src/pay_test.rs"), ("test", "src/receipt_test.rs"), ("test", "src/wording_test.rs"),
+    ]);
     assert_eq!(rests_on(5), [("criteria", "rule"), ("evidence", "shots/badge.png"), ("meaning", "rule"), ("method", "look")]);
     assert_eq!(checks[1].changed, ["changed test src/receipt_test.rs"]);
 
     let ledger = crate::ledger::store::open(&root).unwrap();
     for c in checks.iter().filter(|c| c.fingerprint.is_some()) {
-        let entry: crate::ledger::JudgedEntry = serde_json::from_str(&ledger.read(&ledger_key(c)).unwrap().unwrap()).unwrap();
-        let recorded = entry.entries[0].fingerprint.as_str();
-        assert_eq!(c.fingerprint.as_deref() == Some(recorded), c.state == "valid", "{c:?}");
-        assert_eq!(entry.entries[0].inputs == c.inputs, c.state == "valid", "{c:?}");
+        let recorded = match c.kind {
+            "test" => crate::ledger::lines::states(&ledger, "shop").unwrap().remove(0),
+            _ => match ledger.read(&ledger_key(c)).unwrap() {
+                Some(text) => serde_json::from_str::<crate::ledger::JudgedEntry>(&text).unwrap().entries.remove(0).fingerprint,
+                None => continue,
+            },
+        };
+        assert_eq!(c.fingerprint.as_ref() == Some(&recorded), c.state == "valid", "{c:?}");
     }
 
     let left = ws.validate(&root, crate::Validation::List).unwrap().items;
@@ -585,23 +596,21 @@ fn two_worktrees(name: &str) -> Worktrees {
     trees
 }
 
-const UNIT_ENTRY: &str = "billing/methods/refund/unit.json";
-
-/// Turns the recorded pass of `billing/refund [unit]` into a failure and forgets the one of `lint`.
-fn fail_unit(root: &Path) {
-    let store = crate::ledger::store::open(root).unwrap();
-    let failed = store.read(UNIT_ENTRY).unwrap().unwrap().replace("\"met\"", "\"unmet\"");
-    store.write(UNIT_ENTRY, &failed).unwrap();
-    store.remove("billing/methods/refund/lint.json").unwrap();
-    store.save().unwrap();
-    assert_eq!(unit_verdict(root), "unmet");
+/// Fails both checks of `billing/refund`, whatever was recorded of them.
+fn fail_both(root: &Path) {
+    let ws = with_runner(root);
+    let cx = crate::verify::context(&ws.model, root).unwrap();
+    let billing = &ws.model.components["billing"];
+    crate::verify::evaluation(&cx, billing, "billing/refund").unwrap().unwrap().fail(&cx);
+    cx.ledger().unwrap().save().unwrap();
+    assert_eq!(unit_state(root), "unmet");
 }
 
-/// The verdict of `billing/refund [unit]`, as a new process reads it.
-fn unit_verdict(root: &Path) -> String {
+/// The state of `billing/refund [unit]`, as a new process reads it.
+fn unit_state(root: &Path) -> &'static str {
     crate::ledger::store::close(root);
-    let text = crate::ledger::store::open(root).unwrap().read(UNIT_ENTRY).unwrap().unwrap();
-    serde_json::from_str::<Value>(&text).unwrap()["entries"][0]["verdict"].as_str().unwrap().to_string()
+    let checks = with_runner(root).checks(root).unwrap();
+    checks.iter().find(|c| c.method.as_deref() == Some("unit")).unwrap().state
 }
 
 /// Starts a pass in `slow`, held in the `request` of `lint`, runs a whole pass in `fast` meanwhile,
@@ -627,7 +636,7 @@ fn overlap(slow: &Path, fast: &Path, request: &str) {
 fn a_pass_leaves_alone_what_another_passed_since_it_began() {
     let trees = two_worktrees("overlapping-passes");
     overlap(&trees.slow, &trees.fast, "run");
-    assert_eq!(unit_verdict(&trees.slow), "met", "the slow pass undid what the fast one passed");
+    assert_eq!(unit_state(&trees.slow), "valid", "the slow pass undid what the fast one passed");
     assert!(!trees.slow.join(".probata/asked-unit").exists(), "a check already passed ran again");
 }
 
@@ -636,9 +645,9 @@ fn a_pass_leaves_alone_what_another_passed_since_it_began() {
 fn a_pass_reads_the_ledger_again_before_it_retries_a_failure() {
     let trees = two_worktrees("overlapping-retry");
     with_runner(&trees.fast).validate(&trees.fast, PENDING).unwrap();
-    fail_unit(&trees.fast);
+    fail_both(&trees.fast);
     overlap(&trees.slow, &trees.fast, "resolve");
-    assert_eq!(unit_verdict(&trees.slow), "met", "the slow pass undid what the fast one passed");
+    assert_eq!(unit_state(&trees.slow), "valid", "the slow pass undid what the fast one passed");
 }
 
 // spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes [unit]
@@ -651,12 +660,12 @@ fn a_check_started_over_and_cut_short_is_incomplete() {
         std::fs::write(root.join(".probata/hold"), "").unwrap();
         ws.validate(root, crate::Validation::Run { all, component: None, report: None }).unwrap();
         std::fs::remove_file(root.join(".probata/hold")).unwrap();
-        unit_verdict(root)
+        unit_state(root)
     };
     ws.validate(root, PENDING).unwrap();
-    assert_eq!(unit_verdict(root), "met");
+    assert_eq!(unit_state(root), "valid");
     assert_eq!(cut_short(true), "incomplete", "a pass checked again");
     ws.validate(root, PENDING).unwrap();
-    fail_unit(root);
+    fail_both(root);
     assert_eq!(cut_short(false), "incomplete", "a failure retried");
 }

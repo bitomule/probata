@@ -5,6 +5,16 @@ Feature: Ledger
     When Two programs record and read the same ledger, and another dependency of one of them turns on serde_json's `preserve_order` feature
     Then Both compute the same fingerprints and write the same ledger bytes, so what one records as valid the other reads as valid: every fingerprint digests JSON with the keys of each object sorted at every depth and arrays in their order
 
+  @unit
+  Scenario: A component keeps the last states its tests passed at
+    When Every check that tests prove in a component has passed at the component's present state
+    Then The component has one line in the ledger, its name and the last four states it passed at, newest first, in one of 256 files chosen by its name. A check has no record of its own there and no list of what it rests on. While a check of the component has not passed there is no line for that state, and a failure at a state takes that state out of the line. Going back to a state the line keeps runs nothing.
+
+  @unit
+  Scenario: A ledger of an earlier version carries over
+    When A ledger that holds one file for each check a test proves is read by this version
+    Then Nothing that had passed reopens. The next command that records results writes the line of each component whose checks all hold, moves its composition reviews to their present fingerprint and removes the files of its checks once its line holds four states.
+
   Rule: The ledger lives outside the branches
 
     @unit @cli
@@ -47,7 +57,7 @@ Feature: Ledger
     @unit @cli
     Scenario: Keep recent passes from both branches
       When Two clones recorded passes in the same ledger file since their common base
-      Then Alternate entries from the two histories, starting with ours and reading each newest first. Keep the first sixty-four distinct fingerprints at most, so the passes of many branches do not push out the one of the main branch.
+      Then Alternate entries from the two histories, starting with ours and reading each newest first. A judgment, a review or a check of a convention keeps the first sixty-four distinct fingerprints at most, and the line of a component the first four states. Lines of different components never affect each other, and a state one clone took out since the common base stays out.
 
     @unit @cli
     Scenario: A rejection survives a conflicting approval

@@ -38,34 +38,38 @@ fn files_of(case: &Value) -> BTreeMap<String, String> {
     serde_json::from_value(case["project"].clone()).unwrap()
 }
 
-/// Every ledger entry of the units of a project, as `{ledger, fingerprint, inputs}` in the order of
-/// the ledger path, once each check has passed so that the reviews it holds back are open.
-fn entries(case: &Value) -> Vec<Value> {
+/// The project of a case, on disk, and its specs.
+fn project(case: &Value, name: &str) -> (PathBuf, crate::Workspace) {
     let files = files_of(case);
     let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-    let root = crate::verify::tests::repo(case["name"].as_str().unwrap(), &files);
+    let root = crate::verify::tests::repo(name, &files);
     let ws = crate::load(&[root.join("specs")], &root);
     let errors: Vec<_> = ws.diags.iter().filter(|d| d.severity == crate::diag::Severity::Error).map(|d| d.to_string()).collect();
     assert!(errors.is_empty(), "{}: {errors:?}", case["name"]);
+    (root, ws)
+}
+
+/// Everything the units of a project record in the ledger, in the order of the ledger path: the
+/// state of each component, as `{ledger, component, fingerprint, inputs}`, and each other entry, as
+/// `{ledger, fingerprint, inputs}`.
+fn entries(case: &Value) -> Vec<Value> {
+    let (root, ws) = project(case, case["name"].as_str().unwrap());
     let cx = verify::context(&ws.model, &root).unwrap();
-    let units = verify::units(&ws.model);
-    for (c, reference) in &units {
-        if let Some(evaluation) = verify::evaluation(&cx, c, reference).unwrap() {
-            for (file, fingerprint) in evaluation.fingerprints() {
-                let passed = JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.to_string(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] };
-                ledger::write_entry(file, &passed).unwrap();
-            }
-        }
-    }
-    let mut out: BTreeMap<String, Value> = BTreeMap::new();
+    let mut out: BTreeMap<(String, String), Value> = BTreeMap::new();
     let mut put = |file: &Path, fingerprint: &str, inputs: &[ledger::Input]| {
         let shown = file.strip_prefix(root.join(".probata/ledger")).unwrap().display().to_string();
-        out.insert(shown.clone(), json!({ "ledger": shown, "fingerprint": fingerprint, "inputs": inputs }));
+        out.insert((shown.clone(), String::new()), json!({ "ledger": shown, "fingerprint": fingerprint, "inputs": inputs }));
     };
-    for (c, reference) in &units {
+    let mut components: BTreeMap<(String, String), Value> = BTreeMap::new();
+    for (c, reference) in &verify::units(&ws.model) {
         if let Some(evaluation) = verify::evaluation(&cx, c, reference).unwrap() {
-            for ((file, fingerprint), inputs) in evaluation.fingerprints().zip(evaluation.inputs()) {
-                put(file, fingerprint, inputs);
+            for (((file, fingerprint), inputs), (_, check, _, _)) in evaluation.fingerprints().zip(evaluation.inputs()).zip(evaluation.runs()) {
+                if check.contains("]@") {
+                    put(file, fingerprint, inputs);
+                } else {
+                    let line = ledger::lines::key(&c.id);
+                    components.insert((line.clone(), c.id.clone()), json!({ "ledger": line, "component": c.id, "fingerprint": fingerprint, "inputs": inputs }));
+                }
             }
             for j in &evaluation.judgments {
                 put(&j.path, &j.fingerprint, &j.inputs);
@@ -76,8 +80,43 @@ fn entries(case: &Value) -> Vec<Value> {
             put(&review.path, &review.fingerprint, &review.inputs);
         }
     }
+    out.extend(components);
     let _ = std::fs::remove_dir_all(&root);
     out.into_values().collect()
+}
+
+/// The states a component of the project has in the ledger, by component.
+fn lines_of(ws: &crate::Workspace, root: &Path) -> BTreeMap<String, Vec<String>> {
+    let store = ledger::store::open(root).unwrap();
+    ws.model.components.keys().map(|c| (c.clone(), ledger::lines::states(&store, c).unwrap())).filter(|(_, states)| !states.is_empty()).collect()
+}
+
+// spec: ledger/a-ledger-of-an-earlier-version-carries-over [unit]
+#[test]
+fn what_an_earlier_version_recorded_for_the_corpus_still_counts_and_is_written_as_it_is_now() {
+    let mut carried = 0;
+    for case in load("projects.json").iter().filter(|c| c["format1"].is_array()) {
+        let name = case["name"].as_str().unwrap();
+        let (root, ws) = project(case, &format!("format1-{name}"));
+        for old in case["format1"].as_array().unwrap() {
+            let passed = JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: old["fingerprint"].as_str().unwrap().into(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] };
+            ledger::write_entry(&ledger::address(&root, old["ledger"].as_str().unwrap()), &passed).unwrap();
+            carried += 1;
+        }
+        ledger::store::open(&root).unwrap().save().unwrap();
+        let pending = || ws.validate(&root, crate::Validation::List).unwrap().items.into_iter().filter(|i| i.on.is_none() && matches!(i.kind, "test" | "composition")).map(|i| (i.subject, i.method, i.state, i.changed)).collect::<Vec<_>>();
+        assert!(pending().is_empty(), "{name}: {:?}", pending());
+        assert!(lines_of(&ws, &root).is_empty(), "{name}: listing writes nothing");
+        let cx = verify::context(&ws.model, &root).unwrap();
+        crate::methods::settle(&cx, None).unwrap();
+        assert!(pending().is_empty(), "{name}: {:?}", pending());
+        let expected: BTreeMap<String, Vec<String>> = case["entries"].as_array().unwrap().iter()
+            .filter_map(|e| Some((e["component"].as_str()?.to_string(), vec![e["fingerprint"].as_str()?.to_string()]))).collect();
+        assert_eq!(lines_of(&ws, &root), expected, "{name}");
+        ledger::store::close(&root);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    assert!(carried > 0, "the corpus holds no ledger of an earlier version");
 }
 
 /// What a client reads from a file of marks: the marks of `spec:`, those of `implements:` and the file

@@ -1,5 +1,6 @@
 // implements: discovery/inherit-implementation-inputs
-//! A composition judgement covers the parent and its direct children's contracts.
+//! A composition judgement covers the parent, its direct children's contracts and the state of
+//! each component its own component depends on, not of the ones those depend on.
 //! Execution still belongs to each rule separately.
 use crate::{
     ledger,
@@ -19,6 +20,9 @@ pub struct Composition {
     /// What changed since the newest recorded entry, when it is stale.
     pub changed: Vec<String>,
     pub inputs: Vec<ledger::Input>,
+    /// The fingerprint an earlier version, which did not look at dependencies, recorded the review
+    /// at, while its entry is there.
+    pub carried: Option<String>,
 }
 
 fn contract(cx: &Context, c: &Component, r: &Rule) -> Value {
@@ -55,18 +59,22 @@ pub fn composition(cx: &Context, c: &Component, r: &Rule) -> Result<Composition,
         let digest = s["digest"].as_str().unwrap_or_default();
         inputs.add(if i == 0 { "parent" } else { "child" }, if i == 0 { "rule".into() } else { s["ref"].as_str().unwrap_or_default().to_string() }, digest);
     }
+    let before = inputs.fingerprint();
+    for dep in c.depends.iter().filter_map(|d| cx.model.components.get(&d.component)) {
+        inputs.add("dependency", dep.id.clone(), cx.component_state(dep).own.clone());
+    }
     let fingerprint = inputs.fingerprint();
     let entry = ledger::read_judged_in(cx.ledger()?, &path)?;
-    let state = match entry.entries.iter().find(|j| j.fingerprint == fingerprint) {
+    let at = |fp: &str| entry.entries.iter().find(|j| j.fingerprint == fp);
+    let carried = (before != fingerprint && at(&before).is_some()).then_some(before);
+    let state = match at(&fingerprint).or_else(|| at(carried.as_ref()?)) {
         Some(j) if j.verdict == "met" => "met",
         Some(_) => "unmet",
         None if entry.entries.is_empty() => "missing",
         None => "stale",
     };
-    let changed = match (state, entry.entries.first()) {
-        ("stale", Some(e)) if !e.inputs.is_empty() => ledger::changes(&e.inputs, &inputs.list()),
-        _ => vec![],
-    };
+    let stored = if state == "stale" { ledger::rested_on(cx.ledger()?, &path, &entry)? } else { vec![] };
+    let changed = if stored.is_empty() { vec![] } else { ledger::changes(&stored, &inputs.list()) };
     Ok(Composition {
         path,
         fingerprint,
@@ -75,7 +83,24 @@ pub fn composition(cx: &Context, c: &Component, r: &Rule) -> Result<Composition,
         state,
         changed,
         inputs: inputs.list(),
+        carried,
     })
+}
+
+/// Records the review an earlier version recorded at the fingerprint it has now.
+pub fn convert(cx: &Context, c: &Component, r: &Rule) -> Result<(), String> {
+    let review = composition(cx, c, r)?;
+    let Some(before) = review.carried else { return Ok(()) };
+    let store = cx.ledger()?;
+    let mut entry = ledger::read_judged_in(store, &review.path)?;
+    let known = entry.entries.iter().any(|j| j.fingerprint == review.fingerprint);
+    entry.entries.retain(|j| !known || j.fingerprint != before);
+    for j in entry.entries.iter_mut().filter(|j| j.fingerprint == before) {
+        j.fingerprint.clone_from(&review.fingerprint);
+        j.inputs.clear();
+    }
+    ledger::remember(store, &review.path, &review.fingerprint, &review.inputs)?;
+    ledger::write_entry_in(store, &review.path, &entry)
 }
 
 pub fn sources(cx: &Context, id: &str, kind: &str) -> Result<Vec<Value>, String> {

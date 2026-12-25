@@ -74,32 +74,42 @@ Feature: Verification
     @unit @cli
     Scenario: Entries keep their inputs
       When Probata records a pass, a judgment or a composition review
-      Then Its fingerprint is the digest of a list of inputs, each a role (meaning, method, test, implementation, contract, evidence…), an id (a path, a name or `rule`) and a digest, never content. The newest entry of each ledger file keeps that list; older entries keep only their fingerprints. A child counts in its parent's review by its meaning, so renaming it keeps the review.
+      Then Its fingerprint is the digest of a list of inputs, each a role (meaning, method, test, implementation, contract, evidence…), an id (a path, a name or `rule`) and a digest, never content. This clone keeps that list outside the ledger, so the ledger that every clone shares holds only fingerprints. A child counts in its parent's review by its meaning, so renaming it keeps the review.
+
+    @unit
+    Scenario: A change reopens every test of its component
+      When A rule, a file that implements the component or one of its rules, or a file of its tests changes
+      Then Every check that tests prove in that component reopens, and none of another component does. The only link between code and a component is an `implements:` mark: moving or renaming a marked file reopens nothing, and a file without one is in no component.
+
+    @unit
+    Scenario: A review rests on the components its own depends on
+      When A component that another one names in `depends` changes its rules, its implementation or its tests
+      Then The composition reviews of the component that names it reopen. Those of a component that only reaches it through another one do not, and neither do its tests.
 
     @cli
     Scenario: Validate says why
       When A check, a judgment or a composition review is stale and validate runs with `--why`
-      Then Each stale item lists what was added, removed or changed since its newest entry, as `added|removed|changed <role> <id>`; with `--json` every item carries the same list as `changed`. An entry recorded before Probata kept its inputs says so.
+      Then Each stale item lists what was added, removed or changed since its newest entry, as `added|removed|changed <role> <id>`; with `--json` every item carries the same list as `changed`. For a check that a test proves the list is that of its component. The list comes from what this clone recorded: a result another clone or an earlier version recorded says so.
 
     @cli
     Scenario: Other components count through their contracts
       When A rule's component depends on another component
-      Then A change to the other component's boundaries or the contract files they name reopens the rule's checks; a change to its code does not. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For an extension method, the package's own files and the files its selectors match count as well, except for a method that runs tests through Bazel.
+      Then A change to the other component's boundaries or the contract files they name reopens the checks of the rule's component; a change to its code does not, and reopens only the composition reviews. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For an extension method, the package's own files and the files its selectors match count as well, except for a method that runs tests through Bazel.
 
     @cli
     Scenario: A file nobody claims changes no check
       When A file marks no rule, no `implements:` mark names it, and no runner pattern, package or package selector matches it
-      Then It is in no entry, for a direct runner and for an extension method alike: adding, editing or removing it reopens no check, judgment or composition review. A check rests only on what is declared to matter to it.
+      Then It is in no component's state, for a direct runner and for an extension method alike: adding, editing or removing it reopens no check, judgment or composition review. A check rests only on what is declared to matter to it.
 
     @cli
     Scenario: A rule checked with Bazel rests on its own
       When A rule is checked by a method that uses `bazel/test`, and a build file its selectors match, or a file of the extension, changes
-      Then It reopens no check: the entry holds the files that mark the rule, the files of its tests and the runner, and Bazel decides what a change reaches. A method of any other package still rests on its selected files and its own files.
+      Then It reopens no check: the state of the component holds the files that mark it or its rules, the files of its tests and the runner, and Bazel decides what a change reaches. A method of any other package still rests on its selected files and its own files.
 
     @cli
     Scenario: A controlled change reopens only what it touches
       When One thing changes after every check, composition review and judgment was recorded
-      Then Changed production code reopens its rules' checks; a changed test file reopens the checks of every rule whose tests it holds; a changed child reopens its own check and its parent's review, not its siblings; a comment in a spec or a file nothing rests on reopens nothing; a changed asset reopens the rules that name it; a lost mark leaves its check untested; and validating again right after recording reopens nothing.
+      Then Changed production code, a changed test file, a changed rule or a changed asset reopens the checks of the components it belongs to; a changed child reopens its parent's review too; a comment in a spec or a file nothing rests on reopens nothing; a lost mark leaves its check untested; and validating again right after recording reopens nothing.
 
   Rule: A convention is checked on every rule that follows it
 

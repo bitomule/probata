@@ -3,12 +3,12 @@
 //! below a prefix, and save and share what was written.
 //!
 //! - In a git work tree it lives in the ref `refs/probata/ledger`, a history of commits whose tree
-//!   holds the files (`<component>/methods/<unit>/<method>.json`, `…/composition/<rule>.json`),
-//!   below the root's path in the work tree. It never touches the index, HEAD or a branch, so it
+//!   holds the files (`_components-2/<xx>.txt`, `<component>/composition/<rule>.json`…), below
+//!   the root's path in the work tree. It never touches the index, HEAD or a branch, so it
 //!   never shows in a pull request. Reading joins the local ref with the copy of the remote's,
 //!   `refs/probata/remotes/<remote>/ledger`, without the network. Writing commits with plumbing and
 //!   a compare-and-swap of the ref; sharing fetches the remote's, joins file by file against their
-//!   common base (`join_texts` where both sides changed one), and pushes fast-forward, again when
+//!   common base (`join_from` where both sides changed one), and pushes fast-forward, again when
 //!   someone pushed in between, never forced, after a short wait that grows with each try.
 //!   A read-only clone (`--no-share`, `PROBATA_NO_SHARE=1`, a CI whose token can only read) fetches
 //!   and commits to its local ref, but never pushes.
@@ -112,6 +112,8 @@ pub trait Backend: Send {
     fn remote(&mut self) -> Result<Option<BTreeMap<String, String>>, String> {
         Ok(None)
     }
+    /// The folder of what this clone knows and never shares.
+    fn local(&self) -> PathBuf;
     /// Reads again what another process may have written since.
     fn refresh(&mut self) -> Result<(), String> {
         Ok(())
@@ -180,6 +182,9 @@ impl Store {
     pub fn remote(&self) -> Result<Option<BTreeMap<String, String>>, String> {
         self.with(|b| b.remote())
     }
+    pub(crate) fn local(&self) -> Result<super::local::Local, String> {
+        self.with(|b| Ok(super::local::Local { dir: b.local() }))
+    }
 }
 
 fn stores() -> &'static Mutex<HashMap<PathBuf, Arc<Store>>> {
@@ -226,7 +231,7 @@ impl Folder {
     }
 }
 
-/// Every `.json` file below `dir`, relative and `/`-separated, in order.
+/// Every ledger file below `dir`, relative and `/`-separated, in order.
 fn walk(dir: &Path) -> Result<Vec<String>, String> {
     fn go(base: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), String> {
         let entries = match std::fs::read_dir(dir) {
@@ -238,7 +243,7 @@ fn walk(dir: &Path) -> Result<Vec<String>, String> {
             let path = e.map_err(|e| e.to_string())?.path();
             if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
                 go(base, &path, out)?;
-            } else if path.extension().is_some_and(|x| x == "json") {
+            } else if path.extension().is_some_and(|x| x == "json" || x == "txt") {
                 let rel = path.strip_prefix(base).unwrap();
                 out.push(rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
             }
@@ -289,6 +294,10 @@ impl Backend for Folder {
         format!("{FOLDER}/{key}")
     }
 
+    fn local(&self) -> PathBuf {
+        self.root.join(".probata/runs/local")
+    }
+
     fn move_prefix(&mut self, from: &str, to: &str) -> Result<Vec<(String, String)>, String> {
         let (src, dst) = (self.dir().join(from), self.dir().join(to));
         if !src.exists() {
@@ -303,7 +312,7 @@ impl Backend for Folder {
 }
 
 /// One file of the ref's tree: its blob when git has it as it is, and its text.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Entry {
     oid: Option<String>,
     text: String,
@@ -324,6 +333,8 @@ struct View {
 struct Git {
     dir: PathBuf,
     git_dir: PathBuf,
+    /// The git folder every worktree shares.
+    common_dir: PathBuf,
 }
 
 static SCRATCH: AtomicUsize = AtomicUsize::new(0);
@@ -518,7 +529,7 @@ enum Pushed {
 impl GitRef {
     /// The ledger of `root` when it is in a git work tree.
     fn open(root: &Path) -> Result<Option<GitRef>, String> {
-        let probe = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-inside-work-tree", "--git-dir", "--show-prefix"]).output();
+        let probe = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-inside-work-tree", "--git-dir", "--git-common-dir", "--show-prefix"]).output();
         let Ok(out) = probe else { return Ok(None) };
         let said = String::from_utf8_lossy(&out.stdout).to_string();
         let lines: Vec<&str> = said.lines().collect();
@@ -526,8 +537,9 @@ impl GitRef {
             return Ok(None);
         }
         let git_dir = root.join(lines.get(1).copied().unwrap_or(".git"));
-        let prefix = lines.get(2).copied().unwrap_or("").to_string();
-        let git = Git { dir: root.to_path_buf(), git_dir };
+        let common_dir = root.join(lines.get(2).copied().unwrap_or(".git"));
+        let prefix = lines.get(3).copied().unwrap_or("").to_string();
+        let git = Git { dir: root.to_path_buf(), git_dir, common_dir };
         let remotes = git.text(&["remote"])?;
         let remotes: Vec<&str> = remotes.lines().collect();
         let remote = if remotes.contains(&"origin") { Some("origin".to_string()) } else if remotes.len() == 1 { Some(remotes[0].to_string()) } else { None };
@@ -570,7 +582,8 @@ impl GitRef {
             None => BTreeMap::new(),
         };
         let (a, b) = (self.git.tree(ours)?, self.git.tree(theirs)?);
-        let texts = self.git.cat(&a.values().chain(b.values()).cloned().collect())?;
+        let bases = base.iter().filter(|(path, oid)| a.get(*path) != Some(*oid) && b.get(*path) != Some(*oid)).map(|(_, oid)| oid);
+        let texts = self.git.cat(&a.values().chain(b.values()).chain(bases).cloned().collect())?;
         let entry = |oid: &String| Entry { oid: Some(oid.clone()), text: texts.get(oid).cloned().unwrap_or_default() };
         let paths: BTreeSet<&String> = base.keys().chain(a.keys()).chain(b.keys()).collect();
         let mut files = BTreeMap::new();
@@ -582,16 +595,22 @@ impl GitRef {
             } else if x == o {
                 y.map(entry)
             } else {
+                let was = o.map(entry).unwrap_or_default().text;
                 match (x, y) {
                     // Changed on both sides: joined entry by entry, unmet winning.
                     // One Probata cannot read stays as this clone has it; both stay in the history.
-                    (Some(x), Some(y)) => Some(match super::join_texts(&entry(x).text, &entry(y).text) {
+                    (Some(x), Some(y)) => Some(match super::join_from(path, &was, &entry(x).text, &entry(y).text) {
                         Ok(text) => Entry { oid: None, text },
                         Err(_) => {
                             unjoined.push(format!("{path}: one side is not a ledger entry Probata can read, so this clone's version is kept (the other is in the ref's history, {theirs})"));
                             entry(x)
                         }
                     }),
+                    // The last line of a file of components went on one side: the other's join it.
+                    (Some(left), None) | (None, Some(left)) if super::lines::is_key(path) => {
+                        let text = super::lines::join(&was, "", &entry(left).text).unwrap_or_else(|_| entry(left).text);
+                        (!text.is_empty()).then_some(Entry { oid: None, text })
+                    }
                     // Removed on one side, changed on the other: the change is kept.
                     (Some(x), None) => Some(entry(x)),
                     (None, Some(y)) => Some(entry(y)),
@@ -738,6 +757,10 @@ impl Backend for GitRef {
 
     fn shown(&self, key: &str) -> String {
         format!("{REF}:{}{key}", self.prefix)
+    }
+
+    fn local(&self) -> PathBuf {
+        self.git.common_dir.join("probata").join(&blake3::hash(self.prefix.as_bytes()).to_hex()[..16])
     }
 
     fn save(&mut self) -> Result<Vec<String>, String> {

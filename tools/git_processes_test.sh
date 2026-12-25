@@ -58,7 +58,7 @@ def counts(work, rules):
             assert done.returncode in (0, 1), f"{command}: {done.stdout}{done.stderr}"
             found[f"{when}: {' '.join(command)}"] = len(log.read_text().splitlines())
     ledger = subprocess.run([GIT, "-C", str(root), "ls-tree", "-r", "--name-only", "refs/probata/ledger"], check=True, env=env, capture_output=True, text=True).stdout
-    assert ledger.count("/unit.json") == rules, f"{rules} rules, but the ledger holds:\n{ledger}"
+    assert ledger.count("_components-2/") == 1 and "/unit.json" not in ledger, f"{rules} rules of one component, but the ledger holds:\n{ledger}"
     return found
 
 

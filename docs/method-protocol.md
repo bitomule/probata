@@ -169,8 +169,8 @@ Before the checks of each method, read the ledger again and, without `--all`,
 leave out those another run has passed since this one chose what to run. A
 retry marks any previous completed result incomplete before resolving. Recheck
 the spec snapshot and recompute linked files and fingerprints after execution.
-If a checked input changed, withhold credit. Store one verdict per reported
-check. See [runtime](contracts/runtime.md) for fingerprints. A rule passes once
+If a checked input changed, withhold credit. Keep one verdict per reported
+check in this clone, and write the state of a component to the ledger once every check of it passes. See [runtime](contracts/runtime.md) for fingerprints. A rule passes once
 all its automated methods pass. Whether their combined evidence proves it is an
 adequate review made on demand, refused before every method passes, printed and
 never recorded. The unit test might prove denial and the flow test the return
@@ -208,7 +208,7 @@ A retry interrupted before a complete result prevents a new complete export.
 
 ```json
 {"protocol":"probata.results/1","results":[
-  {"id":"cart/buy[unit]","fingerprint":"f1fa187d567b25d01113239c634215af",
+  {"id":"cart/buy[unit]","fingerprint":"f1fa187d567b25d01113239c",
    "passed":true,"artifacts":[{"path":"reports/receipt.txt",
    "digest":"blake3:6437b3ac38465133ffb63b75273a8db5"}]}
 ]}
@@ -219,6 +219,7 @@ The fingerprint here is illustrative. Import using
 Do not combine import with --all or --report. The host rejects unknown fields,
 reports over 16 MiB, incompatible versions, unknown, repeated or omitted checks,
 invalid artifact paths or digests and stale inputs before updating any result.
+The checks of one component share its state as their fingerprint.
 Each outcome replaces the local execution verdict at that fingerprint. No test
 runner starts on import. Existing typed schemas can still require describe.
 The transport is an explicit trust boundary. Matching fingerprints establish

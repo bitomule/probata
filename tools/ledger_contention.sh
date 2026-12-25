@@ -8,11 +8,11 @@
 # Two rounds, each with a real `probata validate` in every clone, all started together:
 #   (a) each clone passes checks of its own: different ledger files;
 #   (b) every clone passes the same checks at a fingerprint of its own, as many branches at once,
-#       after the main branch passed them: the same files, where the ledger keeps KEEP entries.
+#       after the main branch passed them: the same line, where the ledger keeps the last KEEP_STATES.
 # Then the clones whose results were not shared write again. Prints, for each round, the clones
-# that gave up, the results lost, the entries KEEP pushed out, the retries and the time each write
-# took to share (from PROBATA_TIMING). Exits 1 when a result is lost, other than what KEEP pushes
-# out on purpose, or when the main branch's pass is pushed out.
+# that gave up, the results lost, those newer states pushed out, the retries and the time each write
+# took to share (from PROBATA_TIMING). Exits 1 when a result is lost, other than what newer states
+# push out on purpose, or when the line does not hold as many states as it can.
 set -euo pipefail
 n=40
 bin=probata
@@ -42,6 +42,7 @@ ENV = dict(os.environ, HOME=str(work), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME=
 for k in ("PROBATA_OFFLINE", "PROBATA_NO_SHARE"):
     ENV.pop(k, None)
 REF = "refs/probata/ledger"
+KEEP_STATES = 4
 
 # The project of tools/ledger_sync_test.sh: two checks and a runner that passes them.
 SHOP = '''Feature: Shop
@@ -202,13 +203,13 @@ def report(name, said, roots, pending_before, keep_allowed):
             continue
         here = checks_pending(clones[i], roots[i])
         for c in missing:
-            if c in here and keep_allowed and i not in gave_up:
+            if c in here and keep_allowed and i not in again:
                 expelled.append((i, c))
             else:
                 # Neither on the remote nor in the clone, or kept in the clone but never shared.
                 lost.append((i, c))
     rows.append({
-        "round": name, "clones": len(said), "gave up": len(gave_up), "lost": len(lost), "pushed out by KEEP": len(expelled),
+        "round": name, "clones": len(said), "gave up": len(gave_up), "lost": len(lost), "pushed out": len(expelled),
         "refused pushes": sum(retries), "most refused, one write": max(retries), "p50 ms": percentile(times, 0.5),
         "p95 ms": percentile(times, 0.95), "max ms": max(times) if times else 0.0, "extra rounds": rounds,
     })
@@ -236,6 +237,9 @@ lost_b, expelled_b = report("(b) same files", said, shared, pending_b, keep_allo
 git(seed, "fetch", "-q", "origin", f"+{REF}:refs/probata/remotes/origin/ledger")
 git(seed, "update-ref", REF, git(remote, "rev-parse", REF))
 main_kept = not checks_pending(seed, "shared")
+folder = "shared/_components-2/"
+files = git(seed, "ls-tree", "-r", "--name-only", REF, folder).split()
+held = [len(line.split()) - 1 for f in files for line in git(seed, "show", f"{REF}:{f}").splitlines()]
 
 cols = list(rows[0].keys())
 print(" | ".join(cols))
@@ -247,8 +251,8 @@ shutil.rmtree(work, ignore_errors=True)
 problems = []
 if lost_a or lost_b:
     problems.append(f"results lost: {lost_a + lost_b}")
-if not main_kept:
-    problems.append("KEEP pushed out the main branch's pass")
+if held != [min(KEEP_STATES, N + 1)]:
+    problems.append(f"the line of the shared component holds {held} states")
 if problems:
     fail("; ".join(problems))
 print(f"ok: {N} clones wrote the ledger at once and nothing was lost")

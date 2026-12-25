@@ -38,9 +38,9 @@ prints the time of each phase on stderr.
 
 ## What reopens
 
-A pass or a judgement holds at a fingerprint (reference §14). A fingerprint hashes some files: a
-method's pass hashes the tests that cite the rule for that method, the files that `implements:` the rule, its parent or its component, the runner and its inputs, and the boundary and contract of the components it `depends on`; a composition judgement hashes the contracts of a parent
-and its direct children. `context` computes each fingerprint once while noting the
+A pass or a judgement holds at a fingerprint (reference §14). A fingerprint hashes some files: the
+passes of a component share one, which hashes its test files, the files that `implements:` it or one of its rules, its runners and their inputs, and the boundary and contract of the components it `depends on`; a composition judgement hashes the contracts of a parent
+and its direct children, and the components its own depends on, which `context` does not report. `context` computes each fingerprint once while noting the
 files it hashes, and reports every item whose fingerprint hashes one of the given files: a change
 to that file would make that item stale. Nothing is modified to find out.
 

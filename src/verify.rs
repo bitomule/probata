@@ -148,14 +148,16 @@ fn unit_methods<'a>(model: &'a Model, reference: &str) -> Option<Vec<&'a str>> {
 
 /// Every unit of the model: rules, then machine events.
 pub fn units(model: &Model) -> Vec<(&Component, String)> {
-    let mut out = vec![];
-    for c in model.components.values() {
-        out.extend(c.rules.iter().map(|r| (c, format!("{}/{}", c.id, r.id))));
-        for m in &c.machines {
-            let mut seen = BTreeSet::new();
-            for t in m.transitions.iter().filter(|t| seen.insert(t.event.clone())) {
-                out.push((c, format!("{}/{}/{}", c.id, m.id, t.event)));
-            }
+    model.components.values().flat_map(|c| units_of(c).into_iter().map(move |reference| (c, reference))).collect()
+}
+
+/// Every unit of one component.
+pub(crate) fn units_of(c: &Component) -> Vec<String> {
+    let mut out: Vec<String> = c.rules.iter().map(|r| format!("{}/{}", c.id, r.id)).collect();
+    for m in &c.machines {
+        let mut seen = BTreeSet::new();
+        for t in m.transitions.iter().filter(|t| seen.insert(t.event.clone())) {
+            out.push(format!("{}/{}/{}", c.id, m.id, t.event));
         }
     }
     out
@@ -183,6 +185,8 @@ pub struct Context<'a> {
     hashes: Mutex<Option<HashMap<String, String>>>,
     /// Method → how it runs, the same for every unit it proves.
     pub(crate) plans: Mutex<HashMap<String, Arc<crate::methods::Plan>>>,
+    /// Component → its state, worked out once: a context is of the files as they were.
+    states: BTreeMap<String, OnceLock<crate::methods::component::ComponentState>>,
     ledger: OnceLock<Result<Arc<ledger::store::Store>, String>>,
     /// The folder where the extensions of this verification pass share their results.
     pub pass: Mutex<Option<PathBuf>>,
@@ -239,6 +243,7 @@ impl<'a> Context<'a> {
             mark_lines: BTreeMap::new(),
             hashes: Mutex::new(None),
             plans: Default::default(),
+            states: model.components.keys().map(|id| (id.clone(), OnceLock::new())).collect(),
             ledger: OnceLock::new(),
             pass: Mutex::new(None),
             files,
@@ -265,6 +270,11 @@ impl Context<'_> {
     /// writes shows in it; what another process writes shows in the next context.
     pub fn ledger(&self) -> Result<&ledger::store::Store, String> {
         self.ledger.get_or_init(|| ledger::store::open(&self.root)).as_ref().map(|s| &**s).map_err(String::clone)
+    }
+
+    /// The state of a component of the model.
+    pub(crate) fn component_state(&self, c: &Component) -> &crate::methods::component::ComponentState {
+        self.states[&c.id].get_or_init(|| crate::methods::component::ComponentState::of(self, c))
     }
 
     /// From now on, each file is hashed once: for a command that changes nothing on disk while it runs.
@@ -362,6 +372,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
     let comp = reference.split_once('/').unwrap().0;
     let mut evidence = vec![];
     let mut inputs = vec![];
+    let mut carried = None;
     let (path, fingerprint, read): (Option<PathBuf>, String, Vec<String>) = match a.kind.as_str() {
         "judgment" => {
             let method = a.method.as_deref().ok_or("name the judgment method with --method")?;
@@ -384,6 +395,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
             let parent = rule.filter(|r| r.has_children).ok_or("composition requires a parent rule")?;
             let review = crate::reviews::composition(cx, &cx.model.components[comp], parent)?;
             inputs = review.inputs;
+            carried = review.carried;
             (Some(review.path), review.fingerprint, review.read)
         }
         "adequate" => {
@@ -405,8 +417,10 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
     let Some(path) = path else { return Ok(judged) };
     let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry = ledger::read_judged(&path)?;
-    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs, model: a.model.clone() });
+    entry.entries.retain(|j| Some(&j.fingerprint) != carried.as_ref());
+    ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs: vec![], model: a.model.clone() });
     ledger::write_entry(&path, &entry)?;
+    ledger::remember(cx.ledger()?, &path, &fingerprint, &inputs)?;
     let runs = cx.root.join(".probata/runs");
     std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
     let ignore = cx.root.join(".probata/.gitignore");
@@ -865,7 +879,8 @@ pub mod tests {
         let entry = ledger::read_judged(&path).unwrap();
         let fingerprints: Vec<_> = entry.entries.iter().map(|e| e.fingerprint.as_str()).collect();
         assert_eq!(fingerprints, [second.as_str(), first.as_str()]);
-        assert!(!entry.entries[0].inputs.is_empty() && entry.entries[1].inputs.is_empty());
+        assert!(entry.entries.iter().all(|e| e.inputs.is_empty()), "what a judgment rests on stays in this clone");
+        assert!(!ledger::rested_on(&ledger::store::open(&root).unwrap(), &path, &entry).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1036,8 +1051,8 @@ pub mod tests {
         assert!(judge(&cx, &args).unwrap_err().contains("every automated method must pass"), "refused before the check passes");
         let pay = find_rule(&ws.model, "x/pay").unwrap();
         let evaluation = crate::methods::evaluate(&cx, &ws.model.components["x"], pay).unwrap();
-        let (file, fingerprint) = evaluation.fingerprints().next().unwrap();
-        ledger::write_entry(file, &ledger::JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] }).unwrap();
+        evaluation.pass(&cx);
+        crate::methods::settle(&cx, None).unwrap();
 
         let cx = context(&ws.model, &root).unwrap();
         assert!(validate(&cx).unwrap().is_empty(), "a passed check leaves nothing to judge");
@@ -1055,7 +1070,7 @@ pub mod tests {
 
         assert_eq!(ledger::retire_adequate(&root).unwrap(), ["refs/probata/ledger:x/adequate"]);
         assert!(ledger::read_text(&ledger::address(&root, "x/adequate/pay.json")).unwrap().is_none());
-        assert!(ledger::read_text(&ledger::address(&root, "x/methods/pay/unit.json")).unwrap().is_some());
+        assert!(ledger::read_text(&ledger::address(&root, &ledger::lines::key("x"))).unwrap().is_some());
         assert!(ledger::retire_adequate(&root).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }

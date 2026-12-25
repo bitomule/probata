@@ -73,17 +73,29 @@ impl Workspace {
             Validation::Run { all, component, report } => self.run_checks(root, all, component, report),
             Validation::Import(report) => verify::context(&self.model, root).and_then(|cx| methods::report::import(&cx, report, self)),
         };
+        let settled = match how {
+            Validation::List => Ok(()),
+            Validation::Run { component, .. } => self.settle(root, component),
+            Validation::Import(_) => self.settle(root, None),
+        };
         if !matches!(how, Validation::List) {
             // What passed before a failure is kept and shared all the same.
             tell(ledger::finish(root)?);
         }
         let runs = runs?;
+        settled?;
         if !matches!(how, Validation::List) {
             self.ensure_current()?;
         }
         let cx = verify::context_with_ledger(&self.model, root)?;
         cx.memoize_hashes();
         Ok(Validated { runs, items: verify::validate(&cx)?, retired })
+    }
+
+    fn settle(&self, root: &Path, component: Option<&str>) -> Result<(), String> {
+        let cx = verify::context(&self.model, root)?;
+        cx.memoize_hashes();
+        methods::settle(&cx, component)
     }
 
     fn run_checks(&self, root: &Path, all: bool, component: Option<&str>, report: Option<&Path>) -> Result<Vec<verify::FileRun>, String> {

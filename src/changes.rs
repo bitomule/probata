@@ -407,15 +407,10 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
     }
     let mut tests: BTreeSet<String> = BTreeSet::new();
     let mut judgements: BTreeSet<(String, &'static str)> = BTreeSet::new();
-    let linked = |cx: &Context, r: &str| cx.method_links.get(r).is_some_and(|m| m.keys().any(|k| cx.model.runners.contains_key(k)));
-    let reopen = |cx: &Context, r: &str, tests: &mut BTreeSet<String>, only: Option<&dyn Fn(&str) -> bool>| {
-        for (method, locations) in cx.method_links.get(r).into_iter().flatten() {
-            if !cx.model.runners.contains_key(method) || only.is_some_and(|f| !f(method)) {
-                continue;
-            }
-            tests.extend(locations.iter().map(|l| l.rsplit_once(':').expect("file:line").0.to_owned()));
-        }
-    };
+    // The components whose state changes: every test of them runs again, and so does the review of
+    // each parent rule of a component that depends on one.
+    let mut reopened: BTreeSet<String> = BTreeSet::new();
+    let component_of = |r: &str| r.split('/').next().unwrap_or_default().to_string();
     // A parent's composition covers its own contract and its direct children's: a change to
     // either reopens it.
     let compose = |r: &str, judgements: &mut BTreeSet<(String, &'static str)>| {
@@ -433,24 +428,24 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
     let decisions_changed: BTreeSet<String> =
         union(decision_refs(after), decision_refs(before)).into_iter().filter(|d| decision_mark(before, after, d).0 != "unchanged").collect();
     let settings = |model: &Model, method: &str| model.runners.get(method).map(|d| (d.path.clone(), crate::rules::props_json(&d.settings)));
-    let paired: BTreeSet<String> = rule_pairs(before, after).into_values().map(|(old, _)| old).collect();
+    let mut paired: BTreeSet<String> = BTreeSet::new();
+    for (new, (old, how)) in rule_pairs(before, after) {
+        if how == "moved" {
+            reopened.extend([component_of(&new), component_of(&old)]);
+        }
+        paired.insert(old);
+    }
     for r in union(rule_refs(after), rule_refs(before)).into_iter().filter(|r| !paired.contains(r)) {
         let (change, _) = rule_mark(before, after, &r);
         count("rules", change);
         if cx.is_some() && change != "unchanged" {
             compose(&r, &mut judgements);
         }
-        let (Some(cx), Some(ar)) = (cx, find_rule(after, &r).map(|x| x.1)) else { continue };
-        if change != "unchanged" {
-            reopen(cx, &r, &mut tests, None);
-            continue;
+        // The decisions a rule rests on are part of its meaning.
+        let rests_on_changed = find_rule(after, &r).is_some_and(|(_, ar)| ar.rests_on.iter().any(|l| decisions_changed.contains(&l.path)));
+        if matches!(change, "new" | "changed" | "removed") || rests_on_changed {
+            reopened.insert(component_of(&r));
         }
-        // The decisions a rule rests on are part of its meaning, and so of every check of it.
-        if ar.rests_on.iter().any(|l| decisions_changed.contains(&l.path)) && linked(cx, &r) {
-            reopen(cx, &r, &mut tests, None);
-        }
-        let runner_changed = |method: &str| settings(before, method) != settings(after, method);
-        reopen(cx, &r, &mut tests, Some(&runner_changed));
     }
     for (c, m, e) in {
         let mut v = event_refs(after);
@@ -460,13 +455,31 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
     } {
         let (change, _) = event_mark(before, after, &c, &m, &e);
         count("events", change);
-        let r = format!("{c}/{m}/{e}");
-        if let (Some(cx), "new" | "changed") = (cx, change) {
-            reopen(cx, &r, &mut tests, None);
+        if change != "unchanged" {
+            reopened.insert(c);
         }
     }
     for d in union(decision_refs(after), decision_refs(before)) {
         count("decisions", decision_mark(before, after, &d).0);
+    }
+    if let Some(cx) = cx {
+        let runs = |r: &String| cx.method_links.get(r).into_iter().flatten().filter(move |(method, _)| after.runners.contains_key(*method));
+        for c in after.components.values() {
+            let units = crate::verify::units_of(c);
+            if units.iter().flat_map(runs).any(|(method, _)| settings(before, method) != settings(after, method)) {
+                reopened.insert(c.id.clone());
+            }
+            if reopened.contains(&c.id) {
+                tests.extend(units.iter().flat_map(runs).flat_map(|(_, locations)| locations).map(|l| l.rsplit_once(':').expect("file:line").0.to_owned()));
+            }
+        }
+        let depends = |c: &Component| c.depends.iter().map(|d| d.component.clone()).collect::<BTreeSet<_>>();
+        for c in after.components.values() {
+            let other = before.components.get(&c.id).is_some_and(|b| depends(b) != depends(c));
+            if other || depends(c).iter().any(|d| reopened.contains(d)) {
+                judgements.extend(c.rules.iter().filter(|r| r.has_children).map(|r| (format!("{}/{}", c.id, r.id), "composition")));
+            }
+        }
     }
     json!({
         "rev": base.rev,

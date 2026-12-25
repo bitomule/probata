@@ -2,7 +2,12 @@
 
 Every `validate`, `judge` and `rename` that records a result shares the ledger: it fetches
 `refs/probata/ledger`, joins it file by file and pushes fast-forward, again when someone pushed in
-between ([reference §14](reference.md), *The ledger in git*). This page measures what happens when
+between ([reference §14](reference.md), *The ledger in git*).
+
+> The tables below were measured before 0.9, when each test had a ledger file that kept 64
+> fingerprints. Since 0.9 a component has one line with its last four states: see
+> [the last section](#since-09-one-line-per-component).
+ This page measures what happens when
 many clones do it at the same moment, and how the number of retries, the wait between them and the
 fingerprints kept per file (`KEEP`) were chosen.
 
@@ -16,7 +21,7 @@ behind a barrier. Two rounds:
   ledger files.
 - **(b) same files.** The main branch passes the checks of one project first; then every clone
   passes the same checks on a branch of its own, with different code, so every clone writes a new
-  fingerprint into the same two files, as many branches verifying at once.
+  state into the same line, as many branches verifying at once.
 
 After each round, the clones whose results were not shared write again (`validate --all`), all
 together, up to five extra rounds. Then, for every clone, it reads the remote's ledger and the
@@ -26,13 +31,13 @@ clone's own, without the network:
 | --- | --- |
 | gave up | clones whose write said the remote kept changing (or could not be reached) in the first round |
 | lost | results neither on the remote nor in the clone, or still only in the clone after the extra rounds |
-| pushed out by KEEP | results of clones that shared, pushed out because the file already held `KEEP` newer fingerprints |
+| pushed out (by `KEEP`) | results of clones that shared, pushed out because the ledger already held as many newer ones as it keeps |
 | refused pushes | pushes the remote refused because another clone pushed first (`PROBATA_TIMING` marks `ledger push behind`) |
 | p50 / p95 / max ms | time from the start of sharing to its end, per write (`PROBATA_TIMING`) |
 | extra rounds | rounds of writing again until every result was shared |
 
-It exits 1 when a result is lost, other than what `KEEP` pushes out on purpose, or when `KEEP`
-pushes out the main branch's pass. `bazelisk test //:ledger_contention_test` runs it with 8 clones;
+It exits 1 when a result is lost, other than what newer ones push out on purpose, or when the line of
+the shared component does not hold four states after (b). `bazelisk test //:ledger_contention_test` runs it with 8 clones;
 the 40-clone run is by hand:
 
 ```sh
@@ -89,14 +94,21 @@ from, so `KEEP` went from 32 to 64:
 
 The main branch's pass is kept after (b).
 
-A file of 64 entries stays small: only the newest keeps its inputs, the others are a fingerprint,
-a verdict and their evidence digests.
+## Since 0.9: one line per component
+
+The tests of a component have one line with the last four states they all passed at, so the ledger
+stays small whatever the number of tests. Clones that verify different components change different
+lines, and never push each other out. Clones that verify different code of the same component share its
+line: after four newer states, an older one is gone, the main branch's included. Whoever needs that
+state then runs the tests of that component again; no result is wrong for it.
+
+Judgments, composition reviews and the checks of conventions keep 64 fingerprints each, as before.
 
 ## What it means
 
 - No result is lost: a write that did not get through keeps its commit in the clone and the next
   write shares it.
-- Up to 64 branches can verify the same check between two passes of the main branch before it is
-  pushed out.
+- Three branches can verify their own changes to a component after the main branch before its pass is
+  pushed out by the next; judgements allow 63.
 - A CI that only reads the ledger (`PROBATA_NO_SHARE=1`) adds no writes at all
   ([guide](guide.md), *The ledger in CI*).

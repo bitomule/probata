@@ -83,6 +83,17 @@ TOTAL = "shop/checkout/total"
 SHIPPING = "shop/checkout/shipping"
 
 
+def states(root, component):
+    """The states a component passed at, newest first, as its line in the ledger says."""
+    lines = [l.split() for f in (root / ".probata/ledger/_components-2").glob("*.txt") for l in f.read_text().splitlines()]
+    return next((line[1:] for line in lines if line[0] == component), [])
+
+
+def rested(root, key):
+    """What the last result of a component or a ledger file rested on, as this clone keeps it."""
+    return json.loads((root / f".probata/runs/local/inputs/{key}.json").read_text())
+
+
 class Fingerprints(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -126,17 +137,19 @@ class Fingerprints(unittest.TestCase):
         return self.pending()
 
     # spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs [cli]
-    def test_the_newest_entry_keeps_what_its_fingerprint_rests_on(self):
-        entry = json.loads((self.root / ".probata/ledger/shop/methods/checkout/total/unit.json").read_text())["entries"]
-        roles = {(i["role"], i["id"]) for i in entry[0]["inputs"]}
-        self.assertTrue({("meaning", "rule"), ("test", "tests/shop_test.rs"), ("implementation", "src/shop/total.rs"),
+    def test_this_clone_keeps_what_the_last_state_rests_on_and_the_ledger_only_the_states(self):
+        last = rested(self.root, "shop")
+        self.assertEqual(states(self.root, "shop"), [last["fingerprint"]])
+        roles = {(i["role"], i["id"]) for i in last["inputs"]}
+        self.assertTrue({("meaning", TOTAL), ("test", "tests/shop_test.rs"), ("implementation", "src/shop/total.rs"),
                          ("contract", "docs/pay.json"), ("runner", "runner")} <= roles, roles)
-        self.assertTrue(all(set(i) == {"role", "id", "digest"} for i in entry[0]["inputs"]))
+        self.assertTrue(all(set(i) == {"role", "id", "digest"} for i in last["inputs"]))
+        self.assertFalse((self.root / ".probata/ledger/shop/methods").exists(), "a test has no file of its own")
+        self.assertNotIn("inputs", (self.root / ".probata/ledger/shop/composition/checkout.json").read_text())
         self.assertFalse((self.root / ".probata/ledger/shop/adequate").exists(), "an adequate review is never recorded")
         self.write("src/shop/total.rs", "3", "4")
         self.cli(0, "validate")
-        entries = json.loads((self.root / ".probata/ledger/shop/methods/checkout/total/unit.json").read_text())["entries"]
-        self.assertEqual((len(entries), bool(entries[0]["inputs"]), "inputs" in entries[1]), (2, True, False))
+        self.assertEqual(states(self.root, "shop"), [rested(self.root, "shop")["fingerprint"], last["fingerprint"]])
 
     # spec: verification/results-say-what-they-rest-on/validate-says-why [cli]
     def test_validate_says_what_changed(self):
@@ -149,22 +162,23 @@ class Fingerprints(unittest.TestCase):
     # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
     def test_another_component_counts_through_its_contract(self):
         self.write("src/pay/charge.rs", "{}", "{ }")
-        self.cli(0, "validate", "--list")
+        self.assertEqual(self.pending(), [("composition", "shop/checkout")], "its code reopens no test, only the review of a component that depends on it")
+        self.assertIn("why: changed dependency pay", self.cli(1, "validate", "--list", "--why"))
+        self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
         self.write("docs/pay.json", "{}", '{"amount": 1}')
         self.assertIn("why: changed contract docs/pay.json", self.cli(1, "validate", "--list", "--why"))
         self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
 
     # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
     def test_a_contract_that_cannot_be_read_stops_validate(self):
-        ledger = self.root / ".probata/ledger/shop/methods/checkout/total/unit.json"
-        before = ledger.read_text()
+        before = states(self.root, "shop")
         self.write("specs/pay/pay.toml", "docs/pay.json", "docs/protocol.md")
         self.assertIn("contract `docs/protocol.md` of boundary `pay/charging` is not a file that counts", self.cli(2, "validate"))
-        self.assertEqual(ledger.read_text(), before)
+        self.assertEqual(states(self.root, "shop"), before)
         self.write("specs/pay/pay.toml", "docs/protocol.md", "docs/pay.json")
         (self.root / "docs/pay.json").unlink()
         self.assertIn("contract `docs/pay.json` of boundary `pay/charging` is not a file that counts", self.cli(2, "validate"))
-        self.assertEqual(ledger.read_text(), before)
+        self.assertEqual(states(self.root, "shop"), before)
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
     def test_an_edit_to_a_test_file_reopens_every_check_that_rests_on_it(self):
@@ -175,10 +189,10 @@ class Fingerprints(unittest.TestCase):
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
     def test_a_controlled_change_reopens_only_what_it_touches(self):
-        # Production only: the checks run again.
+        # Production only: the checks of its component run again.
         self.write("src/shop/total.rs", "3", "4")
         self.assertEqual(self.reverified(), [])
-        # A child: its check and its parent's review, not its sibling.
+        # A child: the checks of its component and its parent's review.
         self.write("specs/shop/shop.feature", "shipping costs 5", "shipping costs 6")
         self.assertEqual(self.reverified(), [("composition", "shop/checkout")])
         self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
@@ -187,9 +201,9 @@ class Fingerprints(unittest.TestCase):
         self.write("README.md", "Shop", "Shop and totals")
         self.cli(0, "validate", "--list")
         self.cli(0, "validate", "--list")
-        # A normative image: the rule that names it.
+        # A normative image: the component of the rule that names it.
         (self.root / "design/total.png").write_text("v2")
-        self.assertEqual(self.pending(), [("test", TOTAL)])
+        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
         self.assertEqual(self.reverified(), [])
         # A lost mark: a gap, never a reuse.
         self.write("tests/shop_test.rs", "spe" + "c: shop/checkout/shipping [unit]", "shipping")
@@ -206,11 +220,11 @@ class Fingerprints(unittest.TestCase):
     def test_a_binary_file_is_read_as_it_is(self):
         png = self.root / "design/total.png"
         png.write_bytes(b"\0a\r\nb")
-        self.assertEqual(self.pending(), [("test", TOTAL)])
+        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
         self.assertEqual(self.reverified(), [])
         self.cli(0, "validate", "--list")
         png.write_bytes(b"\0a\nb")
-        self.assertEqual(self.pending(), [("test", TOTAL)])
+        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
     def test_what_gitignore_and_probataignore_ignore_does_not_count(self):
@@ -240,7 +254,7 @@ class Fingerprints(unittest.TestCase):
         self.assertEqual(self.cli(0, "validate", "--list"),
                          subprocess.run([PROBATA, "validate", "--list"], cwd=other, capture_output=True, text=True).stdout)
         folder = self.root / ".probata/ledger"
-        here = {str(p.relative_to(folder)): p.read_text() for p in sorted(folder.rglob("*.json"))}
+        here = {str(p.relative_to(folder)): p.read_text() for p in sorted(folder.rglob("*")) if p.is_file()}
         keys = subprocess.run(["git", "ls-tree", "-r", "--name-only", "refs/probata/ledger"], cwd=other,
                               capture_output=True, text=True, check=True).stdout.split()
         there = {k: subprocess.run(["git", "show", f"refs/probata/ledger:{k}"], cwd=other, capture_output=True,
@@ -309,12 +323,11 @@ class Unclaimed(unittest.TestCase):
         return Fingerprints.pending(self)
 
     # spec: verification/results-say-what-they-rest-on/a-file-nobody-claims-changes-no-check [cli]
-    def test_a_file_nobody_claims_is_in_no_entry(self):
-        ledger = self.root / ".probata/ledger/shop"
-        for f in ledger.rglob("*.json"):
-            ids = {i["id"] for i in json.loads(f.read_text())["entries"][0]["inputs"]}
+    def test_a_file_nobody_claims_is_in_no_state(self):
+        for f in (self.root / ".probata/runs/local/inputs").rglob("*.json"):
+            ids = {i["id"] for i in json.loads(f.read_text())["inputs"]}
             self.assertFalse({"README.md", "src/free.rs", "vendor/lib0.rs"} & ids, (f, ids))
-        check = json.loads((ledger / "methods/total/unit.json").read_text())["entries"][0]["inputs"]
+        check = rested(self.root, "shop")["inputs"]
         self.assertEqual({(i["role"], i["id"]) for i in check if i["role"] in ("test", "implementation", "selector")},
                          {("test", "tests/shop_test.rs"), ("implementation", "src/total.rs"), ("selector", "build/BUILD")})
 
@@ -334,8 +347,8 @@ class BazelChecked(Unclaimed):
     package = "bazel"
 
     # spec: verification/results-say-what-they-rest-on/a-rule-checked-with-bazel-rests-on-its-own [cli]
-    def test_a_file_nobody_claims_is_in_no_entry(self):
-        check = json.loads((self.root / ".probata/ledger/shop/methods/total/unit.json").read_text())["entries"][0]["inputs"]
+    def test_a_file_nobody_claims_is_in_no_state(self):
+        check = rested(self.root, "shop")["inputs"]
         self.assertEqual({(i["role"], i["id"]) for i in check if i["role"] in ("test", "implementation", "selector", "package")},
                          {("test", "tests/shop_test.rs"), ("implementation", "src/total.rs")})
 

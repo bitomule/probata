@@ -3,24 +3,19 @@
     "about": "The worked example of the runtime contract: a parent with a given table, a decision, an event, a judged child, a test file with a helper and two functions.",
     "entries": [
       {
-        "fingerprint": "a1778aa5953db24f02aed55437da5689",
+        "component": "shop",
+        "fingerprint": "a38f93b3d734786f626c4e3c",
         "inputs": [
           {
-            "digest": "f1330acbeb29321c40984afe44d79276f1cb2188868573ed734257a7bff09278",
-            "id": "shop/buy/refund",
-            "role": "child"
+            "digest": "44c0ee48a9fd48fd671f8d4af66439ac",
+            "id": "shop/Order/pay[unit]",
+            "role": "check"
           },
           {
-            "digest": "055c7cc85c713771aa4c8505eb03aae116eb338b6a505d1e749d3cddaac9b439",
-            "id": "rule",
-            "role": "parent"
-          }
-        ],
-        "ledger": "shop/composition/buy.json"
-      },
-      {
-        "fingerprint": "cdafe28c3168bdf4671e46cfd6f43677",
-        "inputs": [
+            "digest": "5a7d52ca57fd755210909ef2893e1f54",
+            "id": "shop/buy[unit]",
+            "role": "check"
+          },
           {
             "digest": "67fb4415ae0f187e3b522162a8d12f5c",
             "id": "src/buy.rs",
@@ -28,7 +23,17 @@
           },
           {
             "digest": "b8379e9765332550866973da51b3b951",
-            "id": "rule",
+            "id": "shop/Order/pay",
+            "role": "meaning"
+          },
+          {
+            "digest": "aac1b08ec14918208c446459c08c810a",
+            "id": "shop/buy",
+            "role": "meaning"
+          },
+          {
+            "digest": "44d30253720b376d7b6382005e71961f",
+            "id": "shop/buy/refund",
             "role": "meaning"
           },
           {
@@ -47,7 +52,23 @@
             "role": "test"
           }
         ],
-        "ledger": "shop/methods/Order/pay/unit.json"
+        "ledger": "_components-2/84.txt"
+      },
+      {
+        "fingerprint": "a1778aa5953db24f02aed55437da5689",
+        "inputs": [
+          {
+            "digest": "f1330acbeb29321c40984afe44d79276f1cb2188868573ed734257a7bff09278",
+            "id": "shop/buy/refund",
+            "role": "child"
+          },
+          {
+            "digest": "055c7cc85c713771aa4c8505eb03aae116eb338b6a505d1e749d3cddaac9b439",
+            "id": "rule",
+            "role": "parent"
+          }
+        ],
+        "ledger": "shop/composition/buy.json"
       },
       {
         "fingerprint": "22ac73e53725b8f896efb3f3d657a43c",
@@ -74,36 +95,19 @@
           }
         ],
         "ledger": "shop/methods/buy/refund/review.json"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "a1778aa5953db24f02aed55437da5689",
+        "ledger": "shop/composition/buy.json"
+      },
+      {
+        "fingerprint": "cdafe28c3168bdf4671e46cfd6f43677",
+        "ledger": "shop/methods/Order/pay/unit.json"
       },
       {
         "fingerprint": "ccc3a7c2e03f5922fd838fcd1bfd5f41",
-        "inputs": [
-          {
-            "digest": "67fb4415ae0f187e3b522162a8d12f5c",
-            "id": "src/buy.rs",
-            "role": "implementation"
-          },
-          {
-            "digest": "aac1b08ec14918208c446459c08c810a",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "f6aa521a7ee0910acf5eef1f06f6f187",
-            "id": "unit",
-            "role": "method"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "run.sh",
-            "role": "runner"
-          },
-          {
-            "digest": "7285bd05ecf94b7dbeb1ffaa86ef7491",
-            "id": "tests/buy.rs",
-            "role": "test"
-          }
-        ],
         "ledger": "shop/methods/buy/unit.json"
       }
     ],
@@ -121,6 +125,53 @@
   {
     "about": "The given steps of the parents come first in the meaning of a child, the farthest first, each text with the table written after it.",
     "entries": [
+      {
+        "component": "steps",
+        "fingerprint": "e03fd2c66934857521e12751",
+        "inputs": [
+          {
+            "digest": "13272df63f74b21e3fde26bac1bc64c0",
+            "id": "steps/grand/parent/child[unit]",
+            "role": "check"
+          },
+          {
+            "digest": "38ccd4312683fd1907bb75dbcdea823f",
+            "id": "src/a.rs",
+            "role": "implementation"
+          },
+          {
+            "digest": "3be627ce1ff6dc04e4084f3b3cef1c9b",
+            "id": "steps/grand",
+            "role": "meaning"
+          },
+          {
+            "digest": "c50d29cd628b116845a71e9f462a2499",
+            "id": "steps/grand/parent",
+            "role": "meaning"
+          },
+          {
+            "digest": "e6149a018abdbeb3e5aed4537ce47ecf",
+            "id": "steps/grand/parent/child",
+            "role": "meaning"
+          },
+          {
+            "digest": "c28eaad68ab2decf1ddda8213b73a011",
+            "id": "unit",
+            "role": "method"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "run.sh",
+            "role": "runner"
+          },
+          {
+            "digest": "6ba57114972690fba7c3b1785013e464",
+            "id": "tests/child.rs",
+            "role": "test"
+          }
+        ],
+        "ledger": "_components-2/74.txt"
+      },
       {
         "fingerprint": "eb6c546cc04a05d199e5e84a8acdb774",
         "inputs": [
@@ -152,36 +203,19 @@
           }
         ],
         "ledger": "steps/composition/grand/parent.json"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "eb6c546cc04a05d199e5e84a8acdb774",
+        "ledger": "steps/composition/grand.json"
+      },
+      {
+        "fingerprint": "1a536c85a09a2a0885b65b78f3782477",
+        "ledger": "steps/composition/grand/parent.json"
       },
       {
         "fingerprint": "487805f38efd56db7d0aa11378e1d029",
-        "inputs": [
-          {
-            "digest": "38ccd4312683fd1907bb75dbcdea823f",
-            "id": "src/a.rs",
-            "role": "implementation"
-          },
-          {
-            "digest": "e6149a018abdbeb3e5aed4537ce47ecf",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "c28eaad68ab2decf1ddda8213b73a011",
-            "id": "unit",
-            "role": "method"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "run.sh",
-            "role": "runner"
-          },
-          {
-            "digest": "6ba57114972690fba7c3b1785013e464",
-            "id": "tests/child.rs",
-            "role": "test"
-          }
-        ],
         "ledger": "steps/methods/grand/parent/child/unit.json"
       }
     ],
@@ -198,8 +232,14 @@
     "about": "Decisions a rule rests on, assets it must match, implementation marks, exempt samples, and a runner that names inputs and selectors.",
     "entries": [
       {
-        "fingerprint": "c2a40d4c9f5d93a0261653ac7fd5bd7b",
+        "component": "design",
+        "fingerprint": "174cd4d5e286ea384a0bec8e",
         "inputs": [
+          {
+            "digest": "131a762faccf7251eb19884f8cd76655",
+            "id": "design/logo[unit]",
+            "role": "check"
+          },
           {
             "digest": "20248d76e2f07f0750a14179e486dd88",
             "id": "src/logo.rs",
@@ -207,7 +247,7 @@
           },
           {
             "digest": "323d19607881ae9cfb626f634a542241",
-            "id": "rule",
+            "id": "design/logo",
             "role": "meaning"
           },
           {
@@ -241,6 +281,12 @@
             "role": "test"
           }
         ],
+        "ledger": "_components-2/b2.txt"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "c2a40d4c9f5d93a0261653ac7fd5bd7b",
         "ledger": "design/methods/logo/unit.json"
       }
     ],
@@ -269,12 +315,18 @@
     "about": "A component rests on another only through its boundaries and their contract files; the other's code does not count.",
     "entries": [
       {
-        "fingerprint": "416e8b8cef3bcf10d4ca1219c452b8a5",
+        "component": "app",
+        "fingerprint": "5aff67e1c6bca81bf2bc4e7a",
         "inputs": [
           {
             "digest": "8603b71a692a12eac61e8f048ee06d87",
             "id": "lib/answer",
             "role": "boundary"
+          },
+          {
+            "digest": "09da01152d78ed8b0e397cde38b92409",
+            "id": "app/use[unit]",
+            "role": "check"
           },
           {
             "digest": "dfba4164ae9bfd70d655a73ac14febd3",
@@ -288,7 +340,7 @@
           },
           {
             "digest": "b78acb7c6daf1f4b2b94de4d856bdb18",
-            "id": "rule",
+            "id": "app/use",
             "role": "meaning"
           },
           {
@@ -307,6 +359,12 @@
             "role": "test"
           }
         ],
+        "ledger": "_components-2/84.txt"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "416e8b8cef3bcf10d4ca1219c452b8a5",
         "ledger": "app/methods/use/unit.json"
       }
     ],
@@ -392,8 +450,24 @@
     "about": "An event rests on its transitions, guards included, and the methods its machine lists; a machine with two events has two checks.",
     "entries": [
       {
-        "fingerprint": "d85d253537bdf4f1ad164c6380907dbd",
+        "component": "door",
+        "fingerprint": "0b2a537469cfc9b2bf705eb9",
         "inputs": [
+          {
+            "digest": "0d118812210c83809e280df35f06be4a",
+            "id": "door/Door/close[unit]",
+            "role": "check"
+          },
+          {
+            "digest": "9d42f58b6e7ad32cb9e0a7d6cad10b1f",
+            "id": "door/Door/lock[unit]",
+            "role": "check"
+          },
+          {
+            "digest": "0618c0929ee3c2ba489dcdaa33ba10fe",
+            "id": "door/Door/open[unit]",
+            "role": "check"
+          },
           {
             "digest": "73525313253239d19dc8246c33ba5a28",
             "id": "src/door.rs",
@@ -401,7 +475,17 @@
           },
           {
             "digest": "b78fdf370439c459eb877c48b7c01127",
-            "id": "rule",
+            "id": "door/Door/close",
+            "role": "meaning"
+          },
+          {
+            "digest": "3c61b4760ecc2903b0afb087af5a4830",
+            "id": "door/Door/lock",
+            "role": "meaning"
+          },
+          {
+            "digest": "7bbc3023d13a8d9b5460e12a2324df71",
+            "id": "door/Door/open",
             "role": "meaning"
           },
           {
@@ -420,68 +504,20 @@
             "role": "test"
           }
         ],
+        "ledger": "_components-2/53.txt"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "d85d253537bdf4f1ad164c6380907dbd",
         "ledger": "door/methods/Door/close/unit.json"
       },
       {
         "fingerprint": "5eac7af4aa85e74a3f766661fa282bf0",
-        "inputs": [
-          {
-            "digest": "73525313253239d19dc8246c33ba5a28",
-            "id": "src/door.rs",
-            "role": "implementation"
-          },
-          {
-            "digest": "3c61b4760ecc2903b0afb087af5a4830",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "c28eaad68ab2decf1ddda8213b73a011",
-            "id": "unit",
-            "role": "method"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "run.sh",
-            "role": "runner"
-          },
-          {
-            "digest": "b01a109697ec1bc3e6788f33938b8014",
-            "id": "tests/door.rs",
-            "role": "test"
-          }
-        ],
         "ledger": "door/methods/Door/lock/unit.json"
       },
       {
         "fingerprint": "8297ad6c96068c51d68c17bd20a24ee6",
-        "inputs": [
-          {
-            "digest": "73525313253239d19dc8246c33ba5a28",
-            "id": "src/door.rs",
-            "role": "implementation"
-          },
-          {
-            "digest": "7bbc3023d13a8d9b5460e12a2324df71",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "c28eaad68ab2decf1ddda8213b73a011",
-            "id": "unit",
-            "role": "method"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "run.sh",
-            "role": "runner"
-          },
-          {
-            "digest": "b01a109697ec1bc3e6788f33938b8014",
-            "id": "tests/door.rs",
-            "role": "test"
-          }
-        ],
         "ledger": "door/methods/Door/open/unit.json"
       }
     ],
@@ -499,69 +535,24 @@
     "about": "A method of an installed package: its files are the roles `package`, the files its selectors match are `selector`, and a file that no mark claims and no selector matches (`docs/readme.md`, `lib/free.rs`) is in no entry; the selection of the adequate review is H(J([uses, run, config])) and the config of the method is {\"uses\": ..., \"config\": the runner's settings sent to the extension}.",
     "entries": [
       {
-        "fingerprint": "df729702799237cc107c70a2f6ec2e79",
+        "component": "app",
+        "fingerprint": "72d0ffad4430dc8572a398ac",
         "inputs": [
+          {
+            "digest": "314734198075c41a14619b971cedccdd",
+            "id": "app/second[unit]",
+            "role": "check"
+          },
+          {
+            "digest": "fb2c3c523083050b3619b16829a0a2be",
+            "id": "app/works[unit]",
+            "role": "check"
+          },
           {
             "digest": "e9aa2dfa20d2a7622354ec89715f85db",
             "id": "lib/second.rs",
             "role": "implementation"
           },
-          {
-            "digest": "38ccd4312683fd1907bb75dbcdea823f",
-            "id": "src/app/a.rs",
-            "role": "implementation"
-          },
-          {
-            "digest": "1a8c8cb6f0a4ec910fabf2543a2a8ae0",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "a7a1cff9f3de236664662aabe67a600f",
-            "id": "unit",
-            "role": "method"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/evidence",
-            "role": "package"
-          },
-          {
-            "digest": "c01cad7b3aaaac4c5a8bbc9e7c02e007",
-            "id": "extensions/pk/extension.json",
-            "role": "package"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/resolve",
-            "role": "package"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/run",
-            "role": "package"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "extensions/pk/run",
-            "role": "runner"
-          },
-          {
-            "digest": "a9590b75530a24ee59decf54302b096a",
-            "id": "checks/sel.rs",
-            "role": "selector"
-          },
-          {
-            "digest": "a25e1f5dcbbbac7557915514e71157a7",
-            "id": "tests/app.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "app/methods/second/unit.json"
-      },
-      {
-        "fingerprint": "023dc98c234037719d11e7b9ec489873",
-        "inputs": [
           {
             "digest": "9d236d2b892ababae57721e485deb79f",
             "id": "lib/works.rs",
@@ -573,8 +564,13 @@
             "role": "implementation"
           },
           {
+            "digest": "1a8c8cb6f0a4ec910fabf2543a2a8ae0",
+            "id": "app/second",
+            "role": "meaning"
+          },
+          {
             "digest": "612260a3310097199c544e6a6b92fcaa",
-            "id": "rule",
+            "id": "app/works",
             "role": "meaning"
           },
           {
@@ -618,6 +614,16 @@
             "role": "test"
           }
         ],
+        "ledger": "_components-2/84.txt"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "df729702799237cc107c70a2f6ec2e79",
+        "ledger": "app/methods/second/unit.json"
+      },
+      {
+        "fingerprint": "023dc98c234037719d11e7b9ec489873",
         "ledger": "app/methods/works/unit.json"
       }
     ],
@@ -644,12 +650,18 @@
     "about": "A component rests on another only through its boundaries and their contract files: the contract is a `contract` input and the other component's code never counts.",
     "entries": [
       {
-        "fingerprint": "416e8b8cef3bcf10d4ca1219c452b8a5",
+        "component": "app",
+        "fingerprint": "5aff67e1c6bca81bf2bc4e7a",
         "inputs": [
           {
             "digest": "8603b71a692a12eac61e8f048ee06d87",
             "id": "lib/answer",
             "role": "boundary"
+          },
+          {
+            "digest": "09da01152d78ed8b0e397cde38b92409",
+            "id": "app/use[unit]",
+            "role": "check"
           },
           {
             "digest": "dfba4164ae9bfd70d655a73ac14febd3",
@@ -663,7 +675,7 @@
           },
           {
             "digest": "b78acb7c6daf1f4b2b94de4d856bdb18",
-            "id": "rule",
+            "id": "app/use",
             "role": "meaning"
           },
           {
@@ -682,6 +694,12 @@
             "role": "test"
           }
         ],
+        "ledger": "_components-2/84.txt"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "416e8b8cef3bcf10d4ca1219c452b8a5",
         "ledger": "app/methods/use/unit.json"
       }
     ],
@@ -704,32 +722,27 @@
     "about": "A reference `[[…]]` is written `[[]]` in every text of the meaning of a rule: its own properties and the `given` steps of its parents, so renaming the rule a text names reopens nothing.",
     "entries": [
       {
-        "fingerprint": "c8f3b3fc2bfba04bbee1b58c5f1b298a",
+        "component": "refs",
+        "fingerprint": "d8005f5fd9c613a44471a70e",
         "inputs": [
           {
-            "digest": "3158b800b61b0452bb5ce8cd561de6b6c8f213d5c15eef241c668fdd58349dcf",
-            "id": "refs/parent/child",
-            "role": "child"
+            "digest": "dd949ef1b425056eb116bc5680170565",
+            "id": "refs/parent/child[unit]",
+            "role": "check"
           },
-          {
-            "digest": "98894496f5efa4f704d38dcd6c18c20be2320a246a4bb6aa63ddd28f656ce0f7",
-            "id": "rule",
-            "role": "parent"
-          }
-        ],
-        "ledger": "refs/composition/parent.json"
-      },
-      {
-        "fingerprint": "399962a39318d6ff905dfa228ec8999d",
-        "inputs": [
           {
             "digest": "38ccd4312683fd1907bb75dbcdea823f",
             "id": "src/a.rs",
             "role": "implementation"
           },
           {
+            "digest": "8337b4b9d5b514a9e37659c0e36995ca",
+            "id": "refs/parent",
+            "role": "meaning"
+          },
+          {
             "digest": "0c577b7987db7aa0930a02d06e1c8ac5",
-            "id": "rule",
+            "id": "refs/parent/child",
             "role": "meaning"
           },
           {
@@ -748,6 +761,32 @@
             "role": "test"
           }
         ],
+        "ledger": "_components-2/ca.txt"
+      },
+      {
+        "fingerprint": "c8f3b3fc2bfba04bbee1b58c5f1b298a",
+        "inputs": [
+          {
+            "digest": "3158b800b61b0452bb5ce8cd561de6b6c8f213d5c15eef241c668fdd58349dcf",
+            "id": "refs/parent/child",
+            "role": "child"
+          },
+          {
+            "digest": "98894496f5efa4f704d38dcd6c18c20be2320a246a4bb6aa63ddd28f656ce0f7",
+            "id": "rule",
+            "role": "parent"
+          }
+        ],
+        "ledger": "refs/composition/parent.json"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "c8f3b3fc2bfba04bbee1b58c5f1b298a",
+        "ledger": "refs/composition/parent.json"
+      },
+      {
+        "fingerprint": "399962a39318d6ff905dfa228ec8999d",
         "ledger": "refs/methods/parent/child/unit.json"
       }
     ],
@@ -764,8 +803,14 @@
     "about": "A test file rests as a whole, `test` in the adequate review; a file the selectors match that marks nothing is `selection-file`, hashed as it is even with a NUL byte.",
     "entries": [
       {
-        "fingerprint": "5ea6d41232a65fbb1a7790ac7b41dd6d",
+        "component": "whole",
+        "fingerprint": "07f7d4826af6aafe9cbb0b37",
         "inputs": [
+          {
+            "digest": "1b7946cf66b0cb072b3fb650479568f6",
+            "id": "whole/whole[unit]",
+            "role": "check"
+          },
           {
             "digest": "38ccd4312683fd1907bb75dbcdea823f",
             "id": "src/a.rs",
@@ -773,7 +818,7 @@
           },
           {
             "digest": "bcc84daa8b8418bf8c5740b6ab62fe29",
-            "id": "rule",
+            "id": "whole/whole",
             "role": "meaning"
           },
           {
@@ -797,6 +842,12 @@
             "role": "test"
           }
         ],
+        "ledger": "_components-2/c3.txt"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "5ea6d41232a65fbb1a7790ac7b41dd6d",
         "ledger": "whole/methods/whole/unit.json"
       }
     ],
@@ -814,8 +865,19 @@
     "about": "One `implement\u0073:` mark may name several references; the digest of the file leaves all of them out together, whatever the white space between them.",
     "entries": [
       {
-        "fingerprint": "c0da4ccc2329b98308575f9d4bf5ff9e",
+        "component": "impl",
+        "fingerprint": "21dc84241937813e4857cac9",
         "inputs": [
+          {
+            "digest": "0c5773ca57b6659d8ef49c54da9ef659",
+            "id": "impl/one[unit]",
+            "role": "check"
+          },
+          {
+            "digest": "936df7ef847a0416e8201939ac294eaa",
+            "id": "impl/two[unit]",
+            "role": "check"
+          },
           {
             "digest": "1918c96aa55772b22222433e0eb7c84b",
             "id": "src/x.rs",
@@ -828,38 +890,12 @@
           },
           {
             "digest": "89275c2fda6e8f4f07e36ec9a7f46ffc",
-            "id": "rule",
+            "id": "impl/one",
             "role": "meaning"
           },
           {
-            "digest": "c28eaad68ab2decf1ddda8213b73a011",
-            "id": "unit",
-            "role": "method"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "run.sh",
-            "role": "runner"
-          },
-          {
-            "digest": "686403937559f04228296278d2a3e44f",
-            "id": "tests/t.rs",
-            "role": "test"
-          }
-        ],
-        "ledger": "impl/methods/one/unit.json"
-      },
-      {
-        "fingerprint": "8d6adec4c1f8ef1b767ec4121d685c26",
-        "inputs": [
-          {
-            "digest": "1918c96aa55772b22222433e0eb7c84b",
-            "id": "src/x.rs",
-            "role": "implementation"
-          },
-          {
             "digest": "f07a30bd7d1b102f26d3187a5c3bb24e",
-            "id": "rule",
+            "id": "impl/two",
             "role": "meaning"
           },
           {
@@ -876,8 +912,23 @@
             "digest": "71040b72c1cd7062bec8cfb93c40ab9c",
             "id": "src/y.rs",
             "role": "test"
+          },
+          {
+            "digest": "686403937559f04228296278d2a3e44f",
+            "id": "tests/t.rs",
+            "role": "test"
           }
         ],
+        "ledger": "_components-2/6e.txt"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "c0da4ccc2329b98308575f9d4bf5ff9e",
+        "ledger": "impl/methods/one/unit.json"
+      },
+      {
+        "fingerprint": "8d6adec4c1f8ef1b767ec4121d685c26",
         "ledger": "impl/methods/two/unit.json"
       }
     ],
@@ -895,8 +946,14 @@
     "about": "The config of a method is every setting of its runner as written, `inputs`, `selectors`, `timeout` and `hang` included; the selection of the adequate review leaves those four out, so a change of a timeout reopens the check and not the review.",
     "entries": [
       {
-        "fingerprint": "31738c6f4eb6ccbd9612d871b9b7bfd8",
+        "component": "settings",
+        "fingerprint": "1795b992f44ce42afa505e70",
         "inputs": [
+          {
+            "digest": "f221f265a79966e535c66885f349072b",
+            "id": "settings/settings[unit]",
+            "role": "check"
+          },
           {
             "digest": "38ccd4312683fd1907bb75dbcdea823f",
             "id": "src/a.rs",
@@ -904,7 +961,7 @@
           },
           {
             "digest": "d9d9e3ba14bb2df08aff3760c8cde7ba",
-            "id": "rule",
+            "id": "settings/settings",
             "role": "meaning"
           },
           {
@@ -933,6 +990,12 @@
             "role": "test"
           }
         ],
+        "ledger": "_components-2/25.txt"
+      }
+    ],
+    "format1": [
+      {
+        "fingerprint": "31738c6f4eb6ccbd9612d871b9b7bfd8",
         "ledger": "settings/methods/settings/unit.json"
       }
     ],
@@ -950,6 +1013,48 @@
   {
     "about": "A convention that applies to a decision, checked by its method on the one rule that rests on it: the decision and the rule it is on count beside the rule's tests and code; the rule counts by its meaning, not its reference.",
     "entries": [
+      {
+        "component": "shop",
+        "fingerprint": "bdb8c7e7a3e932eaea59cfd8",
+        "inputs": [
+          {
+            "digest": "6e381c12074c51c6a7c61813bd57fdac",
+            "id": "shop/hold[unit]",
+            "role": "check"
+          },
+          {
+            "digest": "661a3827dc85b136dd628e41845a376e",
+            "id": "src/hold.rs",
+            "role": "implementation"
+          },
+          {
+            "digest": "0600fe0f86f16cb13fb556bf2d560538",
+            "id": "shop/hold",
+            "role": "meaning"
+          },
+          {
+            "digest": "82fda4a9b64e765bc196779b0f50ebc1",
+            "id": "shop/tests-give-the-time",
+            "role": "meaning"
+          },
+          {
+            "digest": "c28eaad68ab2decf1ddda8213b73a011",
+            "id": "unit",
+            "role": "method"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "run.sh",
+            "role": "runner"
+          },
+          {
+            "digest": "8f5c097c215df4516d1d7f7afd6a668f",
+            "id": "tests/hold.rs",
+            "role": "test"
+          }
+        ],
+        "ledger": "_components-2/84.txt"
+      },
       {
         "fingerprint": "c1cb7495ecd070dc14be82bc15c66b99",
         "inputs": [
@@ -990,10 +1095,36 @@
           }
         ],
         "ledger": "shop/conventions/tests-give-the-time/lint/shop/hold.json"
-      },
+      }
+    ],
+    "format1": [
       {
         "fingerprint": "be8414c625e7610ae94ee3e46346453f",
+        "ledger": "shop/methods/hold/unit.json"
+      }
+    ],
+    "name": "convention",
+    "project": {
+      "run.sh": "#!/bin/sh\n",
+      "specs/probata.toml": "[method.unit]\n\n[method.lint]\n\n[runner.unit]\npath = \"run.sh\"\n\n[runner.lint]\npath = \"run.sh\"\n",
+      "specs/shop/adr/hold-payments.md": "---\ntitle: Hold the payment\n---\nBuyers pay a stranger only when someone else holds the money.\n",
+      "specs/shop/shop.feature": "Feature: Shop\n\n  @unit\n  Scenario: Hold\n    Rests on: hold-payments\n    When a buyer pays\n    Then the payment is held until the buyer confirms\n\n  @lint\n  Scenario: Tests give the time\n    Applies to: hold-payments\n    When a test proves a rule that rests on holding payments\n    Then it gives the time and never reads the clock\n",
+      "src/hold.rs": "// implement\u0073: shop/hold\nfn hold() {}\n",
+      "tests/hold.rs": "// spe\u0063: shop/hold [unit]\n#[test]\nfn holds() {}\n"
+    }
+  },
+  {
+    "about": "A convention judged by an agent on the one rule that rests on its decision: the judgment reads the rule's tests and code, and rests on them with the decision, the rule by its meaning and the convention's criteria.",
+    "entries": [
+      {
+        "component": "shop",
+        "fingerprint": "f293d9cae28b10519e6d0360",
         "inputs": [
+          {
+            "digest": "6e381c12074c51c6a7c61813bd57fdac",
+            "id": "shop/hold[unit]",
+            "role": "check"
+          },
           {
             "digest": "661a3827dc85b136dd628e41845a376e",
             "id": "src/hold.rs",
@@ -1001,7 +1132,12 @@
           },
           {
             "digest": "0600fe0f86f16cb13fb556bf2d560538",
-            "id": "rule",
+            "id": "shop/hold",
+            "role": "meaning"
+          },
+          {
+            "digest": "685c29a699eddcc2e715e2ceec720c6d",
+            "id": "shop/tests-give-the-time",
             "role": "meaning"
           },
           {
@@ -1020,22 +1156,8 @@
             "role": "test"
           }
         ],
-        "ledger": "shop/methods/hold/unit.json"
-      }
-    ],
-    "name": "convention",
-    "project": {
-      "run.sh": "#!/bin/sh\n",
-      "specs/probata.toml": "[method.unit]\n\n[method.lint]\n\n[runner.unit]\npath = \"run.sh\"\n\n[runner.lint]\npath = \"run.sh\"\n",
-      "specs/shop/adr/hold-payments.md": "---\ntitle: Hold the payment\n---\nBuyers pay a stranger only when someone else holds the money.\n",
-      "specs/shop/shop.feature": "Feature: Shop\n\n  @unit\n  Scenario: Hold\n    Rests on: hold-payments\n    When a buyer pays\n    Then the payment is held until the buyer confirms\n\n  @lint\n  Scenario: Tests give the time\n    Applies to: hold-payments\n    When a test proves a rule that rests on holding payments\n    Then it gives the time and never reads the clock\n",
-      "src/hold.rs": "// implement\u0073: shop/hold\nfn hold() {}\n",
-      "tests/hold.rs": "// spe\u0063: shop/hold [unit]\n#[test]\nfn holds() {}\n"
-    }
-  },
-  {
-    "about": "A convention judged by an agent on the one rule that rests on its decision: the judgment reads the rule's tests and code, and rests on them with the decision, the rule by its meaning and the convention's criteria.",
-    "entries": [
+        "ledger": "_components-2/84.txt"
+      },
       {
         "fingerprint": "570e6c91e02e927915f4a95083045598",
         "inputs": [
@@ -1076,36 +1198,11 @@
           }
         ],
         "ledger": "shop/conventions/tests-give-the-time/review/shop/hold.json"
-      },
+      }
+    ],
+    "format1": [
       {
         "fingerprint": "be8414c625e7610ae94ee3e46346453f",
-        "inputs": [
-          {
-            "digest": "661a3827dc85b136dd628e41845a376e",
-            "id": "src/hold.rs",
-            "role": "implementation"
-          },
-          {
-            "digest": "0600fe0f86f16cb13fb556bf2d560538",
-            "id": "rule",
-            "role": "meaning"
-          },
-          {
-            "digest": "c28eaad68ab2decf1ddda8213b73a011",
-            "id": "unit",
-            "role": "method"
-          },
-          {
-            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
-            "id": "run.sh",
-            "role": "runner"
-          },
-          {
-            "digest": "8f5c097c215df4516d1d7f7afd6a668f",
-            "id": "tests/hold.rs",
-            "role": "test"
-          }
-        ],
         "ledger": "shop/methods/hold/unit.json"
       }
     ],
@@ -1197,6 +1294,123 @@
       "docs/design.md": "# Design\n\n## States\n<!-- implement\u0073: sections/open -->\nStates.\n\n## Costs\nCosts.\n",
       "specs/probata.toml": "[method.review]\njudged = \"agent\"\n",
       "specs/sections.feature": "Feature: Sections\n\n  @review\n  Scenario: Open\n    Criteria: Reads the states\n    When A caller asks\n    Then Nothing is allowed\n"
+    }
+  },
+  {
+    "about": "The review of a parent rests on the state of each component its own depends on, without the contracts that one depends on; the tests of the component do not.",
+    "entries": [
+      {
+        "component": "pay",
+        "fingerprint": "a6d935dc52251b1fa312fa9d",
+        "inputs": [
+          {
+            "digest": "c235dc851767da584e15cc8450ff43fd",
+            "id": "pay/charge[unit]",
+            "role": "check"
+          },
+          {
+            "digest": "1da32134f4927e28201e5235b6186e36",
+            "id": "src/charge.rs",
+            "role": "implementation"
+          },
+          {
+            "digest": "f60c8a7700e6069a597040d58a252657",
+            "id": "pay/charge",
+            "role": "meaning"
+          },
+          {
+            "digest": "c28eaad68ab2decf1ddda8213b73a011",
+            "id": "unit",
+            "role": "method"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "run.sh",
+            "role": "runner"
+          },
+          {
+            "digest": "e2d3d76753920c0e4fb4948342badd3e",
+            "id": "tests/charge.rs",
+            "role": "test"
+          }
+        ],
+        "ledger": "_components-2/2a.txt"
+      },
+      {
+        "component": "shop",
+        "fingerprint": "36f1d52e9fbfe4c3c06a1640",
+        "inputs": [
+          {
+            "digest": "7273415be5ea4e3c0f4d6b80270fbf79",
+            "id": "shop/checkout/receipt[unit]",
+            "role": "check"
+          },
+          {
+            "digest": "4a62acdd5d43d9c9ff49d427adc94b38",
+            "id": "src/receipt.rs",
+            "role": "implementation"
+          },
+          {
+            "digest": "95e6fd67a31cb7c6f0c13a6804c921a1",
+            "id": "shop/checkout",
+            "role": "meaning"
+          },
+          {
+            "digest": "2b2b5381196acccf5cfe6cb8568c4c98",
+            "id": "shop/checkout/receipt",
+            "role": "meaning"
+          },
+          {
+            "digest": "c28eaad68ab2decf1ddda8213b73a011",
+            "id": "unit",
+            "role": "method"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "run.sh",
+            "role": "runner"
+          },
+          {
+            "digest": "1e094325bd522f005d7374dafbb3a000",
+            "id": "tests/receipt.rs",
+            "role": "test"
+          }
+        ],
+        "ledger": "_components-2/84.txt"
+      },
+      {
+        "fingerprint": "299c3f57492f6954051c26a555e7c00e",
+        "inputs": [
+          {
+            "digest": "4e848fbe2b976c3bdec9180679ecb8e8646c94636dc57150d2d148021e825367",
+            "id": "shop/checkout/receipt",
+            "role": "child"
+          },
+          {
+            "digest": "a6d935dc52251b1fa312fa9d",
+            "id": "pay",
+            "role": "dependency"
+          },
+          {
+            "digest": "e96ef87427b956afef8d207dd60fa95d52940a5097cce3512859dc697d5ba8da",
+            "id": "rule",
+            "role": "parent"
+          }
+        ],
+        "ledger": "shop/composition/checkout.json"
+      }
+    ],
+    "name": "review-dependencies",
+    "project": {
+      "run.sh": "#!/bin/sh\n",
+      "specs/pay.feature": "Feature: Pay\n\n  @unit\n  Scenario: Charge\n    When A card pays\n    Then It is charged once\n",
+      "specs/probata.toml": "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n",
+      "specs/shop.feature": "Feature: Shop\n\n  Rule: Checkout\n\n    @unit\n    Scenario: Receipt\n      When An order is placed\n      Then A receipt is sent\n",
+      "specs/shop.toml": "depends = [\"pay\"]\n",
+      "src/charge.rs": "// implement\u0073: pay/charge\nfn charge() {}\n",
+      "src/receipt.rs": "// implement\u0073: shop\nfn receipt() {}\n",
+      "tests/charge.rs": "// spe\u0063: pay/charge [unit]\nfn charges() {}\n",
+      "tests/receipt.rs": "// spe\u0063: shop/checkout/receipt [unit]\nfn sends() {}\n"
     }
   }
 ]

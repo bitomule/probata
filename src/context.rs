@@ -124,16 +124,18 @@ fn state_word(s: State) -> &'static str {
     }
 }
 
-/// What a change to `given` reopens: every method run whose fingerprint hashes one of them. Only the components in `scope` are asked about (`None`: every one, the
-/// reference computation), and the units whose runner or its inputs changed.
+/// What a change to `given` reopens: every method run whose fingerprint hashes one of them, so
+/// every test of a component one of them is part of. Only the components in `scope` are asked about
+/// (`None`: every one, the reference computation), and those whose runner or its inputs changed.
 fn reopens(cx: &Context, given: &BTreeSet<String>, scope: Option<&BTreeSet<String>>) -> Result<Vec<Reopen>, String> {
     let hit = |seen: &BTreeSet<String>| -> Vec<String> { seen.iter().filter(|s| given.contains(crate::sections::split(s).0)).cloned().collect() };
     let asked = |c: &Component| scope.is_none_or(|s| s.contains(&c.id));
     let mut out = vec![];
     let affected = crate::methods::affected_runners(cx.model, given)?;
+    let run_by_affected = |c: &Component| verify::units_of(c).iter().filter_map(|r| cx.method_links.get(r)).any(|links| links.keys().any(|method| affected.contains(method)));
+    let rests: BTreeSet<&str> = cx.model.components.values().filter(|c| asked(c) || run_by_affected(c)).map(|c| c.id.as_str()).collect();
     for (c, reference) in verify::units(cx.model) {
-        let Some(links) = cx.method_links.get(&reference) else { continue };
-        if !asked(c) && !links.keys().any(|method| affected.contains(method)) {
+        if !rests.contains(c.id.as_str()) || !cx.method_links.contains_key(&reference) {
             continue;
         }
         let evaluation = match (verify::find_rule(cx.model, &reference), verify::find_event(cx.model, &reference)) {
@@ -646,18 +648,11 @@ mod tests {
         c["rules"].as_array().unwrap().iter().map(|r| r["ref"].as_str().unwrap().to_string()).collect()
     }
 
-    /// Records a pass of every check of `reference` at `fingerprint`, or at its current one.
-    fn pass(model: &Model, root: &Path, reference: &str, fingerprint: Option<&str>) {
+    /// Records a pass of every check of `reference`.
+    fn pass(model: &Model, root: &Path, reference: &str) {
         let cx = verify::context(model, root).unwrap();
-        let (c, r) = reference.split_once('/').unwrap();
-        let comp = &model.components[c];
-        let rule = comp.rules.iter().find(|x| x.id == r).unwrap();
-        for (path, fp) in crate::methods::evaluate(&cx, comp, rule).unwrap().fingerprints() {
-            let mut e = crate::ledger::read_judged(path).unwrap();
-            let fp = fingerprint.unwrap_or(fp).to_string();
-            crate::ledger::add_judgement(&mut e, crate::ledger::Judgement { fingerprint: fp, verdict: "met".into(), evidence: vec![], inputs: vec![], model: None });
-            crate::ledger::write_entry(path, &e).unwrap();
-        }
+        let (c, _) = reference.split_once('/').unwrap();
+        verify::evaluation(&cx, &model.components[c], reference).unwrap().unwrap().pass(&cx);
     }
 
     #[test]
@@ -677,7 +672,7 @@ mod tests {
         assert_eq!(shop["decisions"], json!([{ "ref": "shop/hold-payments", "status": "accepted", "title": "Hold the payment until the buyer confirms" }]));
         // The components it depends on, by their rule titles only.
         assert_eq!(shop["depends_on"], json!([{ "component": "pay", "rules": [{ "ref": "pay/charge-the-card-once", "title": "Charge the card once" }] }]));
-        // The run of `hold` hashes the component's code: it reopens, and nothing else does.
+        // The run of `hold` hashes the component's code: it reopens.
         assert_eq!(
             shop["reopens"],
             json!([{ "kind": "run", "subject": "shop/hold[unit]", "rules": ["shop/hold"], "state": "not-verified", "because": ["src/hold.rs"] }])
@@ -703,11 +698,11 @@ mod tests {
         assert_eq!(shop["complete"], json!(false));
         assert_eq!(rule_refs(shop), ["shop/hold", "shop/refund"]);
         let kinds: Vec<(String, Value)> = shop["reopens"].as_array().unwrap().iter().map(|r| (r["kind"].as_str().unwrap().to_string(), r["because"].clone())).collect();
-        assert_eq!(kinds, [("run".to_string(), json!(["tests/hold_test.rs"]))]);
-        // A file implementing a rule alone: just that rule; no test cites `refund`.
+        assert_eq!(kinds, [("run".to_string(), json!(["app/routes.rs", "tests/hold_test.rs"]))]);
+        // A file implementing one rule is part of its component: the test of another rule runs again.
         let v = run(&root, paths(&["app/routes.rs"]));
-        assert_eq!(rule_refs(comp(&v, "shop")), ["shop/refund"]);
-        assert_eq!(comp(&v, "shop")["reopens"], json!([]));
+        assert_eq!(rule_refs(comp(&v, "shop")), ["shop/hold", "shop/refund"]);
+        assert_eq!(comp(&v, "shop")["reopens"][0]["subject"], json!("shop/hold[unit]"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -715,7 +710,7 @@ mod tests {
     fn a_folder_a_spec_file_and_a_passed_run_going_stale() {
         let root = repo("folder");
         let (model, _) = specs(&root);
-        pass(&model, &root, "shop/hold", None);
+        pass(&model, &root, "shop/hold");
         let v = run(&root, paths(&[&relative_to_root(&root, "src")]));
         assert_eq!(v["scope"]["files"], json!(["src/gen/api.rs", "src/hold.rs"]));
         assert_eq!(comp(&v, "shop")["reopens"][0]["state"], json!("passed"));
@@ -859,8 +854,9 @@ mod tests {
         std::fs::write(root.join("tools/unit"), "#!/bin/sh\n").unwrap();
         verify::tests::stage(&root, &["add", "-A"]);
         let ws = verify::tests::monorepo_model(&root);
-        pass(&ws.model, &root, "shop/hold", None);
-        pass(&ws.model, &root, "shop/refund", Some("an-older-fingerprint"));
+        pass(&ws.model, &root, "pay/charge");
+        std::fs::write(root.join("tests/tight_test.rs"), concat!("//", "spec:pay/charge [unit]\nfn changed() {}\n")).unwrap();
+        pass(&ws.model, &root, "shop/hold");
         let (scoped, full) = (verify::context(&ws.model, &root).unwrap(), verify::context_from_report(&ws.model, &root).unwrap());
         scoped.memoize_hashes();
         full.memoize_hashes();
@@ -880,7 +876,7 @@ mod tests {
             .flat_map(|c| c["reopens"].as_array().unwrap().iter().map(|r| (r["subject"].as_str().unwrap().to_string(), r["state"].as_str().unwrap().to_string())))
             .collect();
         assert!(runs.contains(&("shop/hold[unit]".into(), "passed".into())), "{runs:?}");
-        assert!(runs.contains(&("shop/refund[unit]".into(), "stale".into())), "{runs:?}");
+        assert!(runs.contains(&("pay/charge[unit]".into(), "stale".into())), "{runs:?}");
         assert!(runs.contains(&("shop/Order/pay[unit]".into(), "not-verified".into())), "{runs:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
