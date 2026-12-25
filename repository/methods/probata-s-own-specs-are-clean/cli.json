@@ -2,7 +2,7 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "bc207f247821cde40931000d2664a193",
+      "fingerprint": "28f70bdf840121b118566b8e5cba37d2",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -44,7 +44,7 @@
         {
           "role": "implementation",
           "id": "docs/library.md#Probata as a library > Operations",
-          "digest": "3f5f21c984e67fb39b867ac2aacff332"
+          "digest": "d89fe3362805aa003fd8108da73bb294"
         },
         {
           "role": "implementation",
@@ -55,6 +55,11 @@
           "role": "implementation",
           "id": "docs/principles.md#What Probata is for > The portability test",
           "digest": "1009ca88231990a9cf3287a69b5bee18"
+        },
+        {
+          "role": "implementation",
+          "id": "docs/release-notes/0.9.0.md",
+          "digest": "44b9c9696fd93c041ac1852942b62ae0"
         },
         {
           "role": "meaning",
@@ -77,6 +82,11 @@
           "digest": "f8912ffe38afe35155a48cf7d17f5deb"
         }
       ]
+    },
+    {
+      "fingerprint": "bc207f247821cde40931000d2664a193",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "2126e2b45e11d1953fa79d9acf81f26b",

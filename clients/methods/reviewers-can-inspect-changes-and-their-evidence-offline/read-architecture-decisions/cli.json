@@ -2,7 +2,7 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "30c6d702385c84b27f3eca00a1d0bd88",
+      "fingerprint": "b8623efff1835decd0dbb42ebe6b8b6c",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -48,8 +48,13 @@
         },
         {
           "role": "implementation",
+          "id": "src/editor.rs",
+          "digest": "e16f2cebed317c760b8e1857b469cec4"
+        },
+        {
+          "role": "implementation",
           "id": "src/lsp.rs",
-          "digest": "7ef0fa4073b8fc1079bba2a1f67a785a"
+          "digest": "6ad49375c64210f276c50dd41ddd799b"
         },
         {
           "role": "meaning",
@@ -72,6 +77,11 @@
           "digest": "319b4437ba8bf88bd03f6f860f333292"
         }
       ]
+    },
+    {
+      "fingerprint": "30c6d702385c84b27f3eca00a1d0bd88",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "b31ac0a2b1efb21ec40d8cd07b091660",
