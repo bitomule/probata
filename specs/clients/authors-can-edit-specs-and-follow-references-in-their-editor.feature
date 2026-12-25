@@ -49,3 +49,8 @@ Feature: Authors can edit specs and follow references in their editor
     Scenario: Complete project methods
       When A developer writes a tag in a project with methods declared in `probata.toml`
       Then Offer the declared methods and resolve a tag to its declaration, even if a rule has the same name. Hovering a tag shows what the method is.
+
+    @unit
+    Scenario: The same help for a program that links the library
+      When A program that uses the library without the `cli` feature asks about a position in a `.feature` file, giving the model it read, the name of the file, the text it holds on screen, and the line and column counted from one in characters, as diagnostics give them
+      Then It gets the completions the language server offers there and, for what is under the position, the same Markdown and the file and line that define it. It answers from that model and text, not from the files on disk. A file that is not a `.feature` gets none.

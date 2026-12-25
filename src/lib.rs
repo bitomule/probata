@@ -11,6 +11,7 @@ pub mod conventions;
 pub mod coverage;
 pub mod folder;
 pub mod diag;
+pub mod editor;
 pub mod process;
 pub mod feature;
 pub mod graph;
