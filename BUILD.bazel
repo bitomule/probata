@@ -96,6 +96,15 @@ sh_test(
     data = [":probata"],
 )
 
+# What branches that passed on their own cross is pending in their merge, and runs there.
+sh_test(
+    name = "merge_with_test",
+    size = "medium",
+    srcs = ["tools/merge_with_test.sh"],
+    args = ["$(rootpath :probata)"],
+    data = [":probata"],
+)
+
 # How many git processes a command starts does not grow with the rules of the project.
 sh_test(
     name = "git_processes_test",

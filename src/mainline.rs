@@ -1,5 +1,5 @@
 // implements: ledger
-//! The state each component has on the default branch: what its files, specs and extensions there give.
+//! A project as a commit holds it, and the state each component has on the default branch: what its files, specs and extensions there give.
 //! A line of the ledger that has no room never loses it (`ledger::lines`). It is worked out only then,
 //! from git and what this clone read before (`survey::commit`), without checking anything out.
 
@@ -20,10 +20,9 @@ impl Drop for Scratch<'_> {
     }
 }
 
-/// The state at `commit` of each of `components` of the project at `root`, none for one that is not
-/// there. `specs` are the paths the specs are read from; without them, a component that is not in the usual
-/// place may be in another, and that is an error. `scratch` is a folder to make and remove.
-pub(crate) fn states(root: &Path, specs: Option<&[PathBuf]>, commit: &str, scratch: &Path, components: &BTreeSet<String>) -> Result<BTreeMap<String, Option<String>>, String> {
+/// What `read` finds in the project at `root` as it is at `commit`, with nothing checked out. `specs` are the
+/// paths the specs are read from, the usual place without them. `scratch` is a folder to make and remove.
+pub(crate) fn at<T>(root: &Path, specs: Option<&[PathBuf]>, commit: &str, scratch: &Path, read: impl for<'a> FnOnce(Context<'a>) -> Result<T, String>) -> Result<T, String> {
     let _scratch = Scratch(scratch);
     let past = Arc::new(survey::commit::at(root, commit, scratch)?);
     let files = &past.survey.files;
@@ -34,13 +33,21 @@ pub(crate) fn states(root: &Path, specs: Option<&[PathBuf]>, commit: &str, scrat
     if let Some(d) = unread.iter().chain(&diags).find(|d| d.severity == Severity::Error) {
         return Err(format!("its specs have an error: {}: {}", d.file, d.message));
     }
-    if let Some(id) = components.iter().find(|id| specs.is_none() && !model.components.contains_key(*id)) {
-        return Err(format!("its specs do not declare `{id}` in the usual place"));
-    }
     let exempt: Vec<_> = model.components.values().flat_map(|c| &c.exempt).collect();
     let marks = past.survey.marks().filter(|(file, _)| !exempt.iter().any(|e| path_matches(&e.path, file)));
     let hashes = past.clone();
     let cx = Context::of_marks(&model, scratch, files.clone(), marks, Arc::new(move |f: &str| hashes.hash(f)))?;
     cx.memoize_hashes();
-    Ok(components.iter().map(|id| (id.clone(), model.components.get(id).map(|c| cx.component_state(c).fp.clone()))).collect())
+    read(cx)
+}
+
+/// The state at `commit` of each of `components` of the project at `root`, none for one that is not
+/// there. Without `specs`, a component that is not in the usual place may be in another, and that is an error.
+pub(crate) fn states(root: &Path, specs: Option<&[PathBuf]>, commit: &str, scratch: &Path, components: &BTreeSet<String>) -> Result<BTreeMap<String, Option<String>>, String> {
+    at(root, specs, commit, scratch, |cx| {
+        if let Some(id) = components.iter().find(|id| specs.is_none() && !cx.model.components.contains_key(*id)) {
+            return Err(format!("its specs do not declare `{id}` in the usual place"));
+        }
+        Ok(components.iter().map(|id| (id.clone(), cx.model.components.get(id).map(|c| cx.component_state(c).fp.clone()))).collect())
+    })
 }

@@ -1129,6 +1129,70 @@ saves `probata validate --all --report probata-ci.json` as an artifact and a dev
 with `probata validate --import probata-ci.json` ([method protocol](method-protocol.md)); the CI
 still writes nothing.
 
+### Before merging
+
+Two pull requests can pass on their own and leave the default branch with checks nobody ran: each
+changed the same component, and no run saw both changes. `validate --merge-with` looks at the merge
+before it happens, and runs only what the two cross:
+
+```sh
+git fetch origin main
+probata validate --merge-with origin/main
+```
+
+`--list` only says what they cross and runs nothing.
+
+| Exit | What the queue does |
+|---|---|
+| 0 | Merges. Nothing is pending in the result. |
+| 1 | Does not merge: a check failed, or something is left that no runner can do, such as a judgment. The author merges the default branch into theirs, runs `probata validate`, makes the judgments and pushes. |
+| 2 | Does not merge: there is a conflict, or the specs of the merge cannot be read. |
+
+The answer holds only while the default branch does not move, so **one job at a time** validates
+and merges. Any queue or CI can run this from a clone with the full history, with the pull
+request's branch in `$branch`:
+
+```sh
+set -eu
+git fetch origin
+git switch --detach origin/main
+change=$(git rev-parse "origin/$branch")
+probata validate --merge-with "$change"
+git merge --no-ff --no-edit "$change"
+git push origin HEAD:main
+```
+
+The push is not forced: if something else moved the branch in between, it is refused, and the job
+starts again. If the queue merges in another way (a squash, the host's own button), it checks first that
+neither branch moved since the validation.
+
+In GitHub Actions, one job at a time is a `concurrency` group:
+
+```yaml
+concurrency:
+  group: merge-into-main
+  queue: max            # jobs wait their turn; without it a new one cancels the one waiting
+permissions:
+  contents: write       # pushes the merge, and the ledger with it
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+```
+
+`git merge` needs a `user.name` and a `user.email` there. A host with its own merge queue (GitHub's
+`merge_group`, for example) already checks out the merged result: there plain `probata validate` does the same.
+
+What the queue runs is shared with everyone if it can write the ledger. With a token that can only
+read (`--no-share`), the merge is just as safe, but its passes stay in the queue's clone and the others
+see those checks as pending on the default branch.
+
+Only what the specs link is looked at: code no component implements, or a dependency no component
+declares, is not. Run the whole test suite in the queue as well.
+
 A project outside git keeps the ledger in the folder `.probata/ledger/`, with the same files.
 
 ## The spec graph

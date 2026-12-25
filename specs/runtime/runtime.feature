@@ -54,3 +54,21 @@ Feature: Runtime
       Given A validated project
       When A worktree is added to the clone and what is left is listed there
       Then It gives what the first one gave without evaluating every check.
+
+  Rule: A merge is validated before it happens
+
+    @cli
+    Scenario: What two branches cross is pending in their merge
+      Given Two branches that each passed on their own
+      When validate --merge-with names one of them from the other
+      Then It lists what is not valid in the merge of the two: the tests of a component both changed, and the reviews that rest on what each one changed. It exits 1 while anything automated is pending or failed, and 0 when nothing is. Listing checks nothing out.
+
+    @cli
+    Scenario: What is pending runs on the merge
+      When validate --merge-with runs what is pending
+      Then The checks run in a temporary checkout of the merge, which is removed at the end whatever they gave, and their passes count once the merge happens. No branch, index or file of the work tree changes, and a change not committed is not part of the merge.
+
+    @cli
+    Scenario: A conflict is an error
+      When The two sides conflict, or the revision does not exist
+      Then It exits 2 and runs nothing. A conflict names the files.
