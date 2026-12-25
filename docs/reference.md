@@ -1338,6 +1338,13 @@ inputs of each last result, which `--why` reads, are in `probata/` in the git fo
 worktree shares, or in `<root>/.probata/runs/local/` outside git. They are never pushed, and
 deleting them loses no pass of the ledger.
 
+**What a clone keeps to go faster.** Also there, in `probata/cache/`: what each file it read holds, by its
+content, and what the last validation of each worktree listed. `validate` does not read again a file git says is as it
+was, and `validate --list` evaluates again only the components a change reaches. Each line, and each list
+as a whole, carries a digest: what is damaged is not used. A change to a spec, to an ignore file or to how a method
+runs validates the whole project. The cache can be deleted at any moment, and its format is not
+one another program can rely on. Outside git there is none.
+
 **Ledgers of earlier versions.** Versions before 0.9 wrote one `methods/…` file for each test. Nothing
 reopens on upgrading: such a pass counts for its test until the component has a line. The next command that
 records results writes the line of each component whose tests all hold, moves each composition review to its new

@@ -76,14 +76,12 @@ pub fn join(base: &str, ours: &str, theirs: &str) -> Result<String, String> {
 }
 
 fn read(store: &Store, component: &str) -> Result<Lines, String> {
-    let key = key(component);
-    let Some(text) = store.read(&key)? else { return Ok(Lines::new()) };
-    parse(&text).map_err(|e| format!("invalid ledger: {}: {e}", store.shown(&key)))
+    Ok((*store.lines(&key(component))?).clone())
 }
 
 /// The states at which every test of `component` passed, newest first.
 pub fn states(store: &Store, component: &str) -> Result<Vec<String>, String> {
-    Ok(read(store, component)?.remove(component).unwrap_or_default())
+    Ok(store.lines(&key(component))?.get(component).cloned().unwrap_or_default())
 }
 
 /// Records that every test of `component` passed at `state`, and returns how many states it holds.

@@ -84,19 +84,36 @@ pub(crate) const MISSING: &str = "missing";
 fn file_hash(root: &Path, f: &str) -> String {
     let (file, section) = crate::sections::split(f);
     let Ok(bytes) = crate::folder::read(root, file) else { return MISSING.into() };
-    let Some(section) = section else { return hash(&without_mark_references(bytes)) };
+    match section {
+        None => content_hash(bytes),
+        Some(section) => section_hash(bytes, section),
+    }
+}
+
+/// The hash of a file's normalized bytes.
+pub(crate) fn content_hash(bytes: Vec<u8>) -> String {
+    hash(&without_mark_references(bytes))
+}
+
+/// The hash of one section of a Markdown file's normalized bytes.
+pub(crate) fn section_hash(bytes: Vec<u8>, section: &str) -> String {
     String::from_utf8(bytes)
         .ok()
         .and_then(|text| crate::sections::body(&text, section))
-        .map_or_else(|| MISSING.into(), |body| hash(&without_mark_references(body.into_bytes())))
+        .map_or_else(|| MISSING.into(), |body| content_hash(body.into_bytes()))
+}
+
+/// Whether the words every mark starts with are there: most files are told apart without reading
+/// their lines.
+pub(crate) fn may_hold_marks(bytes: &[u8]) -> bool {
+    bytes.iter().enumerate().any(|(at, b)| *b == b':' && (bytes[..at].ends_with(b"spec") || bytes[..at].ends_with(b"implements")))
 }
 
 /// A file's bytes with the reference of each `spec:` and `implements:` mark left out: which rule
 /// a file marks is a link, not its content, so renaming a rule keeps the fingerprints of the
 /// files that mark it.
 fn without_mark_references(bytes: Vec<u8>) -> Vec<u8> {
-    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
-    if !has(b"spec:") && !has(b"implements:") {
+    if !may_hold_marks(&bytes) {
         return bytes;
     }
     let text = match String::from_utf8(bytes) {
@@ -183,6 +200,10 @@ pub struct Context<'a> {
     pub mark_lines: BTreeMap<String, BTreeSet<(String, u32)>>,
     /// File hashes, kept once `memoize_hashes` is called: for commands that change nothing on disk.
     hashes: Mutex<Option<HashMap<String, String>>>,
+    /// The hashes known when the files were listed, which count from `memoize_hashes` on.
+    known: Known,
+    /// The files as they were found; none in a context of a part of the project.
+    pub(crate) survey: Option<Arc<crate::survey::Survey>>,
     /// Method → how it runs, the same for every unit it proves.
     pub(crate) plans: Mutex<HashMap<String, Arc<crate::methods::Plan>>>,
     /// Component → its state, worked out once: a context is of the files as they were.
@@ -192,22 +213,18 @@ pub struct Context<'a> {
     pub pass: Mutex<Option<PathBuf>>,
 }
 
-/// The counted files and their marks (`coverage::counted_marks`).
+/// The hash of a file, when it is known without reading it.
+type Known = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// The counted files and their marks (`survey::of`).
 pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
-    let (files, marks) = coverage::counted_marks(root)?;
+    let survey = Arc::new(crate::survey::of(root)?);
     crate::timing::mark("counted files and marks");
-    let mut cx = Context::new(model, root, files);
     let exempt: Vec<_> = model.components.values().flat_map(|c| &c.exempt).collect();
-    let mut direct=crate::impact::Index::new();
-    let mut texts = HashMap::new();
-    for m in marks.iter().filter(|m| !exempt.iter().any(|e| path_matches(&e.path, &m.file))) {
-        if m.method.as_deref()==Some(crate::impact::IMPLEMENTATION) {
-            crate::impact::resolve(model,m)?;
-            direct.entry(m.reference.clone()).or_default().insert(crate::impact::bound(root, m, &mut texts));
-        } else if coverage::resolves(model,&m.reference) {cx.add_mark(m);}
-    }
-    cx.implementations = crate::impact::expand(model, &direct);
-    cx.direct = direct;
+    let marks = survey.marks().filter(|(file, _)| !exempt.iter().any(|e| path_matches(&e.path, file)));
+    let known = survey.clone();
+    let mut cx = Context::of_marks(model, root, survey.files.clone(), marks, Arc::new(move |f: &str| known.hash(f)))?;
+    cx.survey = Some(survey);
     Ok(cx)
 }
 
@@ -242,12 +259,39 @@ impl<'a> Context<'a> {
             method_links: BTreeMap::new(),
             mark_lines: BTreeMap::new(),
             hashes: Mutex::new(None),
+            known: Arc::new(|_: &str| None),
+            survey: None,
             plans: Default::default(),
             states: model.components.keys().map(|id| (id.clone(), OnceLock::new())).collect(),
             ledger: OnceLock::new(),
             pass: Mutex::new(None),
             files,
         }
+    }
+
+    /// A context of `files`, sorted, whose `marks` are those of the files no component leaves out.
+    pub(crate) fn of_marks<'m>(model: &'a Model, root: &Path, files: Vec<String>, marks: impl Iterator<Item = (&'m str, &'m crate::survey::Noted)>, known: Known) -> Result<Self, String> {
+        let mut cx = Context::new(model, root, files);
+        cx.known = known;
+        let mut direct = crate::impact::Index::new();
+        for (file, noted) in marks {
+            let m = noted.mark(file);
+            if noted.implements() {
+                crate::impact::resolve(model, &m)?;
+                direct.entry(m.reference).or_default().insert(noted.bound(file));
+            } else if coverage::resolves(model, &m.reference) {
+                cx.add_mark(&m);
+            }
+        }
+        cx.implementations = crate::impact::expand(model, &direct);
+        cx.direct = direct;
+        Ok(cx)
+    }
+
+    /// Reads the ledger from `store`.
+    pub(crate) fn with_ledger(self, store: Arc<ledger::store::Store>) -> Self {
+        let _ = self.ledger.set(Ok(store));
+        self
     }
 
     fn add_mark(&mut self, m: &coverage::Mark) {
@@ -277,6 +321,11 @@ impl Context<'_> {
         self.states[&c.id].get_or_init(|| crate::methods::component::ComponentState::of(self, c))
     }
 
+    /// Whether `file` is one of the files that count.
+    pub fn counts(&self, file: &str) -> bool {
+        self.files.binary_search_by(|f| f.as_str().cmp(file)).is_ok()
+    }
+
     /// From now on, each file is hashed once: for a command that changes nothing on disk while it runs.
     pub fn memoize_hashes(&self) {
         self.hashes.lock().unwrap().get_or_insert_with(HashMap::new);
@@ -284,10 +333,11 @@ impl Context<'_> {
 
     /// The hash of a counted file, as every fingerprint reads it.
     pub fn file_hash(&self, f: &str) -> String {
-        if let Some(known) = self.hashes.lock().unwrap().as_ref().and_then(|memo| memo.get(f)) {
-            return known.clone();
+        let kept = self.hashes.lock().unwrap().as_ref().map(|memo| memo.get(f).cloned());
+        if let Some(Some(hash)) = &kept {
+            return hash.clone();
         }
-        let hash = file_hash(&self.root, f);
+        let hash = kept.and_then(|_| (self.known)(f)).unwrap_or_else(|| file_hash(&self.root, f));
         if let Some(memo) = self.hashes.lock().unwrap().as_mut() {
             memo.insert(f.to_string(), hash.clone());
         }
@@ -609,7 +659,12 @@ pub struct Item {
 /// - `manual`: a reminder for a person; it never blocks.
 /// - `judgment`, `composition`: a judgement to make: `probata judge`.
 pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
-    let units = units(cx.model);
+    validate_where(cx, |_| true)
+}
+
+/// `validate` of the components `keep` accepts, by id.
+pub(crate) fn validate_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<Item>, String> {
+    let units: Vec<_> = units(cx.model).into_iter().filter(|(c, _)| keep(&c.id)).collect();
     let listed = crate::parallel::map(&units, |(c, reference)| -> Result<Vec<Item>, String> {
         let mut out = vec![];
         if let Some(parent) = find_rule(cx.model, reference).filter(|r| r.has_children) {

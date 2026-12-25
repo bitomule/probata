@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::changes::Baseline;
 use crate::diag::{Diagnostic, Severity};
-use crate::{Source, Workspace, changes, context, graph, ledger, limits, lint, methods, rename, verify, view};
+use crate::{Source, Workspace, changes, context, graph, ledger, limits, lint, methods, rename, snapshot, timing, verify, view};
 
 /// What `validate` does before it lists what is left.
 #[derive(Clone, Copy, Default)]
@@ -89,7 +89,14 @@ impl Workspace {
         }
         let cx = verify::context_with_ledger(&self.model, root)?;
         cx.memoize_hashes();
-        Ok(Validated { runs, items: verify::validate(&cx)?, retired })
+        let in_git = cx.survey.as_ref().is_some_and(|s| s.tree.is_some());
+        let position = if in_git { cx.ledger()?.local()?.position().ok() } else { None };
+        let items = verify::validate(&cx)?;
+        timing::mark("evaluate every check");
+        if let Some(position) = position {
+            snapshot::save(self, &cx, position, &items);
+        }
+        Ok(Validated { runs, items, retired })
     }
 
     fn settle(&self, root: &Path, component: Option<&str>) -> Result<(), String> {

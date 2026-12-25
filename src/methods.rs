@@ -352,7 +352,7 @@ fn runner_roles(cx: &Context, method: &str, d: &RunnerDecl) -> Result<Vec<(&'sta
     let mut roles: Vec<(&'static str, String)> = vec![];
     let (_, patterns, _) = settings(d)?;
     for pattern in patterns {
-        let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).cloned().collect();
+        let matched: Vec<_> = crate::coverage::matching(&pattern, &cx.files).cloned().collect();
         if matched.is_empty() {
             return Err(format!("runner {method}: input `{pattern}` matches no file"));
         }
@@ -368,6 +368,29 @@ fn runner_roles(cx: &Context, method: &str, d: &RunnerDecl) -> Result<Vec<(&'sta
     }
     roles.push(("runner", d.path.clone()));
     Ok(roles)
+}
+
+/// The digest of what every component that runs or judges with a method of the project rests on: the
+/// settings of each and the files it names.
+pub(crate) fn shared_state(cx: &Context) -> Result<String, String> {
+    let mut all = vec![];
+    for (name, d) in &cx.model.runners {
+        let plan = plan_of(cx, name, d)?;
+        let files: Vec<_> = plan.roles.iter().map(|(role, f)| json!([role, f, cx.file_hash(f)])).collect();
+        all.push(json!([name, plan.digest, files]));
+    }
+    for (name, j) in &cx.model.judged {
+        all.extend(j.instructions.as_ref().map(|f| json!([name, f, cx.file_hash(f)])));
+    }
+    Ok(digest(json!(all)))
+}
+
+/// The files, as paths or patterns, that a component rests on without marking them: its assets and
+/// evidence, and the contracts of the components it depends on.
+pub(crate) fn named_files(model: &Model, c: &Component) -> BTreeSet<String> {
+    let of_rules = c.rules.iter().flat_map(|r| ["assets", "evidence"].into_iter().flat_map(move |p| crate::rules::texts(r, p)));
+    let contracts = c.depends.iter().filter_map(|d| model.components.get(&d.component)).flat_map(|dep| &dep.boundaries).filter_map(crate::boundaries::contract);
+    of_rules.chain(contracts).collect()
 }
 
 /// The digest of how `method` runs: the protocol, the runner and its settings, or the package's.
@@ -672,7 +695,7 @@ fn meaning_with_assets(cx: &Context, c: &Component, r: &Rule) -> Result<Meaning,
     let mut assets = BTreeMap::new();
     let mut gone = None;
     for pattern in crate::rules::texts(r, "assets") {
-        let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(&pattern, f)).collect();
+        let matched: Vec<_> = crate::coverage::matching(&pattern, &cx.files).collect();
         if matched.is_empty() {
             return Err(format!("asset `{pattern}` of {}/{} matches no file", c.id, r.id));
         }
@@ -758,7 +781,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             let mut files = BTreeMap::new();
             let mut missing = None;
             for pattern in patterns {
-                let matched: Vec<_> = cx.files.iter().filter(|f| path_matches(pattern, f)).collect();
+                let matched: Vec<_> = crate::coverage::matching(pattern, &cx.files).collect();
                 if matched.is_empty() && missing.is_none() {
                     missing = Some(format!("evidence `{pattern}` matches no file"));
                 }

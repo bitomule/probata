@@ -6,11 +6,14 @@
 //!   progress/<component>/<state>.jsonl   {check, verdict, evidence}, one per result, the last counts
 //!   inputs/<component>.json              {fingerprint, inputs} of the component's last result
 //!   inputs/<key>                         {fingerprint, inputs} of the last result of a ledger file
+//!   changes                              an id of the file, then the component of each write of the
+//!                                        others, in order: what a snapshot of a validation reads to
+//!                                        know which components to look at again
 //!
 //! It lives in the git folder every worktree of a clone shares, or in `.probata/runs/` outside git.
 //! Losing it loses no pass: at most what a component had passed so far runs again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -23,6 +26,8 @@ const KEEP_LOGS: usize = 16;
 /// The verdict of the record that says the ledger holds the state: from there on the results
 /// before it only tell their evidence, and whether the state holds is the ledger's to say.
 const SHARED: &str = "shared";
+/// The size from which the file of changes starts again, with another id.
+const LONGEST: u64 = 4 << 20;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Record {
@@ -41,11 +46,67 @@ pub(crate) struct Rested {
     pub inputs: Vec<Input>,
 }
 
+/// A place in the file of changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Position {
+    id: String,
+    at: usize,
+}
+
 pub(crate) struct Local {
     pub dir: PathBuf,
 }
 
 impl Local {
+    /// Says that something of `key`, a component or a ledger file of one, was written. A snapshot
+    /// that cannot learn of a write must not be believed, so failing to say it is an error.
+    fn changed(&self, key: &str) -> Result<(), String> {
+        let path = self.dir.join("changes");
+        let component = key.split('/').next().unwrap_or_default();
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > LONGEST) {
+            let _ = std::fs::remove_file(&path);
+        }
+        self.name_changes()
+            .and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(&path))
+            .and_then(|mut f| f.write_all(format!("{component}\n").as_bytes()))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    fn changes(&self) -> std::io::Result<String> {
+        std::fs::read_to_string(self.dir.join("changes"))
+    }
+
+    /// Makes the file of changes when there is none.
+    fn name_changes(&self) -> std::io::Result<()> {
+        if self.dir.join("changes").exists() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&self.dir)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        // Written whole before it has its name, and never over the one another process made.
+        let made = self.dir.join(format!("changes.{}.{now}.{:?}.tmp", std::process::id(), std::thread::current().id()));
+        std::fs::write(&made, format!("{now}-{}\n", std::process::id()))?;
+        let named = std::fs::hard_link(&made, self.dir.join("changes"));
+        let _ = std::fs::remove_file(&made);
+        named.or_else(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { Ok(()) } else { Err(e) })
+    }
+
+    /// The end of the file of changes.
+    pub fn position(&self) -> std::io::Result<Position> {
+        self.name_changes()?;
+        let text = self.changes()?;
+        Ok(Position { id: text.lines().next().unwrap_or_default().into(), at: text.len() })
+    }
+
+    /// The components written since `position`; none when the file is another one.
+    pub fn since(&self, position: &Position) -> Option<BTreeSet<String>> {
+        let text = self.changes().ok()?;
+        if text.lines().next() != Some(position.id.as_str()) {
+            return None;
+        }
+        Some(text.get(position.at..)?.lines().map(str::to_string).collect())
+    }
+
     fn log_file(&self, component: &str, state: &str) -> PathBuf {
         self.dir.join("progress").join(component).join(format!("{state}.jsonl"))
     }
@@ -77,10 +138,11 @@ impl Local {
         let dir = path.parent().unwrap();
         std::fs::create_dir_all(dir).map_err(failed)?;
         if !path.exists() {
-            prune(dir);
+            prune(dir, KEEP_LOGS);
         }
         let text: String = records.iter().map(|r| serde_json::to_string(r).unwrap() + "\n").collect();
-        std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| f.write_all(text.as_bytes())).map_err(failed)
+        std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| f.write_all(text.as_bytes())).map_err(failed)?;
+        self.changed(component)
     }
 
     /// Says that the ledger holds `state`.
@@ -104,16 +166,17 @@ impl Local {
         if self.rested(key).is_some_and(|r| r.fingerprint == fingerprint) {
             return Ok(());
         }
-        super::write_file(&self.rested_file(key), &Rested { fingerprint: fingerprint.into(), inputs: inputs.to_vec() })
+        super::write_file(&self.rested_file(key), &Rested { fingerprint: fingerprint.into(), inputs: inputs.to_vec() })?;
+        self.changed(key)
     }
 }
 
-/// Makes room for one more log: the oldest go.
-fn prune(dir: &Path) {
+/// Makes room for one more file in a folder that keeps `keep`: the oldest go.
+pub(crate) fn prune(dir: &Path, keep: usize) {
     let mut logs: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten()
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
     logs.sort();
-    let excess = (logs.len() + 1).saturating_sub(KEEP_LOGS);
+    let excess = (logs.len() + 1).saturating_sub(keep);
     for (_, path) in logs.into_iter().take(excess) {
         let _ = std::fs::remove_file(path);
     }
@@ -157,6 +220,22 @@ mod tests {
         local.share("shop", "s1").unwrap();
         local.append("shop", "s1", &[result("a", "unmet")]).unwrap();
         assert_eq!(read("s1"), [("a".to_string(), "unmet".to_string(), false), ("b".to_string(), "met".to_string(), true)]);
+    }
+
+    #[test]
+    fn what_was_written_since_a_place_is_known_until_the_file_is_another() {
+        let scratch = Scratch::new("changes");
+        let local = &scratch.0;
+        local.append("shop", "s1", &[result("a", "met")]).unwrap();
+        let here = local.position().unwrap();
+        assert_eq!(local.since(&here), Some(BTreeSet::new()));
+        local.append("pay", "s1", &[result("a", "met")]).unwrap();
+        local.rest("bank/methods/transfer/look.json", "f", &[]).unwrap();
+        assert_eq!(local.since(&here), Some(BTreeSet::from(["bank".to_string(), "pay".to_string()])));
+        std::fs::remove_file(local.dir.join("changes")).unwrap();
+        assert_eq!(local.since(&here), None);
+        local.append("shop", "s2", &[result("a", "met")]).unwrap();
+        assert_eq!(local.since(&here), None);
     }
 
     #[test]

@@ -111,7 +111,7 @@ impl ComponentState {
             for (dep, b) in contracts(cx, c) {
                 inputs.add("boundary", format!("{dep}/{}", b.id), digest(crate::rules::props_json(&b.props)));
                 let Some(path) = crate::boundaries::contract(b) else { continue };
-                if !cx.files.contains(&path) {
+                if !cx.counts(&path) {
                     problem.get_or_insert_with(|| format!("runner {method}: contract `{path}` of boundary `{dep}/{}` is not a file that counts", b.id));
                 }
                 hash(&mut inputs, &mut problem, Some(method), "contract", &path);

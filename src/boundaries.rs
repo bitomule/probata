@@ -84,7 +84,7 @@ fn relative(t: &str) -> bool {
     !t.trim().is_empty() && !t.starts_with('/') && !t.split('/').any(|p| p == ".." || p == ".")
 }
 
-fn check_boundary(model: &Model, c: &Component, b: &Boundary, out: &mut Vec<Diagnostic>) {
+fn check_boundary(model: &Model, crossed: &BTreeMap<String, Vec<String>>, c: &Component, b: &Boundary, out: &mut Vec<Diagnostic>) {
     let line_of = |name: &str| b.props.iter().find(|p| p.name == name).map_or(b.loc.line, |p| p.line);
     let mut names = BTreeSet::new();
     for p in &b.props {
@@ -142,7 +142,6 @@ fn check_boundary(model: &Model, c: &Component, b: &Boundary, out: &mut Vec<Diag
     if prop(b, "writers").is_some() && prop(b, "data").is_none() {
         err(out, &b.loc, line_of("writers"), "P140", format!("boundary `{}` has writers but no data for them to write", b.id));
     }
-    let crossed = crossed_by(model);
     for (kind, name) in crossings(b) {
         if !crossed.contains_key(&format!("{}/{}/{name}", c.id, b.id)) {
             let mut d = Diagnostic::warning(Pos { line: b.loc.line, col: 1 }, "W111", format!(
@@ -177,9 +176,10 @@ fn check_crosses(model: &Model, c: &Component, r: &Rule, out: &mut Vec<Diagnosti
 /// P140–P142 and W111.
 pub fn check(model: &Model) -> Vec<Diagnostic> {
     let mut out = vec![];
+    let crossed = crossed_by(model);
     for c in model.components.values() {
         for b in &c.boundaries {
-            check_boundary(model, c, b, &mut out);
+            check_boundary(model, &crossed, c, b, &mut out);
         }
         for r in &c.rules {
             check_crosses(model, c, r, &mut out);

@@ -128,6 +128,8 @@ fn under(key: &str, prefix: &str) -> bool {
 /// The ledger of one root.
 pub struct Store {
     backend: Mutex<Box<dyn Backend>>,
+    /// The files of lines as they were last parsed: every test of every component asks for one.
+    parsed: Mutex<HashMap<String, Arc<super::lines::Lines>>>,
 }
 
 impl Store {
@@ -136,14 +138,46 @@ impl Store {
         f(b.as_mut())
     }
 
+    /// `with` for what may change a file. A reader parses under the lock this takes afterwards, so
+    /// what it kept of the text before is forgotten.
+    fn changing<T>(&self, f: impl FnOnce(&mut dyn Backend) -> Result<T, String>) -> Result<T, String> {
+        let done = self.with(f);
+        self.parsed.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        done
+    }
+
+    /// The lines of the file `key`, none when there is no such file.
+    pub(crate) fn lines(&self, key: &str) -> Result<Arc<super::lines::Lines>, String> {
+        let mut parsed = self.parsed.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(lines) = parsed.get(key) {
+            return Ok(lines.clone());
+        }
+        let lines = match self.read(key)? {
+            Some(text) => super::lines::parse(&text).map_err(|e| format!("invalid ledger: {}: {e}", self.shown(key)))?,
+            None => Default::default(),
+        };
+        Ok(parsed.entry(key.into()).or_insert(Arc::new(lines)).clone())
+    }
+
+    /// Every file with a digest of its text.
+    pub(crate) fn digests(&self) -> Result<BTreeMap<String, String>, String> {
+        self.with(|b| {
+            b.keys()?.into_iter().map(|key| {
+                let text = b.read(&key)?.unwrap_or_default();
+                let digest = blake3::hash(text.as_bytes()).to_hex()[..32].to_string();
+                Ok((key, digest))
+            }).collect()
+        })
+    }
+
     pub fn read(&self, key: &str) -> Result<Option<String>, String> {
         self.with(|b| b.read(key))
     }
     pub fn write(&self, key: &str, text: &str) -> Result<(), String> {
-        self.with(|b| b.write(key, Some(text)))
+        self.changing(|b| b.write(key, Some(text)))
     }
     pub fn remove(&self, key: &str) -> Result<(), String> {
-        self.with(|b| b.write(key, None))
+        self.changing(|b| b.write(key, None))
     }
     pub fn keys(&self) -> Result<Vec<String>, String> {
         self.with(|b| b.keys())
@@ -156,17 +190,17 @@ impl Store {
         self.with(|b| Ok(b.shown(key))).unwrap_or_else(|_| key.to_string())
     }
     pub fn move_prefix(&self, from: &str, to: &str) -> Result<Vec<(String, String)>, String> {
-        self.with(|b| b.move_prefix(from, to))
+        self.changing(|b| b.move_prefix(from, to))
     }
     pub fn save(&self) -> Result<Vec<String>, String> {
-        self.with(|b| b.save())
+        self.changing(|b| b.save())
     }
     pub fn fetch(&self) -> Result<Vec<String>, String> {
-        self.with(|b| b.fetch())
+        self.changing(|b| b.fetch())
     }
     /// Saves and shares: what a command that wrote does before it ends.
     pub fn finish(&self) -> Result<Vec<String>, String> {
-        self.with(|b| {
+        self.changing(|b| {
             let mut notes = b.save()?;
             notes.extend(b.share()?);
             Ok(notes)
@@ -177,7 +211,7 @@ impl Store {
     }
     /// Reads again what another process saved since; what is written here and not saved stays.
     pub fn refresh(&self) -> Result<(), String> {
-        self.with(|b| b.refresh())
+        self.changing(|b| b.refresh())
     }
     pub fn remote(&self) -> Result<Option<BTreeMap<String, String>>, String> {
         self.with(|b| b.remote())
@@ -201,14 +235,14 @@ pub fn open(root: &Path) -> Result<Arc<Store>, String> {
     if let Some(s) = all.get(&at) {
         let s = s.clone();
         drop(all);
-        s.with(|b| b.refresh())?;
+        s.refresh()?;
         return Ok(s);
     }
     let backend: Box<dyn Backend> = match GitRef::open(&at)? {
         Some(g) => Box::new(g),
         None => Box::new(Folder { root: root.to_path_buf() }),
     };
-    let s = Arc::new(Store { backend: Mutex::new(backend) });
+    let s = Arc::new(Store { backend: Mutex::new(backend), parsed: Default::default() });
     all.insert(at, s.clone());
     Ok(s)
 }

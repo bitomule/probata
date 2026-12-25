@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::ledger::{self, lines, store};
 use crate::verify::JudgeArgs;
-use crate::verify::tests::repo;
+use crate::verify::tests::{repo, stage};
 use crate::{Source, Validation, Workspace, read};
 
 const METHODS: &str = "[method.unit]\n\n[runner.unit]\npath = \"tools/runner.py\"\n";
@@ -92,13 +92,35 @@ fn verified(name: &str) -> PathBuf {
     root
 }
 
+/// What the last validation and what changed since say is left, when that is enough.
+fn from_the_last(root: &Path) -> Option<serde_json::Value> {
+    crate::pending(root, &[root.join("specs")]).map(|items| serde_json::json!(items))
+}
+
+/// What is left to do. Every test here also checks that what the last validation gives, when it gives
+/// anything, is what validating the whole project gives.
+fn items(root: &Path) -> Vec<crate::verify::Item> {
+    let quick = from_the_last(root);
+    let whole = specs(root).validate(root, Validation::List).unwrap().items;
+    if let Some(quick) = quick {
+        assert_eq!(quick, serde_json::json!(whole));
+    }
+    whole
+}
+
+/// `items`, given by the last validation.
+fn items_at_once(root: &Path, after: &str) -> Vec<crate::verify::Item> {
+    assert!(from_the_last(root).is_some(), "{after}: the whole project was validated");
+    items(root)
+}
+
 /// What is left to do, with its state.
 fn pending(root: &Path) -> Vec<(String, &'static str)> {
-    specs(root).validate(root, Validation::List).unwrap().items.into_iter().map(|i| (format!("{} {}", i.kind, i.subject), i.state)).collect()
+    items(root).into_iter().map(|i| (format!("{} {}", i.kind, i.subject), i.state)).collect()
 }
 
 fn why(root: &Path, subject: &str) -> Vec<String> {
-    specs(root).validate(root, Validation::List).unwrap().items.into_iter().find(|i| i.subject == subject).unwrap().changed
+    items(root).into_iter().find(|i| i.subject == subject).unwrap().changed
 }
 
 fn stale(items: &[&str]) -> Vec<(String, &'static str)> {
@@ -297,5 +319,130 @@ fn a_test_that_fails_takes_back_what_an_earlier_version_recorded_of_it() {
     let entry = ledger::read_judged(&ledger::address(&root, key)).unwrap();
     assert_eq!(entry.entries[0].verdict, "unmet");
     assert!(states(&root, "shop").is_empty());
+    drop(&root);
+}
+
+fn commit(root: &Path) {
+    stage(root, &["add", "-A"]);
+    stage(root, &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "--allow-empty", "-m", "work"]);
+}
+
+fn subjects(items: &[crate::verify::Item]) -> Vec<&str> {
+    items.iter().map(|i| i.subject.as_str()).collect()
+}
+
+// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation [unit]
+#[test]
+fn each_change_to_the_files_gives_at_once_what_the_whole_project_gives() {
+    let root = verified("snapshot-changes");
+    commit(&root);
+    items(&root);
+    let put = |file: &str, text: &str| {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), text).unwrap();
+    };
+    let marks = |kind: &str, reference: &str| format!("// {kind}: {reference}\nfn marked() {{}}\n");
+    assert!(items_at_once(&root, "nothing changed").is_empty());
+    let steps: [(&str, Box<dyn Fn()>, Vec<&str>); 11] = [
+        ("a file nothing names", Box::new(|| put("src/loose.rs", "fn other() {}\n")), vec![]),
+        ("the code of a rule", Box::new(|| edit(&root, "src/bank.rs", "{}", "{ agree() }")), vec!["bank/transfer", "pay/charge"]),
+        ("the index", Box::new(|| commit(&root)), vec!["bank/transfer", "pay/charge"]),
+        ("the code back as it was", Box::new(|| edit(&root, "src/bank.rs", "{ agree() }", "{}")), vec![]),
+        ("a new file that marks a rule", Box::new(|| put("src/new/more.rs", &marks("implements", "bank"))), vec!["bank/transfer", "pay/charge"]),
+        ("that file marking another component", Box::new(|| put("src/new/more.rs", &marks("implements", "shop/hold"))), vec!["shop/hold", "shop/refund", "shop/checkout/receipt"]),
+        ("that file removed", Box::new(|| std::fs::remove_file(root.join("src/new/more.rs")).unwrap()), vec![]),
+        ("a test removed", Box::new(|| std::fs::remove_file(root.join("tests/bank.rs")).unwrap()), vec!["bank/transfer", "pay/charge"]),
+        ("a test that cites no rule", Box::new(|| put("tests/bank.rs", &marks("spec", "bank/nothing [unit]"))), vec!["bank/transfer", "pay/charge"]),
+        ("the test staged as it was", Box::new(|| stage(&root, &["checkout", "HEAD", "--", "tests/bank.rs"])), vec![]),
+        ("a file moved", Box::new(|| stage(&root, &["mv", "src/hold.rs", "src/held.rs"])), vec![]),
+    ];
+    for (what, change, expected) in steps {
+        change();
+        let mut left = subjects(&items_at_once(&root, what)).into_iter().map(str::to_string).collect::<Vec<_>>();
+        let mut expected: Vec<String> = expected.into_iter().map(str::to_string).collect();
+        left.sort();
+        expected.sort();
+        assert_eq!(left, expected, "{what}");
+    }
+    drop(&root);
+}
+
+// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation [unit]
+#[test]
+fn changes_pile_up_on_the_same_snapshot() {
+    let root = verified("snapshot-piled");
+    commit(&root);
+    items(&root);
+    let quick = |what: &str| from_the_last(&root).unwrap_or_else(|| panic!("{what}")).as_array().unwrap().len();
+    edit(&root, "src/hold.rs", "{}", "{ wait() }");
+    assert_eq!(quick("one file"), 3);
+    edit(&root, "src/bank.rs", "{}", "{ agree() }");
+    assert_eq!(quick("two files"), 5);
+    commit(&root);
+    assert_eq!(quick("a commit"), 5);
+    edit(&root, "src/hold.rs", "{ wait() }", "{}");
+    assert_eq!(quick("one file back"), 2);
+    edit(&root, "src/bank.rs", "{ agree() }", "{}");
+    assert_eq!(quick("both back"), 0);
+    drop(&root);
+}
+
+// spec: runtime/validation-reads-only-what-changed/what-the-last-validation-cannot-answer-is-validated-whole [unit]
+#[test]
+fn a_change_that_can_reach_any_component_validates_the_whole_project() {
+    for (what, file, text) in [
+        ("a spec", "specs/bank.feature", BANK.replace("both sides", "all sides")),
+        ("a new spec", "specs/new.feature", "Feature: New\n\n  @unit\n  Scenario: More\n    When a\n    Then b\n".into()),
+        ("the runner", "tools/runner.py", format!("{RUNNER}\n")),
+        ("what counts", ".gitignore", "src/hold.rs\n".into()),
+        ("what counts for Probata", "src/.probataignore", "hold.rs\n".into()),
+        ("a mark of no component", "src/wrong.rs", concat!("// ", "implements: nobody\n").into()),
+    ] {
+        let root = verified("snapshot-whole");
+        commit(&root);
+        items(&root);
+        assert!(from_the_last(&root).is_some());
+        std::fs::write(root.join(file), text).unwrap();
+        assert!(from_the_last(&root).is_none(), "{what}");
+        drop(&root);
+    }
+}
+
+// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation [unit]
+#[test]
+fn a_result_recorded_since_the_last_validation_is_seen() {
+    let root = verified("snapshot-results");
+    commit(&root);
+    let before = states(&root, "bank");
+    items(&root);
+    lines::remove(&store::open(&root).unwrap(), "bank", &before[0]).unwrap();
+    store::open(&root).unwrap().save().unwrap();
+    assert_eq!(subjects(&items_at_once(&root, "a line taken out of the ledger")), ["bank/transfer"]);
+    let record = |verdict: &str| crate::ledger::local::Record { check: "bank/transfer[unit]".into(), verdict: verdict.into(), ..Default::default() };
+    let local = store::open(&root).unwrap().local().unwrap();
+    local.append("bank", &before[0], &[record("met")]).unwrap();
+    assert!(items_at_once(&root, "a pass of this clone").is_empty());
+    local.append("bank", &before[0], &[record("unmet")]).unwrap();
+    assert_eq!(items_at_once(&root, "a failure of this clone").iter().map(|i| i.state).collect::<Vec<_>>(), ["unmet"]);
+    drop(&root);
+}
+
+// spec: runtime/validation-reads-only-what-changed/a-damaged-cache-changes-no-answer [unit]
+#[test]
+fn a_snapshot_that_is_not_whole_is_not_believed() {
+    let root = verified("snapshot-damaged");
+    commit(&root);
+    items(&root);
+    let folder = std::fs::read_dir(root.join(".git/probata/cache/snapshots")).unwrap().next().unwrap().unwrap().path();
+    let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    let whole = std::fs::read_to_string(&file).unwrap();
+    edit(&root, "src/hold.rs", "{}", "{ wait() }");
+    for damaged in [whole.replacen("src/hold.rs", "src/held.rs", 1), whole[..whole.len() / 2].to_string(), String::new()] {
+        std::fs::write(&file, damaged).unwrap();
+        assert!(from_the_last(&root).is_none());
+        assert_eq!(pending(&root), stale(&SHOP_TESTS));
+    }
+    std::fs::remove_dir_all(root.join(".git/probata/cache")).unwrap();
+    assert_eq!(pending(&root), stale(&SHOP_TESTS), "the cache can be deleted at any moment");
     drop(&root);
 }
