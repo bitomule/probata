@@ -25,6 +25,7 @@ mod parallel;
 mod blob;
 mod mainline;
 mod snapshot;
+mod split;
 mod survey;
 pub mod timing;
 pub mod rules;

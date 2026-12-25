@@ -1412,5 +1412,138 @@
       "tests/charge.rs": "// spe\u0063: pay/charge [unit]\nfn charges() {}\n",
       "tests/receipt.rs": "// spe\u0063: shop/checkout/receipt [unit]\nfn sends() {}\n"
     }
+  },
+  {
+    "about": "The files `global` names or matches are inputs of every component with a test that a runner runs, and not of the review of a component that depends on one.",
+    "entries": [
+      {
+        "component": "pay",
+        "fingerprint": "cdb0bbff9f07915f24c58400",
+        "inputs": [
+          {
+            "digest": "c235dc851767da584e15cc8450ff43fd",
+            "id": "pay/charge[unit]",
+            "role": "check"
+          },
+          {
+            "digest": "6ea3daf6b7eb858e2b5021213e17cb81",
+            "id": "MODULE.bazel",
+            "role": "global"
+          },
+          {
+            "digest": "52bc4d12269e0706358853a8a25819fd",
+            "id": "tools/rules.bzl",
+            "role": "global"
+          },
+          {
+            "digest": "1da32134f4927e28201e5235b6186e36",
+            "id": "src/charge.rs",
+            "role": "implementation"
+          },
+          {
+            "digest": "f60c8a7700e6069a597040d58a252657",
+            "id": "pay/charge",
+            "role": "meaning"
+          },
+          {
+            "digest": "c28eaad68ab2decf1ddda8213b73a011",
+            "id": "unit",
+            "role": "method"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "run.sh",
+            "role": "runner"
+          },
+          {
+            "digest": "e2d3d76753920c0e4fb4948342badd3e",
+            "id": "tests/charge.rs",
+            "role": "test"
+          }
+        ],
+        "ledger": "_components-2/2a.txt"
+      },
+      {
+        "component": "shop",
+        "fingerprint": "0e3599d2272943cdd7fe7130",
+        "inputs": [
+          {
+            "digest": "7273415be5ea4e3c0f4d6b80270fbf79",
+            "id": "shop/checkout/receipt[unit]",
+            "role": "check"
+          },
+          {
+            "digest": "6ea3daf6b7eb858e2b5021213e17cb81",
+            "id": "MODULE.bazel",
+            "role": "global"
+          },
+          {
+            "digest": "52bc4d12269e0706358853a8a25819fd",
+            "id": "tools/rules.bzl",
+            "role": "global"
+          },
+          {
+            "digest": "95e6fd67a31cb7c6f0c13a6804c921a1",
+            "id": "shop/checkout",
+            "role": "meaning"
+          },
+          {
+            "digest": "2b2b5381196acccf5cfe6cb8568c4c98",
+            "id": "shop/checkout/receipt",
+            "role": "meaning"
+          },
+          {
+            "digest": "c28eaad68ab2decf1ddda8213b73a011",
+            "id": "unit",
+            "role": "method"
+          },
+          {
+            "digest": "bc1f407a11c9377c8b9b13f956b279c8",
+            "id": "run.sh",
+            "role": "runner"
+          },
+          {
+            "digest": "1e094325bd522f005d7374dafbb3a000",
+            "id": "tests/receipt.rs",
+            "role": "test"
+          }
+        ],
+        "ledger": "_components-2/84.txt"
+      },
+      {
+        "fingerprint": "299c3f57492f6954051c26a555e7c00e",
+        "inputs": [
+          {
+            "digest": "4e848fbe2b976c3bdec9180679ecb8e8646c94636dc57150d2d148021e825367",
+            "id": "shop/checkout/receipt",
+            "role": "child"
+          },
+          {
+            "digest": "a6d935dc52251b1fa312fa9d",
+            "id": "pay",
+            "role": "dependency"
+          },
+          {
+            "digest": "e96ef87427b956afef8d207dd60fa95d52940a5097cce3512859dc697d5ba8da",
+            "id": "rule",
+            "role": "parent"
+          }
+        ],
+        "ledger": "shop/composition/checkout.json"
+      }
+    ],
+    "name": "global-files",
+    "project": {
+      "MODULE.bazel": "module(name = \"shop\")\n",
+      "run.sh": "#!/bin/sh\n",
+      "specs/pay.feature": "Feature: Pay\n\n  @unit\n  Scenario: Charge\n    When A card pays\n    Then It is charged once\n",
+      "specs/probata.toml": "global = [\"MODULE.bazel\", \"**/*.bzl\"]\n\n[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n",
+      "specs/shop.feature": "Feature: Shop\n\n  Rule: Checkout\n\n    @unit\n    Scenario: Receipt\n      When An order is placed\n      Then A receipt is sent\n",
+      "specs/shop.toml": "depends = [\"pay\"]\n",
+      "src/charge.rs": "// implement\u0073: pay/charge\nfn charge() {}\n",
+      "tests/charge.rs": "// spe\u0063: pay/charge [unit]\nfn charges() {}\n",
+      "tests/receipt.rs": "// spe\u0063: shop/checkout/receipt [unit]\nfn sends() {}\n",
+      "tools/rules.bzl": "def rule(): pass\n"
+    }
   }
 ]

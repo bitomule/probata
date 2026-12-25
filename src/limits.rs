@@ -1,14 +1,21 @@
 // implements: library
-//! Errors of `check` about components that are too large to validate on their own: P150, P151 and
-//! P152. A component whose code or inputs span the repository reopens its checks, and every other
-//! branch's, on each change.
+//! What `check` says of components that are too large to validate on their own: errors P150, P151 and
+//! P152, and warning W119, which says how to split one. A component whose code or inputs span the
+//! repository reopens its checks, and every other branch's, on each change.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::diag::{Diagnostic, Pos};
-use crate::model::{Loc, Model};
+use crate::diag::{Diagnostic, Pos, Severity};
+use crate::model::{Component, Loc, Model};
+use crate::split::{self, History};
 use crate::verify::Context;
 
+/// The most rules a component may have without a warning. An event of a machine is one more, and a
+/// parent rule is one only when a method proves it.
+pub const MAX_RULES: usize = 30;
+/// The most files that may say `implements:` a component or one of its rules without a warning.
+pub const MAX_FILES: usize = 40;
 /// The most files that may say `implements:` a component or one of its rules.
 pub const MAX_IMPLEMENTING_FILES: usize = 100;
 /// The most components a file may be an input of: the code that implements them, the tests that
@@ -30,7 +37,41 @@ pub fn check(model: &Model, cx: &Context) -> Vec<Diagnostic> {
     let mut out = too_many_implementing_files(model, cx);
     out.extend(files_shared_by_many_components(model, cx));
     out.extend(judgments_without_concrete_code(model, cx));
+    out.extend(components_to_split(model, cx));
     out
+}
+
+/// The rules of `c` that something proves, and its events: the reference and the spec file of each.
+pub(crate) fn rules_of(c: &Component) -> Vec<(String, &str)> {
+    let rules = c.rules.iter().filter(|r| r.methods().is_some()).map(|r| (format!("{}/{}", c.id, r.id), r.loc.file.as_str()));
+    let events = c.machines.iter().flat_map(|m| {
+        let events: BTreeSet<&str> = m.transitions.iter().map(|t| t.event.as_str()).collect();
+        events.into_iter().map(move |event| (format!("{}/{}/{event}", c.id, m.id), m.loc.file.as_str()))
+    });
+    rules.chain(events).collect()
+}
+
+/// W119: a component with more than `MAX_RULES` rules or `MAX_FILES` files, and how to split it. The
+/// history is read once, and only when there is one.
+fn components_to_split(model: &Model, cx: &Context) -> Vec<Diagnostic> {
+    let history = OnceCell::new();
+    let mut marked: BTreeMap<&str, Vec<(&String, &BTreeSet<String>)>> = BTreeMap::new();
+    for entry in &cx.direct {
+        marked.entry(component_of(entry.0)).or_default().push(entry);
+    }
+    model.components.values().filter_map(|c| {
+        let marked = marked.remove(c.id.as_str()).unwrap_or_default();
+        let files: BTreeSet<&str> = marked.iter().flat_map(|(_, files)| files.iter()).map(|f| crate::sections::split(f).0).collect();
+        let over: Vec<String> = [(rules_of(c).len(), MAX_RULES, "rules"), (files.len(), MAX_FILES, "files that say `implements:` it")]
+            .into_iter().filter(|(n, most, _)| n > most).map(|(n, most, what)| format!("{n} {what} (at most {most})")).collect();
+        if over.is_empty() {
+            return None;
+        }
+        let how = split::suggestion(&cx.root, c, &marked, history.get_or_init(|| History::read(&cx.root)));
+        let mut d = error(c.loc.as_ref(), "W119", format!("component `{}` has {}, and a change to any part of it reopens all its tests; {how}", c.id, over.join(" and ")));
+        d.severity = Severity::Warning;
+        Some(d)
+    }).collect()
 }
 
 /// P150: a component with more than `MAX_IMPLEMENTING_FILES` files marked as implementing it or
@@ -171,13 +212,126 @@ mod tests {
         files.extend(implementing("shop", 101));
         let over = repo("over-100", files);
         let found = codes(&over.0);
-        assert_eq!(found.iter().map(|(c, _)| *c).collect::<Vec<_>>(), ["P150"], "{found:?}");
+        assert_eq!(found.iter().map(|(c, _)| *c).collect::<Vec<_>>(), ["P150", "W119"], "{found:?}");
         assert!(found[0].1.contains("101 files"), "{found:?}");
 
         let mut files = vec![component("shop", UNIT)];
         files.extend(implementing("shop", 100));
         let at = repo("at-100", files);
-        assert!(codes(&at.0).is_empty());
+        assert_eq!(codes(&at.0).iter().map(|(c, _)| *c).collect::<Vec<_>>(), ["W119"]);
+    }
+
+    fn rules(from: usize, count: usize) -> String {
+        (from..from + count).map(|i| format!("  @unit\n  Scenario: Works {i}\n    When it runs {i}\n    Then it works\n\n")).collect()
+    }
+
+    /// A component in several spec files: each name, its rules and a file that implements the first of them.
+    fn parts(of: &[(&str, usize)]) -> Vec<(String, String)> {
+        let mut from = 0;
+        of.iter().flat_map(|(name, count)| {
+            let first = from;
+            from += count;
+            [
+                (format!("specs/shop/{name}.feature"), feature("Shop", &rules(first, *count))),
+                (format!("src/{name}.rs"), format!("// implements: shop/works-{first}\nfn f() {{}}\n")),
+            ]
+        }).collect()
+    }
+
+    fn commit(root: &Path, files: &[&str]) {
+        for file in files {
+            let path = root.join(file);
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(path, format!("{text}\n")).unwrap();
+        }
+        for args in [&["add", "-A"][..], &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "work"]] {
+            assert!(Command::new("git").arg("-C").arg(root).args(args).status().unwrap().success());
+        }
+    }
+
+    fn warned(root: &Path) -> String {
+        let found = codes(root);
+        assert_eq!(found.iter().map(|(c, _)| *c).collect::<Vec<_>>(), ["W119"], "{found:?}");
+        found.into_iter().next().unwrap().1
+    }
+
+    // spec: library/check-says-how-to-split-a-component-that-is-too-large/too-many-rules-or-files [unit]
+    #[test]
+    fn a_component_with_more_than_thirty_rules_or_forty_files_is_warned() {
+        let within = |rules_of: usize, files: usize| {
+            let mut all = vec![component("shop", &rules(0, rules_of))];
+            all.extend(implementing("shop", files));
+            repo(&format!("size-{rules_of}-{files}"), all)
+        };
+        assert!(codes(&within(30, 40).0).is_empty());
+        let message = warned(&within(31, 40).0);
+        assert!(message.starts_with("component `shop` has 31 rules (at most 30), and"), "{message}");
+        let over = within(30, 41);
+        let message = warned(&over.0);
+        assert!(message.starts_with("component `shop` has 41 files that say `implements:` it (at most 40), and"), "{message}");
+        let ws = crate::load(&[over.0.join("specs")], &over.0);
+        assert!(ws.check_in(&over.0).iter().all(|d| d.severity == crate::diag::Severity::Warning));
+    }
+
+    // spec: library/check-says-how-to-split-a-component-that-is-too-large/too-many-rules-or-files [unit]
+    #[test]
+    fn an_event_counts_as_a_rule_and_a_parent_no_method_proves_does_not() {
+        let machine = "[machine.Order]\nverify = [\"unit\"]\nstates = [\"a*\", \"b!\"]\ntransitions = [{ event = \"pay\", from = \"a\", to = \"b\" }]\n";
+        let grouped = format!("  Rule: Group\n\n{}", rules(0, 30));
+        assert!(codes(&repo("size-parent", vec![component("shop", &grouped)]).0).is_empty());
+        let message = warned(&repo("size-event", vec![component("shop", &grouped), ("specs/shop/shop.toml".into(), machine.into())]).0);
+        assert!(message.contains("has 31 rules"), "{message}");
+    }
+
+    // spec: library/check-says-how-to-split-a-component-that-is-too-large/the-parts-are-the-spec-files-that-change-together [unit]
+    #[test]
+    fn the_parts_are_the_spec_files_that_change_together_with_their_code() {
+        let mut files = parts(&[("cart", 12), ("pay", 12), ("refund", 12), ("ship", 12)]);
+        files.extend(implementing("shop", 2));
+        let shop = repo("split", files);
+        let root = &shop.0;
+        let alone = warned(root);
+        assert!(alone.contains("split it by spec file: `specs/shop/cart.feature` (12 rules; src/cart.rs); `specs/shop/pay.feature` (12 rules; src/pay.rs); "), "{alone}");
+
+        commit(root, &[]);
+        for _ in 0..3 {
+            commit(root, &["specs/shop/cart.feature", "src/refund.rs", "src/shop0.rs"]);
+            commit(root, &["src/pay.rs"]);
+            commit(root, &["src/ship.rs"]);
+        }
+        commit(root, &["src/pay.rs", "src/ship.rs"]);
+        let message = warned(root);
+        assert!(message.ends_with("split it by spec file and by what changed together in the last 11 commits: `specs/shop/cart.feature` + `specs/shop/refund.feature` (24 rules; src/cart.rs, src/refund.rs, src/shop0.rs); `specs/shop/pay.feature` (12 rules; src/pay.rs); `specs/shop/ship.feature` (12 rules; src/ship.rs); still to place: src/shop1.rs"), "{message}");
+    }
+
+    // spec: library/check-says-how-to-split-a-component-that-is-too-large/the-parts-are-the-spec-files-that-change-together [unit]
+    #[test]
+    fn no_part_is_joined_past_the_limit_and_a_small_one_joins_what_it_changed_with() {
+        let shop = repo("split-fits", parts(&[("cart", 20), ("pay", 20), ("refund", 2), ("ship", 31)]));
+        let root = &shop.0;
+        commit(root, &[]);
+        for _ in 0..4 {
+            commit(root, &["src/cart.rs", "src/pay.rs"]);
+        }
+        commit(root, &["src/pay.rs", "src/refund.rs"]);
+        let message = warned(root);
+        assert!(message.contains("`specs/shop/cart.feature` (20 rules; src/cart.rs); `specs/shop/pay.feature` + `specs/shop/refund.feature` (22 rules; "), "{message}");
+        assert!(message.contains("`specs/shop/ship.feature` (31 rules, too many for one component: split the file too; src/ship.rs)"), "{message}");
+    }
+
+    // spec: library/check-says-how-to-split-a-component-that-is-too-large/one-spec-file [unit]
+    #[test]
+    fn a_component_in_one_spec_file_is_told_which_files_change_together() {
+        let mut files = vec![component("shop", UNIT)];
+        files.extend(implementing("shop", 41));
+        let shop = repo("split-one", files);
+        let root = &shop.0;
+        assert!(warned(root).ends_with("its rules are all in one spec file: split that file, and give each part the code it is about"));
+        commit(root, &[]);
+        commit(root, &["src/shop1.rs", "src/shop2.rs"]);
+        commit(root, &["src/shop3.rs", "src/shop4.rs", "src/shop5.rs", "src/shop6.rs"]);
+        let message = warned(root);
+        assert!(message.ends_with("Files that changed together in the last 3 commits: src/shop1.rs, src/shop2.rs; src/shop3.rs, src/shop4.rs, src/shop5.rs and 1 more file"), "{message}");
     }
 
     // spec: library/check-fails-on-components-too-large-to-validate-alone/a-file-that-is-an-input-of-too-many-components [unit]

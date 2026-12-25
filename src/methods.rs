@@ -32,6 +32,11 @@ fn relative(p: &str) -> bool {
     p.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
+/// Whether `p` is a path or a glob below the root of the project.
+pub(crate) fn is_project_path(p: &str) -> bool {
+    relative(p.trim_end_matches('/')) && !p.starts_with('/')
+}
+
 fn selectors(d: &RunnerDecl) -> Result<Vec<String>, String> {
     let mut config = crate::rules::props_json(&d.settings);
     serde_json::from_value(config.as_object_mut().unwrap().remove("selectors").unwrap_or(json!([])))
@@ -81,7 +86,7 @@ fn settings(d: &RunnerDecl) -> Result<(Value, Vec<String>, Duration), String> {
     inputs.extend(selectors(d)?);
     if inputs
         .iter()
-        .any(|p| !relative(p.trim_end_matches('/')) || p.starts_with('/'))
+        .any(|p| !is_project_path(p))
     {
         return Err("inputs must be relative to the project root".into());
     }
@@ -296,12 +301,12 @@ impl Evaluation {
     }
 }
 
-/// A runner or shared input can reopen checks outside the selected files' owners.
+/// A runner, an input it shares or a global file can reopen checks outside the selected files' owners.
 pub fn affected_runners(model: &Model, given: &BTreeSet<String>) -> Result<BTreeSet<String>, String> {
     let mut affected = BTreeSet::new();
     for (name, runner) in &model.runners {
         let (_, patterns, _) = settings(runner)?;
-        if given.contains(&runner.path) || patterns.iter().any(|p| given.iter().any(|f| path_matches(p, f))) {
+        if given.contains(&runner.path) || patterns.iter().chain(&model.global).any(|p| given.iter().any(|f| path_matches(p, f))) {
             affected.insert(name.clone());
         }
     }
@@ -347,16 +352,18 @@ fn plan_of(cx: &Context, method: &str, d: &RunnerDecl) -> Result<Arc<Plan>, Stri
 }
 
 /// The files a run of `method` by runner `d` rests on beside the tests and code it checks: the
-/// runner's `inputs` and `selectors`, a package's selected files and its own, and the runner.
+/// global files of the project, the runner's `inputs` and `selectors`, a package's selected files and
+/// its own, and the runner.
 fn runner_roles(cx: &Context, method: &str, d: &RunnerDecl) -> Result<Vec<(&'static str, String)>, String> {
     let mut roles: Vec<(&'static str, String)> = vec![];
-    let (_, patterns, _) = settings(d)?;
-    for pattern in patterns {
-        let matched: Vec<_> = crate::coverage::matching(&pattern, &cx.files).cloned().collect();
+    let (_, inputs, _) = settings(d)?;
+    let global = cx.model.global.iter().map(|pattern| ("global", "global file", pattern));
+    for (role, what, pattern) in global.chain(inputs.iter().map(|pattern| ("runner-input", "input", pattern))) {
+        let matched: Vec<_> = crate::coverage::matching(pattern, &cx.files).cloned().collect();
         if matched.is_empty() {
-            return Err(format!("runner {method}: input `{pattern}` matches no file"));
+            return Err(format!("runner {method}: {what} `{pattern}` matches no file"));
         }
-        roles.extend(matched.into_iter().map(|f| ("runner-input", f)));
+        roles.extend(matched.into_iter().map(|f| (role, f)));
     }
     // A rule checked with Bazel rests on what is its own: Bazel decides which targets a change
     // reaches, so the build files and the extension are not inputs of every rule.

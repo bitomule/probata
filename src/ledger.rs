@@ -80,7 +80,7 @@ pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 /// Every role an input of a recorded fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
     "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "selector", "boundary", "contract",
-    "criteria", "instructions", "evidence", "code", "parent", "child", "decision", "subject", "check", "dependency",
+    "criteria", "instructions", "evidence", "code", "parent", "child", "decision", "subject", "check", "dependency", "global",
 ];
 
 /// What starts the text a component's state is the digest of.
@@ -110,11 +110,11 @@ impl Inputs {
         crate::methods::digest_of(&serde_json::to_string(&canonical).unwrap())
     }
 
-    /// The state of a component whose inputs these are, with the contracts it depends on or without
-    /// them. Its rules, tests and code count by their content, not by their names or paths.
-    pub fn state(&self, contracts: bool) -> String {
+    /// The state of a component whose inputs these are, with what is not its own (the contracts it depends
+    /// on and the global files) or without it. Its rules, tests and code count by their content, not by their names or paths.
+    pub fn state(&self, all: bool) -> String {
         let mut canonical: Vec<(&str, &str, &str)> = self.0.iter()
-            .filter(|((role, _), _)| contracts || !matches!(role.as_str(), "boundary" | "contract"))
+            .filter(|((role, _), _)| all || !matches!(role.as_str(), "boundary" | "contract" | "global"))
             .map(|((role, id), digest)| (role.as_str(), if counts_by_content(role) { "" } else { id.as_str() }, digest.as_str()))
             .collect();
         canonical.sort();

@@ -29,7 +29,7 @@ Feature: Language
   @unit
   Scenario: A project file and a component file hold what a feature has no place for
     When A folder holds a `probata.toml`, a `<name>.toml` beside `<name>.feature`, or an `adr/<id>.md`
-    Then `probata.toml` declares the project's methods and runners; the component file declares its `depends`, `exempt`, terms, boundaries and machines, in the order written; an ADR is Markdown whose front matter, between `---` lines or as TOML between `+++` lines, gives `title`, `supersedes` and `component`, and it belongs to the one component beside its `adr` folder. A TOML or Markdown file that has no feature to belong to is not read. A mistake is G010 to G014 at its line of the file.
+    Then `probata.toml` declares the project's methods, runners and `global` files; the component file declares its `depends`, `exempt`, terms, boundaries and machines, in the order written; an ADR is Markdown whose front matter, between `---` lines or as TOML between `+++` lines, gives `title`, `supersedes` and `component`, and it belongs to the one component beside its `adr` folder. A TOML or Markdown file that has no feature to belong to is not read. A mistake is G010 to G014 at its line of the file.
 
   @unit
   Scenario: A typo in a tag or a key is a warning

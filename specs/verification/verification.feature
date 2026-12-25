@@ -86,6 +86,11 @@ Feature: Verification
       When A component that another one names in `depends` changes its rules, its implementation or its tests
       Then The composition reviews of the component that names it reopen. Those of a component that only reaches it through another one do not, and neither do its tests.
 
+    @unit
+    Scenario: A global file reopens every test
+      When A file that `global` in `probata.toml` names or matches (the toolchain, `MODULE.bazel`, a `.bzl`) changes, is added or is removed, or the list does
+      Then Every check a runner runs reopens, of every component, and says `global` and the file as the reason. No judgment and no composition review does: those reopen by what they cite. A pattern that matches no file stops validate and names it. A project that declares none keeps every result it had.
+
     @cli
     Scenario: Validate says why
       When A check, a judgment or a composition review is stale and validate runs with `--why`
@@ -98,7 +103,7 @@ Feature: Verification
 
     @cli
     Scenario: A file nobody claims changes no check
-      When A file marks no rule, no `implements:` mark names it, and no runner pattern, package or package selector matches it
+      When A file marks no rule, no `implements:` mark names it, and no global pattern, runner pattern, package or package selector matches it
       Then It is in no component's state, for a direct runner and for an extension method alike: adding, editing or removing it reopens no check, judgment or composition review. A check rests only on what is declared to matter to it.
 
     @cli

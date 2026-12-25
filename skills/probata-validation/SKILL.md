@@ -24,12 +24,13 @@ Read each item's subject, optional method, state and `read` list. A missing resu
 
 ## Size-limit errors
 
-`probata check` fails with `P150`, `P151` or `P152` when a component is too large to validate on its own; `W118` is a warning and does not fail it. Validation never fixes them (you change no spec, code or test): report each to the author with the fix. Do not record a verdict for a rule a size error blocks.
+`probata check` fails with `P150`, `P151` or `P152` when a component is too large to validate on its own; `W118` and `W119` are warnings and do not fail it. Validation never fixes them (you change no spec, code or test): report each to the author with the fix. Do not record a verdict for a rule a size error blocks.
 
 | Code | What it means | Fix to report |
 | --- | --- | --- |
+| `W119` | A component has more than 30 rules, or more than 40 files that say `implements:` it. | Split it into the parts the message lists: its spec files, joined by what changed together in git. |
 | `P150` | A component has more than 100 files that say `implements:` it or one of its rules. | Split it by Bazel package or module: group its rules, move each group to a component of its own with its `implements:` marks and its ADRs. See "Split a component the lint rejects" in `skills/probata-authoring/SKILL.md`. |
-| `P151` | A file implements or tests more than 3 components. | Give the file one owner or split it. A runner, `inputs`, `selectors` or package declared in `probata.toml` does not count. Do not add a global list: declare the tool on its method. |
+| `P151` | A file implements or tests more than 3 components. | Give the file one owner or split it. A runner, `inputs`, `selectors` or package declared in `probata.toml` does not count. Declare a tool on its method, and only what every test rests on, such as the toolchain, in `global`. |
 | `P152` | A rule is judged by an agent or a person and no file says `implements:` it, on it or on a parent. Without it the judge would read the whole component. | Mark the files the judge must read with `implements: <component/rule>`. A judgment with no concrete evidence is an error, not a pass. |
 | `W118` | A Markdown document over 500 lines binds whole, because its marks sit before the first heading. | Move each mark under the heading of its section so an edit reopens only that section's rules. |
 

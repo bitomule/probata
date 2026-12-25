@@ -420,6 +420,69 @@ fn two_clones_are_not_joined_when_a_state_would_go_and_the_default_branch_is_not
     [ours, remote, theirs].iter().for_each(|root| drop(root));
 }
 
+const GLOBAL: [(&str, &str); 4] = [
+    ("specs/probata.toml", concat!("global = [\"MODULE.bazel\", \".bazelversion\", \"**/*.bzl\"]\n\n", "[method.unit]\n\n[runner.unit]\npath = \"tools/runner.py\"\n")),
+    ("MODULE.bazel", "module(name = \"shop\")\n"),
+    (".bazelversion", "8.0.0\n"),
+    ("tools/rules.bzl", "def rule(): pass\n"),
+];
+
+const EVERY_TEST: [&str; 5] = ["test bank/transfer", "test pay/charge/once", "test shop/hold", "test shop/refund", "test shop/checkout/receipt"];
+
+// spec: verification/results-say-what-they-rest-on/a-global-file-reopens-every-test [unit]
+#[test]
+fn a_global_file_reopens_every_test_and_no_review() {
+    let (root, _) = project("global", &GLOBAL);
+    run(&root);
+    review(&root, "shop/checkout");
+    review(&root, "pay/charge");
+    assert!(pending(&root).is_empty(), "{:?}", pending(&root));
+    commit(&root);
+    items(&root);
+    for (file, from, to, what) in [
+        ("MODULE.bazel", "shop", "store", "changed global MODULE.bazel"),
+        (".bazelversion", "8.0.0", "8.1.0", "changed global .bazelversion"),
+        ("tools/rules.bzl", "pass", "return", "changed global tools/rules.bzl"),
+    ] {
+        edit(&root, file, from, to);
+        assert_eq!(pending(&root), stale(&EVERY_TEST), "{file}");
+        assert_eq!(why(&root, "bank/transfer"), [what]);
+        edit(&root, file, to, from);
+        assert!(pending(&root).is_empty(), "{file} is as it was");
+    }
+    std::fs::write(root.join("tools/more.bzl"), "def more(): pass\n").unwrap();
+    assert_eq!(pending(&root), stale(&EVERY_TEST), "a new file one of the patterns matches");
+    let touched = specs(&root).context(&root, &crate::context::Scope::Paths(vec!["MODULE.bazel".into()])).unwrap();
+    let reopened: Vec<&str> = touched["components"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(reopened, ["bank", "pay", "shop"], "context says what a change to it reopens");
+    drop(&root);
+}
+
+// spec: verification/results-say-what-they-rest-on/a-global-file-reopens-every-test [unit]
+#[test]
+fn declaring_the_global_files_reopens_what_passed_without_them() {
+    let (root, _) = project("global-declared", &GLOBAL[1..]);
+    recorded_before(&root, &["shop", "pay", "bank"]);
+    assert!(pending(&root).is_empty(), "{:?}", pending(&root));
+    let before = specs(&root).model;
+    std::fs::write(root.join("specs/probata.toml"), GLOBAL[0].1).unwrap();
+    assert_eq!(pending(&root), stale(&EVERY_TEST), "a pass an earlier version recorded says nothing of them");
+    let base = crate::changes::Baseline { rev: "HEAD".into(), model: before, errors: 0 };
+    let reopens = specs(&root).diff(&root, &base)["reopens"].clone();
+    assert_eq!(reopens["tests"].as_array().unwrap().len(), 5, "{reopens}");
+    assert_eq!(reopens["judgements"], serde_json::json!([]));
+    drop(&root);
+}
+
+// spec: verification/results-say-what-they-rest-on/a-global-file-reopens-every-test [unit]
+#[test]
+fn a_global_pattern_that_matches_nothing_stops_the_validation() {
+    let (root, _) = project("global-missing", &[("specs/probata.toml", GLOBAL[0].1), GLOBAL[1], GLOBAL[2]]);
+    let error = specs(&root).validate(&root, Validation::List).err().unwrap();
+    assert!(error.contains("global file `**/*.bzl` matches no file"), "{error}");
+    drop(&root);
+}
+
 /// Records every test of `components` as versions before 0.10 did: an entry per test, at the
 /// fingerprint of the test alone, and the reviews at the one without dependencies.
 fn recorded_before(root: &Path, components: &[&str]) {
