@@ -46,7 +46,7 @@ pub(crate) fn git(dir: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec
 }
 
 /// A path as the file system resolves it, even when its last parts no longer exist on disk.
-fn resolved(p: &Path) -> Result<PathBuf, String> {
+pub(crate) fn resolved(p: &Path) -> Result<PathBuf, String> {
     let mut tail = vec![];
     let mut at = if p.as_os_str().is_empty() { Path::new(".") } else { p };
     loop {

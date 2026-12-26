@@ -7,6 +7,7 @@ mod lsp;
 
 use probata::diag::{self, Diagnostic, Severity};
 use probata::model;
+use probata::merge::Merge;
 use probata::{changes, context, coverage, ledger, links, rename, timing, verify};
 use probata::{Validation, Workspace, default_specs, load};
 
@@ -29,11 +30,13 @@ usage:
   probata coverage [specs…] [--root dir] [--json]
                                 which artifacts cite which rules, and the deletion test over the files
                                 that count under --root (default: .)
-  probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline | --no-share]
+  probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
                                 run the pending checks a runner can do and write a pass to the ledger for each
                                 that passes, then list every item still not valid: checks that failed or have
                                 no test, rules to judge (0 clean, 1 pending or failed, 2 unreadable); --list
-                                runs nothing, --all runs every check; --report and --import exchange method
+                                runs nothing, --all runs every check; --merge-with validates what merging git-rev
+                                into HEAD would give, in a temporary checkout, and changes no branch and no
+                                file of the work tree (2 when they conflict); --report and --import exchange method
                                 results with CI, never judgements or media. In git the ledger is the ref
                                 refs/probata/ledger: a write fetches the remote's, joins it and pushes;
                                 --offline (or PROBATA_OFFLINE=1) keeps it in this clone, and --no-share
@@ -360,13 +363,18 @@ fn cmd_judge(args: &[String]) -> ExitCode {
 }
 
 fn cmd_validate(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--report", "--import"], &["--json", "--why", "--list", "--all", "--offline", "--no-share"]);
+    let (opts, on, pos) = options(args, &["--root", "--report", "--import", "--merge-with"], &["--json", "--why", "--list", "--all", "--offline", "--no-share"]);
     offline(&on);
     let why = on.iter().any(|o| o == "--why");
     let json = on.iter().any(|o| o == "--json");
     let list = on.iter().any(|o| o == "--list");
     let all = on.iter().any(|o| o == "--all");
-    let io: Vec<_> = opts.iter().filter(|(k, _)| k != "--root").collect();
+    let merges: Vec<&str> = opts.iter().filter(|(k, _)| k == "--merge-with").map(|(_, rev)| rev.as_str()).collect();
+    let io: Vec<_> = opts.iter().filter(|(k, _)| k == "--report" || k == "--import").collect();
+    if merges.len() > 1 || merges.iter().any(|rev| rev.starts_with("--")) || args.last().is_some_and(|s| s == "--merge-with") || !(merges.is_empty() || io.is_empty()) {
+        eprintln!("choose one --merge-with GIT_REV, without --report or --import");
+        return ExitCode::from(2);
+    }
     if io.len() > 1 || args.last().is_some_and(|s| matches!(s.as_str(), "--report" | "--import"))
         || io.iter().any(|(k, p)| p.starts_with("--") || (k == "--import" && all)) {
         eprintln!("choose --report NEW_FILE or --import TRUSTED_FILE without --all");
@@ -379,6 +387,9 @@ fn cmd_validate(args: &[String]) -> ExitCode {
     let import = io.first().filter(|(k, _)| k == "--import").map(|(_, p)| Path::new(p));
     let report = io.first().filter(|(k, _)| k == "--report").map(|(_, p)| Path::new(p));
     let (root, specs) = root_and_specs(&opts, &pos);
+    if let Some(with) = merges.first() {
+        return validate_merge(with, &root, &specs, list, all, json, why);
+    }
     if list && let Some(items) = probata::pending(&root, &specs) {
         return left(&[], &items, json, why, false);
     }
@@ -429,6 +440,51 @@ fn cmd_validate(args: &[String]) -> ExitCode {
     let probata::Validated { runs: ran, items, retired } = validated;
     for r in &retired {
         eprintln!("removed {r}: adequate reviews are made on demand and no longer recorded");
+    }
+    failed |= ran.iter().any(|r| !r.passed);
+    left(&ran, &items, json, why, failed)
+}
+
+/// `validate --merge-with`: lists what the merge leaves pending and, unless `list`, runs what a runner can.
+fn validate_merge(with: &str, root: &Path, specs: &[PathBuf], list: bool, all: bool, json: bool, why: bool) -> ExitCode {
+    let refused = |e: String| {
+        eprintln!("{e}");
+        ExitCode::from(2)
+    };
+    // SAFETY: no other thread has started.
+    probata::merge::OF_A_HOOK.iter().for_each(|name| unsafe { std::env::remove_var(name) });
+    let merge = match Merge::of(root, with) {
+        Ok(merge) => merge,
+        Err(e) => return refused(e),
+    };
+    match merge.leaves_out_changes() {
+        Ok(true) => eprintln!("note: the merge is of HEAD, without the changes not committed here"),
+        Ok(false) => {}
+        Err(e) => return refused(e),
+    }
+    if !list {
+        match ledger::fetch(root) {
+            Ok(notes) => notes.iter().for_each(|n| eprintln!("ledger: {n}")),
+            Err(e) => return refused(e),
+        }
+    }
+    let mut items = match merge.pending(specs) {
+        Ok(items) => items,
+        Err(e) => return refused(e),
+    };
+    let (mut ran, mut failed) = (vec![], false);
+    if !list && (all || items.iter().any(|i| i.kind == "test")) {
+        match merge.run(specs, all) {
+            Ok(runs) => ran = runs,
+            Err(e) => {
+                eprintln!("not run: {e}");
+                failed = true;
+            }
+        }
+        items = match merge.pending(specs) {
+            Ok(items) => items,
+            Err(e) => return refused(e),
+        };
     }
     failed |= ran.iter().any(|r| !r.passed);
     left(&ran, &items, json, why, failed)

@@ -24,6 +24,7 @@ pub mod ledger;
 mod parallel;
 mod blob;
 mod mainline;
+pub mod merge;
 mod snapshot;
 mod split;
 mod survey;

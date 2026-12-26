@@ -618,7 +618,7 @@ probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
 probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <component/rule> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
-probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline | --no-share]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
 probata judge <component/rule> <met|unmet> --method NAME --by agent|person [--on <component/rule>] --reasoning TEXT [--model NAME] [--json] [--root dir] [--offline | --no-share] [specs…]
 probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [--offline | --no-share] [specs…]
@@ -758,7 +758,7 @@ relative to `--root`.
 ### `validate`
 
 ```text
-probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--report new.json | --import trusted.json] [--offline | --no-share]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
 ```
 
 Unless `--list` is given, first reads the remote's ledger (§14, *The ledger in git*), so a check a
@@ -889,6 +889,7 @@ runs with the caller's permissions.
 | `--list` | Run nothing, only list. Takes neither `--all`, `--report` nor `--import`. |
 | `--all` | Run every check, even one that already passed at its current fingerprint. Without it, a check that another run passes while this one works, and that this one has not started, keeps its result and does not run. |
 | `--root <dir>` | The repository root to measure, run from and write under (default `.`). |
+| `--merge-with <git-rev>` | Validate what merging that revision into `HEAD` would give (below). Takes neither `--report` nor `--import`. |
 | `--report <file>` | Also write the complete method results to a new file for a CI job to exchange; never overwrites one. |
 | `--import <file>` | Restore the passes and failures a trusted CI job reported for identical inputs, without running anything or importing a judgement. Takes neither `--all` nor `--report`. |
 
@@ -910,11 +911,34 @@ lists what is left. Each run writes the complete results to `<root>/.probata/run
 which is never committed, and creates `<root>/.probata/.gitignore` with `*` when it does not
 exist.
 
+#### Before a merge
+
+Two branches can each hold every pass and their merge none: both changed one component, and nobody
+ran its tests with the two changes together. `probata validate --merge-with <git-rev>` validates that
+merge before it happens. Git gives its tree (`git merge-tree --write-tree`, git 2.38 or later), and:
+
+- What is not valid is read from that tree, with nothing checked out. `--list` ends there.
+- What a runner can do runs in a checkout of it, a temporary folder removed at the end. The folder
+  is the same each time for a work tree, so a tool that keeps its cache by path finds it, and two
+  runs of one work tree take turns. It holds what git tracks and nothing else: no installed
+  dependencies, no ignored settings and no submodules. What the run left in `.probata/runs` is
+  copied to `<root>/.probata/runs/merge`, in place of what the previous one left. An interrupted run
+  leaves the folder, and the next one removes it.
+- The passes go to the ledger as those of any other run. A pass rests on content, so once the merge
+  is made nothing runs again.
+- No branch, index or file of the work tree changes. Changes not committed are not in the merge, and
+  a line on stderr says so. It can run from a git hook: the repository and index git names to one are not used.
+- A conflict exits 2 and names the files. So does a revision git does not know, or specs that have an error once
+  merged, such as the same rule added on both sides.
+
+It fetches the ledger, never the branch: run `git fetch` first. The guide says
+[how to use it in a merge queue or a CI job](guide.md#before-merging).
+
 | Exit | When |
 |---|---|
 | 0 | Clean: nothing but `manual` reminders, and every check that ran passed. |
 | 1 | At least one item is pending, a check that ran failed, or the checks or the import could not be run or recorded. |
-| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, a file of the root or an input of a check cannot be read (`missing or unreadable input`) or an asset or a runner input matches no file, or the options do not go together. |
+| 2 | A spec has an error (the errors go to stderr), a ledger file cannot be read, a file of the root or an input of a check cannot be read (`missing or unreadable input`) or an asset or a runner input matches no file, the merge of `--merge-with` has conflicts or cannot be made, or the options do not go together. |
 
 ### `judge`
 
