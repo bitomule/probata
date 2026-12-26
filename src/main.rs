@@ -451,6 +451,8 @@ fn validate_merge(with: &str, root: &Path, specs: &[PathBuf], list: bool, all: b
         eprintln!("{e}");
         ExitCode::from(2)
     };
+    // SAFETY: no other thread has started.
+    probata::merge::OF_A_HOOK.iter().for_each(|name| unsafe { std::env::remove_var(name) });
     let merge = match Merge::of(root, with) {
         Ok(merge) => merge,
         Err(e) => return refused(e),

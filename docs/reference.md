@@ -922,11 +922,12 @@ merge before it happens. Git gives its tree (`git merge-tree --write-tree`, git 
   is the same each time for a work tree, so a tool that keeps its cache by path finds it, and two
   runs of one work tree take turns. It holds what git tracks and nothing else: no installed
   dependencies, no ignored settings and no submodules. What the run left in `.probata/runs` is
-  copied to `<root>/.probata/runs/merge`, in place of what the previous one left.
+  copied to `<root>/.probata/runs/merge`, in place of what the previous one left. An interrupted run
+  leaves the folder, and the next one removes it.
 - The passes go to the ledger as those of any other run. A pass rests on content, so once the merge
   is made nothing runs again.
 - No branch, index or file of the work tree changes. Changes not committed are not in the merge, and
-  a line on stderr says so.
+  a line on stderr says so. It can run from a git hook: the repository and index git names to one are not used.
 - A conflict exits 2 and names the files. So does a revision git does not know, or specs that have an error once
   merged, such as the same rule added on both sides.
 

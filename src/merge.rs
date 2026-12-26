@@ -6,7 +6,7 @@
 //! folder outside the project, removed at the end. It is the same folder each time for a work tree:
 //! a tool that keeps its cache by path, as Bazel does, finds it again.
 
-use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -14,6 +14,10 @@ use crate::changes::{self, git};
 use crate::survey::Repo;
 use crate::verify::{self, FileRun, Item};
 use crate::{Validation, ledger, mainline};
+
+/// What git tells a hook of the repository it works on. Inherited by the checkout and by what runs in it,
+/// it would make them write the index of the project: `Merge::run` refuses to start with one set.
+pub const OF_A_HOOK: [&str; 5] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"];
 
 /// The result of merging a revision into what the work tree has checked out.
 pub struct Merge {
@@ -61,6 +65,9 @@ impl Merge {
     /// validation of the merged branch would. What the run left in `.probata/runs` is moved to
     /// `.probata/runs/merge` of the project.
     pub fn run(&self, specs: &[PathBuf], all: bool) -> Result<Vec<FileRun>, String> {
+        if let Some(name) = OF_A_HOOK.iter().find(|name| std::env::var_os(name).is_some()) {
+            return Err(format!("{name} is set, and what runs in the checkout would write to the project's own repository: unset it"));
+        }
         let top = PathBuf::from(text(&git(&self.root, &["rev-parse", "--show-toplevel"], None)?));
         let top = top.canonicalize().unwrap_or(top);
         let checkout = Checkout::new(self)?;
@@ -133,7 +140,7 @@ impl Checkout<'_> {
         let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
         // An interrupted run leaves it.
         if dir.exists() {
-            std::fs::remove_dir_all(&dir).map_err(failed)?;
+            remove(&dir).map_err(failed)?;
         }
         // Others share the temporary folder: only one made here, and closed to them, may hold code to run.
         std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(failed)?;
@@ -153,10 +160,29 @@ impl Drop for Checkout<'_> {
     fn drop(&mut self) {
         // By its name: `worktree prune` would also forget the ones on a disk that is not mounted now.
         let _ = git(&self.merge.root, &["worktree", "remove", "--force", &self.tree().to_string_lossy()], None);
-        if let Err(e) = std::fs::remove_dir_all(&self.dir) {
+        if let Err(e) = remove(&self.dir) {
             eprintln!("could not remove {}: {e}", self.dir.display());
         }
     }
+}
+
+/// Removes a folder, with the ones in it a check left closed to writing.
+fn remove(dir: &Path) -> std::io::Result<()> {
+    std::fs::remove_dir_all(dir).or_else(|_| {
+        open_folders(dir)?;
+        std::fs::remove_dir_all(dir)
+    })
+}
+
+fn open_folders(dir: &Path) -> std::io::Result<()> {
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            open_folders(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {

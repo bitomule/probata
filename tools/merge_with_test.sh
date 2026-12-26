@@ -38,6 +38,11 @@ reply = {"protocol": "probata.methods/1"}
 if req["request"] == "resolve":
     reply["tasks"] = [{"id": "batch", "satisfies": ids, "inputs": [], "payload": {}}]
 else:
+    closed = pathlib.Path(".probata/closed")
+    if not closed.exists():
+        closed.mkdir(parents=True)
+        (closed / "file").write_text("")
+        closed.chmod(0o500)
     with open(os.environ["RUNS"], "a") as log:
         log.writelines(f"{i} {os.getcwd()}\\n" for i in ids)
     def total(component):
@@ -208,6 +213,21 @@ def crossing(work, below):
     expect("what is left once merged", p.pending(), [])
     p.cli(0, "validate")
     expect("what ran again after merging", p.runs(), [])
+
+    # From a hook of a commit, git names its own index: the commit still holds what was edited.
+    p.git("checkout", "-q", "first")
+    p.git("branch", "-q", "third", "second")
+    hook = p.top / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f'#!/bin/sh\ncd "{p.root}" && exec "{PROBATA}" validate --all --merge-with third >/dev/null\n')
+    hook.chmod(0o755)
+    p.git("checkout", "-q", "-b", "hooked")
+    p.write("src/pay_b.rs", source("pay", 2))
+    p.git("commit", "-q", "-am", "from a hook")
+    hook.unlink()
+    changed = p.git("diff", "--name-only", "first", "hooked")
+    expect("what a commit with the hook holds", [changed, p.git("status", "--porcelain")], [str((p.root / "src/pay_b.rs").relative_to(p.top)), ""])
+    p.runs()
 
     # Each passes alone and their merge does not: it is not zero, now nor when asked again.
     p.git("checkout", "-q", "first")
