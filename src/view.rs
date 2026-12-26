@@ -50,6 +50,7 @@ pub fn views(model: &Model, only: Option<&str>) -> Value {
 /// The views, marked against a baseline when one is given (`view --against <rev>`).
 pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>, cx: Option<&crate::verify::Context>) -> Value {
     let old = base.map(|b| &b.model);
+    let pairs = old.map(|o| changes::rule_pairs(o, model));
     let rested = crate::graph::rested_on_by(model);
     let mut out = vec![];
     // A view is wanted when `--ref` names it, its component, or an item it contains
@@ -128,7 +129,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
             if wanted(&reference, &[]) {
                 let mut v = rule_view(comp, r);
                 if let Some(o) = old {
-                    changes::put(&mut v, changes::rule_mark(o, model, &reference));
+                    changes::put(&mut v, changes::rule_mark(o, model, pairs.as_ref().expect("a baseline is paired"), &reference));
                 }
                 out.push(v);
             }
@@ -140,7 +141,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
         for comp in o.components.values() {
             for r in comp.rules.iter() {
                 let reference = format!("{}/{}", comp.id, r.id);
-                if !changes::rule_gone(o, model, &reference) || !wanted(&reference, &[]) {
+                if !changes::rule_gone(model, pairs.as_ref().expect("a baseline is paired"), &reference) || !wanted(&reference, &[]) {
                     continue;
                 }
                 let mut v = rule_view(comp, r);
