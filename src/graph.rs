@@ -131,6 +131,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
         None => (Value::Null, Value::Null),
     };
     let old = base.map(|b| &b.model);
+    let pairs = old.map(|o| changes::rule_pairs(o, model));
     let (mut rules, mut events, mut decisions, mut components, mut machines) = (vec![], vec![], vec![], vec![], vec![]);
     for c in model.components.values() {
         let mut v = component_json(model, c);
@@ -158,7 +159,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
                 }
             }
             if let Some(o) = old {
-                changes::put(&mut v, changes::rule_mark(o, model, &reference));
+                changes::put(&mut v, changes::rule_mark(o, model, pairs.as_ref().expect("a baseline is paired"), &reference));
             }
             rules.push(v);
         }
@@ -202,7 +203,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
                 changes::put(&mut v, ("removed", None));
                 components.push(v);
             }
-            for r in c.rules.iter().filter(|r| changes::rule_gone(o, model, &format!("{}/{}", c.id, r.id))) {
+            for r in c.rules.iter().filter(|r| changes::rule_gone(model, pairs.as_ref().expect("a baseline is paired"), &format!("{}/{}", c.id, r.id))) {
                 let mut v = rule_json(c, r);
                 v["tests"] = json!([]);
                 v["state"] = Value::Null;
