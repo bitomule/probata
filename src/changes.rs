@@ -295,12 +295,12 @@ pub fn event_refs(m: &Model) -> Vec<(String, String, String)> {
     out
 }
 
-pub fn rule_mark(before: &Model, after: &Model, reference: &str) -> (&'static str, Option<Value>) {
+pub fn rule_mark(before: &Model, after: &Model, pairs: &RulePairs, reference: &str) -> (&'static str, Option<Value>) {
     let b = find_rule(before, reference).map(|(_, r)| rule_meaning(r));
     let a = find_rule(after, reference).map(|(_, r)| rule_meaning(r));
     if let (None, Some(_)) = (&b, &a) {
-        if let Some((old, kind)) = rule_pairs(before, after).remove(reference) {
-            let (o, n) = (find_rule(before, &old).expect("paired").1, find_rule(after, reference).expect("paired").1);
+        if let Some((old, kind)) = pairs.of_new.get(reference) {
+            let (o, n) = (find_rule(before, old).expect("paired").1, find_rule(after, reference).expect("paired").1);
             let mut was = Fields::new();
             was.insert("ref".into(), json!(old));
             if o.title != n.title {
@@ -315,15 +315,23 @@ pub fn rule_mark(before: &Model, after: &Model, reference: &str) -> (&'static st
     mark(b.as_ref(), a.as_ref())
 }
 
+/// The rules renamed or moved between two models. Pairing compares every removed rule with every
+/// added one, so it is found once and asked for each rule.
+pub struct RulePairs {
+    of_new: BTreeMap<String, (String, &'static str)>,
+    old: BTreeSet<String>,
+}
+
 /// The rules of `after` under a reference `before` lacks that `before` held under another one with
 /// the same meaning: new reference → (old reference, `renamed` or `moved`). A rule is `renamed`
 /// when it keeps its component and parent (a parent's rename renames its children too), and
 /// `moved` when it keeps its title under another parent or component.
-pub fn rule_pairs(before: &Model, after: &Model) -> BTreeMap<String, (String, &'static str)> {
+pub fn rule_pairs(before: &Model, after: &Model) -> RulePairs {
+    let none = RulePairs { of_new: BTreeMap::new(), old: BTreeSet::new() };
     let removed: Vec<String> = rule_refs(before).into_iter().filter(|r| find_rule(after, r).is_none()).collect();
     let mut added: Vec<String> = rule_refs(after).into_iter().filter(|r| find_rule(before, r).is_none()).collect();
     if removed.is_empty() || added.is_empty() {
-        return BTreeMap::new();
+        return none;
     }
     // Parents first, so a child compares its parent as it is called now.
     added.sort_by_key(|r| r.matches('/').count());
@@ -331,21 +339,23 @@ pub fn rule_pairs(before: &Model, after: &Model) -> BTreeMap<String, (String, &'
         let mut m = rule_meaning(r);
         m.remove("title");
         m.remove("parent");
-        m
+        Value::Object(m).to_string()
     };
+    // Only rules that say the same can pair, so each added one looks among those, in their order.
+    let mut alike: std::collections::HashMap<String, Vec<(&String, &Component, &Rule)>> = Default::default();
+    for old in &removed {
+        let (oc, or) = find_rule(before, old).expect("listed");
+        alike.entry(rest(or)).or_default().push((old, oc, or));
+    }
     let (mut pairs, mut taken) = (BTreeMap::new(), BTreeMap::<String, String>::new());
     for new in &added {
         let (nc, nr) = find_rule(after, new).expect("listed");
-        let found = removed.iter().filter(|old| !taken.contains_key(*old)).find_map(|old| {
-            let (oc, or) = find_rule(before, old).expect("listed");
-            if rest(or) != rest(nr) {
-                return None;
-            }
-            let parent = or.parent.as_ref().map(|p| taken.get(p).cloned().unwrap_or_else(|| p.clone()));
-            if oc.id == nc.id && parent == nr.parent {
-                Some((old.clone(), "renamed"))
+        let found = alike.get(&rest(nr)).into_iter().flatten().filter(|(old, ..)| !taken.contains_key(*old)).find_map(|(old, oc, or)| {
+            let parent = or.parent.as_ref().map(|p| taken.get(p).unwrap_or(p));
+            if oc.id == nc.id && parent == nr.parent.as_ref() {
+                Some(((*old).clone(), "renamed"))
             } else if or.title == nr.title {
-                Some((old.clone(), "moved"))
+                Some(((*old).clone(), "moved"))
             } else {
                 None
             }
@@ -355,12 +365,12 @@ pub fn rule_pairs(before: &Model, after: &Model) -> BTreeMap<String, (String, &'
             pairs.insert(new.clone(), (old, kind));
         }
     }
-    pairs
+    RulePairs { of_new: pairs, old: taken.into_keys().collect() }
 }
 
 /// Whether the rule `reference` of `before` is gone from `after`, not renamed nor moved.
-pub fn rule_gone(before: &Model, after: &Model, reference: &str) -> bool {
-    find_rule(after, reference).is_none() && !rule_pairs(before, after).values().any(|(old, _)| old == reference)
+pub fn rule_gone(after: &Model, pairs: &RulePairs, reference: &str) -> bool {
+    find_rule(after, reference).is_none() && !pairs.old.contains(reference)
 }
 
 pub fn decision_mark(before: &Model, after: &Model, reference: &str) -> (&'static str, Option<Value>) {
@@ -428,15 +438,14 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
     let decisions_changed: BTreeSet<String> =
         union(decision_refs(after), decision_refs(before)).into_iter().filter(|d| decision_mark(before, after, d).0 != "unchanged").collect();
     let settings = |model: &Model, method: &str| model.runners.get(method).map(|d| (d.path.clone(), crate::rules::props_json(&d.settings)));
-    let mut paired: BTreeSet<String> = BTreeSet::new();
-    for (new, (old, how)) in rule_pairs(before, after) {
-        if how == "moved" {
-            reopened.extend([component_of(&new), component_of(&old)]);
+    let pairs = rule_pairs(before, after);
+    for (new, (old, how)) in &pairs.of_new {
+        if *how == "moved" {
+            reopened.extend([component_of(new), component_of(old)]);
         }
-        paired.insert(old);
     }
-    for r in union(rule_refs(after), rule_refs(before)).into_iter().filter(|r| !paired.contains(r)) {
-        let (change, _) = rule_mark(before, after, &r);
+    for r in union(rule_refs(after), rule_refs(before)).into_iter().filter(|r| !pairs.old.contains(r)) {
+        let (change, _) = rule_mark(before, after, &pairs, &r);
         count("rules", change);
         if cx.is_some() && change != "unchanged" {
             compose(&r, &mut judgements);
@@ -518,6 +527,21 @@ mod tests {
     const BASE: &str = "@unit\nFeature: X\n\n  Scenario: Top\n    When a buyer pays\n    Then Buyers are protected.\n\n  Scenario: Pay\n    When the buyer pays\n    Then hold the payment\n\n  Scenario: Gone\n    When w\n    Then old\n";
 
     #[test]
+    fn hundreds_of_renamed_rules_are_paired_once() {
+        let feature = |parent: &str| {
+            (0..40).fold("@unit\nFeature: X\n".to_owned(), |text, rule| {
+                (0..30).fold(format!("{text}\n  Rule: {parent} {rule}\n    When: w\n    Then: t\n"), |text, n| {
+                    format!("{text}\n    Scenario: Case {rule} {n}\n      Given a case\n      When it runs\n      Then it holds\n")
+                })
+            })
+        };
+        let (before, after) = (model(&feature("Answers")), model(&feature("Replies")));
+        let view = crate::view::views_against(&after, None, Some(&Baseline { rev: "HEAD".into(), model: before, errors: 0 }), None);
+        let counts = &view["against"]["counts"]["rules"];
+        assert_eq!((&counts["renamed"], &counts["new"], &counts["removed"]), (&json!(1240), &json!(0), &json!(0)), "{counts}");
+    }
+
+    #[test]
     fn the_baseline_reads_only_the_spec_files_of_a_revision() {
         let root = crate::verify::tests::repo("sources-at", &[
             ("specs/probata.toml", PROJECT),
@@ -543,13 +567,13 @@ mod tests {
         let base = model(BASE);
         let moved = model("@unit\nFeature: X\n\n  # a comment\n  Scenario: Gone\n    When w\n    Then old\n\n  Scenario:   Pay\n    When   the buyer pays\n    Then hold the payment\n\n  Scenario: Top\n    When a buyer pays\n    Then Buyers are protected.\n");
         for r in ["x/top", "x/pay", "x/gone"] {
-            assert_eq!(rule_mark(&base, &moved, r), ("unchanged", None), "{r}");
+            assert_eq!(rule_mark(&base, &moved, &rule_pairs(&base, &moved), r), ("unchanged", None), "{r}");
         }
         let head = model(&BASE.replace("Then hold the payment", "Then hold the payment until the buyer confirms").replace("Scenario: Gone\n    When w\n    Then old", "Scenario: New one\n    When w\n    Then new"));
-        assert_eq!(rule_mark(&base, &head, "x/top").0, "unchanged");
-        assert_eq!(rule_mark(&base, &head, "x/gone").0, "removed");
-        assert_eq!(rule_mark(&base, &head, "x/new-one").0, "new");
-        let (change, was) = rule_mark(&base, &head, "x/pay");
+        assert_eq!(rule_mark(&base, &head, &rule_pairs(&base, &head), "x/top").0, "unchanged");
+        assert_eq!(rule_mark(&base, &head, &rule_pairs(&base, &head), "x/gone").0, "removed");
+        assert_eq!(rule_mark(&base, &head, &rule_pairs(&base, &head), "x/new-one").0, "new");
+        let (change, was) = rule_mark(&base, &head, &rule_pairs(&base, &head), "x/pay");
         assert_eq!(change, "changed");
         assert_eq!(was.unwrap(), json!({ "properties": { "when": "the buyer pays", "then": "hold the payment", "verify": ["unit"] } }));
     }
@@ -561,21 +585,21 @@ mod tests {
     fn a_new_title_is_a_rename_and_a_new_place_is_a_move() {
         let base = model(NESTED);
         let renamed = model(&NESTED.replace("Rule: Parent", "Rule: Ancestor").replace("Scenario: Pay", "Scenario: Pay later"));
-        assert_eq!(rule_mark(&base, &renamed, "x/pay-later"), ("renamed", Some(json!({ "ref": "x/pay", "title": "Pay" }))));
-        assert_eq!(rule_mark(&base, &renamed, "x/ancestor").0, "renamed");
-        assert_eq!(rule_mark(&base, &renamed, "x/ancestor/leaf"), ("renamed", Some(json!({ "ref": "x/parent/leaf", "parent": "x/parent" }))), "a parent's rename renames its child");
-        assert!(!rule_gone(&base, &renamed, "x/pay") && !rule_gone(&base, &renamed, "x/parent/leaf"));
+        assert_eq!(rule_mark(&base, &renamed, &rule_pairs(&base, &renamed), "x/pay-later"), ("renamed", Some(json!({ "ref": "x/pay", "title": "Pay" }))));
+        assert_eq!(rule_mark(&base, &renamed, &rule_pairs(&base, &renamed), "x/ancestor").0, "renamed");
+        assert_eq!(rule_mark(&base, &renamed, &rule_pairs(&base, &renamed), "x/ancestor/leaf"), ("renamed", Some(json!({ "ref": "x/parent/leaf", "parent": "x/parent" }))), "a parent's rename renames its child");
+        assert!(!rule_gone(&renamed, &rule_pairs(&base, &renamed), "x/pay") && !rule_gone(&renamed, &rule_pairs(&base, &renamed), "x/parent/leaf"));
         let s = summary(&Baseline { rev: "HEAD".into(), model: model(NESTED), errors: 0 }, &renamed, None);
         assert_eq!(s["counts"]["rules"], json!({ "new": 0, "changed": 0, "moved": 0, "renamed": 3, "removed": 0, "unchanged": 0 }));
 
         let pay = "  Scenario: Pay\n    When the buyer pays\n    Then hold the payment\n\n";
         let moved = models(&[("probata.toml", PROJECT), ("x.feature", &NESTED.replace(pay, "")), ("y.feature", &format!("@unit\nFeature: Y\n\n{pay}"))]);
-        assert_eq!(rule_mark(&base, &moved, "y/pay"), ("moved", Some(json!({ "ref": "x/pay" }))));
-        assert!(!rule_gone(&base, &moved, "x/pay"));
+        assert_eq!(rule_mark(&base, &moved, &rule_pairs(&base, &moved), "y/pay"), ("moved", Some(json!({ "ref": "x/pay" }))));
+        assert!(!rule_gone(&moved, &rule_pairs(&base, &moved), "x/pay"));
 
         let changed = model(&NESTED.replace("Scenario: Pay", "Scenario: Pay later").replace("hold the payment", "hold it"));
-        assert_eq!(rule_mark(&base, &changed, "x/pay-later").0, "new", "a new title and a new meaning is another rule");
-        assert!(rule_gone(&base, &changed, "x/pay"));
+        assert_eq!(rule_mark(&base, &changed, &rule_pairs(&base, &changed), "x/pay-later").0, "new", "a new title and a new meaning is another rule");
+        assert!(rule_gone(&changed, &rule_pairs(&base, &changed), "x/pay"));
     }
 
     #[test]
