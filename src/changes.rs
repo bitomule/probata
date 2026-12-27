@@ -720,7 +720,8 @@ mod tests {
         let cited = two("", &pay("keep"), &[("y", "keep", KEEP)]);
         let pairs = rule_pairs(&stays, &cited);
         assert_eq!(decision_mark(&stays, &cited, &pairs, "y/keep").0, "moved");
-        assert_eq!(rule_mark(&stays, &cited, &pairs, "y/pay"), ("changed", Some(json!({ "rests_on": ["x/keep"] }))));
+        let (change, was) = rule_mark(&stays, &cited, &pairs, "y/pay");
+        assert_eq!((change, &was.unwrap()["rests_on"]), ("changed", &json!(["x/keep"])));
     }
 
     // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]

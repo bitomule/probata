@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(g["decisions"][0]["was"], json!({ "body": "\nBuyers pay strangers.\n" }));
         assert_eq!(g["components"][0]["change"], json!("unchanged"));
         assert_eq!(g["against"]["counts"]["rules"], json!({ "new": 1, "changed": 1, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 1 }));
-        assert_eq!(g["against"]["counts"]["decisions"], json!({ "new": 0, "changed": 1, "removed": 0, "unchanged": 0 }));
+        assert_eq!(g["against"]["counts"]["decisions"], json!({ "new": 0, "changed": 1, "moved": 0, "removed": 0, "unchanged": 0 }));
         // A removed rule stays in the graph with its old content.
         let gone = graph(&base.model, None, Some(&Baseline { rev: "HEAD".into(), model: after, errors: 0 })).unwrap();
         assert_eq!(rule(&gone, "x/extra")["change"], json!("removed"));
