@@ -9,7 +9,7 @@ use crate::verify::JudgeArgs;
 use crate::verify::tests::{repo, stage};
 use crate::{Source, Validation, Workspace, read};
 
-const METHODS: &str = "[method.unit]\n\n[runner.unit]\npath = \"tools/runner.py\"\n";
+const METHODS: &str = "[runner.unit]\npath = \"tools/runner.py\"\n";
 
 const RUNNER: &str = r#"#!/usr/bin/env python3
 import json, pathlib, sys
@@ -45,11 +45,11 @@ fn project(name: &str, extra: &[(&str, &str)]) -> (PathBuf, Workspace) {
         ("src/charge.rs", concat!("// ", "implements: pay\nfn charge() {}\n")),
         ("src/bank.rs", concat!("// ", "implements: bank/transfer\nfn transfer() {}\n")),
         ("src/loose.rs", "fn loose() {}\n"),
-        ("tests/hold.rs", concat!("// ", "spec: shop/hold [unit]\nfn holds() {}\n")),
-        ("tests/refund.rs", concat!("// ", "spec: shop/refund [unit]\nfn refunds() {}\n")),
-        ("tests/receipt.rs", concat!("// ", "spec: shop/checkout/receipt [unit]\nfn sends() {}\n")),
-        ("tests/once.rs", concat!("// ", "spec: pay/charge/once [unit]\nfn once() {}\n")),
-        ("tests/bank.rs", concat!("// ", "spec: bank/transfer [unit]\nfn moves() {}\n")),
+        ("tests/hold.rs", concat!("// ", "spec: shop/hold\nfn holds() {}\n")),
+        ("tests/refund.rs", concat!("// ", "spec: shop/refund\nfn refunds() {}\n")),
+        ("tests/receipt.rs", concat!("// ", "spec: shop/checkout/receipt\nfn sends() {}\n")),
+        ("tests/once.rs", concat!("// ", "spec: pay/charge/once\nfn once() {}\n")),
+        ("tests/bank.rs", concat!("// ", "spec: bank/transfer\nfn moves() {}\n")),
         ("tools/runner.py", RUNNER),
     ];
     files.extend_from_slice(extra);
@@ -144,7 +144,7 @@ fn drop(root: &Path) {
 
 const SHOP_TESTS: [&str; 3] = ["test shop/hold", "test shop/refund", "test shop/checkout/receipt"];
 
-// spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component [unit]
+// spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component
 #[test]
 fn a_change_to_the_code_of_one_rule_reopens_every_test_of_its_component_and_no_other() {
     let root = verified("component-code");
@@ -157,7 +157,7 @@ fn a_change_to_the_code_of_one_rule_reopens_every_test_of_its_component_and_no_o
     drop(&root);
 }
 
-// spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component [unit]
+// spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component
 #[test]
 fn each_part_of_a_component_reopens_it() {
     for (file, from, to) in [
@@ -174,7 +174,7 @@ fn each_part_of_a_component_reopens_it() {
     }
 }
 
-// spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component [unit]
+// spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component
 #[test]
 fn moving_a_file_or_changing_one_nothing_names_reopens_nothing() {
     let root = verified("component-moves");
@@ -185,7 +185,7 @@ fn moving_a_file_or_changing_one_nothing_names_reopens_nothing() {
     drop(&root);
 }
 
-// spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component [unit]
+// spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component
 #[test]
 fn a_test_that_cites_another_rule_reopens_its_component() {
     let root = verified("component-marks");
@@ -196,7 +196,7 @@ fn a_test_that_cites_another_rule_reopens_its_component() {
     drop(&root);
 }
 
-// spec: verification/results-say-what-they-rest-on/a-review-rests-on-the-components-its-own-depends-on [unit]
+// spec: verification/results-say-what-they-rest-on/a-review-rests-on-the-components-its-own-depends-on
 #[test]
 fn a_change_reopens_the_reviews_of_the_components_that_depend_on_it_directly() {
     let root = verified("component-depends");
@@ -210,7 +210,7 @@ fn a_change_reopens_the_reviews_of_the_components_that_depend_on_it_directly() {
     drop(&root);
 }
 
-// spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at [unit]
+// spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at
 #[test]
 fn a_component_has_a_state_in_the_ledger_only_when_every_test_of_it_passes() {
     let (root, _) = project("component-fails", &[("failing.txt", "shop/refund[unit]\n")]);
@@ -224,7 +224,7 @@ fn a_component_has_a_state_in_the_ledger_only_when_every_test_of_it_passes() {
     drop(&root);
 }
 
-// spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at [unit]
+// spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at
 #[test]
 fn a_failure_at_a_recorded_state_takes_it_out_of_the_ledger() {
     let root = verified("component-fails-later");
@@ -236,7 +236,7 @@ fn a_failure_at_a_recorded_state_takes_it_out_of_the_ledger() {
     drop(&root);
 }
 
-// spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at [unit]
+// spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at
 #[test]
 fn a_component_keeps_its_last_states_and_the_ledger_holds_no_entry_per_test() {
     let root = verified("component-keeps");
@@ -310,7 +310,7 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(crate::changes::git(root, args, None).unwrap()).unwrap()
 }
 
-// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out
 #[test]
 fn a_full_line_keeps_the_state_of_the_default_branch_and_loses_the_oldest_other() {
     let root = verified_on("main", "main-stays");
@@ -334,7 +334,7 @@ fn a_full_line_keeps_the_state_of_the_default_branch_and_loses_the_oldest_other(
     drop(&root);
 }
 
-// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out
 #[test]
 fn a_full_line_takes_no_state_while_the_default_branch_is_not_known() {
     let root = verified_on("work", "main-unknown");
@@ -353,7 +353,7 @@ fn a_full_line_takes_no_state_while_the_default_branch_is_not_known() {
     drop(&root);
 }
 
-// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out
 #[test]
 fn the_default_branch_is_the_one_the_remote_has_now() {
     let [ours, remote, theirs] = clones("main", "main-moves");
@@ -380,7 +380,7 @@ fn the_default_branch_is_the_one_the_remote_has_now() {
     [ours, remote, theirs].iter().for_each(|root| drop(root));
 }
 
-// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out
 #[test]
 fn joining_two_clones_keeps_the_state_of_the_default_branch() {
     let [ours, remote, theirs] = clones("main", "main-joined");
@@ -396,7 +396,7 @@ fn joining_two_clones_keeps_the_state_of_the_default_branch() {
     [ours, remote, theirs].iter().for_each(|root| drop(root));
 }
 
-// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+// spec: ledger/the-state-of-the-default-branch-is-never-pushed-out
 #[test]
 fn two_clones_are_not_joined_when_a_state_would_go_and_the_default_branch_is_not_known() {
     let [ours, remote, theirs] = clones("work", "main-unjoined");
@@ -421,7 +421,7 @@ fn two_clones_are_not_joined_when_a_state_would_go_and_the_default_branch_is_not
 }
 
 const GLOBAL: [(&str, &str); 4] = [
-    ("specs/probata.toml", concat!("global = [\"MODULE.bazel\", \".bazelversion\", \"**/*.bzl\"]\n\n", "[method.unit]\n\n[runner.unit]\npath = \"tools/runner.py\"\n")),
+    ("specs/probata.toml", concat!("global = [\"MODULE.bazel\", \".bazelversion\", \"**/*.bzl\"]\n\n", "[runner.unit]\npath = \"tools/runner.py\"\n")),
     ("MODULE.bazel", "module(name = \"shop\")\n"),
     (".bazelversion", "8.0.0\n"),
     ("tools/rules.bzl", "def rule(): pass\n"),
@@ -429,7 +429,7 @@ const GLOBAL: [(&str, &str); 4] = [
 
 const EVERY_TEST: [&str; 5] = ["test bank/transfer", "test pay/charge/once", "test shop/hold", "test shop/refund", "test shop/checkout/receipt"];
 
-// spec: verification/results-say-what-they-rest-on/a-global-file-reopens-every-test [unit]
+// spec: verification/results-say-what-they-rest-on/a-global-file-reopens-every-test
 #[test]
 fn a_global_file_reopens_every_test_and_no_review() {
     let (root, _) = project("global", &GLOBAL);
@@ -458,7 +458,7 @@ fn a_global_file_reopens_every_test_and_no_review() {
     drop(&root);
 }
 
-// spec: verification/results-say-what-they-rest-on/a-global-file-reopens-every-test [unit]
+// spec: verification/results-say-what-they-rest-on/a-global-file-reopens-every-test
 #[test]
 fn declaring_the_global_files_reopens_what_passed_without_them() {
     let (root, _) = project("global-declared", &GLOBAL[1..]);
@@ -474,7 +474,7 @@ fn declaring_the_global_files_reopens_what_passed_without_them() {
     drop(&root);
 }
 
-// spec: verification/results-say-what-they-rest-on/a-global-file-reopens-every-test [unit]
+// spec: verification/results-say-what-they-rest-on/a-global-file-reopens-every-test
 #[test]
 fn a_global_pattern_that_matches_nothing_stops_the_validation() {
     let (root, _) = project("global-missing", &[("specs/probata.toml", GLOBAL[0].1), GLOBAL[1], GLOBAL[2]]);
@@ -506,7 +506,7 @@ fn entry_at(fingerprint: &str) -> ledger::JudgedEntry {
     ledger::JudgedEntry { format: ledger::FORMAT, entries: vec![ledger::Judgement { fingerprint: fingerprint.into(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] }
 }
 
-// spec: ledger/a-ledger-of-an-earlier-version-carries-over [unit]
+// spec: ledger/a-ledger-of-an-earlier-version-carries-over
 #[test]
 fn a_ledger_of_an_earlier_version_reopens_nothing_and_then_follows_the_rule_of_components() {
     let (root, _) = project("carries-over", &[]);
@@ -522,7 +522,7 @@ fn a_ledger_of_an_earlier_version_reopens_nothing_and_then_follows_the_rule_of_c
     drop(&root);
 }
 
-// spec: ledger/a-ledger-of-an-earlier-version-carries-over [unit]
+// spec: ledger/a-ledger-of-an-earlier-version-carries-over
 #[test]
 fn what_an_earlier_version_recorded_counts_test_by_test_until_the_component_passes() {
     let (root, _) = project("carries-over-in-part", &[]);
@@ -538,7 +538,7 @@ fn what_an_earlier_version_recorded_counts_test_by_test_until_the_component_pass
     drop(&root);
 }
 
-// spec: ledger/a-ledger-of-an-earlier-version-carries-over [unit]
+// spec: ledger/a-ledger-of-an-earlier-version-carries-over
 #[test]
 fn a_test_that_fails_takes_back_what_an_earlier_version_recorded_of_it() {
     let (root, _) = project("carries-over-failing", &[("failing.txt", "shop/refund[unit]\n")]);
@@ -560,7 +560,7 @@ fn subjects(items: &[crate::verify::Item]) -> Vec<&str> {
     items.iter().map(|i| i.subject.as_str()).collect()
 }
 
-// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation [unit]
+// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation
 #[test]
 fn each_change_to_the_files_gives_at_once_what_the_whole_project_gives() {
     let root = verified("snapshot-changes");
@@ -581,7 +581,7 @@ fn each_change_to_the_files_gives_at_once_what_the_whole_project_gives() {
         ("that file marking another component", Box::new(|| put("src/new/more.rs", &marks("implements", "shop/hold"))), vec!["shop/hold", "shop/refund", "shop/checkout/receipt"]),
         ("that file removed", Box::new(|| std::fs::remove_file(root.join("src/new/more.rs")).unwrap()), vec![]),
         ("a test removed", Box::new(|| std::fs::remove_file(root.join("tests/bank.rs")).unwrap()), vec!["bank/transfer", "pay/charge"]),
-        ("a test that cites no rule", Box::new(|| put("tests/bank.rs", &marks("spec", "bank/nothing [unit]"))), vec!["bank/transfer", "pay/charge"]),
+        ("a test that cites no rule", Box::new(|| put("tests/bank.rs", &marks("spec", "bank/nothing"))), vec!["bank/transfer", "pay/charge"]),
         ("the test staged as it was", Box::new(|| stage(&root, &["checkout", "HEAD", "--", "tests/bank.rs"])), vec![]),
         ("a file moved", Box::new(|| stage(&root, &["mv", "src/hold.rs", "src/held.rs"])), vec![]),
     ];
@@ -596,7 +596,7 @@ fn each_change_to_the_files_gives_at_once_what_the_whole_project_gives() {
     drop(&root);
 }
 
-// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation [unit]
+// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation
 #[test]
 fn changes_pile_up_on_the_same_snapshot() {
     let root = verified("snapshot-piled");
@@ -616,7 +616,7 @@ fn changes_pile_up_on_the_same_snapshot() {
     drop(&root);
 }
 
-// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation [unit]
+// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation
 #[test]
 fn files_left_out_by_an_ignore_file_that_does_not_count_are_missed() {
     let root = verified("snapshot-ignores-itself");
@@ -628,7 +628,7 @@ fn files_left_out_by_an_ignore_file_that_does_not_count_are_missed() {
     drop(&root);
 }
 
-// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation [unit]
+// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation
 #[test]
 fn a_file_git_does_not_show_is_followed_too() {
     let root = verified("snapshot-hidden");
@@ -650,7 +650,7 @@ fn a_file_git_does_not_show_is_followed_too() {
     drop(&root);
 }
 
-// spec: runtime/validation-reads-only-what-changed/what-the-last-validation-cannot-answer-is-validated-whole [unit]
+// spec: runtime/validation-reads-only-what-changed/what-the-last-validation-cannot-answer-is-validated-whole
 #[test]
 fn a_change_that_can_reach_any_component_validates_the_whole_project() {
     for (what, file, text) in [
@@ -671,7 +671,7 @@ fn a_change_that_can_reach_any_component_validates_the_whole_project() {
     }
 }
 
-// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation [unit]
+// spec: runtime/validation-reads-only-what-changed/a-change-is-followed-from-the-last-validation
 #[test]
 fn a_result_recorded_since_the_last_validation_is_seen() {
     let root = verified("snapshot-results");
@@ -690,7 +690,7 @@ fn a_result_recorded_since_the_last_validation_is_seen() {
     drop(&root);
 }
 
-// spec: runtime/validation-reads-only-what-changed/a-damaged-cache-changes-no-answer [unit]
+// spec: runtime/validation-reads-only-what-changed/a-damaged-cache-changes-no-answer
 #[test]
 fn a_snapshot_that_is_not_whole_is_not_believed() {
     let root = verified("snapshot-damaged");

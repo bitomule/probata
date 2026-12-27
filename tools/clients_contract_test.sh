@@ -35,7 +35,7 @@ verify = ["unit"]
 states = ["placed*", "paid!"]
 transitions = [{ event = "pay", from = "placed", to = "paid", guard = "payment cleared" }]
 '''
-project = "[method.unit]\n"
+project = "[runner.unit]\n"
 vocabulary = '''Feature: Testing
 '''
 vocabulary_toml = '''[term.device]
@@ -174,7 +174,7 @@ def session(root):
     send("exit")
     result, diags = rpc(root, messages)
 
-    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/language-server-session [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/language-server-session
     caps = result["start"]["capabilities"]
     assert caps["textDocumentSync"] == {"change": 1, "openClose": True, "save": True}
     assert all(caps[x + "Provider"] for x in ["hover", "definition"])
@@ -182,7 +182,7 @@ def session(root):
     assert set(caps["completionProvider"]["triggerCharacters"]) == set("@: [/")
     assert result["unsupported"] is None and result["formatting"] is None and result["shutdown"] is None
 
-    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/independent-spec-workspaces [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/independent-spec-workspaces
     assert set(diags["term"]) == {p.as_uri() for p in (shop, shop_config, terms, alternate, alternate_terms,
                                                        main / "two words" / "two words.feature",
                                                        main / "probata.toml", nested / "probata.toml")}, diags["term"]
@@ -194,7 +194,7 @@ def session(root):
     assert not any(d["severity"] == 1 for d in diags["local"][draft.as_uri()]), diags["local"]
     assert not draft.exists() and draft.as_uri() in diags["outside"]
 
-    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/fresh-diagnostics [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/fresh-diagnostics
     assert any(d["severity"] == 2 and d["code"] == "W107"
                for d in diags["term"][alternate_terms.as_uri()]), diags["term"]
     for key, path in [("broken", shop), ("outside", draft)]:
@@ -209,7 +209,7 @@ def session(root):
         assert not any(d["severity"] == 1 for d in diags[key][shop.as_uri()]), diags[key]
     assert shop.read_text() == spec
 
-    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/navigate-symbols [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/navigate-symbols
     point = {"line": 0, "character": 0}
     assert result["location"] == {"uri": terms.as_uri(), "range": {"start": point, "end": point}}
     assert result["unknown"] is None
@@ -223,8 +223,8 @@ def session(root):
         assert reply["isIncomplete"] is False
         return {x["label"]: (x["kind"], x["detail"]) for x in reply["items"]}
 
-    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion [cli]
-    assert suggestions("tags")["decision:"] == (14, "keyword") and suggestions("tags")["unit"][1] == "verification method"
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion
+    assert suggestions("tags")["decision:"] == (14, "keyword") and suggestions("tags")["unit"][1] == "runs the tests"
     assert set(suggestions("keys")) == {"Rests on:", "Applies to:", "Criteria:", "Crosses:", "Assets:", "Evidence:", "When:", "Then:"}
     assert {"price/heavy", "Order/pay", "testing/device"} <= suggestions("refs").keys()
 
@@ -232,12 +232,12 @@ def session(root):
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     session(root)
-    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/complete-project-methods [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/complete-what-proves-a-rule
     standalone = root / "titled"
     for folder in ("tools/adr", "demo/adr"):
         (standalone / folder).mkdir(parents=True)
     declarations = standalone / "probata.toml"
-    declarations.write_text("[method.cli]\n\n[method.snapshot]\n\n[method.manual]\n")
+    declarations.write_text("[runner.cli]\n\n[runner.snapshot]\n")
     (standalone / "tools/tools.feature").write_text("Feature: Tools\n")
     (standalone / "tools/adr/track.md").write_text("---\ntitle: Keep records\n---\nTrace results.\n")
     (standalone / "demo/demo.toml").write_text('depends = ["tools"]\n')
@@ -246,12 +246,14 @@ with tempfile.TemporaryDirectory() as tmp:
     adr_next.write_text("---\ntitle: Use new tools\nsupersedes: first\n---\nMarkdown { # a body\n")
     target = standalone / "demo/demo.feature"
     doc = {"uri": target.as_uri()}
-    titled = '''@cli @snapshot @manual
+    titled = '''@cli @capture @manual
 Feature: Demo
 
   Scenario: Show help
     Rests on: next
     Rests on: tools/track
+    Criteria: The help is readable
+    Evidence: shots/*.png
     When 👁 Requested { #
     Then Offer help 👁 see [[show-help]]
 '''
@@ -276,7 +278,7 @@ Feature: Demo
         at("keys", "completion", "Scenario: Show help\n    "),
         at("tags", "completion", "@cli @"),
         at("method", "definition", "@cl"),
-        at("manual", "hover", "@snapshot @manu"),
+        at("manual", "hover", "@capture @manu"),
         at("ref", "hover", "[[show"),
         at("refs", "completion", "[["),
         change(2, bad),
@@ -289,18 +291,18 @@ Feature: Demo
         return {x["label"] for x in result[key]["items"]}
 
     assert labels("keys") == {"Rests on:", "Applies to:", "Criteria:", "Crosses:", "Assets:", "Evidence:"}, labels("keys")
-    assert {"cli", "snapshot", "manual"} <= labels("tags") and {"decision:", "id:", "spec:"} <= labels("tags")
+    assert {"cli", "snapshot", "agent", "person", "capture", "video", "manual"} <= labels("tags") and {"decision:", "id:", "spec:"} <= labels("tags")
     assert result["method"]["uri"] == declarations.as_uri()
     assert result["method"]["range"]["start"] == {"line": 0, "character": 0}
     assert "reminder" in result["manual"]["contents"]["value"].lower()
     hover = result["ref"]["contents"]["value"]
-    assert all(t in hover for t in ["Show help", "Requested", "Offer help", "cli, snapshot, manual"]), hover
-    # spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/read-architecture-decisions [cli]
+    assert all(t in hover for t in ["Show help", "Requested", "Offer help", "cli, capture, manual"]), hover
+    # spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/read-architecture-decisions
     assert labels("standing") == {"next", "tools/track"}, labels("standing")
     assert result["support"]["uri"] == adr_next.as_uri()
     assert result["support"]["range"]["start"] == {"line": 0, "character": 0}
     exported = json.loads(subprocess.check_output([binary, "view"], cwd=standalone))
-    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/utf16-editor-positions [cli]
+    # spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/edits-and-diagnostics-stay-in-the-right-workspace/utf16-editor-positions
     assert "show-help" in labels("refs")
     issue = next(e for e in diags["bad"][target.as_uri()] if e["code"] == "G001")
     line = issue["range"]["start"]["line"]
@@ -308,7 +310,7 @@ Feature: Demo
     assert issue["range"]["end"] == position(bad.split("\n")[line][:0] + "\n" * line + bad.split("\n")[line]), issue
 
 
-# spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/editor-registration [cli]
+# spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/editor-registration
 editor = Path("editors/vscode")
 package = json.loads((editor / "package.json").read_text())
 assert package["activationEvents"] == ["workspaceContains:**/*.feature"]
@@ -322,7 +324,7 @@ assert options["probata.roots"]["default"] == [] and options["probata.roots"]["i
 assert '"**/*.feature"' in (editor / package["main"]).read_text()
 assert not (editor / "syntaxes").exists() and not (editor / "language-configuration.json").exists()
 
-# spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/offline-renderer-inputs [cli]
+# spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/offline-renderer-inputs
 web = Path("renderers/web")
 for page, name in [("index", "views"), ("review", "graph")]:
     html = (web / (page + ".html")).read_text()
@@ -338,8 +340,8 @@ assert all(r["component"] in components and set(r["tests"]) <= tests for r in gr
 assert any(r["change"] == "changed" and r["was"] for r in graph["rules"])
 assert {"tests", "judgements"} <= graph["against"]["reopens"].keys()
 
-# spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/read-method-contracts [cli]
-# spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/inspect-method-evidence [cli]
+# spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/read-rule-contracts
+# spec: clients/reviewers-can-inspect-changes-and-their-evidence-offline/inspect-the-evidence-of-a-rule
 # Execute the actual inline programs. A tiny DOM receives the rendered HTML.
 engine = ["node"] if shutil.which("node") else ["osascript", "-l", "JavaScript"]
 dom = """
@@ -367,10 +369,10 @@ const decisionRecord = {view:"decision", title:"Use shots",
 checks = {
     "index": """
 render(project, "demo");
-expect(elements.main.innerHTML, "Show help", "Requested", "Offer help", "cli", "snapshot", "manual",
+expect(elements.main.innerHTML, "Show help", "Requested", "Offer help", "cli", "capture", "manual",
        "Rests on", "tools/track", "Use new tools", "Markdown { # a body", "Supersedes demo/first", "Superseded by demo/next");
 const methodsStart = elements.main.innerHTML.split("<b>Verify</b>").pop();
-if (!/cli.*snapshot.*manual/.test(methodsStart)) throw Error("verification order changed");
+if (!/cli.*capture.*manual/.test(methodsStart)) throw Error("verification order changed");
 render({schema:"probata.views/0", components:[component], views:[record, decisionRecord]});
 expect(elements.main.innerHTML, "Show help", "Tap &lt;help&gt;", "See tips", "cli", "snapshot", "manual",
        "Keep &lt;screenshots&gt;", "demo/previous");
@@ -395,7 +397,7 @@ render();
 const detail = elements.main.innerHTML;
 expect(detail, "Show help", "Tap &lt;help&gt;", "See tips", "common.sh:3, 7", "run.sh", "test passed",
        "common.sh:11", "no runner", "stale", "a &lt;b&gt;.png", " · available", "hash-one",
-       "old.png", "unavailable", "hash-two", "Check by hand", "No linked test for this method",
+       "old.png", "unavailable", "hash-two", "Check by hand", "No linked test",
        "docs", "verify");
 if (/private.png|foreign|<help>|<b>\\.png/.test(detail)) throw Error("cross-rule or unescaped data");
 const [,cli,manual,snapshot,ui] = detail.split('<div class="proof">');
@@ -414,7 +416,7 @@ for page, check in checks.items():
     code = "(() => {\nconst project = " + json.dumps(exported) + ";\n" + dom + script + check + "\n})();"
     subprocess.run(engine, input=code, text=True, check=True)
 
-# spec: clients/a-second-agent-can-challenge-the-evidence-before-accepting-a-rule/validation-skill-interface [cli]
+# spec: clients/a-second-agent-can-challenge-the-evidence-before-accepting-a-rule/validation-skill-interface
 skill = Path("skills/probata-validation/SKILL.md").read_text()
 _, header, body = skill.split("---\n", 2)
 assert re.search(r"^name: probata-validation$", header, re.M)

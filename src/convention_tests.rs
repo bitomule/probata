@@ -9,9 +9,9 @@ use serde_json::Value;
 use crate::verify::tests::repo;
 use crate::{Source, Validation, Workspace, read};
 
-const METHODS: &str = "[method.unit]\n\n[method.lint]\n\n[method.style]\n\n[runner.unit]\npath = \"tools/runner.py\"\n\n[runner.lint]\npath = \"tools/runner.py\"\n\n[runner.style]\npath = \"tools/runner.py\"\n";
+const METHODS: &str = "[runner.unit]\npath = \"tools/runner.py\"\n\n[runner.lint]\npath = \"tools/runner.py\"\n";
 
-/// The decision, a convention of it with two automated methods, and a rule that rests on it.
+/// The decision, a convention of it with an automated check, and a rule that rests on it.
 const SHOP: &str = "Feature: Shop
 
   @unit
@@ -25,7 +25,7 @@ const SHOP: &str = "Feature: Shop
     When a buyer asks for a refund
     Then it is paid within 48 hours
 
-  @lint @style
+  @lint
   Scenario: Held payments are tested on a given time
     Applies to: hold-payments
     When a test proves a rule that rests on holding payments
@@ -81,9 +81,9 @@ fn project_with(name: &str, methods: &str, shop: &str) -> (PathBuf, Workspace) {
         ("specs/pay/pay.toml", "depends = [\"shop\"]\n"),
         ("src/hold.rs", concat!("// ", "implements: shop/hold\nfn hold() {}\n")),
         ("src/card.rs", concat!("// ", "implements: pay\nfn charge() {}\n")),
-        ("tests/hold_test.rs", concat!("// ", "spec: shop/hold [unit]\nfn holds() {}\n")),
-        ("tests/card_test.rs", concat!("fn helper() {}\n\n// ", "spec: pay/charge/card [unit]\nfn charges_once() {}\n")),
-        ("tests/refund_test.rs", concat!("// ", "spec: shop/refund [unit]\nfn refunds() { CLOCK }\n")),
+        ("tests/hold_test.rs", concat!("// ", "spec: shop/hold\nfn holds() {}\n")),
+        ("tests/card_test.rs", concat!("fn helper() {}\n\n// ", "spec: pay/charge/card\nfn charges_once() {}\n")),
+        ("tests/refund_test.rs", concat!("// ", "spec: shop/refund\nfn refunds() { CLOCK }\n")),
         ("tools/runner.py", RUNNER),
     ]);
     std::fs::set_permissions(root.join("tools/runner.py"), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -112,15 +112,13 @@ fn check(method: &str, on: &str, kind: &'static str, state: &'static str) -> (St
     (method.into(), Some(on.into()), kind, state)
 }
 
-// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/one-check-per-method-and-rule-that-follows-it [unit]
+// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/one-check-on-each-rule-that-follows-it
 #[test]
 fn a_convention_is_one_check_per_method_and_rule_that_follows_it_with_its_fingerprint_and_ledger_entry() {
     let (root, ws) = project("convention-checks", SHOP);
     assert_eq!(convention_checks(&ws, &root), [
         check("lint", "pay/charge/card", "test", "missing"),
         check("lint", "shop/hold", "test", "missing"),
-        check("style", "pay/charge/card", "test", "missing"),
-        check("style", "shop/hold", "test", "missing"),
     ]);
     let ran = run(&ws, &root);
     assert!(ran.iter().all(|(_, passed)| *passed), "{ran:?}");
@@ -149,12 +147,10 @@ fn a_convention_is_one_check_per_method_and_rule_that_follows_it_with_its_finger
         ("test", "tests/card_test.rs"),
     ]);
     // A change to a test of one rule reopens only the checks on that rule.
-    std::fs::write(root.join("tests/card_test.rs"), concat!("fn helper() {}\n\n// ", "spec: pay/charge/card [unit]\nfn charges_once() { once() }\n")).unwrap();
+    std::fs::write(root.join("tests/card_test.rs"), concat!("fn helper() {}\n\n// ", "spec: pay/charge/card\nfn charges_once() { once() }\n")).unwrap();
     assert_eq!(convention_checks(&ws, &root), [
         check("lint", "pay/charge/card", "test", "stale"),
         check("lint", "shop/hold", "test", "valid"),
-        check("style", "pay/charge/card", "test", "stale"),
-        check("style", "shop/hold", "test", "valid"),
     ]);
     let stale = ws.checks(&root).unwrap().into_iter().find(|c| c.subject == CONVENTION && c.state == "stale").unwrap();
     assert_eq!(stale.changed, ["changed test tests/card_test.rs"]);
@@ -165,7 +161,7 @@ fn a_convention_is_one_check_per_method_and_rule_that_follows_it_with_its_finger
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-passes-with-the-tests-that-follow-it-and-fails-with-one-that-breaks-it [unit]
+// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-passes-with-the-tests-that-follow-it-and-fails-with-one-that-breaks-it
 #[test]
 fn a_convention_passes_with_tests_that_follow_it_and_fails_with_one_that_breaks_it() {
     let (root, ws) = project("convention-breaks", SHOP);
@@ -174,26 +170,26 @@ fn a_convention_passes_with_tests_that_follow_it_and_fails_with_one_that_breaks_
     let status = |ws: &Workspace| ws.status(&root).unwrap().into_iter().find(|r| r.reference == CONVENTION).unwrap();
     assert_eq!(status(&ws).state, crate::verify::State::Passed);
     // A test of a rule that rests on it breaks the convention on that rule only.
-    std::fs::write(root.join("tests/hold_test.rs"), concat!("// ", "spec: shop/hold [unit]\nfn holds() { CLOCK }\n")).unwrap();
+    std::fs::write(root.join("tests/hold_test.rs"), concat!("// ", "spec: shop/hold\nfn holds() { CLOCK }\n")).unwrap();
     let ran = run(&ws, &root);
     let failed: Vec<&str> = ran.iter().filter(|(_, passed)| !passed).map(|(id, _)| id.as_str()).collect();
-    assert_eq!(failed, [format!("{CONVENTION}[lint]@shop/hold"), format!("{CONVENTION}[style]@shop/hold")]);
+    assert_eq!(failed, [format!("{CONVENTION}[lint]@shop/hold")]);
     let row = status(&ws);
     assert_eq!(row.state, crate::verify::State::Failed);
     assert_eq!(row.why.as_deref(), Some("lint test unmet on shop/hold"));
     let states: Vec<(&str, Option<&str>, crate::verify::State)> = row.checks.iter().map(|k| (k.method.as_str(), k.on.as_deref(), k.state)).collect();
     use crate::verify::State::{Failed, Passed};
-    assert_eq!(states, [("lint", Some("pay/charge/card"), Passed), ("lint", Some("shop/hold"), Failed), ("style", Some("pay/charge/card"), Passed), ("style", Some("shop/hold"), Failed)]);
+    assert_eq!(states, [("lint", Some("pay/charge/card"), Passed), ("lint", Some("shop/hold"), Failed)]);
     let items = ws.validate(&root, Validation::List).unwrap().items;
     let unmet: Vec<(&str, Option<&str>, &str)> = items.iter().filter(|i| i.subject == CONVENTION).map(|i| (i.method.as_deref().unwrap(), i.on.as_deref(), i.state)).collect();
-    assert_eq!(unmet, [("lint", Some("shop/hold"), "unmet"), ("style", Some("shop/hold"), "unmet")]);
+    assert_eq!(unmet, [("lint", Some("shop/hold"), "unmet")]);
     // The rule it is checked on keeps its own state: the convention fails, not the rule.
     let hold = ws.status(&root).unwrap().into_iter().find(|r| r.reference == "shop/hold").unwrap();
     assert_eq!(hold.state, crate::verify::State::Passed);
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: protocol/projects-can-connect-independent-tools-and-check-their-results/a-convention-check-carries-the-files-of-the-rule-it-is-on [unit]
+// spec: protocol/projects-can-connect-independent-tools-and-check-their-results/a-convention-check-carries-the-files-of-the-rule-it-is-on
 #[test]
 fn the_runner_gets_the_rule_each_check_is_on_with_its_tests_and_their_lines_and_its_code() {
     let (root, ws) = project("convention-protocol", SHOP);
@@ -214,7 +210,7 @@ fn the_runner_gets_the_rule_each_check_is_on_with_its_tests_and_their_lines_and_
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-without-subjects-cannot-pass [unit]
+// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-without-subjects-cannot-pass
 #[test]
 fn a_convention_on_which_no_rule_rests_cannot_pass() {
     let alone = SHOP.replace("    Rests on: hold-payments\n", "");
@@ -228,16 +224,16 @@ fn a_convention_on_which_no_rule_rests_cannot_pass() {
     assert!(run(&ws, &root).iter().all(|(id, _)| !id.starts_with(CONVENTION)), "a convention with nothing to check ran");
     let items = ws.validate(&root, Validation::List).unwrap().items;
     let left: Vec<(&str, &str, &str, Option<&str>)> = items.iter().filter(|i| i.subject == CONVENTION).map(|i| (i.method.as_deref().unwrap(), i.kind, i.state, i.on.as_deref())).collect();
-    assert_eq!(left, [("lint", "untested", "missing", None), ("style", "untested", "missing", None)]);
+    assert_eq!(left, [("lint", "untested", "missing", None)]);
     let lint = items.iter().find(|i| i.subject == CONVENTION).unwrap();
     assert!(lint.read.contains(&"[lint] no rule rests on shop/hold-payments: the convention has nothing to check and cannot pass".to_string()), "{:?}", lint.read);
     let row = ws.status(&root).unwrap().into_iter().find(|r| r.reference == CONVENTION).unwrap();
     assert_eq!((row.state, row.why.as_deref()), (crate::verify::State::NotVerified, Some("lint: no rule rests on shop/hold-payments")));
-    assert_eq!(convention_checks(&ws, &root), [("lint".to_string(), None, "untested", "missing"), ("style".to_string(), None, "untested", "missing")]);
+    assert_eq!(convention_checks(&ws, &root), [("lint".to_string(), None, "untested", "missing")]);
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/validate-status-and-coverage-show-each-convention-check [unit]
+// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/validate-status-and-coverage-show-each-convention-check
 #[test]
 fn coverage_shows_each_check_of_a_convention_with_what_it_reads_and_its_state() {
     let (root, ws) = project("convention-coverage", SHOP);
@@ -247,11 +243,11 @@ fn coverage_shows_each_check_of_a_convention_with_what_it_reads_and_its_state() 
     assert_eq!(shown[0]["ref"], CONVENTION);
     assert_eq!(shown[0]["applies_to"], "shop/hold-payments");
     assert_eq!(shown[0]["checks"][0], serde_json::json!({ "method": "lint", "on": "pay/charge/card", "tests": ["tests/card_test.rs:3"], "code": ["src/card.rs"], "state": "passed" }));
-    assert_eq!(shown[0]["checks"].as_array().unwrap().len(), 4);
+    assert_eq!(shown[0]["checks"].as_array().unwrap().len(), 2);
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/one-check-per-method-and-rule-that-follows-it [unit]
+// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/one-check-on-each-rule-that-follows-it
 #[test]
 fn renaming_a_rule_a_convention_is_checked_on_keeps_its_results() {
     let (root, ws) = project("convention-rename", SHOP);
@@ -259,15 +255,14 @@ fn renaming_a_rule_a_convention_is_checked_on_keeps_its_results() {
     ws.rename(&root, "shop/hold", crate::rename::Target::Title("Hold the payment".into())).unwrap();
     let ws = read(&Source::Folder, &[root.join("specs")], &root).unwrap();
     let on_hold: Vec<_> = convention_checks(&ws, &root).into_iter().filter(|c| c.1.as_deref() == Some("shop/hold-the-payment")).collect();
-    assert_eq!(on_hold, [check("lint", "shop/hold-the-payment", "test", "valid"), check("style", "shop/hold-the-payment", "test", "valid")]);
+    assert_eq!(on_hold, [check("lint", "shop/hold-the-payment", "test", "valid")]);
     let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The shop with the convention judged by an agent instead of its runners.
 fn judged(name: &str, shop: &str) -> (PathBuf, Workspace) {
-    let methods = format!("{METHODS}\n[method.review]\njudged = \"agent\"\n");
-    let shop = shop.replace("  @lint @style\n", "  @review\n").replace("    Applies to: hold-payments\n", "    Applies to: hold-payments\n    Criteria: every test gives the time as a value\n");
-    project_with(name, &methods, &shop)
+    let shop = shop.replace("  @lint\n", "  @agent\n").replace("    Applies to: hold-payments\n", "    Applies to: hold-payments\n    Criteria: every test gives the time as a value\n");
+    project_with(name, METHODS, &shop)
 }
 
 fn judge(ws: &Workspace, root: &Path, verdict: &str, on: Option<&str>) -> Result<crate::verify::Judged, String> {
@@ -276,7 +271,7 @@ fn judge(ws: &Workspace, root: &Path, verdict: &str, on: Option<&str>) -> Result
         kind: "judgment".into(),
         verdict: verdict.into(),
         reasoning: "read every test and its code".into(),
-        method: Some("review".into()),
+        method: Some("agent".into()),
         by: Some("agent".into()),
         on: on.map(str::to_string),
         ..Default::default()
@@ -289,10 +284,10 @@ fn convention_items(ws: &Workspace, root: &Path) -> Vec<(String, &'static str, &
 }
 
 fn judgment(on: Option<&str>, state: &'static str) -> (String, &'static str, &'static str, Option<String>) {
-    ("review".into(), "judgment", state, on.map(str::to_string))
+    ("agent".into(), "judgment", state, on.map(str::to_string))
 }
 
-// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/an-agent-judges-a-convention-on-each-rule-that-follows-it [unit]
+// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/an-agent-judges-a-convention-on-each-rule-that-follows-it
 #[test]
 fn an_agent_judges_a_convention_on_each_rule_that_follows_it_reading_its_tests_and_code() {
     let (root, ws) = judged("convention-judged", SHOP);
@@ -305,10 +300,10 @@ fn an_agent_judges_a_convention_on_each_rule_that_follows_it_reading_its_tests_a
     let read: Vec<String> = card.read.iter().map(|l| l.replace(&prefix, "")).collect();
     assert_eq!(read, [
         "specs/shop/shop.feature:15",
-        "[review] on pay/charge/card specs/pay/pay.feature:7",
-        "[review] criterion: every test gives the time as a value",
-        "[review] test tests/card_test.rs:3",
-        "[review] code src/card.rs",
+        "[agent] on pay/charge/card specs/pay/pay.feature:7",
+        "[agent] criterion: every test gives the time as a value",
+        "[agent] test tests/card_test.rs:3",
+        "[agent] code src/card.rs",
     ]);
     // The fingerprint rests on the convention, its criteria, its decision, the rule, its tests and its code.
     let on_card = |ws: &Workspace| ws.checks(&root).unwrap().into_iter().find(|c| c.subject == CONVENTION && c.on.as_deref() == Some("pay/charge/card")).unwrap();
@@ -319,7 +314,7 @@ fn an_agent_judges_a_convention_on_each_rule_that_follows_it_reading_its_tests_a
         ("criteria", "rule"),
         ("decision", "shop/hold-payments"),
         ("meaning", "rule"),
-        ("method", "review"),
+        ("method", "agent"),
         ("subject", "pay/charge/card"),
         ("test", "tests/card_test.rs"),
     ]);
@@ -332,14 +327,14 @@ fn an_agent_judges_a_convention_on_each_rule_that_follows_it_reading_its_tests_a
     let ledger = crate::ledger::store::open(&root).unwrap();
     let check = on_card(&ws);
     assert_eq!((check.kind, check.state, check.by.as_deref()), ("judgment", "valid", Some("agent")));
-    let key = "shop/conventions/held-payments-are-tested-on-a-given-time/review/pay/charge/card.json";
+    let key = "shop/conventions/held-payments-are-tested-on-a-given-time/agent/pay/charge/card.json";
     let entry: crate::ledger::JudgedEntry = serde_json::from_str(&ledger.read(key).unwrap().unwrap_or_else(|| panic!("{key}"))).unwrap();
     assert_eq!((Some(&entry.entries[0].fingerprint), entry.entries[0].verdict.as_str()), (check.fingerprint.as_ref(), "met"));
     assert!(entry.entries[0].inputs.is_empty());
     let row = ws.status(&root).unwrap().into_iter().find(|r| r.reference == CONVENTION).unwrap();
     assert_eq!(row.state, crate::verify::State::Passed);
     // A change to the tests of one rule reopens the judgment on that rule only.
-    std::fs::write(root.join("tests/card_test.rs"), concat!("fn helper() {}\n\n// ", "spec: pay/charge/card [unit]\nfn charges_once() { once() }\n")).unwrap();
+    std::fs::write(root.join("tests/card_test.rs"), concat!("fn helper() {}\n\n// ", "spec: pay/charge/card\nfn charges_once() { once() }\n")).unwrap();
     assert_eq!(convention_items(&ws, &root), [judgment(Some("pay/charge/card"), "stale")]);
     assert_eq!(on_card(&ws).changed, ["changed test tests/card_test.rs"]);
     // So does a change to its code; the judgment on the other rule holds.
@@ -348,7 +343,7 @@ fn an_agent_judges_a_convention_on_each_rule_that_follows_it_reading_its_tests_a
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/judge-a-convention-on-one-rule [unit]
+// spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/judge-a-convention-on-one-rule
 #[test]
 fn a_convention_is_judged_on_one_rule_at_a_time_and_never_on_a_rule_with_nothing_to_read() {
     let (root, ws) = judged("convention-judge-on", SHOP);
@@ -359,9 +354,9 @@ fn a_convention_is_judged_on_one_rule_at_a_time_and_never_on_a_rule_with_nothing
     judge(&ws, &root, "met", Some("pay/charge/card")).unwrap();
     judge(&ws, &root, "unmet", Some("shop/hold")).unwrap();
     let row = ws.status(&root).unwrap().into_iter().find(|r| r.reference == CONVENTION).unwrap();
-    assert_eq!((row.state, row.why.as_deref()), (crate::verify::State::Failed, Some("review judgment unmet on shop/hold")));
+    assert_eq!((row.state, row.why.as_deref()), (crate::verify::State::Failed, Some("agent judgment unmet on shop/hold")));
     let states: Vec<(&str, Option<&str>, crate::verify::State)> = row.checks.iter().map(|k| (k.method.as_str(), k.on.as_deref(), k.state)).collect();
-    assert_eq!(states, [("review", Some("pay/charge/card"), crate::verify::State::Passed), ("review", Some("shop/hold"), crate::verify::State::Failed)]);
+    assert_eq!(states, [("agent", Some("pay/charge/card"), crate::verify::State::Passed), ("agent", Some("shop/hold"), crate::verify::State::Failed)]);
     let hold = ws.status(&root).unwrap().into_iter().find(|r| r.reference == "shop/hold").unwrap();
     assert_eq!(hold.state, crate::verify::State::NotVerified);
     // `--on` belongs to a convention judged rule by rule.
@@ -376,7 +371,7 @@ fn a_convention_is_judged_on_one_rule_at_a_time_and_never_on_a_rule_with_nothing
     let items = ws.validate(&root, Validation::List).unwrap().items;
     let card = items.iter().find(|i| i.subject == CONVENTION && i.on.as_deref() == Some("pay/charge/card")).unwrap();
     assert_eq!((card.kind, card.state), ("judgment", "missing"));
-    assert_eq!(card.read.last().unwrap(), "[review] pay/charge/card has no test that cites it and no code that says `implements:` it");
+    assert_eq!(card.read.last().unwrap(), "[agent] pay/charge/card has no test that cites it and no code that says `implements:` it");
     assert_eq!(judge(&ws, &root, "met", Some("pay/charge/card")).unwrap_err(), "pay/charge/card has no test that cites it and no code that says `implements:` it: add it before judging");
     assert!(ws.checks(&root).unwrap().iter().find(|c| c.subject == CONVENTION && c.on.as_deref() == Some("pay/charge/card")).unwrap().fingerprint.is_none());
     judge(&ws, &root, "met", Some("shop/hold")).unwrap();
@@ -390,6 +385,6 @@ fn a_convention_is_judged_on_one_rule_at_a_time_and_never_on_a_rule_with_nothing
     assert_eq!(convention_items(&ws, &root), [judgment(None, "missing")]);
     assert_eq!(judge(&ws, &root, "met", None).unwrap_err(), format!("no rule rests on shop/hold-payments: the convention `{CONVENTION}` has nothing to judge"));
     let row = ws.status(&root).unwrap().into_iter().find(|r| r.reference == CONVENTION).unwrap();
-    assert_eq!((row.state, row.why.as_deref()), (crate::verify::State::NotVerified, Some("review: no rule rests on shop/hold-payments")));
+    assert_eq!((row.state, row.why.as_deref()), (crate::verify::State::NotVerified, Some("agent: no rule rests on shop/hold-payments")));
     let _ = std::fs::remove_dir_all(&root);
 }

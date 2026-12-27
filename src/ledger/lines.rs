@@ -184,7 +184,7 @@ mod tests {
         format!("{component} {}\n", digits.chars().map(s).collect::<Vec<_>>().join(" "))
     }
 
-    // spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at [unit]
+    // spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at
     #[test]
     fn a_line_only_one_side_changed_is_that_side_s() {
         let base = line("cart", "1") + &line("shop", "1");
@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(join(&base, &line("cart", "1"), &base).unwrap(), line("cart", "1"), "what one side took out stays out");
     }
 
-    // spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at [unit]
+    // spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at
     #[test]
     fn a_line_both_sides_changed_keeps_the_newest_of_each_and_nothing_either_took_out() {
         assert_eq!(join(&line("shop", "1"), &line("shop", "21"), &line("shop", "31")).unwrap(), line("shop", "231"));
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(join(&line("shop", "1"), "", &line("shop", "21")).unwrap(), line("shop", "2"));
     }
 
-    // spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at [unit]
+    // spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at
     #[test]
     fn a_file_with_anything_else_is_refused() {
         for bad in ["shop", "shop abc", &line("shop", "0123456789abcdef0"), &(line("shop", "1") + &line("shop", "2")), "\n", &format!("shop  {}", s('1'))] {
@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(text(&parse(&line("shop", "0123456789abcdef")).unwrap()), line("shop", "0123456789abcdef"));
     }
 
-    // spec: ledger/the-state-of-the-default-branch-is-never-pushed-out [unit]
+    // spec: ledger/the-state-of-the-default-branch-is-never-pushed-out
     #[test]
     fn a_joined_line_loses_its_oldest_states_and_never_the_one_of_the_default_branch() {
         let joined = line("cart", "12") + &format!("shop {}\n", (0..20).map(|n| format!("{n:024x}")).collect::<Vec<_>>().join(" "));

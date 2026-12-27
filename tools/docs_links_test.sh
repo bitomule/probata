@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# spec: distribution/a-reader-can-follow-every-link-of-the-documentation/relative-links-resolve [cli]
+# spec: distribution/a-reader-can-follow-every-link-of-the-documentation/relative-links-resolve
 python3 -I - <<'PY'
 import re
 import sys

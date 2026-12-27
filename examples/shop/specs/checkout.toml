@@ -1,7 +1,7 @@
 exempt = ["BUILD.bazel", "tools/"]
 
 [machine.Order]
-verify = ["unit"]
+verify = ["bazel"]
 states = ["placed*", "paid", "shipped", "delivered!", "cancelled!"]
 transitions = [
   { event = "pay", from = "placed", to = "paid" },

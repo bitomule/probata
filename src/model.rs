@@ -14,18 +14,36 @@ pub struct Loc {
     pub line: u32,
 }
 
-/// A judgment method: `capture`, `video`, `agent` or `person`, and who judges it, `agent` or
+/// The kinds of judgment, each a tag of its own.
+pub const JUDGMENTS: [&str; 4] = ["agent", "person", "capture", "video"];
+/// The tag of a reminder: a person checks it and nothing records it.
+pub const MANUAL: &str = "manual";
+/// What runs the tests of a project that has nothing to run them with yet.
+pub const TESTS: &str = "tests";
+
+/// A judgment: `capture`, `video`, `agent` or `person`, and who judges it, `agent` or
 /// `person`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Judging {
     pub kind: String,
     pub by: String,
     /// A file, relative to the root, with what the judge is told to do: its content is part of the
-    /// fingerprint of every judgment of the method.
+    /// fingerprint of every judgment of the kind.
     pub instructions: Option<String>,
 }
 
 impl Judging {
+    /// The judgment of a kind, judged by who the project says or by its usual judge.
+    pub fn of(kind: &str, by: Option<&str>) -> Option<Judging> {
+        let by = match (kind, by) {
+            ("capture" | "video", None) => "agent",
+            ("capture" | "video", Some(by @ ("agent" | "person"))) => by,
+            ("agent" | "person", None) => kind,
+            _ => return None,
+        };
+        Some(Judging { kind: kind.into(), by: by.into(), instructions: None })
+    }
+
     /// Whether the judge looks at evidence files.
     pub fn looks_at_files(&self) -> bool {
         matches!(self.kind.as_str(), "capture" | "video")
@@ -34,14 +52,22 @@ impl Judging {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Model {
-    /// Method names are shared across the loaded specs, independent of installed runners.
+    /// The names a tag may say its tests run with: each installed extension and each `[runner.<name>]`.
+    /// In specs of the form before 0.11, each `[method.<name>]`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub methods: BTreeMap<String, Loc>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub runners: BTreeMap<String, RunnerDecl>,
+    /// The `[runner.<name>]` tables as written.
+    #[serde(skip)]
+    pub declared: BTreeMap<String, Declared>,
+    /// Specs of the form before 0.11, which only `probata migrate` reads.
+    #[serde(skip)]
+    pub before: bool,
+    /// In the form before 0.11, the package capability each method uses.
     #[serde(skip)]
     pub bindings: BTreeMap<String,String>,
-    /// The judgment methods: what each looks at and who judges it.
+    /// The judgments a tag may ask for: what each looks at and who judges it.
     #[serde(skip)]
     pub judged: BTreeMap<String, Judging>,
     #[serde(skip)]
@@ -55,8 +81,34 @@ pub struct Model {
     pub components: BTreeMap<String, Component>,
 }
 
-/// `runner <method> "<path>" { setting: value … }`: an executable that runs a method's checks,
-/// at a path relative to the root.
+impl Model {
+    /// An empty model of the form the specs have now, with the kinds of judgment.
+    pub fn new() -> Model {
+        let judged = JUDGMENTS.iter().map(|kind| (kind.to_string(), Judging::of(kind, None).expect("a kind of judgment"))).collect();
+        Model { judged, ..Model::default() }
+    }
+
+    /// Whether a tag of this name says how a rule is proved.
+    pub fn proves(&self, name: &str) -> bool {
+        self.methods.contains_key(name) || self.judged.contains_key(name) || (!self.before && name == MANUAL)
+    }
+
+    /// Every name a tag may say a rule is proved with.
+    pub fn ways(&self) -> BTreeSet<&str> {
+        let manual = (!self.before).then_some(MANUAL);
+        self.methods.keys().chain(self.judged.keys()).map(String::as_str).chain(manual).collect()
+    }
+}
+
+/// `[runner.<name>]`: settings of the extension of that name or, with a `path`, an executable of the
+/// project.
+#[derive(Debug, PartialEq)]
+pub struct Declared {
+    pub path: Option<String>,
+    pub settings: Vec<crate::rules::Prop>,
+}
+
+/// An executable that runs tests, at a path relative to the root.
 #[derive(Debug, Serialize)]
 pub struct RunnerDecl {
     pub name: String,
@@ -171,6 +223,13 @@ pub struct Rule {
     pub applies_to: Option<Link>,
     /// The rule as written: its id is the title's slug.
     pub title: String,
+    /// The tags that say what runs its tests, its own and those it inherits.
+    #[serde(skip)]
+    pub tagged: Vec<String>,
+    /// What runs its tests: the one its tag names, or the only one there is. None for a rule no test
+    /// proves. It is no part of the rule's meaning.
+    #[serde(skip)]
+    pub runner: Option<String>,
     /// The rule's properties, in the order written.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub props: Vec<crate::rules::Prop>,
@@ -201,8 +260,11 @@ pub struct Transition {
 #[derive(Debug, Serialize)]
 pub struct Machine {
     pub id: String,
-    /// The methods that prove each event, as a rule's `verify` does.
+    /// The names `verify` gives.
     pub verify: Vec<String>,
+    /// What runs the tests of its events, as for a rule.
+    #[serde(skip)]
+    pub runner: Option<String>,
     #[serde(skip)]
     pub verify_line: u32,
     pub states: Vec<State>,
@@ -267,13 +329,10 @@ impl<'a> Builder<'a> {
         self.model.components.insert(comp.id.clone(), comp);
     }
 
-    /// A verification method: `uses` a package's capability, or `judged` by an agent or a person.
+    /// `[method.<name>]`, of the form before 0.11: `uses` a package's capability, or `judged` by an
+    /// agent or a person.
     pub(crate) fn method(&mut self, name: &str, uses: Option<&str>, judged: Option<&str>, by: Option<&str>, instructions: Option<&str>, line: u32) {
-        let judging = match (judged, by) {
-            (Some(k @ ("capture" | "video")), None | Some("agent" | "person")) => Some(Judging { kind: k.into(), by: by.unwrap_or("agent").into(), instructions: None }),
-            (Some(k @ ("agent" | "person")), None) => Some(Judging { kind: k.into(), by: k.into(), instructions: None }),
-            _ => None,
-        };
+        let judging = judged.and_then(|kind| Judging::of(kind, by));
         let judging = judging.map(|j| Judging { instructions: instructions.map(Into::into), ..j });
         let binding = uses.filter(|u| u.split('/').count() == 2 && u.split('/').all(is_kebab));
         let ok = is_kebab(name)
@@ -297,17 +356,25 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// An executable that runs a method's checks, at a path relative to the root.
-    pub(crate) fn runner(&mut self, name: &str, path: &str, settings: Vec<crate::rules::Prop>, line: u32) {
+    /// `[runner.<name>]`: an executable of the project at a path relative to the root, or without one
+    /// the settings of the extension of that name.
+    pub(crate) fn runner(&mut self, name: &str, path: Option<&str>, settings: Vec<crate::rules::Prop>, line: u32) {
         let pos = Pos { line, col: 1 };
-        if !is_kebab(name) {
-            return self.err(pos, "P117", format!("`{name}` is not a valid runner name: use kebab-case"));
+        let taken = !self.model.before && (JUDGMENTS.contains(&name) || matches!(name, MANUAL | TESTS));
+        if !is_kebab(name) || taken {
+            return self.err(pos, "P117", format!("`{name}` is not a valid runner name: use kebab-case, and none of {}, {MANUAL} or {TESTS}", JUDGMENTS.join(", ")));
         }
+        if self.model.declared.contains_key(name) {
+            return self.err(pos, "P119", format!("duplicate runner for `{name}`"));
+        }
+        self.model.declared.insert(name.into(), Declared { path: path.map(Into::into), settings: settings.clone() });
+        if !self.model.before {
+            let loc = self.here(line);
+            self.model.methods.insert(name.into(), loc);
+        }
+        let Some(path) = path else { return };
         if path.is_empty() || path.starts_with('/') || path.split('/').any(|seg| seg == ".." || seg == ".") {
             return self.err(pos, "P117", format!("`{path}`: a runner's path is relative to the root, without `.` or `..`"));
-        }
-        if self.model.runners.contains_key(name) {
-            return self.err(pos, "P119", format!("duplicate runner for `{name}`"));
         }
         let decl = RunnerDecl { name: name.into(), path: path.into(), settings, loc: self.here(line) };
         self.model.runners.insert(name.into(), decl);
@@ -389,7 +456,7 @@ impl<'a> Builder<'a> {
                 _ => self.err(pos, "P096", "applies to expects one quoted decision identifier"),
             }
         }
-        Rule { parent: None, has_children, id, rests_on, applies_to, title, props, description: None, loc }
+        Rule { parent: None, has_children, id, rests_on, applies_to, title, tagged: vec![], runner: None, props, description: None, loc }
     }
 
     /// An ADR needs a nonblank title and body.
@@ -499,7 +566,7 @@ pub fn check_components(model: &Model) -> Vec<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    const PROJECT: (&str, &str) = ("probata.toml", "[method.unit]\n");
+    const PROJECT: (&str, &str) = ("probata.toml", "[runner.unit]\n");
 
     fn analyze(files: &[(&str, &str)]) -> (crate::model::Model, Vec<crate::diag::Diagnostic>) {
         let mut sources: Vec<(String, String)> = vec![(PROJECT.0.into(), PROJECT.1.into())];
@@ -511,7 +578,7 @@ mod tests {
         analyze(files).1.iter().map(|d| format!("{}@{}:{}: {}", d.code, d.file, d.pos.line, d.message)).collect()
     }
 
-    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/duplicate-names-identify-both-declarations [unit]
+    // spec: language/authors-can-name-rules-and-find-naming-mistakes/duplicate-names-identify-both-declarations
     #[test]
     fn duplicate_id_reports_the_later_declaration() {
         let feature = "Feature: X\n\n  @unit\n  Scenario: Plan\n    When a [[plan]] is made\n    Then it is kept\n";
@@ -524,7 +591,7 @@ mod tests {
         assert_eq!(codes(&[("x.feature", &twice)]), ["P070@x.feature:9: `x/plan` is already declared at x.feature:4"]);
     }
 
-    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/child-rules-extend-their-parent-s-reference [unit]
+    // spec: language/authors-can-name-rules-and-find-naming-mistakes/child-rules-extend-their-parent-s-reference
     #[test]
     fn children_with_one_title_under_two_parents_are_two_rules() {
         let rule = |title: &str| format!("  Rule: {title}\n\n    @unit\n    Scenario: Pago en línea\n      When a\n      Then b\n\n");

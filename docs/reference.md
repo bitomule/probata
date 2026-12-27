@@ -1936,7 +1936,7 @@ now. Both outputs gain a top-level
     "tests": ["tests/shipping_test.rs"],
     "judgements": [
       { "ref": "checkout/shipping-price", "kind": "composition" },
-      { "ref": "checkout/shipping-price/heavy-parcels", "kind": "judgment", "method": "review", "by": "agent" }
+      { "ref": "checkout/shipping-price/heavy-parcels", "kind": "judgment", "method": "agent", "by": "agent" }
     ]
   }
 }
@@ -1949,10 +1949,10 @@ a runner runs, and `judgements` the composition of each parent rule of the compo
 it. A rule that is new, changed, renamed or moved also reopens the composition of its parent, of the parent it left, or its own when it has
 children.
 
-`judgements` also has one entry of `"kind": "judgment"` for each judgment of a method (§4) that the
-change to the specs leaves pending: the rule (`ref`), the `method` and who judges it (`by`, `agent`
+`judgements` also has one entry of `"kind": "judgment"` for each judgment (§4) that the
+change to the specs leaves pending: the rule (`ref`), the judgment (`method`) and who judges it (`by`, `agent`
 or `person`). That is a new, renamed or moved rule, or one whose meaning, parent's `given`, ADRs,
-method kind, judge or instructions path changed. A convention judged on each rule that follows it
+judgment, judge or instructions path changed. A convention judged on each rule that follows it
 gives one entry per rule, with `on`. As with `tests`, a change to code or evidence alone is not
 listed: `validate` says what is pending. Entries are ordered by `ref`, `kind`, `method` and `on`.
 When the files under the root cannot be read, both lists are empty.

@@ -2,6 +2,7 @@
 //! Repo-local capabilities. Loading descriptors never starts a tool.
 use super::*;
 use crate::diag::{Diagnostic, Pos};
+use crate::model::Loc;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,8 +47,24 @@ impl Package {
     }
 }
 
+/// The capability `uses` names, in the form before 0.11.
 fn read(root: &Path, uses: &str) -> Result<Option<Package>, String> {
     let (name, cap) = uses.split_once('/').ok_or("expected package/capability")?;
+    package(root, name, |d| {
+        d.capabilities.remove(cap).map(|c| (cap.to_string(), c)).ok_or_else(|| format!("unknown capability {uses}"))
+    })
+}
+
+/// The one capability of the extension `name`.
+fn only(root: &Path, name: &str) -> Result<Option<Package>, String> {
+    package(root, name, |d| {
+        let offers = d.capabilities.len();
+        let mut all = std::mem::take(&mut d.capabilities).into_iter();
+        all.next().filter(|_| offers == 1).ok_or_else(|| format!("extension `{name}` offers {offers} capabilities: an extension offers one, so what runs a rule's tests is said by its name"))
+    })
+}
+
+fn package(root: &Path, name: &str, choose: impl FnOnce(&mut Descriptor) -> Result<(String, Commands), String>) -> Result<Option<Package>, String> {
     let dir = format!("extensions/{name}");
     let manifest = format!("{dir}/extension.json");
     let path = root.join(&manifest);
@@ -60,10 +77,7 @@ fn read(root: &Path, uses: &str) -> Result<Option<Package>, String> {
     if pkg.name != name || pkg.protocol != PROTOCOL || pkg.version.trim().is_empty() {
         return Err(format!("invalid name, protocol or version in {manifest}"));
     }
-    let c = pkg
-        .capabilities
-        .remove(cap)
-        .ok_or_else(|| format!("unknown capability {uses}"))?;
+    let (cap, c) = choose(&mut pkg)?;
     let command = |cmd: String| -> Result<String, String> {
         if !relative(&cmd) || cmd.contains('\\') {
             return Err(format!("invalid command {cmd}"));
@@ -79,7 +93,7 @@ fn read(root: &Path, uses: &str) -> Result<Option<Package>, String> {
     }
     Ok(Some(Package {
         measures_execution: c.limits.iter().any(|l| l == "execution"),
-        uses: uses.into(),
+        uses: format!("{name}/{cap}"),
         manifest,
         resolve: command(c.resolve)?,
         run: command(c.run)?,
@@ -88,7 +102,57 @@ fn read(root: &Path, uses: &str) -> Result<Option<Package>, String> {
     }))
 }
 
+/// A diagnostic about the extension in `extensions/<name>`.
+fn problem(name: &str, message: String) -> Diagnostic {
+    let mut d = Diagnostic::error(Pos { line: 1, col: 1 }, "P119", message);
+    d.file = format!("extensions/{name}/extension.json");
+    d
+}
+
+/// The folders of `extensions/` that hold a descriptor, by name.
+pub(crate) fn folders(root: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(root.join("extensions")).into_iter().flatten().flatten();
+    let mut names: Vec<String> = entries.filter(|e| e.path().join("extension.json").is_file())
+        .filter_map(|e| e.file_name().into_string().ok()).filter(|name| crate::model::is_kebab(name)).collect();
+    names.sort();
+    names
+}
+
+/// The extensions installed under `root`, each a name a rule's tag may give, before the specs are read.
 pub fn load(model: &mut Model, root: &Path) -> Vec<Diagnostic> {
+    let mut out = vec![];
+    for name in folders(root) {
+        match only(root, &name) {
+            Ok(Some(pkg)) => {
+                model.packages.insert(name.clone(), pkg);
+            }
+            Ok(None) => continue,
+            Err(e) => out.push(problem(&name, e)),
+        }
+        model.methods.insert(name.clone(), Loc { file: format!("extensions/{name}/extension.json"), line: 1 });
+    }
+    out
+}
+
+/// Makes each installed extension a runner, with the settings the project gives it.
+pub fn bind(model: &mut Model) -> Vec<Diagnostic> {
+    let mut out = vec![];
+    for (name, pkg) in &model.packages {
+        let declared = model.declared.get(name);
+        let loc = model.runners.get(name).map(|r| r.loc.clone()).unwrap_or_else(|| model.methods[name].clone());
+        if let Some(path) = declared.and_then(|d| d.path.as_ref()).filter(|path| **path != pkg.run) {
+            let mut d = Diagnostic::error(Pos { line: loc.line, col: 1 }, "P119", format!("`{name}` is an installed extension and `[runner.{name}]` runs `{path}`: leave `path` out, or give the runner another name"));
+            d.file = loc.file.clone();
+            out.push(d);
+        }
+        let settings = declared.map(|d| d.settings.clone()).unwrap_or_default();
+        model.runners.insert(name.clone(), RunnerDecl { name: name.clone(), path: pkg.run.clone(), settings, loc });
+    }
+    out
+}
+
+/// The packages the methods of the form before 0.11 use.
+pub fn load_before(model: &mut Model, root: &Path) -> Vec<Diagnostic> {
     let mut out = vec![];
     for (method, uses) in &model.bindings {
         let loc = &model.methods[method];
@@ -147,12 +211,12 @@ pub struct Installed {
 
 #[derive(Serialize, Debug)]
 pub struct Capability {
-    /// `package/capability`, as a method's `uses` names it.
+    /// `package/capability`.
     pub uses: String,
     pub description: String,
     pub limits: Vec<String>,
-    /// The methods that use it.
-    pub methods: Vec<String>,
+    /// How many rules and events have their tests run by it.
+    pub rules: usize,
 }
 
 fn descriptor(dir: &Path) -> Result<Descriptor, String> {
@@ -181,8 +245,7 @@ fn descriptor(dir: &Path) -> Result<Descriptor, String> {
     Ok(d)
 }
 
-/// Every folder of `extensions/` with a descriptor, and the methods that use each capability.
-/// Reads descriptors only: nothing runs.
+/// Every folder of `extensions/` with a descriptor, and how many rules each extension runs. Reads descriptors only: nothing runs.
 pub fn installed(model: &Model, root: &Path) -> Vec<Installed> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root.join("extensions"))
         .into_iter()
@@ -198,10 +261,11 @@ pub fn installed(model: &Model, root: &Path) -> Vec<Installed> {
             match descriptor(dir) {
                 Ok(d) => {
                     let problem = (d.name != folder).then(|| format!("installed in extensions/{folder}, but named `{}`", d.name));
+                    let rules = verify::units(model).iter().filter(|(_, r)| verify::unit_runner(model, r) == Some(d.name.as_str())).count();
                     let capabilities = d.capabilities.iter().map(|(cap, c)| {
                         let uses = format!("{}/{cap}", d.name);
                         Capability {
-                            methods: model.bindings.iter().filter(|(_, u)| **u == uses).map(|(m, _)| m.clone()).collect(),
+                            rules,
                             uses,
                             description: c.description.clone(),
                             limits: c.limits.clone(),
@@ -314,8 +378,13 @@ pub fn install(root: &Path, from: &Path, replace: bool) -> Result<String, String
         let _ = std::fs::remove_dir(&extensions);
     }
     let d = done?;
-    let uses: Vec<String> = d.capabilities.keys().map(|c| format!("method <name> uses {}/{c};", d.name)).collect();
-    Ok(format!("installed {} {} in extensions/{}; declare: {}", d.name, d.version, d.name, uses.join(" or ")))
+    let others: Vec<String> = folders(root).into_iter().filter(|name| *name != d.name).collect();
+    let tag = format!("tag each rule or feature with what runs its tests, such as `@{}`", d.name);
+    let how = match others.as_slice() {
+        [] => format!("it runs the tests of every rule; if `probata.toml` has a runner of its own too, {tag}"),
+        others => format!("with {} installed too, {tag}", others.join(", ")),
+    };
+    Ok(format!("installed {} {} in extensions/{}: {how}", d.name, d.version, d.name))
 }
 
 #[cfg(test)]
@@ -335,7 +404,7 @@ mod tests {
         pkg
     }
 
-    // spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/cut-a-hung-build [unit]
+    // spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/cut-a-hung-build
     #[test]
     fn an_extension_that_measures_execution_is_bounded_by_hang() {
         let limits = Limits { timeout: std::time::Duration::from_secs(600), hang: std::time::Duration::from_secs(14400) };

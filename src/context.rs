@@ -362,6 +362,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
                     rests.push(l.path.clone());
                 }
             }
+            let documents = cx.documents.get(&reference);
             rules.push(json!({
                 "ref": reference,
                 "id": r.id,
@@ -374,6 +375,7 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
                 "state": st.map(|s| json!(state_word(s.state))).unwrap_or(Value::Null),
                 "why": st.map(|s| json!(s.why)).unwrap_or(Value::Null),
                 "source": graph::source(&r.loc),
+                "documents": documents.into_iter().flatten().collect::<Vec<_>>(),
                 "conventions": crate::conventions::applying_to(model, c, r).into_iter().map(|(cc, cr)| {
                     let mut v = convention_json(cc, cr);
                     let state = conventions.get(&format!("{}/{}", cc.id, cr.id)).map(|st| state_on(st, &reference));
@@ -518,6 +520,10 @@ pub fn text(v: &Value) -> String {
             for e in list(&r["examples"]) {
                 out.push_str(&format!("    e.g. {e}\n"));
             }
+            let documents = list(&r["documents"]);
+            if !documents.is_empty() {
+                out.push_str(&format!("    cited in {}\n", documents.join(", ")));
+            }
             for k in r["conventions"].as_array().into_iter().flatten() {
                 let then = value(&k["properties"]["then"]);
                 out.push_str(&format!("    follows \"{}\" ({}, {}): {then} · {}\n", s(&k["title"]), s(&k["ref"]), list(&k["methods"]).join(" + "), word(&k["state"])));
@@ -576,7 +582,7 @@ pub fn text(v: &Value) -> String {
 mod tests {
     use super::*;
 
-    const TESTING: &str = "[method.unit]\n\n[runner.unit]\npath = \"tools/unit\"\n";
+    const TESTING: &str = "[runner.unit]\npath = \"tools/unit\"\n";
 
     const PAY: &str = "Feature: Pay\n\n  @unit\n  Scenario: Charge the card once\n    When an order is paid\n    Then the card is charged once\n";
 
@@ -607,7 +613,7 @@ mod tests {
             ("src/gen/api.rs", "// generated\n"),
             ("app/routes.rs", concat!("// ", "implements: shop/refund\nroutes\n")),
             ("docs/notes.txt", "notes\n"),
-            ("tests/hold_test.rs", concat!("// ", "spec: shop/hold [unit]\n")),
+            ("tests/hold_test.rs", concat!("// ", "spec: shop/hold\n")),
         ];
         for (path, text) in files {
             let p = root.join(path);
@@ -772,7 +778,7 @@ mod tests {
         assert_eq!(keys(&v["files"][0]), ["cites", "covered", "file", "implemented_by", "owner", "spec_of"]);
         let shop = comp(&v, "shop");
         assert_eq!(keys(shop), ["complete", "conventions", "decisions", "depends_on", "id", "in_scope_by", "reopens", "rules", "source"]);
-        assert_eq!(keys(&shop["rules"][0]), ["conventions", "examples", "id", "proof", "properties", "ref", "rests_on", "source", "state", "title", "type", "why"]);
+        assert_eq!(keys(&shop["rules"][0]), ["conventions", "documents", "examples", "id", "proof", "properties", "ref", "rests_on", "source", "state", "title", "type", "why"]);
         assert_eq!(keys(&shop["rules"][0]["proof"]), ["by", "evidence"]);
         assert_eq!(keys(&shop["reopens"][0]), ["because", "kind", "rules", "state", "subject"]);
         let _ = std::fs::remove_dir_all(&root);
@@ -782,7 +788,7 @@ mod tests {
     fn conventions_repo(name: &str) -> PathBuf {
         let root = repo(name);
         let files = [
-            ("specs/probata.toml", "[method.unit]\n\n[method.lint]\n\n[runner.unit]\npath = \"tools/unit\"\n\n[runner.lint]\npath = \"tools/unit\"\n"),
+            ("specs/probata.toml", "[runner.unit]\npath = \"tools/unit\"\n\n[runner.lint]\npath = \"tools/unit\"\n"),
             ("specs/style/style.feature", "Feature: Style\n\n  @lint\n  Scenario: Tests of a held payment give the time\n    Applies to: shop/hold-payments\n    When a test proves a rule that rests on holding payments\n    Then it never reads the system clock\n"),
             ("specs/style/style.toml", "depends = [\"shop\"]\n"),
         ];
@@ -796,7 +802,7 @@ mod tests {
         root
     }
 
-    // spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/see-the-conventions-that-apply [unit]
+    // spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/see-the-conventions-that-apply
     #[test]
     fn a_rule_its_component_and_its_files_list_the_conventions_that_apply_to_it() {
         let root = conventions_repo("conventions");
@@ -849,13 +855,13 @@ mod tests {
     #[test]
     fn the_scoped_context_is_the_full_one() {
         let root = verify::tests::monorepo("context-full-mono");
-        std::fs::write(root.join("specs/probata.toml"), "[method.unit]\n\n[method.manual]\n\n[runner.unit]\npath = \"tools/unit\"\n").unwrap();
+        std::fs::write(root.join("specs/probata.toml"), "[runner.unit]\npath = \"tools/unit\"\n").unwrap();
         std::fs::create_dir_all(root.join("tools")).unwrap();
         std::fs::write(root.join("tools/unit"), "#!/bin/sh\n").unwrap();
         verify::tests::stage(&root, &["add", "-A"]);
         let ws = verify::tests::monorepo_model(&root);
         pass(&ws.model, &root, "pay/charge");
-        std::fs::write(root.join("tests/tight_test.rs"), concat!("//", "spec:pay/charge [unit]\nfn changed() {}\n")).unwrap();
+        std::fs::write(root.join("tests/tight_test.rs"), concat!("//", "spec:pay/charge\nfn changed() {}\n")).unwrap();
         pass(&ws.model, &root, "shop/hold");
         let (scoped, full) = (verify::context(&ws.model, &root).unwrap(), verify::context_from_report(&ws.model, &root).unwrap());
         scoped.memoize_hashes();

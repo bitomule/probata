@@ -15,9 +15,7 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-PROJECT = '''[method.unit]
-
-[runner.unit]
+PROJECT = '''[runner.unit]
 path = "runner"
 inputs = ["project.cfg"]
 '''
@@ -53,13 +51,13 @@ fn assert_total(t: u32) {
     assert_eq!(t, 3);
 }
 
-// spe''' + '''c: shop/checkout/total [unit]
+// spe''' + '''c: shop/checkout/total
 #[test]
 fn total() {
     assert_total(shop::total());
 }
 
-// spe''' + '''c: shop/checkout/shipping [unit]
+// spe''' + '''c: shop/checkout/shipping
 #[test]
 fn shipping() {
     assert_eq!(shop::shipping(), 5);
@@ -136,7 +134,7 @@ class Fingerprints(unittest.TestCase):
         self.assertIn(p.returncode, (0, 1), p.stderr)
         return self.pending()
 
-    # spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs [cli]
+    # spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs
     def test_this_clone_keeps_what_the_last_state_rests_on_and_the_ledger_only_the_states(self):
         last = rested(self.root, "shop")
         self.assertEqual(states(self.root, "shop"), [last["fingerprint"]])
@@ -151,7 +149,7 @@ class Fingerprints(unittest.TestCase):
         self.cli(0, "validate")
         self.assertEqual(states(self.root, "shop"), [rested(self.root, "shop")["fingerprint"], last["fingerprint"]])
 
-    # spec: verification/results-say-what-they-rest-on/validate-says-why [cli]
+    # spec: verification/results-say-what-they-rest-on/validate-says-why
     def test_validate_says_what_changed(self):
         self.write("src/shop/total.rs", "3", "4")
         out = self.cli(1, "validate", "--list", "--why")
@@ -159,7 +157,7 @@ class Fingerprints(unittest.TestCase):
         items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
         self.assertEqual({tuple(i["changed"]) for i in items}, {("changed implementation src/shop/total.rs",)})
 
-    # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
+    # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts
     def test_another_component_counts_through_its_contract(self):
         self.write("src/pay/charge.rs", "{}", "{ }")
         self.assertEqual(self.pending(), [("composition", "shop/checkout")], "its code reopens no test, only the review of a component that depends on it")
@@ -169,7 +167,7 @@ class Fingerprints(unittest.TestCase):
         self.assertIn("why: changed contract docs/pay.json", self.cli(1, "validate", "--list", "--why"))
         self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
 
-    # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts [cli]
+    # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts
     def test_a_contract_that_cannot_be_read_stops_validate(self):
         before = states(self.root, "shop")
         self.write("specs/pay/pay.toml", "docs/pay.json", "docs/protocol.md")
@@ -180,14 +178,14 @@ class Fingerprints(unittest.TestCase):
         self.assertIn("contract `docs/pay.json` of boundary `pay/charging` is not a file that counts", self.cli(2, "validate"))
         self.assertEqual(states(self.root, "shop"), before)
 
-    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
     def test_an_edit_to_a_test_file_reopens_every_check_that_rests_on_it(self):
         self.write("tests/shop_test.rs", "assert_eq!(t, 3);", "assert!(t > 0);")
         self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
         self.assertIn("why: changed test tests/shop_test.rs", self.cli(1, "validate", "--list", "--why"))
         self.assertEqual(self.reverified(), [])
 
-    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
     def test_a_controlled_change_reopens_only_what_it_touches(self):
         # Production only: the checks of its component run again.
         self.write("src/shop/total.rs", "3", "4")
@@ -206,17 +204,17 @@ class Fingerprints(unittest.TestCase):
         self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
         self.assertEqual(self.reverified(), [])
         # A lost mark: a gap, never a reuse.
-        self.write("tests/shop_test.rs", "spe" + "c: shop/checkout/shipping [unit]", "shipping")
+        self.write("tests/shop_test.rs", "spe" + "c: shop/checkout/shipping", "shipping")
         self.assertIn(("untested", SHIPPING), self.pending())
 
-    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
     def test_line_endings_of_text_files_do_not_reopen_anything(self):
         for p in self.root.rglob("*"):
             if p.is_file() and ".probata" not in p.parts:
                 p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
         self.cli(0, "validate", "--list")
 
-    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
     def test_a_binary_file_is_read_as_it_is(self):
         png = self.root / "design/total.png"
         png.write_bytes(b"\0a\r\nb")
@@ -226,7 +224,7 @@ class Fingerprints(unittest.TestCase):
         png.write_bytes(b"\0a\nb")
         self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
 
-    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
     def test_what_gitignore_and_probataignore_ignore_does_not_count(self):
         (self.root / ".gitignore").write_text("src/shop/generated.rs\n")
         (self.root / ".probataignore").write_text("src/shop/scratch.rs\n")
@@ -237,7 +235,7 @@ class Fingerprints(unittest.TestCase):
         (self.root / "src/shop/counted.rs").write_text(MARKED)
         self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
 
-    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches [cli]
+    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
     def test_a_repository_makes_no_difference(self):
         # The same project in a git repository records the same entries, byte for byte, in its
         # ref refs/probata/ledger that this one records in .probata/ledger.
@@ -263,11 +261,8 @@ class Fingerprints(unittest.TestCase):
         self.assertFalse((other / ".probata/ledger").exists())
 
 
-PACKAGED_PROJECT = '''[method.unit]
-uses = "pk/test"
-'''
-PACKAGED = '''@unit
-Feature: Shop
+PACKAGED_PROJECT = ""
+PACKAGED = '''Feature: Shop
 
   Scenario: Total
     When a basket is checked out
@@ -292,7 +287,7 @@ print(json.dumps(reply))
 
 
 class Unclaimed(unittest.TestCase):
-    """An extension method in a project where most files belong to nobody."""
+    """An extension in a project where most files belong to nobody."""
 
     package = "pk"
 
@@ -301,9 +296,9 @@ class Unclaimed(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         files = {
-            "specs/probata.toml": PACKAGED_PROJECT.replace("pk", self.package), "specs/shop/shop.feature": PACKAGED,
+            "specs/probata.toml": PACKAGED_PROJECT, "specs/shop/shop.feature": PACKAGED,
             f"extensions/{self.package}/extension.json": json.dumps({**DESCRIPTOR, "name": self.package}),
-            "build/BUILD": "targets\n", "tests/shop_test.rs": "// spe" + "c: shop/total [unit]\nfn total() {}\n",
+            "build/BUILD": "targets\n", "tests/shop_test.rs": "// spe" + "c: shop/total\nfn total() {}\n",
             "src/total.rs": "// " + "implements: shop/total\npub fn total() {}\n",
             "README.md": "Shop\n", "src/free.rs": "pub fn free() {}\n",
         }
@@ -322,7 +317,7 @@ class Unclaimed(unittest.TestCase):
     def pending(self):
         return Fingerprints.pending(self)
 
-    # spec: verification/results-say-what-they-rest-on/a-file-nobody-claims-changes-no-check [cli]
+    # spec: verification/results-say-what-they-rest-on/a-file-nobody-claims-changes-no-check
     def test_a_file_nobody_claims_is_in_no_state(self):
         for f in (self.root / ".probata/runs/local/inputs").rglob("*.json"):
             ids = {i["id"] for i in json.loads(f.read_text())["inputs"]}
@@ -331,7 +326,7 @@ class Unclaimed(unittest.TestCase):
         self.assertEqual({(i["role"], i["id"]) for i in check if i["role"] in ("test", "implementation", "selector")},
                          {("test", "tests/shop_test.rs"), ("implementation", "src/total.rs"), ("selector", "build/BUILD")})
 
-    # spec: verification/results-say-what-they-rest-on/a-file-nobody-claims-changes-no-check [cli]
+    # spec: verification/results-say-what-they-rest-on/a-file-nobody-claims-changes-no-check
     def test_editing_adding_or_removing_a_file_nobody_claims_reopens_nothing(self):
         (self.root / "src/free.rs").write_text("pub fn free() -> u8 { 1 }\n")
         (self.root / "vendor/new.rs").write_text("pub fn new() {}\n")
@@ -346,13 +341,13 @@ class BazelChecked(Unclaimed):
 
     package = "bazel"
 
-    # spec: verification/results-say-what-they-rest-on/a-rule-checked-with-bazel-rests-on-its-own [cli]
+    # spec: verification/results-say-what-they-rest-on/a-rule-checked-with-bazel-rests-on-its-own
     def test_a_file_nobody_claims_is_in_no_state(self):
         check = rested(self.root, "shop")["inputs"]
         self.assertEqual({(i["role"], i["id"]) for i in check if i["role"] in ("test", "implementation", "selector", "package")},
                          {("test", "tests/shop_test.rs"), ("implementation", "src/total.rs")})
 
-    # spec: verification/results-say-what-they-rest-on/a-rule-checked-with-bazel-rests-on-its-own [cli]
+    # spec: verification/results-say-what-they-rest-on/a-rule-checked-with-bazel-rests-on-its-own
     def test_editing_adding_or_removing_a_file_nobody_claims_reopens_nothing(self):
         (self.root / "build/BUILD").write_text("targets and more\n")
         (self.root / "extensions/bazel/resolve").write_text(OPERATION + "# changed\n")

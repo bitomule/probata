@@ -15,7 +15,7 @@ import unittest
 
 PROBATA = sys.argv.pop()
 HEADER = "Feature: Shop\n\n"
-PROJECT = "[method.cli]\n"
+PROJECT = "[runner.cli]\n"
 
 
 def scenario(body, tags="@cli"):
@@ -66,7 +66,7 @@ class Language(unittest.TestCase):
         data = json.loads(self.cli("view").stdout)
         return [v for v in data["views"] if v["view"] == kind]
 
-    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/assemble-component-declarations [cli]
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/assemble-component-declarations
     def test_component(self):
         for bad, code in [("Feature: !!\n", "G002"), ("not gherkin\n", "G001")]:
             self.check(bad, code)
@@ -84,7 +84,7 @@ class Language(unittest.TestCase):
         (self.root / "a.toml").unlink()
         self.check(HEADER + scenario("When E\nThen F").replace("Sell", "Box"), "P070", toml='[term.box]\nsays = "Box"\n')
 
-    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/resolve-vocabulary-and-references [cli]
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/resolve-vocabulary-and-references
     def test_references(self):
         (self.root / "catalog").mkdir()
         (self.root / "catalog/catalog.feature").write_text("Feature: Catalog\n")
@@ -98,7 +98,7 @@ class Language(unittest.TestCase):
         self.check(HEADER + scenario("When [[missing]]\nThen x"), "P093")
         self.check(HEADER, "W106", "W107", toml='depends = ["catalog"]\n')
 
-    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [cli]
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples
     def test_steps_and_examples(self):
         src = (HEADER + "  @cli\n  Scenario Outline: Ship\n    Given a basket\n      | item | kg |\n      | lamp | 31 |\n"
                "    When it weighs <kg>\n    Then pay\n\n    Examples:\n      | kg |\n      | 31 |\n")
@@ -109,23 +109,27 @@ class Language(unittest.TestCase):
         self.assertNotIn("given", rule["properties"])
         self.check(src.replace("<kg>", "<g>"), "P122")
 
-    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/check-method-rule-shape [cli]
+    # spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/check-the-shape-of-a-rule
     def test_methods(self):
         good = HEADER + scenario("When Tap\nThen Pay").replace("Sell", "Buy")
-        self.check(good, project=PROJECT + '\n[runner.cli]\npath = "run"\ninputs = ["src/"]\ntimeout = "2min"\n')
+        self.check(good, project='[runner.cli]\npath = "run"\ninputs = ["src/"]\ntimeout = "2min"\n')
         for old, new, code in [("    When Tap\n", "", "P113"), ("Buy", "!!", "G013"),
-                               ("  @cli\n", "", "P113"), ("  @cli\n", "  @unit\n", "P113")]:
-            self.check(good.replace(old, new), code)
+                               ("  @cli\n", "", None), ("  @cli\n", "  @unit\n", None), ("  @cli\n", "  @clii\n", "W115")]:
+            self.check(good.replace(old, new), *([code] if code else []))
+        both = PROJECT + "[runner.unit]\n"
+        self.check(good, project=both)
+        self.check(good.replace("  @cli\n", ""), "P119", project=both)
+        self.check(good.replace("@cli", "@cli @unit"), "P119", project=both)
         self.cases([("G011", '[decision.hold]\nsays = "Hold"'), ("G011", '[extension.e2e]\npath = "tools/e2e"'),
-                    ("G011", 'rule = "refund"')])
-        runner = '\n[runner.cli]\npath = "go"\n'
+                    ("G011", 'rule = "refund"'), ("G011", "[method.cli]")])
+        runner = 'path = "go"\n'
         more = self.root / "more"
         more.mkdir()
-        for project, other in [(PROJECT, "[method.cli]\n"), (PROJECT + runner, '[runner.cli]\npath = "go"\n')]:
+        for project, other in [(PROJECT, PROJECT), (PROJECT + runner, '[runner.cli]\npath = "go"\n')]:
             (more / "probata.toml").write_text(other)
             self.check(good, "P119", project=project)
         (more / "probata.toml").unlink()
-        for project in [PROJECT + '\n[runner.unknown]\npath = "go"\n', PROJECT + runner + 'timeout = "0s"\n',
+        for project in [PROJECT + runner + 'timeout = "0s"\n',
                         PROJECT + runner + 'inputs = ["../src"]\n']:
             self.check(good, "P119", project=project)
 
@@ -138,7 +142,7 @@ class Language(unittest.TestCase):
         path.write_text("\n".join(lines) + "\n" + (body or "") + "\n")
         return path
 
-    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/keep-adr-prose-intact [cli]
+    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/keep-adr-prose-intact
     def test_adr(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         prose = '\n# Trade-offs\n\n' + ('  > "€" \\path [[example]] {x} # raw\n' * 200)
@@ -165,7 +169,7 @@ class Language(unittest.TestCase):
                 self.check(SELL_ADR, code)
             path.unlink()
 
-    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/append-decision-replacements [cli]
+    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/append-decision-replacements
     def test_adr_history(self):
         (self.root / "history").mkdir()
         (self.root / "history/history.feature").write_text("Feature: History\n")
@@ -190,7 +194,7 @@ class Language(unittest.TestCase):
         self.adr("fourth", "D", "Cost", supersedes="second")
         self.check(SELL_ADR, "P095", toml=toml)
 
-    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/explain-method-rules-with-decisions [cli]
+    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/explain-rules-with-decisions
     def test_method_decisions(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         (self.root / "ui").mkdir()
@@ -211,7 +215,7 @@ class Language(unittest.TestCase):
         for bad in ["@decision:local @decision:shop/local", "@decision:missing"]:
             self.check(src.replace("@decision:local @decision:ui/design", bad), "P096", toml=toml)
 
-    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/protect-committed-adrs [cli]
+    # spec: language/replacing-a-decision-preserves-the-original-and-its-history/protect-committed-adrs
     def test_adr_immutability(self):
         def git(*args):
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=t@example.org",
@@ -247,7 +251,7 @@ class Language(unittest.TestCase):
         against({**files, "second": second.replace("supersedes: first", "supersedes: shop/first")}, 0)
         against({**files, "third": "---\ntitle: Third\nsupersedes: second\n---\nVersion three\n"}, 0)
 
-    # spec: language/authors-can-describe-state-changes/validate-machine-transitions [cli]
+    # spec: language/authors-can-describe-state-changes/validate-machine-transitions
     def test_machine(self):
         def machine(states=("idle*", "busy", "done!"), pay_from=("idle", "busy"), after=(), verify='["cli"]'):
             transitions = [
@@ -265,7 +269,7 @@ class Language(unittest.TestCase):
                          [("idle", "done", "if paid"), ("busy", "done", "if paid"), ("idle", "busy", None)])
         only = '[machine.Empty]\nverify = ["cli"]\nstates = ["only*!"]\ntransitions = []\n'
         self.check(SELL_ADR, toml=only)
-        self.check(SELL_ADR, "P113", toml=only.replace('verify = ["cli"]\n', ""))
+        self.check(SELL_ADR, toml=only.replace('verify = ["cli"]\n', ""))
         self.check(SELL_ADR, toml=machine(after=[{"event": "pay", "from": "idle", "to": "busy", "guard": "if late"}]))
         for toml, code in [(machine(states=("idle*", "idle", "busy", "done!")), "P060"),
                            (machine(states=("idle", "busy", "done!")), "P065"),

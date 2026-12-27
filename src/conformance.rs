@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::folder::tests::Tree;
-use crate::ledger::{self, JudgedEntry, Judgement};
+use crate::ledger;
 use crate::verify;
 
 fn path(name: &str) -> PathBuf {
@@ -85,40 +85,6 @@ fn entries(case: &Value) -> Vec<Value> {
     out.into_values().collect()
 }
 
-/// The states a component of the project has in the ledger, by component.
-fn lines_of(ws: &crate::Workspace, root: &Path) -> BTreeMap<String, Vec<String>> {
-    let store = ledger::store::open(root).unwrap();
-    ws.model.components.keys().map(|c| (c.clone(), ledger::lines::states(&store, c).unwrap())).filter(|(_, states)| !states.is_empty()).collect()
-}
-
-// spec: ledger/a-ledger-of-an-earlier-version-carries-over [unit]
-#[test]
-fn what_an_earlier_version_recorded_for_the_corpus_still_counts_and_is_written_as_it_is_now() {
-    let mut carried = 0;
-    for case in load("projects.json").iter().filter(|c| c["format1"].is_array()) {
-        let name = case["name"].as_str().unwrap();
-        let (root, ws) = project(case, &format!("format1-{name}"));
-        for old in case["format1"].as_array().unwrap() {
-            let passed = JudgedEntry { format: ledger::FORMAT, entries: vec![Judgement { fingerprint: old["fingerprint"].as_str().unwrap().into(), verdict: "met".into(), evidence: vec![], inputs: vec![], model: None }] };
-            ledger::write_entry(&ledger::address(&root, old["ledger"].as_str().unwrap()), &passed).unwrap();
-            carried += 1;
-        }
-        ledger::store::open(&root).unwrap().save().unwrap();
-        let pending = || ws.validate(&root, crate::Validation::List).unwrap().items.into_iter().filter(|i| i.on.is_none() && matches!(i.kind, "test" | "composition")).map(|i| (i.subject, i.method, i.state, i.changed)).collect::<Vec<_>>();
-        assert!(pending().is_empty(), "{name}: {:?}", pending());
-        assert!(lines_of(&ws, &root).is_empty(), "{name}: listing writes nothing");
-        let cx = verify::context(&ws.model, &root).unwrap();
-        crate::methods::settle(&cx, None).unwrap();
-        assert!(pending().is_empty(), "{name}: {:?}", pending());
-        let expected: BTreeMap<String, Vec<String>> = case["entries"].as_array().unwrap().iter()
-            .filter_map(|e| Some((e["component"].as_str()?.to_string(), vec![e["fingerprint"].as_str()?.to_string()]))).collect();
-        assert_eq!(lines_of(&ws, &root), expected, "{name}");
-        ledger::store::close(&root);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-    assert!(carried > 0, "the corpus holds no ledger of an earlier version");
-}
-
 /// What a client reads from a file of marks: the marks of `spec:`, those of `implements:` and the file
 /// as its digest takes it. A reference no reference can be is left out, as C008 and C011 report it.
 fn marks_read(case: &Value) -> Vec<(&'static str, Value)> {
@@ -130,7 +96,7 @@ fn marks_read(case: &Value) -> Vec<(&'static str, Value)> {
     vec![("marks", Value::Array(marks)), ("implements", Value::Array(implements)), ("stripped", json!(stripped))]
 }
 
-// spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/trace-the-exact-citation [unit]
+// spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/trace-the-exact-citation
 #[test]
 fn every_text_of_marks_of_the_corpus_is_read_as_it_says() {
     for case in &load("marks.json") {
@@ -140,7 +106,7 @@ fn every_text_of_marks_of_the_corpus_is_read_as_it_says() {
     }
 }
 
-// spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+// spec: ledger/every-program-that-links-probata-reads-the-same-ledger
 #[test]
 fn a_reference_in_a_text_is_not_part_of_the_meaning_of_the_rule_that_holds_it() {
     let case = load("projects.json").into_iter().find(|c| c["name"] == "given-references").unwrap();
@@ -152,7 +118,7 @@ fn a_reference_in_a_text_is_not_part_of_the_meaning_of_the_rule_that_holds_it() 
     assert_eq!(entries(&case), entries(&other));
 }
 
-// spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+// spec: ledger/every-program-that-links-probata-reads-the-same-ledger
 #[test]
 fn every_project_of_the_corpus_gives_its_entries() {
     let cases = load("projects.json");
@@ -162,7 +128,7 @@ fn every_project_of_the_corpus_gives_its_entries() {
     }
 }
 
-// spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+// spec: ledger/every-program-that-links-probata-reads-the-same-ledger
 #[test]
 fn every_value_of_the_corpus_has_its_canonical_text_and_digest() {
     let cases = load("canonical-json.json");
@@ -173,7 +139,7 @@ fn every_value_of_the_corpus_has_its_canonical_text_and_digest() {
     }
 }
 
-// spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/account-for-text-that-counts [unit]
+// spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/account-for-text-that-counts
 #[test]
 fn every_folder_of_the_corpus_counts_the_files_it_lists() {
     let cases = load("folders.json");
@@ -202,7 +168,7 @@ fn opener_of(openers: &[&str], before: &str, ends: bool) -> Option<String> {
     openers.iter().filter(|o| if ends { before.ends_with(**o) } else { before.starts_with(**o) }).max_by_key(|o| o.len()).map(|o| o.to_string())
 }
 
-// spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/follow-edits-to-tests [unit]
+// spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/follow-edits-to-tests
 #[test]
 fn the_corpus_holds_a_case_of_everything_the_code_tells_apart() {
     use std::collections::BTreeSet;
@@ -269,7 +235,7 @@ fn the_corpus_holds_a_case_of_everything_the_code_tells_apart() {
     for setting in crate::methods::RUNNER_SETTINGS {
         assert!(project_files.iter().any(|t| t.lines().any(|l| l.starts_with(&format!("{setting} = ")))), "no case of the runner setting `{setting}`");
     }
-    assert!(project_files.iter().any(|t| t.lines().any(|l| l.starts_with("uses = "))), "no case of a method of a package");
+    assert!(projects.iter().any(|c| c["project"].as_object().unwrap().keys().any(|p| p.starts_with("extensions/"))), "no case of an installed extension");
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 

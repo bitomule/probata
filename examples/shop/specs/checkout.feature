@@ -6,13 +6,13 @@ Feature: Checkout
     When the buyer confirms the item arrived as described
     Then the transaction closes and the held payment reaches the seller within one day
 
-  @unit
+  @bazel
   Scenario: Refund window
     Rests on: hold-payments
     When the buyer asks for a refund within 48 hours of delivery
     Then the refund is granted, because the payment has not reached the seller yet
 
-  @unit
+  @bazel
   Rule: Shipping price
     When: a basket is checked out
     Then: shipping is charged by the parcel's weight and the basket's total

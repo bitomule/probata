@@ -1,7 +1,0 @@
-[method.cli]
-uses = "bazel/test"
-
-[method.manual]
-
-[method.unit]
-uses = "bazel/test"

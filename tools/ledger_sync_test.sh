@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/merge-parallel-work [cli]
-# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [cli]
-# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval [cli]
-# spec: ledger/the-ledger-lives-outside-the-branches/results-never-touch-the-branch [cli]
-# spec: ledger/the-ledger-lives-outside-the-branches/writing-shares-the-ledger [cli]
-# spec: ledger/the-ledger-lives-outside-the-branches/a-write-without-the-network-keeps-its-result [cli]
-# spec: ledger/the-ledger-lives-outside-the-branches/reading-needs-no-network [cli]
-# spec: ledger/the-ledger-lives-outside-the-branches/a-pass-survives-squash-rebase-and-clean [cli]
-# spec: ledger/the-ledger-lives-outside-the-branches/a-read-only-clone-reads-but-never-pushes [cli]
+# spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/merge-parallel-work
+# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches
+# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval
+# spec: ledger/the-ledger-lives-outside-the-branches/results-never-touch-the-branch
+# spec: ledger/the-ledger-lives-outside-the-branches/writing-shares-the-ledger
+# spec: ledger/the-ledger-lives-outside-the-branches/a-write-without-the-network-keeps-its-result
+# spec: ledger/the-ledger-lives-outside-the-branches/reading-needs-no-network
+# spec: ledger/the-ledger-lives-outside-the-branches/a-pass-survives-squash-rebase-and-clean
+# spec: ledger/the-ledger-lives-outside-the-branches/a-read-only-clone-reads-but-never-pushes
 # Two clones of one bare remote write the ledger at the same time: it lives in refs/probata/ledger,
 # each write fetches, joins and pushes it, and nothing reaches a branch.
 set -euo pipefail
@@ -47,9 +47,7 @@ SHOP = '''Feature: Shop
       When a basket ships
       Then shipping costs 5
 '''
-PROJECT = '''[method.unit]
-
-[runner.unit]
+PROJECT = '''[runner.unit]
 path = "runner"
 '''
 RUNNER = '''#!/usr/bin/env python3
@@ -68,7 +66,7 @@ print(json.dumps(reply))
 FILES = {
     "specs/shop.feature": SHOP, "specs/probata.toml": PROJECT, "runner": RUNNER,
     "src/total.rs": "// " + "implements: shop\npub fn total() -> u32 { 3 }\n",
-    "tests/shop_test.rs": "// spe" + "c: shop/checkout/total [unit]\n// spe" + "c: shop/checkout/shipping [unit]\n",
+    "tests/shop_test.rs": "// spe" + "c: shop/checkout/total\n// spe" + "c: shop/checkout/shipping\n",
 }
 
 

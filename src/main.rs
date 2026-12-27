@@ -46,8 +46,12 @@ usage:
                                 give a rule a new title, or, after moving it in its spec, its new reference;
                                 rewrites the marks and [[references]] to it and its children and moves their
                                 ledger files, so what passed stays passed
+  probata migrate [specs…] [--root dir] [--dry-run] [--offline | --no-share]
+                                write a project of the form before 0.11 in the form of this version: its specs,
+                                probata.toml and the marks of its files, all of them or none, and record again
+                                what had passed; --dry-run prints each change and writes nothing
   probata judge <c/rule> <met|unmet> --kind composition --reasoning TEXT --nearest-wrong TEXT [--json] [--offline | --no-share]
-  probata judge <c/rule> <met|unmet> --method NAME --by agent|person [--on c/rule] --reasoning TEXT [--json] [--offline | --no-share]
+  probata judge <c/rule> <met|unmet> --method agent|person|capture|video --by agent|person [--on c/rule] --reasoning TEXT [--json] [--offline | --no-share]
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata judge <c/rule> <met|unmet> --kind adequate --reasoning TEXT --nearest-wrong TEXT [--json]
                                 check on demand that a rule's passing tests really check it: prints the verdict,
@@ -65,7 +69,7 @@ usage:
                                 JSON: probata.context/0 (docs/context.md)
   probata extensions [--root dir] [--json]
                                 the installed extensions under extensions/: each capability, what it says it
-                                does and the methods that use it; reads descriptors, runs nothing
+                                does and how many rules have their tests run by it; reads descriptors, runs nothing
   probata install <folder> [--root dir] [--replace]
                                 check an extension's descriptor and copy it to extensions/<name>; runs nothing
   probata lsp                   language server over stdio for .feature files (diagnostics, completion, hover,
@@ -322,7 +326,7 @@ fn cmd_judge(args: &[String]) -> ExitCode {
     offline(&on);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
-        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method <name> --by agent|person [--on <component/rule>]) --reasoning \"…\" [--json] [--root dir] [specs…]");
+        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method agent|person|capture|video --by agent|person [--on <component/rule>]) --reasoning \"…\" [--json] [--root dir] [specs…]");
         return ExitCode::from(2);
     };
     let (root, specs) = root_and_specs(&opts, specs);
@@ -682,6 +686,39 @@ fn cmd_rename(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_migrate(args: &[String]) -> ExitCode {
+    let (opts, on, pos) = options(args, &["--root"], &["--dry-run", "--offline", "--no-share"]);
+    offline(&on);
+    let (root, specs) = root_and_specs(&opts, &pos);
+    let dry_run = on.iter().any(|o| o == "--dry-run");
+    let done = match probata::migrate::migrate(&root, &specs, dry_run) {
+        Ok(done) => done,
+        Err(reasons) => {
+            for reason in &reasons {
+                eprintln!("{reason}");
+            }
+            eprintln!("probata migrate: stopped by {} problem{}", reasons.len(), if reasons.len() == 1 { "" } else { "s" });
+            return ExitCode::FAILURE;
+        }
+    };
+    if done.files.is_empty() {
+        println!("nothing to migrate: the project is in the form of this version");
+        return ExitCode::SUCCESS;
+    }
+    for change in &done.files {
+        println!("{}", change.file);
+        if dry_run {
+            change.lines().iter().for_each(|line| println!("  {line}"));
+        }
+    }
+    let files = format!("{} file{}", done.files.len(), if done.files.len() == 1 { "" } else { "s" });
+    match done.kept {
+        Some(kept) => println!("rewrote {files}; {kept} of the {} results that held are recorded again", done.passed),
+        None => println!("would rewrite {files}; {} results hold now", done.passed),
+    }
+    ExitCode::SUCCESS
+}
+
 fn cmd_extensions(args: &[String]) -> ExitCode {
     let (opts, on, pos) = options(args, &["--root"], &["--json"]);
     let (root, specs) = root_and_specs(&opts, &pos);
@@ -696,7 +733,7 @@ fn cmd_extensions(args: &[String]) -> ExitCode {
         for e in &list {
             println!("{} {}  {}", e.name, e.version, e.description);
             for c in &e.capabilities {
-                let used = if c.methods.is_empty() { "used by no method".to_string() } else { format!("used by {}", c.methods.join(", ")) };
+                let used = format!("runs the tests of {} rule{}", c.rules, if c.rules == 1 { "" } else { "s" });
                 println!("  {}  {used}  {}", c.uses, c.description);
             }
             if let Some(p) = &e.problem {
@@ -707,11 +744,10 @@ fn cmd_extensions(args: &[String]) -> ExitCode {
     if list.iter().any(|e| e.problem.is_some()) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
-const INIT_METHODS: &str = "[method.unit]\n\n[method.manual]\n";
+const INIT_SETTINGS: &str = "# Settings of the project, all optional: global = [\"<file>\"], [runner.<extension>], [judge.<kind>].\n";
 const INIT_FEATURE: &str = "\
 Feature: Example
 
-  @unit
   Scenario: First rule
     When someone writes what must hold
     Then a reader can tell from the rule alone what happens, because every rule is a promise worth checking
@@ -727,22 +763,22 @@ fn cmd_init(args: &[String]) -> ExitCode {
         }
     };
     let specs = dir.join("specs");
-    let methods = specs.join("probata.toml");
-    if methods.exists() {
-        eprintln!("not initialised: {} already exists", methods.display());
+    let settings = specs.join("probata.toml");
+    if settings.exists() {
+        eprintln!("not initialised: {} already exists", settings.display());
         return ExitCode::FAILURE;
     }
     let example = specs.join("example.feature");
     let written = std::fs::create_dir_all(&specs)
-        .and_then(|()| std::fs::write(&methods, INIT_METHODS))
+        .and_then(|()| std::fs::write(&settings, INIT_SETTINGS))
         .and_then(|()| if example.exists() { Ok(()) } else { std::fs::write(&example, INIT_FEATURE) });
     if let Err(e) = written {
         eprintln!("not initialised: {e}");
         return ExitCode::FAILURE;
     }
-    println!("wrote {} and {}", methods.display(), example.display());
+    println!("wrote {} and {}", settings.display(), example.display());
     println!("next: probata check {}", dir.display());
-    println!("      cite the rule from a test with `// spec: example/first-rule [unit]`, then probata validate --list");
+    println!("      cite the rule from a test with `// {}: example/first-rule`, then probata validate --list", "spec");
     ExitCode::SUCCESS
 }
 
@@ -805,6 +841,7 @@ fn main() -> ExitCode {
             eprintln!("probata verify is now probata validate: it runs the pending checks and lists what is left");
             ExitCode::from(2)
         }
+        Some("migrate") => cmd_migrate(&args[1..]),
         Some("extensions") => cmd_extensions(&args[1..]),
         Some("install") => cmd_install(&args[1..]),
         Some("init") => cmd_init(&args[1..]),

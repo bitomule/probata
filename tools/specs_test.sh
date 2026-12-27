@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spec: repository/probata-s-own-specs-are-clean [cli]
+# spec: repository/probata-s-own-specs-are-clean
 # Probata's own specs, specs/<component>/<component>.feature and its companions, are clean.
 set -euo pipefail
 probata="$1"

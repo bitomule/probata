@@ -111,7 +111,7 @@ fn files_shared_by_many_components(model: &Model, cx: &Context) -> Vec<Diagnosti
         .filter_map(|(file, components)| {
             let first = components.iter().find_map(|id| model.components.get(*id))?;
             Some(error(first.loc.as_ref(), "P151", format!(
-                "`{file}` is an input of {} components ({}), and at most {MAX_COMPONENTS_PER_FILE} are allowed: each component should own the files it reads; a file every component needs is a tool of a method, declared in `probata.toml`",
+                "`{file}` is an input of {} components ({}), and at most {MAX_COMPONENTS_PER_FILE} are allowed: each component should own the files it reads; a file every component needs is a tool of a runner, declared in `probata.toml`",
                 components.len(),
                 components.iter().copied().collect::<Vec<_>>().join(", ")
             )))
@@ -162,14 +162,14 @@ mod tests {
         }
     }
 
-    const PROJECT: &str = "[method.unit]\n\n[runner.unit]\npath = \"tools/unit\"\n\n[method.review]\njudged = \"agent\"\n";
+    const PROJECT: &str = "[runner.unit]\npath = \"tools/unit\"\n";
 
     fn feature(title: &str, scenarios: &str) -> String {
         format!("Feature: {title}\n\n{scenarios}")
     }
 
     const UNIT: &str = "  @unit\n  Scenario: Works\n    When it runs\n    Then it works\n";
-    const JUDGED: &str = "  @review\n  Scenario: Reads well\n    Criteria: it reads well\n    When it is read\n    Then it reads well\n";
+    const JUDGED: &str = "  @agent\n  Scenario: Reads well\n    Criteria: it reads well\n    When it is read\n    Then it reads well\n";
 
     fn repo(name: &str, files: Vec<(String, String)>) -> Repo {
         let base = std::env::var("TEST_TMPDIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
@@ -205,7 +205,7 @@ mod tests {
         (0..n).map(|i| (format!("src/{component}{i}.rs"), format!("// implements: {component}\nfn f() {{}}\n"))).collect()
     }
 
-    // spec: library/check-fails-on-components-too-large-to-validate-alone/too-many-implementing-files [unit]
+    // spec: library/check-fails-on-components-too-large-to-validate-alone/too-many-implementing-files
     #[test]
     fn a_component_with_more_than_a_hundred_implementing_files_is_p150() {
         let mut files = vec![component("shop", UNIT)];
@@ -255,7 +255,7 @@ mod tests {
         found.into_iter().next().unwrap().1
     }
 
-    // spec: library/check-says-how-to-split-a-component-that-is-too-large/too-many-rules-or-files [unit]
+    // spec: library/check-says-how-to-split-a-component-that-is-too-large/too-many-rules-or-files
     #[test]
     fn a_component_with_more_than_thirty_rules_or_forty_files_is_warned() {
         let within = |rules_of: usize, files: usize| {
@@ -273,7 +273,7 @@ mod tests {
         assert!(ws.check_in(&over.0).iter().all(|d| d.severity == crate::diag::Severity::Warning));
     }
 
-    // spec: library/check-says-how-to-split-a-component-that-is-too-large/too-many-rules-or-files [unit]
+    // spec: library/check-says-how-to-split-a-component-that-is-too-large/too-many-rules-or-files
     #[test]
     fn an_event_counts_as_a_rule_and_a_parent_no_method_proves_does_not() {
         let machine = "[machine.Order]\nverify = [\"unit\"]\nstates = [\"a*\", \"b!\"]\ntransitions = [{ event = \"pay\", from = \"a\", to = \"b\" }]\n";
@@ -283,7 +283,7 @@ mod tests {
         assert!(message.contains("has 31 rules"), "{message}");
     }
 
-    // spec: library/check-says-how-to-split-a-component-that-is-too-large/the-parts-are-the-spec-files-that-change-together [unit]
+    // spec: library/check-says-how-to-split-a-component-that-is-too-large/the-parts-are-the-spec-files-that-change-together
     #[test]
     fn the_parts_are_the_spec_files_that_change_together_with_their_code() {
         let mut files = parts(&[("cart", 12), ("pay", 12), ("refund", 12), ("ship", 12)]);
@@ -304,7 +304,7 @@ mod tests {
         assert!(message.ends_with("split it by spec file and by what changed together in the last 11 commits: `specs/shop/cart.feature` + `specs/shop/refund.feature` (24 rules; src/cart.rs, src/refund.rs, src/shop0.rs); `specs/shop/pay.feature` (12 rules; src/pay.rs); `specs/shop/ship.feature` (12 rules; src/ship.rs); still to place: src/shop1.rs"), "{message}");
     }
 
-    // spec: library/check-says-how-to-split-a-component-that-is-too-large/the-parts-are-the-spec-files-that-change-together [unit]
+    // spec: library/check-says-how-to-split-a-component-that-is-too-large/the-parts-are-the-spec-files-that-change-together
     #[test]
     fn no_part_is_joined_past_the_limit_and_a_small_one_joins_what_it_changed_with() {
         let shop = repo("split-fits", parts(&[("cart", 20), ("pay", 20), ("refund", 2), ("ship", 31)]));
@@ -319,7 +319,7 @@ mod tests {
         assert!(message.contains("`specs/shop/ship.feature` (31 rules, too many for one component: split the file too; src/ship.rs)"), "{message}");
     }
 
-    // spec: library/check-says-how-to-split-a-component-that-is-too-large/one-spec-file [unit]
+    // spec: library/check-says-how-to-split-a-component-that-is-too-large/one-spec-file
     #[test]
     fn a_component_in_one_spec_file_is_told_which_files_change_together() {
         let mut files = vec![component("shop", UNIT)];
@@ -334,10 +334,55 @@ mod tests {
         assert!(message.ends_with("Files that changed together in the last 3 commits: src/shop1.rs, src/shop2.rs; src/shop3.rs, src/shop4.rs, src/shop5.rs and 1 more file"), "{message}");
     }
 
-    // spec: library/check-fails-on-components-too-large-to-validate-alone/a-file-that-is-an-input-of-too-many-components [unit]
+    fn located(root: &Path) -> Vec<(&'static str, String, u32)> {
+        let ws = crate::load(&[root.join("specs")], root);
+        ws.check_in(root).into_iter().map(|d| (d.code, d.file, d.pos.line)).collect()
+    }
+
+    // spec: discovery/a-file-belongs-to-one-component
+    #[test]
+    fn check_fails_on_a_file_two_components_implement_and_asks_no_owner_of_the_rest() {
+        let shared = "// implements: shop\n// implements: shop/works\n// implements: pay/works\nfn f() {}\n";
+        let two = repo("two-owners", vec![component("shop", UNIT), component("pay", UNIT), ("src/shared.rs".into(), shared.into()), ("src/plain.rs".into(), "fn g() {}\n".into())]);
+        assert_eq!(located(&two.0), [("C002", "src/shared.rs".to_string(), 3)]);
+        std::fs::write(two.0.join("src/shared.rs"), shared.replace("// implements: pay/works\n", "")).unwrap();
+        assert!(located(&two.0).is_empty());
+    }
+
+    // spec: discovery/validation-finds-the-right-specs-and-follows-edits-to-their-tests/a-mark-names-its-rule-alone
+    #[test]
+    fn check_and_validate_refuse_a_mark_that_names_a_method_and_write_the_mark_to_leave() {
+        let old = repo("bracketed", vec![component("shop", UNIT), ("tests/shop.rs".into(), concat!("\n// ", "spec: shop/works [unit]\n").into())]);
+        assert_eq!(located(&old.0), [("C015", "tests/shop.rs".to_string(), 2)]);
+        let ws = crate::load(&[old.0.join("specs")], &old.0);
+        let said = &ws.check_in(&old.0)[0].message;
+        assert!(said.contains("write `spec: shop/works`") && said.contains("`probata migrate`"), "{said}");
+        let refused = ws.validate(&old.0, crate::Validation::List).err().unwrap();
+        assert!(refused.contains("write `spec: shop/works`"), "{refused}");
+        let covered = crate::coverage::report(&ws.model, &old.0).unwrap();
+        assert_eq!(covered.problems.iter().map(|p| (p.code, p.line)).collect::<Vec<_>>(), [("C015", 2)]);
+        std::fs::write(old.0.join("tests/shop.rs"), concat!("\n// ", "spec: shop/works\n")).unwrap();
+        assert!(located(&old.0).is_empty());
+        assert_eq!(ws.validate(&old.0, crate::Validation::List).unwrap().items[0].state, "missing");
+    }
+
+    // spec: library/check-fails-on-components-too-large-to-validate-alone/a-file-that-is-an-input-of-too-many-components
+    #[test]
+    fn a_document_may_cite_rules_of_any_number_of_components() {
+        let ids = ["shop", "pay", "ship", "stock"];
+        let cites = |comment: &str| ids.iter().map(|id| format!("{comment} spec{} {id}/works\n", ':')).collect::<String>();
+        let mut files: Vec<_> = ids.iter().map(|id| component(id, UNIT)).collect();
+        files.push(("docs/design.md".into(), cites("-")));
+        let cited = repo("cited-by-document", files);
+        assert!(codes(&cited.0).is_empty());
+        std::fs::write(cited.0.join("tests.rs"), cites("//")).unwrap();
+        assert_eq!(located(&cited.0).iter().map(|(code, ..)| *code).collect::<Vec<_>>(), ["P151"]);
+    }
+
+    // spec: library/check-fails-on-components-too-large-to-validate-alone/a-file-that-is-an-input-of-too-many-components
     #[test]
     fn a_file_shared_by_more_than_three_components_is_p151() {
-        let cite = |ids: &[&str]| ("tests/shared.rs".to_string(), ids.iter().map(|id| format!("// spec: {id}/works [unit]\n")).collect::<String>());
+        let cite = |ids: &[&str]| ("tests/shared.rs".to_string(), ids.iter().map(|id| format!("// spec: {id}/works\n")).collect::<String>());
         let components = |ids: &[&str]| ids.iter().map(|id| component(id, UNIT)).collect::<Vec<_>>();
         let four = ["a", "b", "c", "d"];
         let mut files = components(&four);
@@ -353,7 +398,7 @@ mod tests {
         assert!(codes(&at.0).is_empty());
     }
 
-    // spec: library/check-fails-on-components-too-large-to-validate-alone/a-judgment-that-rests-on-a-whole-component [unit]
+    // spec: library/check-fails-on-components-too-large-to-validate-alone/a-judgment-that-rests-on-a-whole-component
     #[test]
     fn a_judged_rule_with_no_code_of_its_own_is_p152() {
         let judged = repo("judged-inherited", vec![component("shop", JUDGED), ("src/shop.rs".into(), "// implements: shop\nfn f() {}\n".into())]);
@@ -365,8 +410,8 @@ mod tests {
         assert!(codes(&marked.0).is_empty());
 
         let capture = repo("capture", vec![
-            ("specs/probata.toml".into(), "[method.shot]\njudged = \"capture\"\n".into()),
-            component("shop", "  @shot\n  Scenario: Looks right\n    Criteria: it looks right\n    Evidence: shots/*.png\n    When it is shown\n    Then it looks right\n"),
+            ("specs/probata.toml".into(), "".into()),
+            component("shop", "  @capture\n  Scenario: Looks right\n    Criteria: it looks right\n    Evidence: shots/*.png\n    When it is shown\n    Then it looks right\n"),
             ("shots/a.png".into(), "png".into()),
         ]);
         assert!(codes(&capture.0).is_empty());

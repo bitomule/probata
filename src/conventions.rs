@@ -65,7 +65,7 @@ pub fn ledger_key(component: &str, rule: &str, method: &str, subject: &str) -> S
 mod tests {
     use super::*;
 
-    const PROJECT: (&str, &str) = ("probata.toml", "[method.unit]\n\n[method.lint]\n");
+    const PROJECT: (&str, &str) = ("probata.toml", "[runner.unit]\n\n[runner.lint]\n");
 
     fn analyze(files: &[(&str, &str)]) -> (Model, Vec<String>) {
         let mut sources: Vec<(String, String)> = vec![(PROJECT.0.into(), PROJECT.1.into())];
@@ -85,7 +85,7 @@ mod tests {
         subjects(model, comp, rule).into_iter().map(|(c, r)| format!("{}/{}", c.id, r.id)).collect()
     }
 
-    // spec: language/authors-can-write-a-convention-once-for-every-rule-that-rests-on-a-decision/a-convention-applies-to-the-rules-that-rest-on-its-decision [unit]
+    // spec: language/authors-can-write-a-convention-once-for-every-rule-that-rests-on-a-decision/a-convention-applies-to-the-rules-that-rest-on-its-decision
     #[test]
     fn the_subjects_of_a_convention_are_the_rules_that_rest_on_its_decision() {
         // `@decision:` on a `Rule` is inherited by its scenarios; `Rests on:` names one rule.
@@ -103,7 +103,7 @@ mod tests {
         assert!(model.components.values().all(|c| c.files.iter().all(|f| f.ends_with(".feature") || f.ends_with(".toml") || f.ends_with(".md"))));
     }
 
-    // spec: language/authors-can-write-a-convention-once-for-every-rule-that-rests-on-a-decision/declare-a-convention [unit]
+    // spec: language/authors-can-write-a-convention-once-for-every-rule-that-rests-on-a-decision/declare-a-convention
     #[test]
     fn applies_to_names_one_decision_of_its_component_or_of_one_it_depends_on() {
         let cart = "@unit\nFeature: Cart\n\n  Scenario: Refund\n    Rests on: money/amounts-in-cents\n    When the buyer asks for a refund\n    Then the whole amount is paid back\n";
@@ -132,7 +132,7 @@ mod tests {
         assert!(analyze(&files).1.is_empty());
     }
 
-    // spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-without-subjects-cannot-pass [unit]
+    // spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-without-subjects-cannot-pass
     #[test]
     fn a_convention_no_rule_rests_on_is_a_warning_that_names_the_decision() {
         let (_, diags) = analyze(&[("money/money.feature", MONEY), ("money/adr/amounts-in-cents.md", ADR)]);

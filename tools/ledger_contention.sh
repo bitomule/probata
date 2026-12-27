@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# spec: ledger/the-ledger-lives-outside-the-branches/writing-shares-the-ledger [cli]
-# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [cli]
+# spec: ledger/the-ledger-lives-outside-the-branches/writing-shares-the-ledger
+# spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches
 # Many clones of one bare remote write the ledger at the same moment, and nothing is lost.
 #
 #   tools/ledger_contention.sh [N] [probata]     N clones, 40 by default, at most 50
@@ -60,9 +60,7 @@ SHOP = '''Feature: Shop
       When a basket ships
       Then shipping costs 5
 '''
-PROJECT = '''[method.unit]
-
-[runner.unit]
+PROJECT = '''[runner.unit]
 path = "runner"
 '''
 RUNNER = '''#!/usr/bin/env python3
@@ -84,7 +82,7 @@ def project(total):
     return {
         "specs/shop.feature": SHOP, "specs/probata.toml": PROJECT, "runner": RUNNER,
         "src/total.rs": "// " + f"implements: shop\npub fn total() -> u32 {{ {total} }}\n",
-        "tests/shop_test.rs": "// spe" + "c: shop/checkout/total [unit]\n// spe" + "c: shop/checkout/shipping [unit]\n",
+        "tests/shop_test.rs": "// spe" + "c: shop/checkout/total\n// spe" + "c: shop/checkout/shipping\n",
     }
 
 

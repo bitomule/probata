@@ -1,10 +1,10 @@
 // implements: language
-//! What a `.feature` file has no place for: the project's methods and runners, a component's
+//! What a `.feature` file has no place for: how the project runs its tests, a component's
 //! dependencies, exemptions, terms, boundaries and state machines, and its ADRs.
 //!
-//! - `probata.toml` holds `global` (paths or globs of the files every test rests on), `[method.<name>]` (`uses = "package/capability"`, or
-//!   `judged = "agent" | "person" | "capture" | "video"` and `by`) and `[runner.<method>]`
-//!   (`path`, and every other key a setting).
+//! - `probata.toml` holds `global` (paths or globs of the files every test rests on), `[runner.<name>]`
+//!   (settings of the extension of that name or, with a `path`, an executable of the project) and
+//!   `[judge.<kind>]` (`by` and `instructions`).
 //! - `<name>.toml` beside `<name>.feature` holds, for that feature's component, `depends`, `exempt`,
 //!   `[term.<id>]`, `[boundary.<id>]` and `[machine.<Name>]`.
 //! - `adr/<id>.md` is an ADR: Markdown with front matter (`title`, optionally `supersedes` and
@@ -15,10 +15,10 @@
 use toml::{Table, Value};
 
 use crate::diag::Pos;
-use crate::model::{Builder, Component, Decision, Loc, Machine, State, Transition, is_kebab, is_type_name};
+use crate::model::{Builder, Component, Decision, Judging, Loc, Machine, State, Transition, is_kebab, is_type_name};
 use crate::rules::{PValue, Prop};
 
-/// The name of the project's file for methods and runners.
+/// The name of the project's file.
 pub const PROJECT: &str = "probata.toml";
 
 fn at(line: u32) -> Pos {
@@ -69,7 +69,10 @@ fn value(v: &Value, names: bool) -> Option<PValue> {
     }
 }
 
-/// `probata.toml`: the project's methods and runners.
+/// The command that writes a project of an earlier version in the form of this one.
+pub(crate) const MIGRATE: &str = "run `probata migrate`";
+
+/// `probata.toml`: how the project runs its tests and what its judges are told.
 pub fn project(b: &mut Builder, src: &str) {
     b.model.project_files.push(b.file.clone());
     let Some(table) = parse(b, src) else { return };
@@ -82,8 +85,13 @@ pub fn project(b: &mut Builder, src: &str) {
             }
             continue;
         }
-        let Some(entries) = value.as_table().filter(|_| matches!(key.as_str(), "method" | "runner")) else {
-            b.err(at(line), "G011", format!("`{key}`: {PROJECT} holds `global`, `[method.<name>]` and `[runner.<method>]` tables"));
+        if key == "method" && !b.model.before {
+            b.err(at(line), "G011", format!("`[method.…]` is the form before 0.11: a rule needs no method, and a judgment is the tag `@agent`, `@person`, `@capture` or `@video`; {MIGRATE}"));
+            continue;
+        }
+        let tables = if b.model.before { ["method", "runner"] } else { ["judge", "runner"] };
+        let Some(entries) = value.as_table().filter(|_| tables.contains(&key.as_str())) else {
+            b.err(at(line), "G011", format!("`{key}`: {PROJECT} holds `global`, `[runner.<name>]` and `[judge.<kind>]` tables"));
             continue;
         };
         for (name, entry) in entries {
@@ -92,12 +100,24 @@ pub fn project(b: &mut Builder, src: &str) {
                 b.err(at(line), "G011", format!("`{key}.{name}` is a table"));
                 continue;
             };
-            if key == "method" {
-                method(b, name, entry, line);
-            } else {
-                runner(b, name, entry, line);
+            match key.as_str() {
+                "method" => method(b, name, entry, line),
+                "judge" => judge(b, name, entry, line),
+                _ => runner(b, name, entry, line),
             }
         }
+    }
+}
+
+/// `[judge.<kind>]`: who judges a capture or a video, and the instructions of a kind of judgment.
+fn judge(b: &mut Builder, kind: &str, entry: &Table, line: u32) {
+    let get = |key: &str| entry.get(key).and_then(Value::as_str);
+    let known = entry.keys().all(|k| matches!(k.as_str(), "by" | "instructions") && get(k).is_some());
+    match Judging::of(kind, get("by")).filter(|_| known) {
+        Some(judging) => {
+            b.model.judged.insert(kind.into(), Judging { instructions: get("instructions").map(Into::into), ..judging });
+        }
+        None => b.err(at(line), "G011", format!("`judge.{kind}`: the kinds are `agent`, `person`, `capture` and `video`, each with an optional `instructions = \"<file>\"`; a capture or a video may say `by = \"person\"`")),
     }
 }
 
@@ -111,9 +131,10 @@ fn method(b: &mut Builder, name: &str, entry: &Table, line: u32) {
 }
 
 fn runner(b: &mut Builder, name: &str, entry: &Table, line: u32) {
-    let Some(path) = entry.get("path").and_then(Value::as_str) else {
+    let path = entry.get("path").and_then(Value::as_str);
+    if path.is_none() && (b.model.before || entry.contains_key("path")) {
         return b.err(at(line), "G011", format!("`runner.{name}` needs `path = \"<its executable, relative to the root>\"`"));
-    };
+    }
     let mut settings = vec![];
     for (key, v) in entry.iter().filter(|(k, _)| *k != "path") {
         match value(v, false) {
@@ -189,7 +210,7 @@ fn machine(b: &mut Builder, comp: &mut Component, id: &str, entry: &Table, line:
     if !is_type_name(id) {
         b.err(at(line), "P011", format!("`{id}` is not a valid machine name: use a type name like `Plan`"));
     }
-    let mut m = Machine { id: id.to_string(), verify: vec![], verify_line: 0, states: vec![], transitions: vec![], loc: Loc { file: b.file.clone(), line } };
+    let mut m = Machine { id: id.to_string(), verify: vec![], runner: None, verify_line: 0, states: vec![], transitions: vec![], loc: Loc { file: b.file.clone(), line } };
     let mut states_line = None;
     for (key, value) in entry {
         let here = line_of(src, &[key]).max(line);
@@ -205,7 +226,7 @@ fn machine(b: &mut Builder, comp: &mut Component, id: &str, entry: &Table, line:
                         }
                     }
                 }
-                None => b.err(at(here), "P119", "a machine says which methods prove its events: `verify = [\"unit\"]`"),
+                None => b.err(at(here), "P119", "`verify` lists what proves the events of a machine: the extension that runs their tests"),
             },
             ("states", v) => match strings(v) {
                 Some(names) => {
@@ -391,23 +412,23 @@ mod tests {
         (model, diags.iter().map(|d| format!("{}@{}:{}", d.code, d.file, d.pos.line)).collect())
     }
 
-    const PROJECT: &str = "[method.unit]\nuses = \"bazel/test\"\n\n[method.manual]\n\n[method.review]\njudged = \"agent\"\n\n[method.shot]\nby = \"person\"\njudged = \"capture\"\n\n[method.e2e]\n\n[runner.e2e]\npath = \"tools/e2e\"\ntest = [\"--config=testing\"]\n";
+    const PROJECT: &str = "[runner.unit]\ntimeout = 900\n\n[judge.agent]\ninstructions = \"docs/judge.md\"\n\n[judge.capture]\nby = \"person\"\n\n[runner.e2e]\npath = \"tools/e2e\"\ntest = [\"--config=testing\"]\n";
     const FEATURE: &str = "@unit\nFeature: Shop\n\n  Scenario: Pay\n    When a buyer pays\n    Then the order is paid\n";
 
-    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]
+    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for
     #[test]
-    fn the_project_file_declares_methods_and_runners() {
+    fn the_project_file_declares_runners_and_judges() {
         let (model, diags) = read(&[("probata.toml", PROJECT)]);
         assert_eq!(diags, Vec::<String>::new(), "{diags:?}");
-        assert_eq!(model.methods.keys().collect::<Vec<_>>(), ["e2e", "manual", "review", "shot", "unit"]);
-        assert_eq!(model.bindings["unit"], "bazel/test");
-        assert_eq!((model.judged["review"].kind.as_str(), model.judged["shot"].by.as_str()), ("agent", "person"));
+        assert_eq!(model.methods.keys().collect::<Vec<_>>(), ["e2e", "unit"]);
+        assert_eq!((model.declared["unit"].path.as_ref(), model.declared["unit"].settings.len()), (None, 1));
+        assert_eq!((model.judged["agent"].instructions.as_deref(), model.judged["capture"].by.as_str()), (Some("docs/judge.md"), "person"));
         let runner = &model.runners["e2e"];
         assert_eq!(runner.path, "tools/e2e");
         assert_eq!(runner.settings[0].value.to_json(), serde_json::json!(["--config=testing"]));
     }
 
-    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]
+    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for
     #[test]
     fn the_project_file_names_the_global_files() {
         let (model, diags) = read(&[("probata.toml", &format!("global = [\"MODULE.bazel\", \"**/*.bzl\"]\n\n{PROJECT}"))]);
@@ -418,7 +439,7 @@ mod tests {
         }
     }
 
-    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]
+    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for
     #[test]
     fn a_component_file_holds_what_a_feature_has_no_place_for() {
         let toml = "depends = [\"pay\"]\nexempt = [\"BUILD.bazel\", \"docs/\"]\n\n[term.plan]\nsays = \"A plan.\"\n\n[boundary.api]\ntitle = \"The API\"\nconsumers = [\"pay\", { outside = \"any client\" }]\noperations = [\"charge\"]\ncompatibility = \"Fields are only added\"\n\n[machine.Order]\nverify = [\"unit\"]\nstates = [\"placed*\", \"paid!\"]\ntransitions = [{ event = \"pay\", from = [\"placed\"], to = \"paid\", guard = \"the card is charged\" }]\n";
@@ -432,10 +453,10 @@ mod tests {
         assert_eq!(shop.terms[0].says, "A plan.");
         assert_eq!(shop.boundaries[0].id, "api");
         let m = &shop.machines[0];
-        assert_eq!((m.id.as_str(), m.verify.clone(), m.states.len(), m.transitions[0].guard.as_deref()), ("Order", vec!["unit".to_string()], 2, Some("the card is charged")));
+        assert_eq!((m.id.as_str(), m.runner.as_deref(), m.states.len(), m.transitions[0].guard.as_deref()), ("Order", Some("unit"), 2, Some("the card is charged")));
     }
 
-    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]
+    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for
     #[test]
     fn an_adr_is_markdown_with_front_matter_and_belongs_to_the_feature_beside_its_folder() {
         let adr = "---\ntitle: \"Hold the payment\"\n---\n\nThe shop holds it.\n\nSecond paragraph.\n";
@@ -447,7 +468,7 @@ mod tests {
         assert_eq!(hold.superseded_by.as_ref().unwrap().path, "shop/swap");
     }
 
-    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]
+    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for
     #[test]
     fn an_adr_names_its_component_when_several_features_share_the_folder() {
         let other = "@unit\nFeature: Pay\n\n  Scenario: Charge\n    When a\n    Then b\n";
@@ -459,16 +480,16 @@ mod tests {
         assert_eq!(model.components["pay"].decisions.len(), 1);
     }
 
-    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]
+    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for
     #[test]
     fn what_a_file_gets_wrong_is_reported_in_that_file() {
-        let (_, diags) = read(&[("probata.toml", "[method.unit]\nuses = [\n"), ("a.feature", FEATURE.replace("Shop", "A").as_str()), ("a.toml", "dependz = [\"x\"]\n"), ("adr/x.md", "no front matter\n")]);
-        assert_eq!(diags, ["G010@probata.toml:2", "G011@a.toml:1", "G012@adr/x.md:1", "P113@a.feature:4"].map(String::from).to_vec(), "{diags:?}");
+        let (_, diags) = read(&[("probata.toml", "[runner.unit]\ninputs = [\n"), ("a.feature", FEATURE.replace("Shop", "A").as_str()), ("a.toml", "dependz = [\"x\"]\n"), ("adr/x.md", "no front matter\n")]);
+        assert_eq!(diags, ["G010@probata.toml:2", "G011@a.toml:1", "G012@adr/x.md:1"].map(String::from).to_vec(), "{diags:?}");
         let (_, diags) = read(&[("probata.toml", "[method.unit]\nuses = \"bazel/test\"\nwhat = \"x\"\n\n[nope.x]\n")]);
         assert_eq!(diags, ["G011@probata.toml:1", "G011@probata.toml:5"]);
     }
 
-    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]
+    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for
     #[test]
     fn a_toml_file_or_a_markdown_file_is_a_spec_only_beside_its_feature() {
         let names = |l: &[&str]| l.iter().map(std::path::PathBuf::from).collect::<Vec<_>>();
@@ -478,7 +499,7 @@ mod tests {
         assert!(!crate::selects(&[std::path::PathBuf::from("a")], std::path::Path::new("a/notes/x.md")));
     }
 
-    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for [unit]
+    // spec: language/a-project-file-and-a-component-file-hold-what-a-feature-has-no-place-for
     #[test]
     fn an_adr_may_have_a_toml_header() {
         let adr = "+++\nid = \"hold\"\ntitle = \"Hold the payment\"\nstatus = \"accepted\"\ndate = \"2026-11-28\"\nsupersedes = []\nsuperseded_by = \"\"\n+++\n\n## Context\n\nWhy.\n";

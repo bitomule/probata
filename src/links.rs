@@ -319,7 +319,7 @@ mod tests {
 
     /// What the files of one component `x` give, with the method `unit` declared.
     fn diags(files: &[(&str, &str)]) -> Vec<String> {
-        let mut sources: Vec<(String, String)> = vec![("probata.toml".into(), "[method.unit]\n".into())];
+        let mut sources: Vec<(String, String)> = vec![("probata.toml".into(), "[runner.unit]\n".into())];
         sources.extend(files.iter().map(|(n, t)| (n.to_string(), t.to_string())));
         let (_, diags) = crate::analyze(&sources);
         diags.iter().map(|d| format!("{}@{}: {}", d.code, d.pos.line, d.message)).collect()

@@ -221,7 +221,7 @@ fn component_view(model: &Model, c: &Component) -> Value {
 mod tests {
     use super::*;
 
-    const PROJECT: &str = "[method.unit]\n";
+    const PROJECT: &str = "[runner.unit]\n";
 
     const FEATURE: &str = "@unit\nFeature: X\n\n  Scenario: Decide\n    When bad\n    Then refuse\n";
 

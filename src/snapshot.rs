@@ -31,7 +31,7 @@ use crate::verify::{self, Context, Item};
 use crate::{Workspace, folder, parallel, timing};
 
 /// Raised when what a snapshot holds, or how its items are computed, changes.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// How many worktrees of a clone keep a snapshot of the same project.
 const KEEP: usize = 4;
 /// The files that can be read again before validating the whole project is as good.
@@ -534,9 +534,8 @@ fn evaluate(root: &Path, head: &Head, parts: &[Part], rows: &Arc<Vec<Row>>, reac
         let name = &head.specs.get(at)?.0;
         Some((name.clone(), folder::spec_text(std::fs::read(name).ok()?).ok()?))
     }).collect::<Option<Vec<_>>>()?;
-    let (mut model, _) = crate::declarations(&texts);
-    crate::links::resolve_adrs(&mut model);
-    if !crate::methods::package::load(&mut model, root).is_empty() || !needed.iter().all(|id| model.components.contains_key(*id)) {
+    let model = crate::part_of(&texts, root)?;
+    if !needed.iter().all(|id| model.components.contains_key(*id)) {
         return None;
     }
     let files = rows.iter().map(|r| r.path.clone()).collect();

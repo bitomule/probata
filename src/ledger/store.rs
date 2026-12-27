@@ -1147,7 +1147,7 @@ mod tests {
 
     const ENTRY: &str = "{\n  \"format\": 1,\n  \"entries\": []\n}\n";
 
-    // spec: ledger/the-ledger-lives-outside-the-branches/a-project-outside-git-keeps-its-folder [unit]
+    // spec: ledger/the-ledger-lives-outside-the-branches/a-project-outside-git-keeps-its-folder
     #[test]
     fn outside_git_the_ledger_is_the_folder() {
         let root = dir("folder");
@@ -1162,7 +1162,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // spec: ledger/the-ledger-lives-outside-the-branches/results-never-touch-the-branch [unit]
+    // spec: ledger/the-ledger-lives-outside-the-branches/results-never-touch-the-branch
     #[test]
     fn in_git_the_ledger_is_a_ref_and_the_branch_is_untouched() {
         let root = dir("ref");
@@ -1185,7 +1185,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields
     #[test]
     fn a_file_that_cannot_be_joined_keeps_this_clones_version_and_says_so() {
         let root = dir("unjoined");

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# spec: runtime/a-merge-is-validated-before-it-happens/what-two-branches-cross-is-pending-in-their-merge [cli]
-# spec: runtime/a-merge-is-validated-before-it-happens/what-is-pending-runs-on-the-merge [cli]
-# spec: runtime/a-merge-is-validated-before-it-happens/a-conflict-is-an-error [cli]
+# spec: runtime/a-merge-is-validated-before-it-happens/what-two-branches-cross-is-pending-in-their-merge
+# spec: runtime/a-merge-is-validated-before-it-happens/what-is-pending-runs-on-the-merge
+# spec: runtime/a-merge-is-validated-before-it-happens/a-conflict-is-an-error
 # Branches that passed on their own, merged by `validate --merge-with`: what they cross is listed
 # and run on the merge, and no branch, index or work tree changes.
 set -euo pipefail
@@ -57,13 +57,13 @@ def source(component, n):
 
 
 FILES = {
-    "specs/probata.toml": '[method.unit]\n\n[runner.unit]\npath = "runner"\n',
+    "specs/probata.toml": '[runner.unit]\npath = "runner"\n',
     "specs/shop.feature": FEATURE.format(title="Shop"), "specs/shop.toml": 'depends = ["pay"]\n',
     "specs/pay.feature": FEATURE.format(title="Pay"),
     "runner": RUNNER, ".gitignore": ".probata/\n",
     "src/shop_a.rs": source("shop", 1), "src/shop_b.rs": source("shop", 1),
     "src/pay_a.rs": source("pay", 1), "src/pay_b.rs": source("pay", 1),
-    "tests/shop.rs": f"// {'spec'}: shop/orders/total [unit]\n", "tests/pay.rs": f"// {'spec'}: pay/orders/total [unit]\n",
+    "tests/shop.rs": f"// {'spec'}: shop/orders/total\n", "tests/pay.rs": f"// {'spec'}: pay/orders/total\n",
 }
 
 

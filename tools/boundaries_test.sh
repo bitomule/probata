@@ -14,9 +14,7 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-PROJECT = '''[method.unit]
-
-[runner.unit]
+PROJECT = '''[runner.unit]
 path = "runner"
 inputs = ["project.cfg"]
 '''
@@ -79,8 +77,8 @@ class Boundaries(unittest.TestCase):
             "src/host/plan.rs": "// " + "implements: host\nfn plan() {}\n",
             "src/host/gen/api.rs": "// " + "implements: host\nfn api() {}\n",
             "tools/report.py": "# " + "implements: runners\nprint('report')\n",
-            "tests/resolve_test.py": "# " + "spec: host/resolve [unit]\n",
-            "tests/ledger_test.py": "# " + "spec: runners/keep-the-ledger [unit]\n",
+            "tests/resolve_test.py": "# " + "spec: host/resolve\n",
+            "tests/ledger_test.py": "# " + "spec: runners/keep-the-ledger\n",
         }
         for path, text in files.items():
             p = self.root / path
@@ -104,7 +102,7 @@ class Boundaries(unittest.TestCase):
         self.assertIn(old, text)
         path.write_text(text.replace(old, new))
 
-    # spec: boundaries/components-say-what-crosses-their-boundaries/declare-a-boundary [cli]
+    # spec: boundaries/components-say-what-crosses-their-boundaries/declare-a-boundary
     def test_a_boundary_is_declared_and_checked(self):
         self.cli(0, "check")
         self.edit("host/host.toml", 'compatibility = "Fields are only added"\n', "")
@@ -112,7 +110,7 @@ class Boundaries(unittest.TestCase):
         self.edit("host/host.toml", '["runners", { outside = "any compatible runner" }]', '["nobody"]')
         self.assertIn("error[P141]", self.cli(1, "check"))
 
-    # spec: boundaries/components-say-what-crosses-their-boundaries/rules-say-which-crossings-they-promise [cli]
+    # spec: boundaries/components-say-what-crosses-their-boundaries/rules-say-which-crossings-they-promise
     def test_rules_cross_what_a_boundary_declares(self):
         self.edit("runners/runners.feature", "method-execution/ledger", "method-execution/archive")
         self.assertIn("error[P142]", self.cli(1, "check"))
@@ -120,7 +118,7 @@ class Boundaries(unittest.TestCase):
         self.edit("runners/runners.toml", 'depends = ["host"]\n', "")
         self.assertIn("error[P091]", self.cli(1, "check"))
 
-    # spec: boundaries/components-say-what-crosses-their-boundaries/a-crossing-without-a-rule-is-a-warning [cli]
+    # spec: boundaries/components-say-what-crosses-their-boundaries/a-crossing-without-a-rule-is-a-warning
     def test_a_crossing_without_a_rule_is_a_warning(self):
         self.edit("runners/runners.feature", "    Crosses: host/method-execution/ledger\n", "")
         self.edit("runners/runners.toml", 'depends = ["host"]\n', "")
@@ -128,7 +126,7 @@ class Boundaries(unittest.TestCase):
         self.assertIn("warning[W111]", out)
         self.assertIn("data `ledger`", out)
 
-    # spec: boundaries/components-say-what-crosses-their-boundaries/views-and-the-graph-show-boundaries [cli]
+    # spec: boundaries/components-say-what-crosses-their-boundaries/views-and-the-graph-show-boundaries
     def test_views_and_the_graph_show_boundaries(self):
         want = {
             "id": "method-execution", "title": "Method execution", "provider": "host",
@@ -145,7 +143,7 @@ class Boundaries(unittest.TestCase):
         graph = json.loads(self.cli(0, "graph"))
         self.assertEqual(next(c for c in graph["components"] if c["id"] == "host")["boundaries"], [want])
 
-    # spec: boundaries/a-contract-is-a-real-file [cli]
+    # spec: boundaries/a-contract-is-a-real-file
     def test_a_contract_is_a_real_file(self):
         self.edit("host/host.toml", '"docs/protocol.md"', '"docs/missing.md"')
         self.assertIn("error[C014]", self.cli(1, "coverage"))

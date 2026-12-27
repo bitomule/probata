@@ -47,7 +47,7 @@ mod tests {
 
     use serde_json::json;
 
-    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger
     #[test]
     fn keys_are_written_in_byte_order_at_every_depth_whatever_order_they_were_added_in() {
         let mut inner = serde_json::Map::new();
@@ -62,9 +62,9 @@ mod tests {
     use crate::verify::tests::repo;
     use crate::verify::{self, JudgeArgs};
 
-    const METHODS: &str = "[method.unit]\n\n[method.review]\njudged = \"agent\"\n";
+    const METHODS: &str = "[runner.unit]\n";
 
-    const FEATURE: &str = "Feature: Billing\n\n  @review\n  Scenario: Refund\n    Criteria: The refund is paid once\n    Rests on: refunds\n    When a buyer asks for a refund\n    Then it is paid within 48 hours\n";
+    const FEATURE: &str = "Feature: Billing\n\n  @agent\n  Scenario: Refund\n    Criteria: The refund is paid once\n    Rests on: refunds\n    When a buyer asks for a refund\n    Then it is paid within 48 hours\n";
 
     const MACHINE: &str = "[machine.Order]\nverify = [\"unit\"]\nstates = [\"placed*\", \"paid\"]\ntransitions = [{ event = \"pay\", from = \"placed\", to = \"paid\" }]\n";
 
@@ -73,19 +73,19 @@ mod tests {
     /// The rule, decision, event and nested-object digests and the judgment fingerprint, as the
     /// build without `preserve_order` computes them.
     const GOLDEN: [&str; 5] = [
-        "0ff6ce5d17d38b5488b5d09034eae100",
+        "ce0bd4733f5eb901051b5d6eac45cc32",
         "0fcc79dd1c8ffe1321931fcc93c65655",
-        "b8379e9765332550866973da51b3b951",
+        "fc4d4877cb358db01656128f03302dce",
         "3968619b662cb81de758b8463c56a8b8",
-        "616358de91ffe488c19123a2e4224910",
+        "6226da9a9bb6cd7431641a49db2bcb41",
     ];
 
-    const LEDGER_PATH: &str = ".probata/ledger/billing/methods/refund/review.json";
+    const LEDGER_PATH: &str = ".probata/ledger/billing/methods/refund/agent.json";
     const LEDGER: &str = r#"{
   "format": 1,
   "entries": [
     {
-      "fingerprint": "616358de91ffe488c19123a2e4224910",
+      "fingerprint": "6226da9a9bb6cd7431641a49db2bcb41",
       "verdict": "met",
       "evidence": []
     }
@@ -98,7 +98,7 @@ mod tests {
   "format": 1,
   "entries": [
     {
-      "fingerprint": "616358de91ffe488c19123a2e4224910",
+      "fingerprint": "6226da9a9bb6cd7431641a49db2bcb41",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -119,7 +119,7 @@ mod tests {
         },
         {
           "role": "method",
-          "id": "review",
+          "id": "agent",
           "digest": "acac82d068cfb51b3e6329a315acdc1d"
         }
       ]
@@ -156,12 +156,12 @@ mod tests {
         ]
     }
 
-    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger
     #[test]
     fn fingerprints_and_ledger_bytes_are_the_same_in_every_build() {
         let root = project("canonical-golden", &[]);
         let ws = crate::load(&[root.join("specs")], &root);
-        let args = JudgeArgs { reference: "billing/refund".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()), on: None, model: None };
+        let args = JudgeArgs { reference: "billing/refund".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("agent".into()), by: Some("agent".into()), on: None, model: None };
         let path = ws.judge(&root, &args).unwrap().address.unwrap();
         let written = (path.strip_prefix(&root).unwrap().display().to_string(), crate::ledger::read_text(&path).unwrap().unwrap());
         let seen = (fingerprints(&root), written);
@@ -169,7 +169,7 @@ mod tests {
         assert_eq!(seen, (GOLDEN.map(String::from).to_vec(), (LEDGER_PATH.to_string(), LEDGER.to_string())));
     }
 
-    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger
     #[test]
     fn a_ledger_the_other_build_recorded_is_valid() {
         let root = project("canonical-shared", &[(LEDGER_PATH, LEDGER_WITH_INPUTS)]);

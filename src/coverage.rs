@@ -71,6 +71,8 @@ fn wildcard(p: &[char], s: &[char]) -> bool {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Mark {
+    /// What an `implements:` mark is told by and, for a mark of the form before 0.11, each method its
+    /// brackets name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
     pub file: String,
@@ -143,9 +145,30 @@ pub fn scan_marks(file: &str, text: &str) -> (Vec<Mark>, Vec<(u32, String)>) {
     (out, bad)
 }
 
-/// The methods a mark names after its reference: `[unit]` or `[unit, cli]`, with a comment closer
-/// allowed after the bracket. Nothing when the bracket is missing, unclosed or holds a name that
-/// is not a method.
+/// `line` without the brackets its marks of the form before 0.11 name methods in.
+pub(crate) fn without_methods(line: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for (start, _, rest) in spec_words(line) {
+        if start < at || listed_methods(rest).is_empty() {
+            continue;
+        }
+        let word = start + rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let Some(close) = line[word..].find(']') else { continue };
+        out.push_str(&line[at..word]);
+        at = word + close + 1;
+    }
+    out + &line[at..]
+}
+
+/// Says what to do with a mark of the form before 0.11.
+pub(crate) fn bracketed(m: &Mark) -> String {
+    format!("`spec: {} [{}]` names a method, the form before 0.11: write `spec: {}`, since the rule says what runs its tests; `probata migrate` rewrites every mark", m.reference, m.method.as_deref().unwrap_or_default(), m.reference)
+}
+
+/// The methods a mark of the form before 0.11 names after its reference: `[unit]` or `[unit, cli]`,
+/// with a comment closer allowed after the bracket. Nothing when the bracket is missing, unclosed
+/// or holds a name no method has.
 fn listed_methods(rest: &str) -> Vec<String> {
     let after_reference = rest.find(char::is_whitespace).map_or("", |at| &rest[at..]);
     let Some(inside) = after_reference.trim_start().strip_prefix('[').and_then(|s| s.split_once(']')).map(|x| x.0) else { return vec![] };
@@ -170,8 +193,12 @@ fn dedupe(v: &mut Vec<String>) {
 pub struct RuleCoverage {
     #[serde(rename = "ref")]
     pub reference: String,
-    /// Artifacts that cite the rule.
+    /// The tests that cite the rule.
     pub cited_by: Vec<Mark>,
+    /// The documents that cite it, or their sections (`docs/design.md#States > Closing`): they prove
+    /// nothing, and a judgment of the rule reopens when one changes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<String>,
 }
 
 /// A machine's events, each with how many marks cite it.
@@ -347,6 +374,45 @@ pub fn counted_marks(root: &Path) -> Result<(Vec<String>, Vec<Mark>), String> {
     Ok((survey.files, marks))
 }
 
+/// C015 and C002, which `check` reports: the marks of the form before 0.11, and the files whose
+/// `implements:` marks name more than one component.
+pub(crate) fn misplaced(model: &Model, survey: &crate::survey::Survey) -> Vec<crate::diag::Diagnostic> {
+    let mut out: Vec<Problem> = vec![];
+    let mut owner: Option<(&str, &str)> = None;
+    let mut reported = ("", 0);
+    let exempt: Vec<_> = model.components.values().flat_map(|c| &c.exempt).collect();
+    for (file, noted) in survey.marks() {
+        if exempt.iter().any(|e| path_matches(&e.path, file)) {
+            continue;
+        }
+        let m = noted.mark(file);
+        if !noted.implements() {
+            if m.method.is_some() && reported != (file, m.line) {
+                out.push(Problem::error(file.into(), m.line, "C015", bracketed(&m)));
+                reported = (file, m.line);
+            }
+            continue;
+        }
+        let component = noted.reference.split('/').next().unwrap_or_default();
+        match owner.filter(|(of, _)| *of == file) {
+            None => owner = Some((file, component)),
+            Some((_, first)) if first != component && !out.iter().any(|p| p.code == "C002" && p.file == file) => {
+                out.push(Problem::error(file.into(), m.line, "C002", two_owners(first, component)));
+            }
+            Some(_) => {}
+        }
+    }
+    out.into_iter().map(|p| {
+        let mut d = crate::diag::Diagnostic::error(crate::diag::Pos { line: p.line, col: 1 }, p.code, p.message);
+        d.file = p.file;
+        d
+    }).collect()
+}
+
+fn two_owners(first: &str, second: &str) -> String {
+    format!("implements `{first}` and `{second}`: a file belongs to one component")
+}
+
 pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
     let files = crate::folder::files(root)?;
     let mut problems = vec![];
@@ -365,6 +431,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
 
     // Marks in every text file that counts except the specs themselves.
     let mut marks = vec![];
+    let mut documents: std::collections::BTreeMap<String, BTreeSet<String>> = Default::default();
     let mut file_rows = vec![];
     // The TOML and Markdown files of a component are specs too, though their names do not say so.
     let spec_paths: std::collections::BTreeSet<std::path::PathBuf> = model.components.values().flat_map(|c| &c.files).chain(&model.project_files).filter_map(|f| Path::new(f).canonicalize().ok()).collect();
@@ -379,14 +446,25 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         let (found, bad) = if is_exempt(f) { (vec![], vec![]) } else { scan_marks(f, &text) };
         problems.extend(bad.into_iter().map(|(line, msg)| Problem::warning(f.clone(), line, "C008", msg)));
         let mut cites = vec![];
+        let mut last = 0;
         for m in &found {
+            if m.method.is_some() && m.line != last {
+                last = m.line;
+                problems.push(Problem::error(f.clone(), m.line, "C015", bracketed(m)));
+            }
             match resolve(model, &m.reference) {
                 Ok(_) => cites.push(m.reference.clone()),
                 Err(e) => problems.push(Problem::error(f.clone(), m.line, "C003", e)),
             }
         }
         dedupe(&mut cites);
-        marks.extend(found);
+        if crate::sections::is_markdown(f) {
+            for m in found {
+                documents.entry(m.reference).or_default().insert(crate::impact::bound_in(f, &text, m.line));
+            }
+        } else {
+            marks.extend(found);
+        }
         let exempt = is_exempt(f);
         let mut implements=vec![];
         let mut sections=vec![];
@@ -408,7 +486,7 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         let mut seen = BTreeSet::new();
         components.retain(|c| seen.insert(*c));
         if components.len() > 1 {
-            problems.push(Problem::error(f.clone(), 0, "C002", format!("implements `{}` and `{}`: a file belongs to one component", components[0], components[1])));
+            problems.push(Problem::error(f.clone(), 0, "C002", two_owners(components[0], components[1])));
         }
         let component = components.first().map(|c| c.to_string());
         file_rows.push(FileCoverage { implements, sections, file: f.clone(), lines: text.lines().count(), component, cites, exempt });
@@ -419,7 +497,8 @@ pub fn report(model: &Model, root: &Path) -> Result<Report, String> {
         for r in &c.rules {
             let base = format!("{}/{}", c.id, r.id);
             let cited_by: Vec<Mark> = marks.iter().filter(|m| m.reference == base).cloned().collect();
-            rules.push(RuleCoverage { cited_by, reference: base });
+            let documents = documents.remove(&base).into_iter().flatten().collect();
+            rules.push(RuleCoverage { cited_by, documents, reference: base });
         }
     }
     problems.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
@@ -493,8 +572,12 @@ pub fn print(rep: &Report) {
     for r in &rep.rules {
         let n = r.cited_by.iter().map(|m| &m.file).collect::<std::collections::BTreeSet<_>>().len();
         let status = match n {
-            0 => "— no artifact cites it".to_string(),
-            n => format!("{n} artifact{}", if n == 1 { "" } else { "s" }),
+            0 => "— no test cites it".to_string(),
+            n => format!("{n} test file{}", if n == 1 { "" } else { "s" }),
+        };
+        let status = match r.documents.as_slice() {
+            [] => status,
+            cited => format!("{status}; cited in {}", cited.join(", ")),
         };
         println!("  {:w$}  {status}", r.reference);
     }
@@ -597,7 +680,7 @@ mod tests {
     #[test]
     fn transitions_are_cited_by_event_and_ambiguous_events_are_refused() {
         let toml = "[machine.Phase]\nverify = [\"unit\"]\nstates = [\"a*\", \"b\", \"done!\", \"gone!\"]\ntransitions = [\n  { event = \"go\", from = \"a\", to = \"b\" },\n  { event = \"drained\", from = \"b\", to = \"done\", guard = \"to complete\" },\n  { event = \"drained\", from = \"b\", to = \"gone\", guard = \"to cancel\" },\n]\n";
-        let (model, diags) = crate::analyze(&[("probata.toml".into(), "[method.unit]\n".into()), ("x.feature".into(), "Feature: X\n".into()), ("x.toml".into(), toml.into())]);
+        let (model, diags) = crate::analyze(&[("probata.toml".into(), "[runner.unit]\n".into()), ("x.feature".into(), "Feature: X\n".into()), ("x.toml".into(), toml.into())]);
         assert!(diags.is_empty(), "{diags:?}");
         assert_eq!(resolve(&model, "x/Phase/go"), Ok(()));
         assert!(resolve(&model, "x/Phase/drained").unwrap_err().contains("different guards"));
@@ -644,18 +727,18 @@ mod tests {
         }
     }
 
-    // spec: language/the-files-of-a-component-are-specs-and-not-code-a-spec-must-answer-for [unit]
+    // spec: language/the-files-of-a-component-are-specs-and-not-code-a-spec-must-answer-for
     #[test]
     fn the_files_of_a_component_are_specs_and_not_code_a_spec_must_answer_for() {
         use crate::{Source, read};
         let root = crate::verify::tests::repo("spec-files-coverage", &[
-            ("specs/probata.toml", "[method.unit]\n"),
+            ("specs/probata.toml", "[runner.unit]\n"),
             ("specs/shop.feature", "@unit\nFeature: Shop\n\n  Scenario: Pay\n    When a buyer pays\n    Then the order is paid\n"),
             ("specs/shop.toml", "exempt = [\"docs/\"]\n"),
             ("specs/adr/hold.md", "---\ntitle: Hold\n---\nHold it.\n"),
             ("docs/notes.md", "notes\n"),
             ("src/pay.rs", "// implements: shop\nfn pay() {}\n"),
-            ("tests/pay_test.rs", concat!("// ", "spec: shop/pay [unit]\n")),
+            ("tests/pay_test.rs", concat!("// ", "spec: shop/pay\n")),
         ]);
         let ws = read(&Source::Folder, &[root.join("specs")], &root).unwrap();
         assert!(ws.diags.iter().all(|d| d.code.starts_with('W')), "{:?}", ws.diags);

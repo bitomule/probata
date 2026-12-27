@@ -12,7 +12,7 @@ def run(*args,code=0,timing='0'):
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
     subprocess.run(['git','init','-q'],check=True)
-    P('probata.toml').write_text('[method.unit]\n')
+    P('probata.toml').write_text('')
     spec=P('rules.feature')
     spec.write_text('''@unit
 Feature: Demo
@@ -21,12 +21,12 @@ Feature: Demo
     When a change is proposed
     Then it is tested
 ''')
-    # spec: runtime/automation-can-distinguish-command-results-from-diagnostics/diagnostics-stay-out-of-json [cli]
+    # spec: runtime/automation-can-distinguish-command-results-from-diagnostics/diagnostics-stay-out-of-json
     a=run('validate','--list','--json',code=1)
     b=run('validate','--list','--json',code=1,timing='1')
     assert json.loads(a.stdout)==json.loads(b.stdout)
     assert 'timing:' in b.stderr and 'timing:' not in a.stderr
-    # spec: runtime/automation-can-distinguish-command-results-from-diagnostics/distinguish-errors-from-work [cli]
+    # spec: runtime/automation-can-distinguish-command-results-from-diagnostics/distinguish-errors-from-work
     spec.write_text('not gherkin')
     run('validate','--list',code=2)
     run('status',code=2)
@@ -34,12 +34,12 @@ Feature: Demo
     run('unknown',code=2)
 
 with tempfile.TemporaryDirectory() as tmp:
-    # spec: runtime/validation-reads-only-what-changed/a-new-worktree-starts-from-what-the-clone-validated [cli]
+    # spec: runtime/validation-reads-only-what-changed/a-new-worktree-starts-from-what-the-clone-validated
     root=P(tmp)/'shop'
-    files={'specs/probata.toml':'[method.unit]\n\n[runner.unit]\npath = "tools/runner"\n','tools/runner':'#!/bin/sh\nexit 1\n',
+    files={'specs/probata.toml':'[runner.unit]\npath = "tools/runner"\n','tools/runner':'#!/bin/sh\nexit 1\n',
            'specs/shop.feature':'Feature: Shop\n\n  @unit\n  Scenario: Hold\n    When a buyer pays\n    Then it is held\n',
            'specs/pay.feature':'Feature: Pay\n\n  @unit\n  Scenario: Once\n    When a card pays\n    Then it is charged\n',
-           'src/hold.rs':f"// {'implements'}: shop\n",'tests/hold.rs':f"// {'spec'}: shop/hold [unit]\n"}
+           'src/hold.rs':f"// {'implements'}: shop\n",'tests/hold.rs':f"// {'spec'}: shop/hold\n"}
     for name,text in files.items():
         (root/name).parent.mkdir(parents=True,exist_ok=True)
         (root/name).write_text(text)
@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as tmp:
     other=P(tmp)/'other'
     git('worktree','add','-q','--detach',str(other))
     assert listed(other,False)==before
-    (other/'tests/once.rs').write_text(f"// {'spec'}: pay/once [unit]\n")
+    (other/'tests/once.rs').write_text(f"// {'spec'}: pay/once\n")
     at_once=listed(other,False)
     assert [(i['subject'],i['kind']) for i in at_once]==[('pay/once','test'),('shop/hold','test')],at_once
     assert listed(root,False)==before

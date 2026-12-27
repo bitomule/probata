@@ -14,9 +14,7 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-PROJECT = '''[method.unit]
-
-[runner.unit]
+PROJECT = '''[runner.unit]
 path = "runner"
 inputs = ["project.cfg"]
 targets = ["targets-a"]
@@ -77,7 +75,7 @@ class Methods(unittest.TestCase):
         self.mode = self.root / "mode"
         self.mode.write_text("pass")
         (self.root / "project.cfg").write_text("fixture")
-        marks = ["# " + f"spec: {rule} [unit]" for rule in RULES]
+        marks = ["# " + f"spec: {rule}" for rule in RULES]
         (self.root / "checks.py").write_text("\n".join(marks) + "\n")
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         subprocess.run(["git", "add", "shop.feature", "probata.toml", "runner", "project.cfg", "checks.py"],
@@ -94,7 +92,7 @@ class Methods(unittest.TestCase):
         self.assertEqual(report["status"], "pending")
         return {entry["subject"]: entry["kind"] for entry in report["items"]}
 
-    # spec: discovery/index-implementation-links [cli]
+    # spec: discovery/index-implementation-links
     def test_implementation_index(self):
         def git(*args):
             subprocess.run(['git', *args], cwd=self.root, check=True)
@@ -128,7 +126,7 @@ class Methods(unittest.TestCase):
         (self.root/'checks.py').write_text('# implements: shop/charge\n')
         self.assertEqual(self.pending(),dict.fromkeys(RULES,'untested'))
 
-    # spec: discovery/inherit-implementation-inputs [cli]
+    # spec: discovery/inherit-implementation-inputs
     def test_inheritance(self):
         self.spec.write_text(SPEC.replace("  Scenario: Charge", "  Rule: Parent\n\n  Scenario: Charge"))
         (self.root/'p.py').write_text('# implements: shop/parent\n')
@@ -158,7 +156,7 @@ class Methods(unittest.TestCase):
         self.cli(0, "validate")
         self.clean()
 
-    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/only-requested-results-count [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/only-requested-results-count
     def test_reject_foreign_and_duplicate_results(self):
         for mode in ("foreign", "duplicate"):
             with self.subTest(mode=mode):
@@ -167,7 +165,7 @@ class Methods(unittest.TestCase):
                 self.assertEqual((self.root / "last-target").read_text(), "targets-a")
                 self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
 
-    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/only-requested-results-count [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/only-requested-results-count
     def test_omitted_result_cannot_reuse_previous_pass(self):
         self.passed_baseline()
         self.mode.write_text("omit")
@@ -175,7 +173,7 @@ class Methods(unittest.TestCase):
         self.assertEqual(self.pending().get("shop/refund"), "test")
         self.cli(1, "status", "--strict")
 
-    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/verify-current-inputs [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/verify-current-inputs
     def test_changed_rule_does_not_get_credit(self):
         self.passed_baseline()
         self.mode.write_text("rewrite")
@@ -186,13 +184,13 @@ class Methods(unittest.TestCase):
         self.spec.write_text(SPEC)
         self.assertEqual(self.pending().get("shop/charge"), "test")
 
-    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/verify-current-inputs [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/verify-current-inputs
     def test_unstaged_input_deletion_blocks_validation(self):
         self.cli(1, "validate", "--list")
         (self.root / "project.cfg").unlink()
         self.cli(2, "validate", "--list")
 
-    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/run-the-selected-tests-again [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/run-the-selected-tests-again
     def test_target_change_runs_the_checks_again(self):
         self.passed_baseline()
         self.project.write_text(PROJECT.replace("targets-a", "targets-b"))
@@ -201,7 +199,7 @@ class Methods(unittest.TestCase):
         self.assertEqual((self.root / "last-target").read_text(), "targets-b")
         self.clean()
 
-    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/run-the-selected-tests-again [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/run-the-selected-tests-again
     def test_build_file_selects_a_different_test(self):
         self.project.write_text(PROJECT.replace('inputs = ["project.cfg"]', 'selectors = ["project.cfg"]'))
         self.passed_baseline()
@@ -210,9 +208,9 @@ class Methods(unittest.TestCase):
         self.cli(0, "validate")
         self.clean()
 
-    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/manual-checks-are-reminders [cli]
+    # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/manual-checks-are-reminders
     def test_manual_only_needs_no_ledger(self):
-        self.project.write_text("[method.manual]\n")
+        self.project.write_text("")
         self.spec.write_text('''@manual
 Feature: Shop
 

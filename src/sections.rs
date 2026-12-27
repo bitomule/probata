@@ -127,7 +127,7 @@ mod tests {
 
     const DOC: &str = "intro\n# Design\ntext\n## States\nstates\n### Closing\nclosing\n## Costs\ncosts\n# Notes\nnotes\n";
 
-    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section [unit]
+    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section
     #[test]
     fn a_section_runs_to_the_next_heading_of_its_level_or_a_higher_one() {
         assert_eq!(body(DOC, "Design > States").unwrap(), "## States\nstates\n### Closing\nclosing");
@@ -137,7 +137,7 @@ mod tests {
         assert!(body(DOC, "Design > Nothing").is_none());
     }
 
-    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section [unit]
+    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section
     #[test]
     fn a_mark_sits_in_its_innermost_section() {
         assert_eq!(of_line(DOC, 7).as_deref(), Some("Design > States > Closing"));
@@ -146,14 +146,14 @@ mod tests {
         assert_eq!(of_line(DOC, 2).as_deref(), Some("Design"));
     }
 
-    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-before-the-first-heading-binds-the-whole-file [unit]
+    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-before-the-first-heading-binds-the-whole-file
     #[test]
     fn a_mark_before_the_first_heading_binds_the_file() {
         assert_eq!(of_line(DOC, 1), None);
         assert_eq!(of_line("no headings\nat all\n", 2), None);
     }
 
-    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-hash-inside-a-code-block-is-not-a-heading [unit]
+    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-hash-inside-a-code-block-is-not-a-heading
     #[test]
     fn a_hash_in_a_code_block_is_not_a_heading() {
         let doc = "# A\n```sh\n# not a heading\n```\n~~~\n## nor this\n~~~\n## B\nb\n";

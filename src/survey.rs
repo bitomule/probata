@@ -25,7 +25,7 @@ use crate::{blob, folder, impact, sections, verify};
 pub(crate) mod commit;
 
 /// Raised when what is kept of a file, or how it is computed, changes.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// The largest file marks are looked for in: a larger one is not code a spec answers for.
 pub(crate) const MARKABLE: usize = 4 << 20;
 /// The lines the cache may hold beyond four times the files of a tree before it is written anew.
@@ -40,7 +40,7 @@ pub(crate) struct Noted {
     pub method: Option<String>,
     #[serde(rename = "r")]
     pub reference: String,
-    /// For an `implements:` mark of a Markdown file, the section it binds.
+    /// For a mark of a Markdown file, the section it binds.
     #[serde(rename = "s", default, skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
 }
@@ -54,7 +54,7 @@ impl Noted {
         self.method.as_deref() == Some(impact::IMPLEMENTATION)
     }
 
-    /// What an `implements:` mark of `file` binds: the file, or its section.
+    /// What a mark of `file` binds: the file, or its section.
     pub fn bound(&self, file: &str) -> String {
         self.section.as_ref().map_or_else(|| file.to_string(), |s| sections::join(file, s))
     }
@@ -94,9 +94,9 @@ impl Notes {
     fn of(name: &str, bytes: &[u8]) -> Notes {
         let text = String::from_utf8_lossy(bytes);
         let noted = |m: Mark, section| Noted { line: m.line, method: m.method, reference: m.reference, section };
-        let mut marks: Vec<Noted> = coverage::scan_marks(name, &text).0.into_iter().map(|m| noted(m, None)).collect();
+        let mut marks: Vec<Noted> = vec![];
         let mut bound = BTreeMap::new();
-        for m in impact::scan(name, &text) {
+        for m in coverage::scan_marks(name, &text).0.into_iter().chain(impact::scan(name, &text)) {
             let section = sections::is_markdown(name).then(|| sections::of_line(&text, m.line)).flatten();
             if let Some(s) = &section {
                 bound.entry(s.clone()).or_insert_with(|| verify::section_hash(bytes.to_vec(), s));
@@ -410,7 +410,7 @@ mod tests {
         }
     }
 
-    // spec: runtime/validation-reads-only-what-changed/a-file-read-once-is-not-read-again [unit]
+    // spec: runtime/validation-reads-only-what-changed/a-file-read-once-is-not-read-again
     #[test]
     fn only_a_file_whose_content_is_new_is_read() {
         let root = project("survey-reads");
@@ -433,7 +433,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // spec: runtime/validation-reads-only-what-changed/a-damaged-cache-changes-no-answer [unit]
+    // spec: runtime/validation-reads-only-what-changed/a-damaged-cache-changes-no-answer
     #[test]
     fn a_line_altered_or_cut_short_is_not_believed() {
         let root = project("survey-damaged");
@@ -450,7 +450,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // spec: runtime/validation-reads-only-what-changed/a-damaged-cache-changes-no-answer [unit]
+    // spec: runtime/validation-reads-only-what-changed/a-damaged-cache-changes-no-answer
     #[test]
     fn a_file_git_is_told_to_leave_alone_is_read() {
         let root = project("survey-assumed");
@@ -464,7 +464,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // spec: runtime/validation-reads-only-what-changed/a-damaged-cache-changes-no-answer [unit]
+    // spec: runtime/validation-reads-only-what-changed/a-damaged-cache-changes-no-answer
     #[test]
     fn a_file_git_converts_is_not_taken_for_its_content_in_the_index() {
         let root = project("survey-converted");
