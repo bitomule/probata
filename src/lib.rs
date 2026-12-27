@@ -25,6 +25,7 @@ mod parallel;
 mod blob;
 mod mainline;
 pub mod merge;
+pub mod migrate;
 mod snapshot;
 mod split;
 mod survey;
@@ -52,6 +53,8 @@ mod convention_tests;
 
 #[cfg(test)]
 mod component_tests;
+#[cfg(test)]
+mod judgment_tests;
 
 #[cfg(test)]
 mod map_tests;
@@ -248,6 +251,15 @@ pub fn read(source: &Source, paths: &[PathBuf], root: &Path) -> Result<Workspace
     Ok(Workspace { model, diags, files, spec_roots: paths.to_vec(), source_hashes })
 }
 
+/// Reads the specs on disk under `paths` in the form before 0.11, for `probata migrate`.
+pub(crate) fn load_before(paths: &[PathBuf], root: &Path) -> Workspace {
+    let (texts, mut diags) = sources(&Source::Folder, paths).expect("reading a folder cannot fail");
+    let (model, more) = checked(Model { before: true, ..Model::default() }, &texts, |model| methods::package::load_before(model, root));
+    diags.extend(more);
+    let source_hashes = texts.iter().map(|(_, text)| blake3::hash(text.as_bytes())).collect();
+    Workspace { model, diags, files: texts.iter().map(|(n, _)| PathBuf::from(n)).collect(), spec_roots: paths.to_vec(), source_hashes }
+}
+
 /// Reads the specs on disk under `paths`; runner packages are read from `root`.
 pub fn load(paths: &[PathBuf], root: &Path) -> Workspace {
     let mut ws = read(&Source::Folder, paths, root).expect("reading a folder cannot fail");
@@ -266,20 +278,31 @@ impl Workspace {
     }
 }
 
-/// Parses and checks a set of (name, source) pairs as one workspace.
+/// Parses and checks a set of (name, source) pairs as one workspace, of a project with no extension
+/// installed.
 pub fn analyze(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
-    analyze_at(sources, Path::new("."))
+    checked(Model::new(), sources, |_| vec![])
 }
 
-/// Parses and checks a set of (name, source) pairs as one workspace; the runner packages it
-/// names are read from `root`.
+/// Parses and checks a set of (name, source) pairs as one workspace; the extensions are those
+/// installed under `root`.
 pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diagnostic>) {
-    let (mut model, mut diags) = declarations(sources);
+    let mut model = Model::new();
+    let mut diags = methods::package::load(&mut model, root);
+    let (model, more) = checked(model, sources, methods::package::bind);
+    diags.extend(more);
+    (model, diags)
+}
+
+/// Reads `sources` into `model` and checks it; `packages` gives each runner its extension.
+fn checked(mut model: Model, sources: &[(String, String)], packages: impl Fn(&mut Model) -> Vec<Diagnostic>) -> (Model, Vec<Diagnostic>) {
+    let mut diags = declare(&mut model, sources);
     timing::mark("parse specs");
+    diags.extend(rules::assign(&mut model));
     diags.extend(links::resolve_adrs(&mut model));
     diags.extend(model::check_components(&model));
     diags.extend(links::check(&model));
-    diags.extend(methods::package::load(&mut model, root));
+    diags.extend(packages(&mut model));
     diags.extend(rules::check(&model));
     diags.extend(boundaries::check(&model));
     timing::mark("check specs");
@@ -289,9 +312,26 @@ pub fn analyze_at(sources: &[(String, String)], root: &Path) -> (Model, Vec<Diag
 /// What the files declare, read into a model and checked file by file: nothing is resolved between
 /// them, no package is read and nothing can run. What a comparison with an old revision reads.
 pub fn declarations(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
-    let mut model = Model::default();
+    let mut model = Model::new();
+    let diags = declare(&mut model, sources);
+    (model, diags)
+}
+
+/// The model of some of the files of a project whose specs were checked whole, ready to run what it
+/// holds. None when how the project runs its tests is not what it was.
+pub(crate) fn part_of(sources: &[(String, String)], root: &Path) -> Option<Model> {
+    let mut model = Model::new();
+    let mut wrong = methods::package::load(&mut model, root);
+    declare(&mut model, sources);
+    wrong.extend(rules::assign(&mut model));
+    links::resolve_adrs(&mut model);
+    wrong.extend(methods::package::bind(&mut model));
+    wrong.is_empty().then_some(model)
+}
+
+fn declare(model: &mut Model, sources: &[(String, String)]) -> Vec<Diagnostic> {
     let mut diags = vec![];
-    // `probata.toml` first: it declares the methods the tags of a `.feature` name. Then the
+    // `probata.toml` first: it declares runners the tags of a `.feature` name. Then the
     // features, then what hangs from them: `<name>.toml` and the ADRs.
     let mut features: std::collections::BTreeMap<PathBuf, String> = Default::default();
     let mut of_folder: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>> = Default::default();
@@ -301,7 +341,7 @@ pub fn declarations(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
             if pass != match kind { Kind::Project | Kind::Other => 0, Kind::Feature => 1, Kind::Sidecar | Kind::Adr => 2 } {
                 continue;
             }
-            let mut b = Builder::new(&mut model, name);
+            let mut b = Builder::new(model, name);
             let at = lexical(Path::new(name));
             match kind {
                 Kind::Other => continue,
@@ -331,7 +371,7 @@ pub fn declarations(sources: &[(String, String)]) -> (Model, Vec<Diagnostic>) {
             diags.extend(b.diags);
         }
     }
-    (model, diags)
+    diags
 }
 
 /// Select the project's own specs without loading nested sample projects.

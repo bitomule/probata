@@ -229,7 +229,7 @@ mod tests {
     use super::*;
 
     /// The project file: the methods the specs below use.
-    pub const PROJECT: &str = "[method.unit]\n\n[method.cli]\n";
+    pub const PROJECT: &str = "[runner.unit]\n\n[runner.cli]\n";
 
     pub const SPEC: &str = "Feature: Host\n\n  @unit\n  Scenario: Resolve\n    Crosses: method-execution/resolve\n    Crosses: method-execution/run\n    Crosses: method-execution/result-reported\n    When the host asks a runner to resolve checks\n    Then each check is assigned once\n";
 
@@ -251,7 +251,7 @@ mod tests {
         analyze(files).1.iter().map(|d| format!("{}@{}:{}", d.code, d.file, d.pos.line)).collect()
     }
 
-    // spec: boundaries/components-say-what-crosses-their-boundaries/declare-a-boundary [unit]
+    // spec: boundaries/components-say-what-crosses-their-boundaries/declare-a-boundary
     #[test]
     fn a_boundary_names_its_parties_crossings_contract_and_compatibility() {
         let (model, diags) = analyze(&files(&SPEC_TOML.replace("writers = [\"host\"]\n", ""), SPEC));
@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(codes(&files(&writers, SPEC)), ["P140@host.toml:6"]);
     }
 
-    // spec: boundaries/components-say-what-crosses-their-boundaries/rules-say-which-crossings-they-promise [unit]
+    // spec: boundaries/components-say-what-crosses-their-boundaries/rules-say-which-crossings-they-promise
     #[test]
     fn rules_cross_named_crossings_and_depend_on_other_providers() {
         let runners = |crosses: &str| format!("Feature: Runners\n\n  @cli\n  Scenario: Answer\n    Crosses: {crosses}\n    When asked\n    Then answers\n");
@@ -310,7 +310,7 @@ mod tests {
         }
     }
 
-    // spec: boundaries/components-say-what-crosses-their-boundaries/a-crossing-without-a-rule-is-a-warning [unit]
+    // spec: boundaries/components-say-what-crosses-their-boundaries/a-crossing-without-a-rule-is-a-warning
     #[test]
     fn every_crossing_needs_a_rule() {
         let (_, diags) = analyze(&files(SPEC_TOML, SPEC));
@@ -319,7 +319,7 @@ mod tests {
         assert!(warnings[0].contains("declares data `ledger`") && warnings[0].contains("method-execution/ledger"), "{warnings:?}");
     }
 
-    // spec: boundaries/components-say-what-crosses-their-boundaries/approval-diffs-name-the-boundary-that-changed [unit]
+    // spec: boundaries/components-say-what-crosses-their-boundaries/approval-diffs-name-the-boundary-that-changed
     #[test]
     fn a_renamed_boundary_changes_its_component() {
         let model = |spec: &str, toml: &str| analyze(&files(toml, spec)).0;

@@ -207,7 +207,7 @@ mod tests {
         Record { check: check.into(), verdict: verdict.into(), ..Default::default() }
     }
 
-    // spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at [unit]
+    // spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at
     #[test]
     fn the_last_result_of_each_check_counts_until_the_ledger_holds_the_state() {
         let scratch = Scratch::new("log");

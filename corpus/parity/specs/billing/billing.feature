@@ -1,4 +1,3 @@
-@unit
 Feature: Billing
 
   @decision:refund-to-card

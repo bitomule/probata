@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+pub(crate) mod carry;
 pub(crate) mod component;
 pub mod report;
 pub mod package;
@@ -62,6 +63,9 @@ pub struct Limits {
     pub hang: Duration,
 }
 
+/// How long the tests of a runner that does not say may take.
+pub(crate) const DEFAULT_TIMEOUT: Duration = process::RUN;
+
 /// The settings of a runner that mean something to Probata; any other is part of its config as written.
 /// The capability of the package that runs tests through Bazel.
 const BAZEL_TEST: &str = "bazel/test";
@@ -71,7 +75,7 @@ pub const RUNNER_SETTINGS: &[&str] = &["inputs", "selectors", "timeout", "hang"]
 fn limits(d: &RunnerDecl) -> Result<Limits, String> {
     let config = crate::rules::props_json(&d.settings);
     Ok(Limits {
-        timeout: duration(config.get("timeout").cloned(), "timeout", process::RUN)?,
+        timeout: duration(config.get("timeout").cloned(), "timeout", DEFAULT_TIMEOUT)?,
         hang: duration(config.get("hang").cloned(), "hang", process::HANG)?,
     })
 }
@@ -96,7 +100,7 @@ fn settings(d: &RunnerDecl) -> Result<(Value, Vec<String>, Duration), String> {
 }
 
 pub fn check_runner(model: &Model, d: &RunnerDecl) -> Result<(), String> {
-    if !model.methods.contains_key(&d.name) || d.name == "manual" {
+    if model.before && (!model.methods.contains_key(&d.name) || d.name == "manual") {
         return Err(format!("runner `{}` needs a declared automated method", d.name));
     }
     settings(d).map(|_| ())
@@ -602,6 +606,14 @@ fn convention_checks(cx: &Context, c: &Component, reference: &str, ledger_id: &s
     Ok(())
 }
 
+/// What a judgment of a unit also rests on: each document that cites it, or its section.
+fn add_documents(cx: &Context, reference: &str, method: &str, inputs: &mut Inputs, read: &mut Vec<String>) {
+    for bound in cx.documents.get(reference).into_iter().flatten() {
+        inputs.add("document", bound.clone(), cx.file_hash(bound));
+        read.push(format!("[{method}] document {bound}"));
+    }
+}
+
 /// A method of a convention as its checks and judgments on each subject read it.
 struct ConventionMethod<'a> {
     reference: &'a str,
@@ -656,6 +668,7 @@ fn convention_judgments(cx: &Context, c: &Component, m: &ConventionMethod, j: &c
         if missing.is_none() {
             missing.clone_from(m.gone);
         }
+        add_documents(cx, m.reference, method, &mut ji, &mut read);
         let fp = ji.fingerprint();
         let path = ledger::address(&cx.root, &crate::conventions::ledger_key(&c.id, m.ledger_id, method, &s.reference));
         let (state, changed) = match &missing {
@@ -778,7 +791,7 @@ pub fn evaluate_event(cx: &Context, c: &Component, m: &Machine, event: &str) -> 
         reference: format!("{}/{}/{event}", c.id, m.id),
         ledger_id: format!("{}/{event}", m.id),
         spec: format!("{}:{line}", m.loc.file),
-        names: m.verify.iter().map(String::as_str).collect(),
+        names: m.methods().collect(),
         meaning: verify::event_hash(m, event),
         reminder: format!("event `{event}` of machine `{}`", m.id),
         criteria: vec![],
@@ -841,7 +854,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             if let Some(path) = &j.instructions {
                 let h = cx.file_hash(path);
                 if h == MISSING && missing.is_none() {
-                    missing = Some(format!("instructions `{path}` of method `{method}` are missing or unreadable"));
+                    missing = Some(format!("instructions `{path}` of `[judge.{method}]` are missing or unreadable"));
                 }
                 ji.add("instructions", path.clone(), h);
             }
@@ -865,6 +878,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
             if missing.is_none() {
                 missing.clone_from(&gone);
             }
+            add_documents(cx, &reference, method, &mut ji, &mut item.read);
             let fp = ji.fingerprint();
             let path = ledger::address(&cx.root, &format!("{}/methods/{ledger_id}/{method}.json", c.id));
             item.read.extend(criteria.iter().map(|t| format!("[{method}] criterion: {t}")));
@@ -1173,7 +1187,8 @@ pub fn settle(cx: &Context, only: Option<&str>) -> Result<(), String> {
         let below = format!("{id}/methods/");
         for key in earlier.iter().flatten().filter(|k| k.starts_with(&below)) {
             let method = key.rsplit('/').next().and_then(|file| file.strip_suffix(".json")).unwrap_or_default();
-            if !cx.model.judged.contains_key(method) {
+            // Any other file is of a judgment, perhaps of a branch still in the form before 0.11.
+            if cx.model.runners.contains_key(method) {
                 cx.ledger()?.remove(key)?;
             }
         }

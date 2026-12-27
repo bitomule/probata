@@ -238,7 +238,7 @@ function methodEvidence(r, tests) {
         return `<p><code>${esc(t.file)}${lines ? ":" + lines : ""}</code> · ${state}<br>
           <span class="small">${esc(m.runner ?? "no runner")}</span></p>${artifacts}`;
       }));
-    return `<div class="proof">${heading}${proofs.join("") || "<p>No linked test for this method.</p>"}</div>`;
+    return `<div class="proof">${heading}${proofs.join("") || "<p>No linked test.</p>"}</div>`;
   }).join("");
 }
 

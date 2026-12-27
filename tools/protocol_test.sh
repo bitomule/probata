@@ -23,10 +23,7 @@ def ledger(key):
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
     subprocess.run(['git','init','-q'],check=True)
-    P('probata.toml').write_text('''[method.unit]
-[method.flow]
-
-[runner.unit]
+    P('probata.toml').write_text('''[runner.unit]
 path = "bridge"
 inputs = ["cfg"]
 timeout = "10min"
@@ -38,17 +35,22 @@ selector = "slow"
 ''')
     P('spec.feature').write_text('''Feature: Cart
 
-  @unit @flow
+  @unit
   Scenario: Buy
     When Pay
     Then Deliver
+
+  @flow
+  Scenario: Pickup
+    When Collect
+    Then Hand over
 
   @flow
   Scenario: Return
     When Return
     Then Refund
 ''')
-    for f,marks in [('a',['buy [unit]']),('b',['buy [flow]','return [flow]'])]:
+    for f,marks in [('a',['buy']),('b',['pickup','return'])]:
         P(f).write_text(''.join('# '+'spec: cart/'+x+'\n' for x in marks))
     P('cfg').write_text('v1')
     P('bridge').write_text('''#!/usr/bin/env python3
@@ -63,7 +65,7 @@ ids=[]
 for check in q['checks']:
     f='a' if m=='unit' else 'b'
     assert check['files']==[f]
-    assert check['links']==[{'file':f,'line':1 if check['rule']=='cart/buy' else 2}]
+    assert check['links']==[{'file':f,'line':1 if check['rule']!='cart/return' else 2}]
     assert check['id']==check['rule']+'['+m+']'
     ids.append(check['id'])
 with open('log','a') as log: print(q['request'],m,*ids,file=log)
@@ -87,7 +89,7 @@ print(json.dumps(reply))
     P('proof').write_bytes(b'abc')
     P('escape').symlink_to(binary)
     subprocess.run(['git','add','a','b','cfg','bridge','spec.feature','probata.toml'],check=True)
-    # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/partition-checks-before-running [cli]
+    # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/partition-checks-before-running
     for mode in ('duplicate','omit','wrong','input'):
         P('mode').write_text(mode)
         P('log').write_text('')
@@ -95,14 +97,14 @@ print(json.dumps(reply))
         log=P('log').read_text()
         assert 'resolve flow' in log and 'run ' not in log, log
         assert len(pending())==3
-    # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/keep-artifact-digests [cli]
+    # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/keep-artifact-digests
     for mode in ('missing','../outside','escape'):
         P('mode').write_text(mode)
         cli(1,'validate')
         assert len(pending())==3 and all(i['kind']=='test' for i in pending())
-    # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/exchange-checks-with-independent-tools [cli]
-    # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/combine-the-evidence [cli]
-    # spec: verification/adequacy-is-judged-on-demand [cli]
+    # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/exchange-checks-with-independent-tools
+    # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/combine-the-evidence
+    # spec: verification/adequacy-is-judged-on-demand
     P('mode').write_text('fail')
     P('log').write_text('')
     cli(1,'validate')
@@ -115,22 +117,22 @@ print(json.dumps(reply))
     assert not [l for l in status.splitlines() if l[3:].startswith('.probata/')],status
     judge=['judge','cart/buy','met','--kind','adequate','--reasoning','paid delivery','--nearest-wrong','unpaid delivery']
     assert [(i['kind'],i['method']) for i in pending() if i['subject']=='cart/buy']==[('test','unit')]
-    assert 'every automated method must pass' in subprocess.run([binary,*judge],text=True,capture_output=True).stderr
+    assert 'every test must pass' in subprocess.run([binary,*judge],text=True,capture_output=True).stderr
     P('mode').write_text('pass')
     P('log').write_text('')
     cli(0,'validate')
     assert P('log').read_text().splitlines()==['resolve unit cart/buy[unit]','run unit cart/buy[unit]']
-    assert pending(0)==[], 'both methods passed: nothing is left to judge'
+    assert pending(0)==[], 'every test passed: nothing is left to judge'
     assert len(ledger_files())==1 and ledger(ledger_files()[0]).startswith('cart '),ledger_files()
     before=tree()
     assert 'adequate met' in cli(0,*judge)
     assert 'adequate unmet' in cli(1,*[('unmet' if a=='met' else a) for a in judge])
     assert tree()==before, 'an adequate review writes nothing'
     assert pending(0)==[]
-    # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/browse-evidence-without-committing-media [cli]
+    # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/browse-evidence-without-committing-media
     def artifacts():
         return next(m['artifacts'] for t in json.loads(cli(0,'graph'))['tests']
-                    for m in t.get('methods',[]) if m['rule']=='cart/buy' and m['method']=='flow')
+                    for m in t.get('methods',[]) if m['rule']=='cart/pickup' and m['method']=='flow')
     def artifact():
         return artifacts()[0]
     second={'available':True,'path':'empty','digest':evidence[1]}
@@ -148,8 +150,8 @@ print(json.dumps(reply))
     bundle=json.loads(P('ci.json').read_text())
     assert bundle['protocol']=='probata.results/1' and len(bundle['results'])==3
     assert {x['id']:x['passed'] for x in bundle['results']}=={
-        'cart/buy[unit]':False,'cart/buy[flow]':True,'cart/return[flow]':True}
-    # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/publish-evidence-automatically [cli]
+        'cart/buy[unit]':False,'cart/pickup[flow]':True,'cart/return[flow]':True}
+    # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/publish-evidence-automatically
     latest=P('.probata/runs/results.json')
     latest.unlink()
     cli(1,'validate')
@@ -166,7 +168,7 @@ print(json.dumps(reply))
             assert recording[:128] not in p.read_bytes(),p
     for f in ledger_files():
         assert '"proof"' not in ledger(f) and recording[:128].decode() not in ledger(f),f
-    # spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/reject-incompatible-reports [cli]
+    # spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/reject-incompatible-reports
     P('protected').write_text('preserve me')
     cli(1,'validate','--report','protected')
     assert P('protected').read_text()=='preserve me'
@@ -195,7 +197,7 @@ print(json.dumps(reply))
     cli(1,'validate','--import','ci.json')
     assert not ledger_files()
     P('cfg').write_text('v1')
-    # spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/reuse-a-trusted-ci-run [cli]
+    # spec: protocol/teams-can-reuse-ci-results-and-combine-verification-history/reuse-a-trusted-ci-run
     cli(1,'validate','--import','ci.json')
     assert P('log').read_text()==''
     assert sorted((i['subject'],i['kind'],i['state']) for i in pending())==[
@@ -208,12 +210,9 @@ print(json.dumps(reply))
     assert not [f for f in ledger_files() if '/adequate/' in f]
     assert P('.probata/.gitignore').read_text()=='custom/\n'
     assert subprocess.run(['git','check-ignore','-q','.probata/runs/artifacts/example.json']).returncode==0
-    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/bind-methods-to-installed-capabilities [cli]
-    P('probata.toml').write_text('''[method.unit]
-uses = "sample/test"
-''')
-    P('spec.feature').write_text('''@unit
-Feature: Cart
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/run-tests-with-the-installed-extension
+    P('probata.toml').write_text('')
+    P('spec.feature').write_text('''Feature: Cart
 
   Scenario: Buy
     When Pay

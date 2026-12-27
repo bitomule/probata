@@ -219,10 +219,10 @@
     "@@rules_rust+//crate_universe:extensions.bzl%crate": {
       "general": {
         "bzlTransitiveDigest": "pIfYNN5FvYYGJbnX6wrQ534rmaF0ES1j/3c/aBrOsiY=",
-        "usagesDigest": "mXVUQfPqS+SmdM89H3N0MKocKDXBX5vjuA9CMPBPw6k=",
+        "usagesDigest": "0PuM3enCQyZ3aWqHrGEFVYuoD+uWNI7EcUxpHcVD0l8=",
         "recordedFileInputs": {
-          "@@//Cargo.lock": "ac45562808b26fc47aacad75160096bac4160bcd9d8bad37cc362e86f018c057",
-          "@@//Cargo.toml": "384ebde217313a7f14c2402ff2c3580602fa07e1d7134e4992d9593b694d90a9"
+          "@@//Cargo.lock": "2fd9c7a6ebf808248018bfd9316b8e9dce12a83bd282e5a5aa683fea9d9f8dd7",
+          "@@//Cargo.toml": "4c5db7e7216101f5d7a9869fc32e62320c1ac37ec677b1d0095b0bffbd8f8a6a"
         },
         "recordedDirentsInputs": {},
         "envVariables": {

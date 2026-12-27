@@ -1,16 +1,17 @@
-# mav runner for Probata methods
+# mav runner for Probata
 
 Install this folder as `extensions/mav` with `probata install extensions/mav`.
 The extension declares the `mav/flow` capability: a YAML flow of
 [mav](https://github.com/bitomule/mav), the Mobile Agent Verifier, is the test
 of the rule its mark names. It needs mav 0.37 or later and Python 3 with the
 standard library. Run its own tests with `python3 -B extensions/mav/test_mav.py`;
-they use a fake mav and need no simulator.
+they use a fake mav and need no simulator. In a project with another extension,
+tag the rules or features it runs `@mav`, as below.
 
 ```gherkin
 Feature: Checkout
 
-  @flow
+  @mav
   Scenario: Open checkout from a link
     When a buyer opens a checkout link for an item
     Then the checkout of that item opens
@@ -18,18 +19,14 @@ Feature: Checkout
 
 ```toml
 # probata.toml
-[method.flow]
-uses = "mav/flow"
-
-[runner.flow]
-path = "extensions/mav/probata-mav"
+[runner.mav]
 flows = ["flows/**/*.yaml"]
 inputs = ["flows/**/*.har"]
 timeout = "30min"
 ```
 
 The flow carries the mark as a YAML comment on its first line: a `#`, then
-`spec: checkout/open-checkout-from-a-link [flow]`.
+`spec: checkout/open-checkout-from-a-link`.
 
 ```yaml
 name: checkout_link

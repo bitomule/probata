@@ -1,4 +1,3 @@
-@integration
 Feature: Shipping
 
   Scenario: Refunds are recorded

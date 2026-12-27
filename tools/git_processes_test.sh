@@ -16,7 +16,7 @@ from pathlib import Path
 
 PROBATA = sys.argv.pop()
 GIT = shutil.which("git")
-PROJECT = '[method.unit]\n\n[runner.unit]\npath = "runner"\n\n[method.look]\njudged = "agent"\n'
+PROJECT = '[runner.unit]\npath = "runner"\n'
 RUNNER = '''#!/usr/bin/env python3
 import json, sys
 req = json.load(sys.stdin)
@@ -37,8 +37,8 @@ def counts(work, rules):
     (tools / "git").write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexec "{GIT}" "$@"\n')
     (tools / "git").chmod(0o755)
     env = dict(os.environ, HOME=str(work), GIT_CONFIG_NOSYSTEM="1", PATH=f"{tools}:{os.environ['PATH']}")
-    scenarios = "".join(f"\n    @unit @look\n    Scenario: Page {i}\n      Criteria: It reads well\n      When a buyer opens page {i}\n      Then it shows\n" for i in range(rules))
-    marks = "".join(f"# {'spec'}: shop/pages/page-{i} [unit]\n" for i in range(rules))
+    scenarios = "".join(f"\n    @unit @agent\n    Scenario: Page {i}\n      Criteria: It reads well\n      When a buyer opens page {i}\n      Then it shows\n" for i in range(rules))
+    marks = "".join(f"# {'spec'}: shop/pages/page-{i}\n" for i in range(rules))
     files = {"specs/probata.toml": PROJECT, "specs/shop/shop.feature": "Feature: Shop\n\n  Rule: Pages\n" + scenarios,
              "tests/pages.py": marks, "src/pages.py": f"# {'implements'}: shop\n", "runner": RUNNER}
     for name, text in files.items():

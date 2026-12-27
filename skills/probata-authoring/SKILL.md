@@ -3,9 +3,11 @@ name: probata-authoring
 description: Write or edit Probata specs. Use when asked to add, change or retire a rule, scenario, machine, ADR or test mark, or when probata check or probata coverage reports errors. Run the loop check, coverage and validate --list, fix the usual diagnostics, and never weaken a rule to get a pass.
 ---
 
+<!-- spec: language/tags-say-what-proves-a-rule -->
+
 # Write and edit specs
 
-Use this skill as the author. The spec defines the expected behaviour: the `.feature` files under `specs/`, with the project's `probata.toml` (methods and runners), each component's `<name>.toml` and its `adr/` decisions. Writing uses only the constructs the reference describes (`docs/reference.md` §5 rules, §6 machines, §11 marks). Do not invent a construct; if the language lacks one you need, stop and ask the person who owns the language. Validating your own work is not validation: hand that to `skills/probata-validation/SKILL.md`.
+Use this skill as the author. The spec defines the expected behaviour: the `.feature` files under `specs/`, with the project's `probata.toml` (runners, judges and `global` files), each component's `<name>.toml` and its `adr/` decisions. Writing uses only the constructs the reference describes (`docs/reference.md` §5 rules, §6 machines, §11 marks). Do not invent a construct; if the language lacks one you need, stop and ask the person who owns the language. Validating your own work is not validation: hand that to `skills/probata-validation/SKILL.md`.
 
 ## Before writing
 
@@ -15,11 +17,11 @@ Run `probata context <path>…` (or `--component <id>`, or `--changed`) on the c
 
 Repeat until the three commands agree with what you meant.
 
-1. **Write or edit** the `.feature`, TOML or ADR file. One scenario is one rule: its title is the rule and its slug is its reference. Give it a `When`, a `Then` and a method tag that names a declared method (`@unit`).
+1. **Write or edit** the `.feature`, TOML or ADR file. One scenario is one rule: its title is the rule and its slug is its reference. Give it a `When` and a `Then`. Tests prove it unless you say otherwise: with one extension installed it needs no tag, and with several one tag, on the rule or on the whole `Feature`, names the one that runs its tests (`@bazel`). Tag it `@agent`, `@person`, `@capture` or `@video` when only a reader can decide (alone or beside a test), and `@manual` for a reminder.
 2. **`probata check`** parses and lints every spec file. Exit 0 means no errors, 1 at least one error, 2 no spec file found. Fix every error; read each warning, since a typo in a tag or a key is a warning (`W115`, `W116`) and would otherwise be silent. Use `--against <git-rev>` before a pull request: it reports an ADR that was removed or edited (`P125`).
-3. **Write or update the test** and mark it with a comment line that has `spec:` after a comment opener, then the rule's reference and the method in brackets (reference §11). A bare reference supplies no method and satisfies none. A mark on a parent rule does not cite its children.
-4. **`probata coverage`** shows which tests cite which rules and which code answers to no spec. A rule shown as `— no artifact cites it` needs a mark. Production code links itself with `// implements: component` or `component/rule` on its own comment line; it is never a test.
-5. **`probata validate --list`** runs nothing and lists what is still not valid: `untested` (write the test or mark), `unrun` (a test cites a method with no runner), `judgment`, `composition` and `manual`. `untested` and `unrun` are yours to fix; judgments are for the validator.
+3. **Write or update the test** and mark it with a comment line that has `spec:` after a comment opener, then the rule's reference and nothing else (reference §11). A method in brackets after it is an error (`C015`). A mark on a parent rule does not cite its children.
+4. **`probata coverage`** shows which tests cite which rules and which code answers to no spec. A rule shown as `— no test cites it` needs a mark. Production code links itself with `// implements: component` or `component/rule` on its own comment line; it is never a test. A file has one owner: `implements:` of two components is an error of `check` (`C002`). In a Markdown document use `spec:`: it cites the rule from that section without owning it, and the judgments of the rule reopen when the section changes.
+5. **`probata validate --list`** runs nothing and lists what is still not valid: `untested` (write the test or mark), `unrun` (no extension or runner can run the test), `judgment`, `composition` and `manual`. `untested` and `unrun` are yours to fix; judgments are for the validator.
 
 Commands take `[paths…] --root <dir>`; pass the same ones to each when the specs are not under `specs/`.
 
@@ -27,21 +29,25 @@ Commands take `[paths…] --root <dir>`; pass the same ones to each when the spe
 
 | Code | What it means | Fix |
 | --- | --- | --- |
-| `P113` | A scenario has no `When`, no `Then` or no method tag. | Add the missing step or tag a declared method. |
+| `P113` | A scenario has no `When`, or no `Then`. | Add the missing step. |
+| `P119` | Several extensions or runners are available and the rule names none, or it names two. | Tag the rule or its feature with one of the names the message lists. |
+| `G011` | `probata.toml` has a table Probata does not read, such as `[method.…]`, the form before 0.11. | For `[method.…]`, run `probata migrate`. Otherwise use `global`, `[runner.<name>]` or `[judge.<kind>]`. |
+| `C015` | A mark has a method in brackets, the form before 0.11. | Run `probata migrate`, or delete the brackets. |
+| `C002` | A file says `implements:` two components. | Keep the one that owns it, or split the file. A document cites with `spec:` instead. |
 | `P070` | Two declarations share one id in a component (rules, terms, machines, boundaries and ADRs share one namespace). | Retitle one, or give it `@id:<id>`. |
 | `P093` | A `[[reference]]` names nothing declared in the component. | Declare the term or fix the name. |
 | `P096` | `Rests on` names no ADR, or repeats one. | Name an ADR of the component, or one it `depends` on. |
 | `P091` | A reference to another component without depending on it. | Add the component to `depends`. |
-| `P123` | A judged rule has no `Criteria`, or a rule that is not judged has some. | Give `Criteria:` lines exactly when `verify` lists a judgment method. |
+| `P123` | A judged rule has no `Criteria`, or a rule that is not judged has some. | Give `Criteria:` lines exactly when the rule has a judgment tag. |
 | `P125` | An ADR changed or was removed. | Never edit a decision: add a new ADR that `supersedes` it. |
 | `W110` | A rule rests on a superseded ADR. | Rest on its successor, and check the rule still holds. |
-| `W115` | A tag is a typo away from a declared method. | Fix the tag; it was not read as a method. |
+| `W115` | A tag is a typo away from an extension, a runner or a judgment. | Fix the tag; it was not read. |
 | `W116` | A description key is a typo away from `Rests on`, `Criteria` and the like. | Fix the key; it was read as prose. |
 | `W119` | A component has more than 30 rules, or more than 40 files say `implements:` it. | Split it into the parts the message lists (below). |
 | `P150` | A component has more than 100 files that say `implements:` it. | Split it by Bazel package or module (below). |
-| `P151` | A file implements or tests more than 3 components. | Give the file one owner, or split the file. A method's runner, inputs, selectors and package belong in `probata.toml`, where they do not count. |
+| `P151` | A file implements or tests more than 3 components. | Give the file one owner, or split the file. A runner's inputs and selectors belong in `probata.toml`, where they do not count; documents that cite with `spec:` do not count either. |
 | `P152` | A rule is judged by an agent or a person and no file says `implements:` it, on it or on a parent rule. | Put `implements: <component/rule>` on the files the judge must read, so it reads those and not the whole component. |
-| `W118` | A Markdown document of more than 500 lines binds whole. | Put each `implements:` mark under the heading of the section it implements. |
+| `W118` | A Markdown document of more than 500 lines binds whole. | Put each `implements:` mark under the heading of its section, or cite the rule with `spec:` instead. |
 | `C003` | A `spec:` mark names no component, rule or event. | Fix the reference. After moving or retitling a rule, use `probata rename` so marks and ledger follow. |
 | `C008` | A mark has a character no reference has (`checkout/shipping_price`). | Use letters, digits, `-` and `/`; the mark was not read. |
 | `C011` | An `implements:` names no component or rule. | Name a declared component or `component/rule`. |
@@ -51,9 +57,9 @@ Commands take `[paths…] --root <dir>`; pass the same ones to each when the spe
 A component is the unit that reopens: any change to its rules, its tests or a file that says `implements:` it or one of its rules reopens all its tests, and the composition reviews of the components that name it in `depends`. A judgment reopens only by what it cites. An oversized component, or one that reads files shared with many others, makes unrelated changes reopen the same results and slows every review. Eight rules keep it small.
 
 1. **A component is a piece that changes on its own: at most 30 rules and 40 files that say `implements:` it** (`W119` warns past either; `P150` fails past 100 files). Aim for 10 to 30 rules, and split a larger one. *Why*: a catch-all component reopens on almost every change.
-2. **A file is an input of at most 3 components** (`P151`). What every test rests on (the toolchain, `MODULE.bazel`, a `.bzl`) goes once in `global` in `probata.toml`, and what one method rests on in its runner's `inputs`; neither counts. Keep `global` short: a change to one of its files reopens every test of the project. *Why*: each shared input reopens every component that reads it.
+2. **A file is an input of at most 3 components** (`P151`). What every test rests on (the toolchain, `MODULE.bazel`, a `.bzl`) goes once in `global` in `probata.toml`, and what one runner rests on in its `inputs`; neither counts. Keep `global` short: a change to one of its files reopens every test of the project. *Why*: each shared input reopens every component that reads it.
 3. **A component checked with Bazel fingerprints only what it owns**: its rules, the files that say `implements:` it or one of them, the files of its tests and the command. Never everything the code uses. *Why*: Bazel already knows what a test depends on; the rule only needs to know what it is about.
-4. **Choose a deterministic test over a judgment.** If a script can check a rule, write it as a test (a Bazel target, a command) and keep the judgment for what only a reader can decide. A judgment reads its own document and its table of exceptions, and `implements:` marks exactly those files (`P152`). *Why*: a test gives the same answer every run and costs no reviewer; a judgment is slower, varies with the reader and reopens whenever a file it reads changes.
+4. **Choose a deterministic test over a judgment.** If a script can check a rule, write it as a test (a Bazel target, a command) and keep the judgment for what only a reader can decide. A judgment reads its own document and its table of exceptions, and `implements:` marks exactly those files (`P152`), with a `spec:` mark on each document or section it must follow. *Why*: a test gives the same answer every run and costs no reviewer; a judgment is slower, varies with the reader and reopens whenever a file it reads changes.
 5. **No catch-all component.** Code with no rule is covered by the project's tests, one Bazel target at a time, never by a component named "the rest".
 6. **A Bazel test target appears once**, even when several rules use it: list it once in `probata.toml` and let each rule cite it. *Why*: a target repeated in several components reopens once per component.
 7. **Do not write "all the tests" as a rule.** The Bazel extension records one result per test target with the fingerprint Bazel computes for it and its dependencies; after a rebase only the targets whose code changed run again. *Why*: a single "all tests" result expires on every rebase.
@@ -79,10 +85,8 @@ Changing a rule, an ADR it rests on or a background it inherits reopens every te
 - Weaken a rule, delete a scenario or loosen a `Then` to make a check pass. If the code and the rule disagree, the person who owns the behaviour decides which is wrong.
 - Edit an ADR that exists; supersede it.
 - Edit the ledger by hand or record a judgment of your own work.
-- Tag a rule with a method no test supplies just to silence `untested`.
+- Tag a rule with a judgment or `@manual` just to silence `untested`.
 
 ## Hand over
 
 Report the final `probata check`, `probata coverage` and `probata validate --list` output, the rules you added or changed and what they reopen. Ask for a validator who did not write the change.
-
-<!-- implements: clients -->

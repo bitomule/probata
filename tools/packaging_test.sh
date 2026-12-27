@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/package-the-editor [cli]
-# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/test-before-installing [cli]
-# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/attach-a-binary-to-each-release [cli]
+# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/package-the-editor
+# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/test-before-installing
+# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/attach-a-binary-to-each-release
 python3 -I - <<'PY'
 import os, subprocess, tempfile, shutil, zipfile, json, xml.etree.ElementTree as ET
 from pathlib import Path

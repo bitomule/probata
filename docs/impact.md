@@ -3,7 +3,6 @@
 In your project, write the following in `specs/orders.feature`.
 
 ```gherkin
-@unit
 Feature: Orders
 
   Rule: Buyers can change an order
@@ -13,22 +12,16 @@ Feature: Orders
       Then cancel the order and refund the payment
 ```
 
-Beside it, `specs/orders.toml` lists what the component leaves out, and `specs/probata.toml`
-declares the method.
+Beside it, `specs/orders.toml` lists what the component leaves out.
 
 ```toml
 # specs/orders.toml
 exempt = ["config/orders.json"]
 ```
 
-```toml
-# specs/probata.toml
-[method.unit]
-```
-
 A path is relative to the project root. Remove the example `exempt` if your
-project has no such file. Keep runner setup in `probata.toml` if needed. A project can start with bare
-methods and add a runner or installed capability later.
+project has no such file. A project can start with no `probata.toml` and
+install an extension that runs its tests later; `probata.toml` holds its settings if it needs any.
 
 Put an implementation mark on its own comment line in the production file.
 For example, a payment service used by two rules can name both, separated
@@ -42,12 +35,12 @@ A component name applies to all of its rules. A parent applies to itself and
 its descendants. Repeated links are combined. This is a whole-file association,
 even if the comment is near a function: no language is parsed. Use the same comment style as test
 marks. The scanner recognises comment prefixes, without parsing the host
-language. A file belongs to the component its marks name; two components in one file is error `C002`. Exempt files are ignored. Binary files, specs, files over 4 MiB and
+language. A file belongs to the component its marks name; two components in one file is error `C002`, in `check` too. Exempt files are ignored. Binary files, specs, files over 4 MiB and
 ignored files do not supply comment links. List files that cannot carry a comment
 (JSON, lock files, licences) with `exempt`. A bare production link supplies no evidence.
 
 Put a test mark by the test. In Python the mark is
-`# spec: orders/cancel-before-dispatch [unit]`. Run the following from the project root.
+`# spec: orders/cancel-before-dispatch`. Run the following from the project root.
 
 ```sh
 probata check
@@ -57,7 +50,7 @@ probata validate --list
 probata validate
 ```
 
-Validation lists missing links, methods without runners and outstanding checks.
+Validation lists missing links, tests that nothing can run and outstanding checks.
 Run `validate` without `--list` only in a trusted checkout. It executes project tools. Passing tests
 make a rule pass; whether they really check it is an adequate review a validator makes on demand,
 which records nothing. A parent has a separate composition review of its direct children. Reviewers should read the validation skill.
@@ -70,13 +63,15 @@ next heading of the same level or a higher one, with its subsections.
 ```markdown
 ## Closing
 
-<!-- implements: orders/cancel-before-dispatch -->
+<!-- spec: orders/cancel-before-dispatch -->
 ```
 
 The section is named by the titles of its headings, as `docs/design.md#States > Closing`, in
-`context`, `coverage` and the reasons a check reopens. Only `#` headings count, and a line inside a
+`context`, `coverage` and the reasons a check reopens. A `spec:` mark cites the rule: the section is no test, the rule does not own the document, and only the
+judgments of that rule reopen when the section changes. An `implements:` mark makes the document part of the component, so it reopens its tests
+too. Only `#` headings count, and a line inside a
 fenced code block is never a heading. A mark before the first heading binds the whole file. Editing
-another section of the document reopens nothing. A document of more than 500 lines whose marks all
+another section of the document reopens nothing. A document of more than 500 lines whose `implements:` marks all
 bind it whole is warned (`W118`).
 
 ## What changes a result

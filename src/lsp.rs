@@ -105,6 +105,11 @@ fn word_at(text: &str, line: u32, col: u32) -> Option<String> {
 
 // ---------- server ----------
 
+/// The folder whose `extensions` the specs in `root` use: the closest one that has any.
+fn project_of(root: &Path) -> PathBuf {
+    root.ancestors().find(|dir| dir.join("extensions").is_dir()).unwrap_or(root).to_path_buf()
+}
+
 impl Server {
     /// The root a file belongs to: the longest configured root that contains it, else its folder.
     fn root_of(&self, p: &Path) -> PathBuf {
@@ -143,7 +148,7 @@ impl Server {
             let files = self.files_of(&root);
             let sources: Vec<(String, String)> =
                 files.iter().filter_map(|p| self.text(p).map(|t| (p.display().to_string(), t))).collect();
-            let (model, diags) = probata::analyze(&sources);
+            let (model, diags) = probata::analyze_at(&sources, &project_of(&root));
             self.models.insert(root.clone(), model);
             by_file.extend(files.iter().map(|p| (p.clone(), vec![])));
             self.collect(&sources, diags, &mut by_file);
@@ -206,10 +211,10 @@ impl Server {
                 Some(s) => json!({ "contents": { "kind": "markdown", "value": s.markdown } }),
                 None => Value::Null,
             },
-            "textDocument/definition" => match symbol() {
-                Some(s) => {
-                    let l = s.definition.line.saturating_sub(1);
-                    json!({ "uri": path_to_uri(Path::new(&s.definition.file)), "range": { "start": { "line": l, "character": 0 }, "end": { "line": l, "character": 0 } } })
+            "textDocument/definition" => match symbol().and_then(|s| s.definition) {
+                Some(at) => {
+                    let l = at.line.saturating_sub(1);
+                    json!({ "uri": path_to_uri(Path::new(&at.file)), "range": { "start": { "line": l, "character": 0 }, "end": { "line": l, "character": 0 } } })
                 }
                 None => Value::Null,
             },

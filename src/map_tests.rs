@@ -6,7 +6,7 @@ use crate::changes::Baseline;
 use crate::model::Model;
 use crate::verify::tests::repo;
 
-const PROJECT: &str = "[method.unit]\n";
+const PROJECT: &str = "[runner.unit]\n";
 
 fn model(files: &[(&str, &str)]) -> Model {
     let sources: Vec<(String, String)> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
@@ -34,9 +34,9 @@ fn named<'a>(list: &'a Value, key: &str, name: &str) -> &'a Value {
     list.as_array().unwrap().iter().find(|x| x[key] == json!(name)).unwrap_or_else(|| panic!("no {name} in {list}"))
 }
 
-const PROSE: &str = "Feature: Shop\n  Why the shop holds money.\n\n  Rule: Payments\n    Why payments are held.\n\n    Given: not a key\n\n    @read\n    Scenario: Hold\n      A held payment protects the buyer.\n      Criteria: the money is held\n      When the buyer pays\n      Then hold the money\n";
+const PROSE: &str = "Feature: Shop\n  Why the shop holds money.\n\n  Rule: Payments\n    Why payments are held.\n\n    Given: not a key\n\n    @agent\n    Scenario: Hold\n      A held payment protects the buyer.\n      Criteria: the money is held\n      When the buyer pays\n      Then hold the money\n";
 
-// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/explain-specs-and-scenarios-in-prose [unit]
+// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/explain-specs-and-scenarios-in-prose
 #[test]
 fn components_specs_and_scenarios_carry_their_prose() {
     let files = [("specs/probata.toml", JUDGED), ("specs/shop.feature", PROSE)];
@@ -50,7 +50,7 @@ fn components_specs_and_scenarios_carry_their_prose() {
     }
 }
 
-// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/show-earlier-prose-without-calling-it-a-change [unit]
+// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/show-earlier-prose-without-calling-it-a-change
 #[test]
 fn prose_alone_changes_no_mark_and_keeps_every_fingerprint() {
     let edited = PROSE.replace("Why the shop holds money.", "Why it holds it.").replace("A held payment protects the buyer.\n", "");
@@ -72,7 +72,7 @@ fn prose_alone_changes_no_mark_and_keeps_every_fingerprint() {
     assert_eq!(hashes(PROSE), hashes(&edited));
 }
 
-// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/name-the-steps-a-change-adds-and-removes [unit]
+// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/name-the-steps-a-change-adds-and-removes
 #[test]
 fn a_changed_rule_says_which_steps_were_added_and_removed() {
     let before = "@unit\nFeature: Shop\n\n  Scenario: Hold\n    Given a buyer\n    And a seller\n    When the buyer pays\n    Then hold the money\n";
@@ -92,7 +92,7 @@ fn a_changed_rule_says_which_steps_were_added_and_removed() {
     }
 }
 
-// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/count-changes-by-component [unit]
+// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/count-changes-by-component
 #[test]
 fn each_component_counts_its_own_changes() {
     let shop = "@unit\nFeature: Shop\n\n  Scenario: Hold\n    When the buyer pays\n    Then hold the money\n";
@@ -110,13 +110,13 @@ fn each_component_counts_its_own_changes() {
     }
 }
 
-const JUDGED: &str = "[method.read]\njudged = \"agent\"\n\n[method.look]\njudged = \"capture\"\nby = \"person\"\n";
+const JUDGED: &str = "[judge.capture]\nby = \"person\"\n";
 
-const PAYMENTS: &str = "Feature: Shop\n\n  @read\n  Scenario: Hold\n    Criteria: the money is held\n    When the buyer pays\n    Then hold the money\n\n  @look\n  Scenario: Receipt\n    Criteria: the total shows\n    Evidence: shots/receipt.txt\n    When paid\n    Then show a receipt\n\n  @read\n  Scenario: Refund\n    Criteria: the money returns\n    When refunded\n    Then return the money\n\n  @decision:careful\n  @read\n  Scenario: Release\n    Criteria: the seller is paid\n    When confirmed\n    Then release the money\n\n  @read\n  Scenario: Logged\n    Applies to: careful\n    Criteria: every money move is logged\n    When money moves\n    Then log it\n";
+const PAYMENTS: &str = "Feature: Shop\n\n  @agent\n  Scenario: Hold\n    Criteria: the money is held\n    When the buyer pays\n    Then hold the money\n\n  @capture\n  Scenario: Receipt\n    Criteria: the total shows\n    Evidence: shots/receipt.txt\n    When paid\n    Then show a receipt\n\n  @agent\n  Scenario: Refund\n    Criteria: the money returns\n    When refunded\n    Then return the money\n\n  @decision:careful\n  @agent\n  Scenario: Release\n    Criteria: the seller is paid\n    When confirmed\n    Then release the money\n\n  @agent\n  Scenario: Logged\n    Applies to: careful\n    Criteria: every money move is logged\n    When money moves\n    Then log it\n";
 
 const ADR: &str = "---\ntitle: Be careful with money\n---\nMoney is not ours.\n";
 
-// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/name-the-judgments-a-change-reopens [unit]
+// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/name-the-judgments-a-change-reopens
 #[test]
 fn the_judgments_listed_as_reopened_are_the_ones_validate_leaves_pending() {
     let files = |feature| [
@@ -149,20 +149,20 @@ fn the_judgments_listed_as_reopened_are_the_ones_validate_leaves_pending() {
     let listed = crate::changes::summary(&base, &after, Some(&cx))["reopens"]["judgements"].clone();
     std::fs::remove_dir_all(&root).unwrap();
     let entry = |r: &str, method: &str, by: &str| json!({ "ref": r, "kind": "judgment", "method": method, "by": by });
-    let on = |subject: &str| json!({ "ref": "shop/logged", "kind": "judgment", "method": "read", "by": "agent", "on": subject });
+    let on = |subject: &str| json!({ "ref": "shop/logged", "kind": "judgment", "method": "agent", "by": "agent", "on": subject });
     assert_eq!(listed, json!([
-        entry("shop/give-back", "read", "agent"),
-        entry("shop/hold", "read", "agent"),
+        entry("shop/give-back", "agent", "agent"),
+        entry("shop/hold", "agent", "agent"),
         on("shop/release"),
-        entry("shop/receipt", "look", "person"),
-        entry("shop/release", "read", "agent"),
+        entry("shop/receipt", "capture", "person"),
+        entry("shop/release", "agent", "agent"),
     ]));
     let listed: std::collections::BTreeSet<_> = listed.as_array().unwrap().iter()
         .map(|j| (j["ref"].as_str().unwrap().to_string(), j["method"].as_str().unwrap().to_string(), j["on"].as_str().map(str::to_string))).collect();
     assert_eq!(listed, pending);
 }
 
-// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/keep-a-removed-state-machine-whole [unit]
+// spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/keep-a-removed-state-machine-whole
 #[test]
 fn a_removed_machine_keeps_its_states() {
     let feature = "@unit\nFeature: Shop\n\n  Scenario: Hold\n    When the buyer pays\n    Then hold the money\n";

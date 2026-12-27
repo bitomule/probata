@@ -1,10 +1,12 @@
+<!-- spec: distribution/a-reader-can-follow-every-link-of-the-documentation/relative-links-resolve -->
+
 # Probata documentation
 
 For version 0.2, see [implementation links and scopes](impact.md).
 
 Start with the [principles and deletion inventory](principles.md) and
 [boundary design](boundaries.md). See the [reconstruction map](contracts/rebuild.md) for Probata's own
-specs, the [method protocol](method-protocol.md) for batched execution and
+specs, the [runner protocol](method-protocol.md) for batched execution and
 the [runtime contract](contracts/runtime.md) for evidence and judgements.
 
 Probata is an open spec format and a spec engine: rules written as Gherkin scenarios with their
@@ -20,10 +22,10 @@ never draws.
   parts, judgments and on-demand adequate reviews, incremental staleness), the ledger, the editor, and the
   everyday workflow.
 - [Reference](reference.md): the complete reference: the Gherkin, TOML and Markdown files, `[[references]]`
-  in texts, every declaration (including `depends`, methods with their runners, and `uses`), rules,
+  in texts, every declaration (including `depends`, runners and judgments), rules,
   tags and description keys, machines, namespaces, every command with
   its flags and exit codes (`check`, `view`, `coverage`, `validate`, `judge`,
-  `status`, `rename`, `extensions`, `install`, `lsp`), `spec:` marks, coverage, the views
+  `status`, `rename`, `migrate`, `extensions`, `install`, `lsp`), `spec:` marks, coverage, the views
   JSON (`probata.views/0`), the ledger in `refs/probata/ledger`, its fingerprints and how clones
   join it, and every
   diagnostic code.
@@ -37,5 +39,3 @@ never draws.
 The example in `examples/shop/` passes `probata check` and is used throughout both documents (its specs
 are Gherkin, with TOML and Markdown companions);
 `extensions/` holds generic extensions to copy into a project.
-
-<!-- implements: repository -->

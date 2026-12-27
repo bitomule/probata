@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::changes::Baseline;
 use crate::diag::{Diagnostic, Severity};
-use crate::{Source, Workspace, changes, context, graph, ledger, limits, lint, methods, rename, snapshot, timing, verify, view};
+use crate::{Source, Workspace, changes, context, coverage, graph, ledger, limits, lint, methods, rename, snapshot, timing, verify, view};
 
 /// What `validate` does before it lists what is left.
 #[derive(Clone, Copy, Default)]
@@ -45,12 +45,16 @@ impl Workspace {
         out
     }
 
-    /// `check` plus the size limits of the components, which read the files of `root`. A root whose
-    /// marks cannot be read adds nothing here: `coverage` and `validate` report them.
+    /// `check` plus what the files of `root` say: the marks in a form or a place no mark has, and the
+    /// size limits of the components. A root whose marks cannot be read adds no limits:
+    /// `coverage` and `validate` report them.
     pub fn check_in(&self, root: &Path) -> Vec<Diagnostic> {
         let mut out = self.check();
-        if let Ok(cx) = verify::context(&self.model, root) {
-            out.extend(limits::check(&self.model, &cx));
+        if let Ok(survey) = crate::survey::of(root) {
+            out.extend(coverage::misplaced(&self.model, &survey));
+            if let Ok(cx) = verify::context_of(&self.model, root, std::sync::Arc::new(survey)) {
+                out.extend(limits::check(&self.model, &cx));
+            }
         }
         out.extend(crate::lint::documents(root));
         out.sort_by(|a, b| (&a.file, a.pos).cmp(&(&b.file, b.pos)));
@@ -198,7 +202,7 @@ pub fn baseline(source: &Source, paths: &[PathBuf], rev: &str) -> Result<Baselin
 
 /// What the ledger says while it saves and shares (a remote it cannot reach, a folder that moved
 /// into the ref) goes to stderr, as progress does: stdout stays the command's answer.
-fn tell(notes: Vec<String>) {
+pub(crate) fn tell(notes: Vec<String>) {
     for n in notes {
         eprintln!("ledger: {n}");
     }

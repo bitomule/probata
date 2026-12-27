@@ -8,8 +8,9 @@
 //!   description, since Gherkin gives a `Rule` no steps.
 //! - `Given` steps are `given`, in order, a data table after the step it belongs to. `When` and
 //!   `Then` steps are `when` and `then`: a text for one step, a list for several.
-//! - Tags that name a declared method are `verify`. Tags are inherited from the `Feature` and the
-//!   `Rule` as Gherkin does; the others (`@wip`) are not Probata's.
+//! - A tag that names an extension or a runner says what runs the rule's tests; `@agent`, `@person`,
+//!   `@capture` and `@video` ask for a judgment and `@manual` for a reminder. Tags are inherited from
+//!   the `Feature` and the `Rule` as Gherkin does; the others (`@wip`) are not Probata's.
 //! - An `Examples` table is `examples`.
 //! - Lines of a description written `Key: value` carry what Gherkin has no syntax for: `Rests on`,
 //!   `Applies to`, `Criteria`, `Crosses`, `Assets` and `Evidence`, each line one item of the list. Any other
@@ -165,17 +166,17 @@ pub fn read(b: &mut Builder, src: &str) -> Option<String> {
 }
 
 impl Reader<'_, '_> {
-    /// A tag that is not a declared method but is one typo away from one: the line it is on.
+    /// A tag that says nothing of how a rule is proved but is one typo away from one that does.
     fn lint_tags(&mut self, tags: &[String], line: usize) {
         for tag in tags {
             let name = tag.trim_start_matches('@');
-            if name.contains(':') || name.len() < 3 || self.b.model.methods.contains_key(name) {
+            if name.contains(':') || name.len() < 3 || self.b.model.proves(name) {
                 continue;
             }
-            let near = self.b.model.methods.keys().find(|m| distance(name, m) <= 2 && distance(name, m) * 2 <= name.len().max(m.len())).cloned();
-            if let Some(method) = near {
+            let near = self.b.model.ways().into_iter().find(|m| distance(name, m) <= 2 && distance(name, m) * 2 <= name.len().max(m.len())).map(str::to_string);
+            if let Some(way) = near {
                 let at = (0..line.saturating_sub(1)).rev().find(|i| self.lines[*i].split_whitespace().any(|w| w.trim_start_matches('@') == name)).map_or(line, |i| i + 1);
-                self.b.warn(pos(at), "W115", format!("tag `@{name}` names no method, and `{method}` is declared: a typo? a tag that is not a method is not Probata's"));
+                self.b.warn(pos(at), "W115", format!("tag `@{name}` says nothing of how the rule is proved, and `@{way}` does: a typo? any other tag is not Probata's"));
             }
         }
     }
@@ -190,12 +191,18 @@ impl Reader<'_, '_> {
         Some(id)
     }
 
-    /// The methods the tags name, the first time each appears.
-    fn verify(&self, tags: &[&Vec<String>]) -> Vec<String> {
+    /// How the tags say a rule is proved, the first time each appears: what runs its tests, and its
+    /// `verify`, the judgments and the reminder.
+    fn proofs(&self, tags: &[&Vec<String>]) -> (Vec<String>, Vec<String>) {
+        let model = &self.b.model;
+        self.named(tags).into_iter().partition(|name| !model.before && model.methods.contains_key(name))
+    }
+
+    fn named(&self, tags: &[&Vec<String>]) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         for tag in tags.iter().flat_map(|t| t.iter()) {
             let name = tag.trim_start_matches('@');
-            if self.b.model.methods.contains_key(name) && !out.iter().any(|m| m == name) {
+            if self.b.model.proves(name) && !out.iter().any(|m| m == name) {
                 out.push(name.to_string());
             }
         }
@@ -357,8 +364,8 @@ impl Reader<'_, '_> {
                 props.push(prop);
             }
         }
-        if contract {
-            let verify = self.verify(&tags_of);
+        let (tagged, verify) = self.proofs(&tags_of);
+        if contract && (self.b.model.before || !verify.is_empty()) {
             props.push(Prop { name: "verify".into(), line: line as u32, value: PValue::List(verify.into_iter().map(PValue::Name).collect()) });
         }
         props.extend(list_props(&rest));
@@ -369,6 +376,7 @@ impl Reader<'_, '_> {
         let loc = Loc { file: self.b.file.clone(), line: line as u32 };
         let has_children = !n.scenarios.is_empty() || !n.rules.is_empty();
         let mut parent = self.b.rule(&self.component, full.clone(), n.name.to_string(), props, has_children, loc);
+        parent.tagged = tagged;
         parent.parent = outer.map(|o| format!("{}/{o}", comp.id));
         parent.description = description;
         comp.rules.push(parent);
@@ -405,7 +413,7 @@ impl Reader<'_, '_> {
         }
         let mut tags: Vec<&Vec<String>> = inherited.to_vec();
         tags.push(&sc.tags);
-        let verify = self.verify(&tags);
+        let (tagged, verify) = self.proofs(&tags);
         if !verify.is_empty() {
             props.push(Prop { name: "verify".into(), value: PValue::List(verify.into_iter().map(PValue::Name).collect()), line: line as u32 });
         }
@@ -433,6 +441,7 @@ impl Reader<'_, '_> {
         }
         let loc = Loc { file: self.b.file.clone(), line: line as u32 };
         let mut rule = self.b.rule(&self.component, id, sc.name.clone(), props, false, loc);
+        rule.tagged = tagged;
         rule.parent = parent_ref;
         rule.description = description;
         comp.rules.push(rule);
@@ -469,13 +478,13 @@ mod tests {
         (model, diags.iter().map(|d| format!("{}@{}:{}", d.code, d.file, d.pos.line)).collect())
     }
 
-    const METHODS: (&str, &str) = ("probata.toml", "[method.unit]\n\n[method.cli]\n\n[method.review]\njudged = \"agent\"\n");
+    const METHODS: (&str, &str) = ("probata.toml", "[runner.unit]\n\n[runner.cli]\n");
 
     fn rules(model: &Model, component: &str) -> Vec<String> {
         model.components[component].rules.iter().map(|r| r.id.clone()).collect()
     }
 
-    // spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules [unit]
+    // spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules
     #[test]
     fn a_feature_is_a_component_and_its_scenarios_are_rules() {
         let feature = "@unit\nFeature: Shipping price\n  Prose about the feature.\n\n  Scenario: Heavy parcels\n    Given a basket\n    When the parcel weighs more than 30 kg\n    Then shipping costs 12 €\n";
@@ -488,14 +497,14 @@ mod tests {
             ("given", serde_json::json!(["a basket"])),
             ("when", serde_json::json!("the parcel weighs more than 30 kg")),
             ("then", serde_json::json!("shipping costs 12 €")),
-            ("verify", serde_json::json!(["unit"])),
         ]);
+        assert_eq!(rule.runner.as_deref(), Some("unit"));
     }
 
-    // spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules [unit]
+    // spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules
     #[test]
     fn a_rule_groups_its_scenarios_and_its_background_is_the_given_of_the_parent() {
-        let feature = "Feature: Cart\n\n  Rule: Totals\n    Background:\n      Given a cart\n      And a coupon\n\n    @unit\n    Scenario: One item\n      When one item is added\n      Then the total is its price\n\n    @unit @cli\n    Scenario: Two items\n      When two items are added\n      Then the total is the sum\n";
+        let feature = "Feature: Cart\n\n  Rule: Totals\n    Background:\n      Given a cart\n      And a coupon\n\n    @unit\n    Scenario: One item\n      When one item is added\n      Then the total is its price\n\n    @cli\n    Scenario: Two items\n      When two items are added\n      Then the total is the sum\n";
         let (model, diags) = read_all(&[METHODS, ("cart.feature", feature)]);
         assert!(diags.is_empty(), "{diags:?}");
         assert_eq!(rules(&model, "cart"), ["totals", "totals/one-item", "totals/two-items"]);
@@ -506,20 +515,42 @@ mod tests {
         let steps = crate::rules::background(c, &c.rules[1]);
         assert_eq!(steps, [serde_json::json!({ "text": "a cart" }), serde_json::json!({ "text": "a coupon" })]);
         let verify = |i: usize| c.rules[i].methods().unwrap().collect::<Vec<_>>();
-        assert_eq!((verify(1), verify(2)), (vec!["unit"], vec!["unit", "cli"]));
+        assert_eq!((verify(1), verify(2)), (vec!["unit"], vec!["cli"]));
     }
 
-    // spec: language/tags-name-the-methods-that-verify-a-rule [unit]
+    // spec: language/tags-say-what-proves-a-rule
     #[test]
     fn tags_are_inherited_from_the_feature_and_the_rule_and_only_methods_count() {
-        let feature = "@unit @wip\nFeature: Cart\n\n  @cli\n  Rule: Totals\n    @unit\n    Scenario: One item\n      When one item is added\n      Then the total is its price\n";
+        let feature = "@unit @wip\nFeature: Cart\n\n  @manual\n  Rule: Totals\n    @unit @agent\n    Scenario: One item\n      Criteria: it adds up\n      When one item is added\n      Then the total is its price\n";
         let (model, diags) = read_all(&[METHODS, ("cart.feature", feature)]);
         assert!(diags.is_empty(), "{diags:?}");
         let child = &model.components["cart"].rules[1];
-        assert_eq!(child.methods().unwrap().collect::<Vec<_>>(), ["unit", "cli"]);
+        assert_eq!(child.methods().unwrap().collect::<Vec<_>>(), ["unit", "manual", "agent"]);
+        assert_eq!(crate::rules::props_json(&child.props)["verify"], serde_json::json!(["manual", "agent"]), "what runs its tests is no part of what it means");
     }
 
-    // spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules [unit]
+    /// What proves the rule of a feature with `tags`, in a project with `runners`, or its errors.
+    fn proved(runners: &[&str], tags: &str) -> Result<Vec<String>, Vec<String>> {
+        let project: String = runners.iter().map(|r| format!("[runner.{r}]\n")).collect();
+        let feature = format!("Feature: Cart\n\n  {tags}\n  Scenario: Pay\n    When a\n    Then b\n");
+        let sources = [("probata.toml".to_string(), project), ("cart.feature".to_string(), feature)];
+        let (model, diags) = crate::analyze(&sources);
+        let wrong: Vec<String> = diags.into_iter().map(|d| format!("{} {}", d.code, d.message)).collect();
+        if wrong.is_empty() { Ok(model.components["cart"].rules[0].methods().unwrap().map(str::to_string).collect()) } else { Err(wrong) }
+    }
+
+    // spec: language/tags-say-what-proves-a-rule
+    #[test]
+    fn an_untagged_rule_is_run_by_the_only_thing_that_runs_tests() {
+        assert_eq!(proved(&["unit"], "@wip").unwrap(), ["unit"]);
+        assert_eq!(proved(&[], "@wip").unwrap(), ["tests"], "with nothing installed the rule is valid and nothing runs it");
+        assert_eq!(proved(&["unit", "cli"], "@cli").unwrap(), ["cli"]);
+        assert_eq!(proved(&["unit", "cli"], "@manual").unwrap(), ["manual"], "a reminder alone needs no test");
+        assert_eq!(proved(&["unit", "cli"], "@wip").unwrap_err(), ["P119 rule `pay` does not say what runs its tests, and the project has `cli`, `unit`: name one in a tag of the scenario or its feature"]);
+        assert_eq!(proved(&["unit", "cli"], "@unit @cli").unwrap_err(), ["P119 rule `pay` has its tests run by `unit` and by `cli`: one runs them, so split it in two"]);
+    }
+
+    // spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules
     #[test]
     fn several_when_and_then_steps_are_a_list_and_one_is_a_text() {
         let feature = "Feature: Cart\n\n  @unit\n  Scenario: Many\n    Given a cart\n    When one item is added\n    And another is added\n    Then the total is the sum\n    But no coupon applies\n";
@@ -530,7 +561,7 @@ mod tests {
         assert_eq!(props["then"], serde_json::json!(["the total is the sum", "no coupon applies"]));
     }
 
-    // spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules [unit]
+    // spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules
     #[test]
     fn data_tables_and_examples_are_tables() {
         let feature = "Feature: Shipping\n\n  @unit\n  Scenario Outline: Parcels\n    Given a basket\n      | item | kg |\n      | lamp | 31 |\n    When the parcel weighs <kg> kg\n    Then shipping costs <price>\n\n    Examples:\n      | kg | price |\n      | 31 | 12 €  |\n      | 5  | 4 €   |\n";
@@ -543,10 +574,10 @@ mod tests {
         assert_eq!(crate::rules::examples(rule).unwrap()["columns"], serde_json::json!(["kg", "price"]));
     }
 
-    // spec: language/a-description-carries-what-gherkin-has-no-syntax-for [unit]
+    // spec: language/a-description-carries-what-gherkin-has-no-syntax-for
     #[test]
     fn the_description_carries_what_gherkin_has_no_syntax_for() {
-        let feature = "Feature: Refunds\n\n  @review\n  Scenario: Refund\n    The seller pays it back.\n    Rests on: hold-payments\n    Criteria: The refund is paid once\n    Criteria: It is paid within 48 hours\n    Evidence: docs/captures/refund.png\n    Assets: src/refund.rs\n    Crosses: api/refund\n    Given an order\n    When the buyer asks\n    Then the refund is paid\n";
+        let feature = "Feature: Refunds\n\n  @agent\n  Scenario: Refund\n    The seller pays it back.\n    Rests on: hold-payments\n    Criteria: The refund is paid once\n    Criteria: It is paid within 48 hours\n    Evidence: docs/captures/refund.png\n    Assets: src/refund.rs\n    Crosses: api/refund\n    Given an order\n    When the buyer asks\n    Then the refund is paid\n";
         let (model, _) = read_all(&[METHODS, ("refunds.feature", feature)]);
         let rule = &model.components["refunds"].rules[0];
         let props = crate::rules::props_json(&rule.props);
@@ -559,7 +590,7 @@ mod tests {
         assert_eq!(rule.props.iter().find(|p| p.name == "criteria").unwrap().line, 7);
     }
 
-    // spec: language/a-description-carries-what-gherkin-has-no-syntax-for [unit]
+    // spec: language/a-description-carries-what-gherkin-has-no-syntax-for
     #[test]
     fn a_rule_may_carry_its_own_contract_in_its_description() {
         let feature = "Feature: Shipping\n\n  @unit\n  Rule: Price\n    When: a basket is checked out\n    Then: shipping is charged\n\n    Scenario: Free\n      When the basket is over 50 €\n      Then shipping is free\n";
@@ -567,11 +598,11 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
         let c = &model.components["shipping"];
         let parent = crate::rules::props_json(&c.rules[0].props);
-        assert_eq!(parent, serde_json::json!({ "when": "a basket is checked out", "then": "shipping is charged", "verify": ["unit"] }));
+        assert_eq!(parent, serde_json::json!({ "when": "a basket is checked out", "then": "shipping is charged" }));
         assert!(c.rules[0].has_children);
     }
 
-    // spec: language/a-feature-that-says-what-gherkin-cannot-is-reported-with-its-line [unit]
+    // spec: language/a-feature-that-says-what-gherkin-cannot-is-reported-with-its-line
     #[test]
     fn what_a_rule_cannot_say_is_reported_with_its_line() {
         let feature = "Feature: Cart\n\n  Background:\n    Given a cart\n\n  @unit\n  Scenario: Odd\n    When a\n    Then b\n    Given c\n\n  @unit\n  Scenario: Docs\n    Given a doc\n      \"\"\"\n      text\n      \"\"\"\n    When a\n    Then b\n\n  @unit\n  Scenario: Wrong table\n    When a\n      | x |\n    Then b\n";
@@ -579,7 +610,7 @@ mod tests {
         assert_eq!(diags, ["G004@cart.feature:3", "G003@cart.feature:10", "G005@cart.feature:14", "G006@cart.feature:23", "P113@cart.feature:22"]);
     }
 
-    // spec: language/a-feature-that-says-what-gherkin-cannot-is-reported-with-its-line [unit]
+    // spec: language/a-feature-that-says-what-gherkin-cannot-is-reported-with-its-line
     #[test]
     fn a_file_that_is_not_gherkin_is_reported() {
         let (_, diags) = read_all(&[("x.feature", "Not Gherkin at all\n")]);
@@ -587,15 +618,15 @@ mod tests {
         assert!(diags[0].starts_with("G001@x.feature:"), "{diags:?}");
     }
 
-    // spec: language/tags-name-the-methods-that-verify-a-rule [unit]
+    // spec: language/tags-say-what-proves-a-rule
     #[test]
-    fn a_scenario_without_a_method_tag_is_missing_its_verify() {
+    fn a_scenario_that_does_not_say_which_of_two_runs_its_tests_is_an_error() {
         let feature = "Feature: Cart\n\n  @wip\n  Scenario: Untested\n    When a\n    Then b\n";
         let (_, diags) = read_all(&[METHODS, ("cart.feature", feature)]);
-        assert_eq!(diags, ["P113@cart.feature:4"]);
+        assert_eq!(diags, ["P119@cart.feature:4"]);
     }
 
-    // spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules [unit]
+    // spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules
     #[test]
     fn the_keywords_come_in_the_language_of_the_file() {
         let feature = "# language: es\n@unit\nCaracterística: Carrito\n\n  Regla: Totales\n    Escenario: Uno\n      Dado un carrito\n      Cuando se añade un artículo\n      Entonces el total es su precio\n";
@@ -604,26 +635,26 @@ mod tests {
         assert_eq!(rules(&model, "carrito"), ["totales", "totales/uno"]);
     }
 
-    // spec: language/a-feature-can-be-one-rule-of-a-component-and-name-its-rules [unit]
+    // spec: language/a-feature-can-be-one-rule-of-a-component-and-name-its-rules
     #[test]
     fn a_spec_tag_makes_the_feature_one_rule_of_a_component_and_id_tags_keep_ids_through_a_retitle() {
-        let feature = "@spec:billing.partial\n@decision:refund-what-is-left\n@unit\nFeature: Partial refunds\n  Prose.\n\n  Background:\n    Given a paid order of 30 EUR\n\n  @id:more-than-left\n  Scenario: More than what is left\n    When 20 EUR are refunded\n    Then the refund is refused\n\n  @id:up-to-left @cli\n  Scenario: Up to what is left\n    When 12 EUR are refunded\n    Then the refund is paid\n";
+        let feature = "@spec:billing.partial\n@decision:refund-what-is-left\nFeature: Partial refunds\n  Prose.\n\n  Background:\n    Given a paid order of 30 EUR\n\n  @id:more-than-left @unit\n  Scenario: More than what is left\n    When 20 EUR are refunded\n    Then the refund is refused\n\n  @id:up-to-left @cli\n  Scenario: Up to what is left\n    When 12 EUR are refunded\n    Then the refund is paid\n";
         let (model, diags) = read_all(&[METHODS, ("specs/billing/partial.feature", feature)]);
-        assert_eq!(diags, ["P096@specs/billing/partial.feature:11", "P096@specs/billing/partial.feature:16"], "{diags:?}");
+        assert_eq!(diags, ["P096@specs/billing/partial.feature:10", "P096@specs/billing/partial.feature:15"], "{diags:?}");
         assert_eq!(rules(&model, "billing"), ["partial", "partial/more-than-left", "partial/up-to-left"]);
         let c = &model.components["billing"];
         assert!(c.rules[0].has_children);
         assert_eq!(crate::rules::props_json(&c.rules[0].props), serde_json::json!({ "given": ["a paid order of 30 EUR"] }));
         assert_eq!(c.rules[1].parent.as_deref(), Some("billing/partial"));
         assert_eq!(crate::rules::props_json(&c.rules[1].props)["rests on"], serde_json::json!(["refund-what-is-left"]));
-        assert_eq!(c.rules[2].methods().unwrap().collect::<Vec<_>>(), ["unit", "cli"]);
+        assert_eq!(c.rules[2].methods().unwrap().collect::<Vec<_>>(), ["cli"]);
         // Retitled, the rule keeps its id and so its fingerprint and its ledger.
         let retitled = feature.replace("More than what is left", "Refusing more than is left");
         let (again, _) = read_all(&[METHODS, ("specs/billing/partial.feature", &retitled)]);
         assert_eq!(rules(&again, "billing"), rules(&model, "billing"));
     }
 
-    // spec: language/a-feature-can-be-one-rule-of-a-component-and-name-its-rules [unit]
+    // spec: language/a-feature-can-be-one-rule-of-a-component-and-name-its-rules
     #[test]
     fn a_spec_feature_holds_rules_a_level_down_and_a_bad_id_or_spec_is_reported() {
         let feature = "@spec:billing.a\n@unit\nFeature: A\n  When: a thing happens\n  Then: a thing follows\n\n  @id:one\n  Scenario: One\n    When a\n    Then b\n\n  Rule: Inner\n    Background:\n      Given a context\n\n    Scenario: Two\n      When a\n      Then b\n";
@@ -632,7 +663,7 @@ mod tests {
         assert_eq!(rules(&model, "billing"), ["a", "a/one", "a/inner", "a/inner/two"]);
         let c = &model.components["billing"];
         assert_eq!(c.rules[3].parent.as_deref(), Some("billing/a/inner"));
-        assert_eq!(crate::rules::props_json(&c.rules[0].props), serde_json::json!({ "when": "a thing happens", "then": "a thing follows", "verify": ["unit"] }));
+        assert_eq!(crate::rules::props_json(&c.rules[0].props), serde_json::json!({ "when": "a thing happens", "then": "a thing follows" }));
         assert_eq!(crate::rules::background(c, &c.rules[3]), [serde_json::json!({ "text": "a context" })]);
         let (_, diags) = read_all(&[METHODS, ("a.feature", "@spec:billing\n@unit\nFeature: A\n")]);
         assert_eq!(diags, ["G015@a.feature:3"]);
@@ -640,7 +671,7 @@ mod tests {
         assert_eq!(diags, ["G016@a.feature:6"]);
     }
 
-    // spec: language/a-typo-in-a-tag-or-a-key-is-a-warning [unit]
+    // spec: language/a-typo-in-a-tag-or-a-key-is-a-warning
     #[test]
     fn a_tag_or_a_key_one_typo_from_a_known_one_is_warned_and_prose_is_not() {
         let feature = "@unti\nFeature: Cart\n\n  @unit @wip\n  Scenario: Pay\n    Rest on: x\n    Note: this is prose\n    The cart is paid: by card\n    When a\n    Then b\n";

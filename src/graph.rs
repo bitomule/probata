@@ -70,7 +70,7 @@ fn component_json(model: &Model, c: &Component) -> Value {
 
 fn machine_json(c: &Component, m: &Machine) -> Value {
     json!({
-        "ref": format!("{}/{}", c.id, m.id), "component": c.id, "id": m.id, "verify": m.verify,
+        "ref": format!("{}/{}", c.id, m.id), "component": c.id, "id": m.id, "verify": m.methods().collect::<Vec<_>>(),
         "states": m.states.iter().map(|x| json!({ "id": x.id, "initial": x.initial, "final": x.is_final })).collect::<Vec<_>>(),
         "source": source(&m.loc),
     })
@@ -155,6 +155,9 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
             let mut v = rule_json(c, r);
             if let Some(files)=cx.and_then(|cx|cx.implementations.get(&reference)){
                 v["implementation_files"]=json!(files);
+            }
+            if let Some(cited) = cx.and_then(|cx| cx.documents.get(&reference)) {
+                v["documents"] = json!(cited);
             }
             let (s, why) = state(&reference);
             v["tests"] = json!(tests_of(&reference));
@@ -277,7 +280,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
 mod tests {
     use super::*;
 
-    const PROJECT: &str = "[method.unit]\n";
+    const PROJECT: &str = "[runner.unit]\n";
 
     const FEATURE: &str = "@unit\nFeature: X\n\n  Scenario: Top\n    When a buyer pays\n    Then The buyer is protected.\n\n  @decision:hold-payments\n  Scenario: Release\n    When the buyer confirms\n    Then release the payment\n";
 
@@ -360,11 +363,11 @@ mod tests {
 
 #[cfg(test)]
 mod nested_tests {
-    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/child-rules-extend-their-parent-s-reference [unit]
+    // spec: language/authors-can-name-rules-and-find-naming-mistakes/child-rules-extend-their-parent-s-reference
     #[test]
     fn child_references_extend_their_parents() {
         let src = "@unit\n@spec:x.parent\nFeature: Parent\n\n  Rule: Middle\n    Scenario: Leaf\n      When input\n      Then output\n";
-        let (m, d) = crate::analyze(&[("probata.toml".into(), "[method.unit]\n".into()), ("parent.feature".into(), src.into())]);
+        let (m, d) = crate::analyze(&[("probata.toml".into(), "[runner.unit]\n".into()), ("parent.feature".into(), src.into())]);
         assert!(d.is_empty(), "{d:?}");
         let g = super::graph(&m, None, None).unwrap();
         let rules = &g["rules"];

@@ -80,7 +80,7 @@ pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 /// Every role an input of a recorded fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
     "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "selector", "boundary", "contract",
-    "criteria", "instructions", "evidence", "code", "parent", "child", "decision", "subject", "check", "dependency", "global",
+    "criteria", "instructions", "evidence", "code", "parent", "child", "decision", "subject", "check", "dependency", "global", "document",
 ];
 
 /// What starts the text a component's state is the digest of.
@@ -403,7 +403,7 @@ pub(crate) fn join_from(key: &str, base: &str, ours: &str, theirs: &str) -> Resu
 mod tests {
     use super::*;
 
-    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger
     #[test]
     fn the_published_recipe_gives_the_fingerprints_probata_computes() {
         let page = std::fs::read_to_string("docs/contracts/runtime.md").unwrap();
@@ -433,7 +433,7 @@ mod tests {
         ];
         let entries = [
             ("component shop", bought.fingerprints().next().unwrap().1.to_string(), bought.inputs()[0].to_vec()),
-            ("judgment shop/buy/refund[review]", refunded.judgments[0].fingerprint.clone(), refunded.judgments[0].inputs.clone()),
+            ("judgment shop/buy/refund[agent]", refunded.judgments[0].fingerprint.clone(), refunded.judgments[0].inputs.clone()),
             ("composition shop/buy", composed.fingerprint, composed.inputs),
         ];
         for (name, fingerprint, inputs) in entries {
@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(published, computed);
     }
 
-    // spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs [unit]
+    // spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs
     #[test]
     fn inputs_explain_the_fingerprint_and_only_the_newest_entry_of_an_earlier_version_keeps_them() {
         let mut a = Inputs::default();
@@ -485,7 +485,7 @@ mod tests {
         assert!(!text.contains(r#""inputs":[]"#), "{text}");
     }
 
-    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches
     #[test]
     fn what_either_side_took_out_of_the_common_base_stays_out() {
         let text = |p: &[&str]| serde_json::to_string(&s(p)).unwrap();
@@ -495,7 +495,7 @@ mod tests {
         assert_eq!(fps(&parse_text(&without_base).unwrap()), ["new", "other", "old"]);
     }
 
-    // spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component [unit]
+    // spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component
     #[test]
     fn a_component_counts_its_rules_tests_and_code_by_content() {
         let state = |rows: &[(&str, &str, &str)]| {
@@ -525,7 +525,7 @@ mod tests {
         e.entries.iter().map(|j| j.fingerprint.as_str()).collect()
     }
 
-    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches
     #[test]
     fn entries_join_alternating_newest_first_and_keep_sixty_four() {
         assert_eq!(fps(&join_judged(&s(&["a2", "a1", "base"]), &s(&["b1", "base"]))), ["a2", "b1", "a1", "base"]);
@@ -535,14 +535,14 @@ mod tests {
         assert_eq!(join_judged(&s(&m), &s(&[])).entries.len(), KEEP);
     }
 
-    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/keep-recent-passes-from-both-branches
     #[test]
     fn joining_with_itself_changes_nothing() {
         let a = s(&["a", "b"]);
         assert_eq!(join_judged(&a, &a), a);
     }
 
-    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/a-rejection-survives-a-conflicting-approval
     #[test]
     fn on_the_same_fingerprint_unmet_wins() {
         let j = |v: &str, e: &str| JudgedEntry { format: 1, entries: vec![Judgement { fingerprint: "f".into(), verdict: v.into(), evidence: vec![e.into()], inputs: vec![], model: None }] };
@@ -557,13 +557,13 @@ mod tests {
         }
     }
 
-    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields
     #[test]
     fn unknown_fields_are_not_a_ledger_entry() {
         assert!(serde_json::from_str::<JudgedEntry>(r#"{"format":1,"entries":[],"note":"x"}"#).is_err());
     }
 
-    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields
     #[test]
     fn a_merge_refuses_another_format_or_an_unknown_verdict() {
         let entry = |format: u32, verdict: &str| format!(r#"{{"format":{format},"entries":[{{"fingerprint":"f","verdict":"{verdict}","evidence":[]}}]}}"#);
@@ -588,7 +588,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields
     #[test]
     fn a_merge_reads_the_inputs_of_the_first_entry_from_ours_and_else_from_theirs() {
         let input = |id: &str| Input { role: "implementation".into(), id: id.into(), digest: "d".into() };
@@ -601,7 +601,7 @@ mod tests {
         assert!(other.entries.iter().all(|e| e.inputs.is_empty()));
     }
 
-    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields [unit]
+    // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields
     #[test]
     fn a_merge_keeps_the_inputs_of_the_newest_entry_only() {
         let input = |id: &str| Input { role: "implementation".into(), id: id.into(), digest: "d".into() };

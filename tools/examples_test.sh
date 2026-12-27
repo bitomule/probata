@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/ship-working-examples [cli]
+# spec: distribution/developers-can-install-a-tested-cli-with-examples-and-editor-support/ship-working-examples
 # Every folder under examples/ is its own workspace: its specs pass `probata check`.
 set -euo pipefail
 probata="$1"

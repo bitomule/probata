@@ -122,7 +122,7 @@ fn files_of(i: usize) -> Vec<(String, String)> {
     for (n, cited) in TESTS.into_iter().enumerate() {
         let mut test = String::new();
         for check in cited {
-            let _ = writeln!(test, concat!("// ", "spec: {}/case-{} [unit]\nfn case_{}() {{}}"), id, check, check);
+            let _ = writeln!(test, concat!("// ", "spec: {}/case-{}\nfn case_{}() {{}}"), id, check, check);
         }
         files.push((format!("tests/{folder}/{id}/test_{n}.rs"), test + &filler(i + 2 + n)));
     }
@@ -164,7 +164,7 @@ fn isolated(command: &mut Command) -> &mut Command {
 
 /// The project, committed.
 fn generate(root: &Path, components: usize) -> Result<usize, String> {
-    write(&root.join("specs/probata.toml"), "[method.unit]\n\n[runner.unit]\npath = \"tools/runner\"\n")?;
+    write(&root.join("specs/probata.toml"), "[runner.unit]\npath = \"tools/runner\"\n")?;
     let runner = root.join("tools/runner");
     write(&runner, "#!/bin/sh\nexit 1\n")?;
     git(root, &["init", "-q"])?;

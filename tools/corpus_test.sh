@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/each-hard-case-gives-what-the-readme-says [cli]
+# spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/each-hard-case-gives-what-the-readme-says
 # The parity corpus (corpus/parity): each hard case gives what its README says, through the CLI.
 set -euo pipefail
 bin="${1:-probata}"
@@ -66,11 +66,11 @@ class Corpus(unittest.TestCase):
         return [(m, s) for k, sub, m, s in self.items() if k == "test" and sub == subject]
 
     def unit_checks(self):
-        return [(sub, s) for k, sub, m, s in self.items() if k == "test" and m == "unit"]
+        return [(sub, s) for k, sub, m, s in self.items() if k == "test" and m == "bazel" and sub.startswith("billing/")]
 
     def test_titles_that_collide_across_files_are_two_rules(self):
-        self.assertEqual(self.checks_of("billing/refunds-are-recorded"), [("unit", "missing")])
-        self.assertEqual(self.checks_of("shipping/refunds-are-recorded"), [("integration", "missing")])
+        self.assertEqual(self.checks_of("billing/refunds-are-recorded"), [("bazel", "missing")])
+        self.assertEqual(self.checks_of("shipping/refunds-are-recorded"), [("bazel", "missing")])
 
     def test_a_rule_on_a_superseded_adr_is_a_warning_naming_its_successor(self):
         out = self.cli(0, "check")
@@ -112,7 +112,7 @@ class Corpus(unittest.TestCase):
         self.assertEqual(changes["shipping/refunds-are-recorded"], "unchanged")
         self.assertIn("tests/billing_test.py", graph["against"]["reopens"]["tests"])
 
-    # spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/walk-a-change-end-to-end [cli]
+    # spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/walk-a-change-end-to-end
     def test_a_change_walks_from_proposal_to_delivery(self):
 
         def review(rule, verdict, wrong, reasoning=REASONING):
@@ -146,7 +146,7 @@ class Corpus(unittest.TestCase):
             f.write("\n\ndef record_with_reason(ledger, order, amount, reason):\n"
                     "    ledger.append((order, amount, reason))\n    return ledger\n")
         with billing_test.open("a") as f:
-            f.write("\n\n# spe" "c: billing/refunds-name-their-reason [unit]\n"
+            f.write("\n\n# spe" "c: billing/refunds-name-their-reason\n"
                     "def test_a_refund_names_its_reason():\n"
                     "    from src.billing.refunds import record_with_reason\n"
                     "    assert record_with_reason([], 'order-1', 5, 'damaged') == [('order-1', 5, 'damaged')]\n")
@@ -162,7 +162,7 @@ class Corpus(unittest.TestCase):
             f.write("\n\ndef refund_what_is_left(paid, refunded, card):\n"
                     "    return {'to': card, 'amount': what_is_left(paid, refunded)}\n")
         with billing_test.open("a") as f:
-            f.write("\n\n# spe" "c: billing/refund-what-is-left [unit]\n"
+            f.write("\n\n# spe" "c: billing/refund-what-is-left\n"
                     "def test_what_is_left_goes_to_the_shop_balance_not_the_card():\n"
                     "    from src.billing.refunds import refund_what_is_left\n"
                     "    paid = refund_what_is_left(30, 10, card='card-1')\n"
@@ -170,7 +170,7 @@ class Corpus(unittest.TestCase):
                     "    assert paid == {'to': 'shop balance', 'amount': 20}\n")
         out = self.cli(1, "validate", stdout=True)
         self.assertIn((refund, "unmet"), self.unit_checks())
-        line = next(l for l in out.splitlines() if l.startswith(f"\u2717 {refund}[unit]"))
+        line = next(l for l in out.splitlines() if l.startswith(f"\u2717 {refund}[bazel]"))
         self.assertIn("//tests:billing_test", line)
         # Paid to the shop balance, the test passes, and the review names the card case it rules out.
         refunds.write_text(refunds.read_text().replace("'to': card", "'to': 'shop balance'"))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The runner of the shop's `lint` method, which checks its conventions. It speaks
+"""The shop's `lint` runner, which checks its conventions. It speaks
 probata.methods/1 (docs/method-protocol.md), Python 3 standard library only.
 
 Probata sends one check per rule a convention is checked on, with that rule's tests (each mark

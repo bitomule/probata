@@ -24,7 +24,8 @@ pub struct Symbol {
     /// Markdown describing the declaration.
     pub markdown: String,
     /// The line that declares it.
-    pub definition: Loc,
+    /// None for what no file declares: `@agent`, `@manual`.
+    pub definition: Option<Loc>,
 }
 
 /// What can be written at `at` in `text`, the content of the file `path` of the model. A file that
@@ -229,13 +230,13 @@ fn decisions_for(model: &Model, comp: &str) -> Vec<(String, String)> {
 /// Completions in a `.feature` file: (label, detail).
 fn feature_completion(model: &Model, path: &Path, text: &str, line: u32, col: u32) -> Vec<(String, String)> {
     let comp = component_of_file(model, path).unwrap_or_default();
-    let methods = || model.methods.keys().map(|m| (m.clone(), "verification method".to_string()));
+    let ways = || model.ways().into_iter().map(|way| (way.to_string(), way_detail(model, way).to_string()));
     match spot(text, line, col) {
         Spot::Tag(typed) => match typed.split_once(':') {
             Some(("decision", _)) => decisions_for(model, comp).into_iter().map(|(id, title)| (id, format!("decision: {title}"))).collect(),
             Some(("spec", _)) => model.components.keys().map(|c| (format!("{c}."), "component".to_string())).collect(),
             Some(_) => vec![],
-            None => methods().chain(["decision:", "id:", "spec:"].map(|k| (k.to_string(), "keyword".to_string()))).collect(),
+            None => ways().chain(["decision:", "id:", "spec:"].map(|k| (k.to_string(), "keyword".to_string()))).collect(),
         },
         Spot::Key { rule, .. } => {
             let mut keys: Vec<&str> = FEATURE_KEYS.to_vec();
@@ -262,23 +263,37 @@ fn feature_completion(model: &Model, path: &Path, text: &str, line: u32, col: u3
     }
 }
 
-/// What a method is, as hover and definition say it.
-fn method_symbol(model: &Model, word: &str) -> Option<(String, Loc)> {
-    let loc = model.methods.get(word)?;
+fn way_detail(model: &Model, way: &str) -> &'static str {
+    match way {
+        crate::model::MANUAL => "reminder for a person",
+        _ if model.judged.contains_key(way) => "judgment",
+        _ => "runs the tests",
+    }
+}
+
+/// How a tag says a rule is proved, as hover says it. Only what a file declares has a definition.
+fn way_symbol(model: &Model, word: &str) -> Option<(String, Option<Loc>)> {
+    if !model.proves(word) {
+        return None;
+    }
     let detail = match (word, model.runners.get(word)) {
-        ("manual", _) => "Manual reminder. No recorded verdict.".to_string(),
+        (crate::model::MANUAL, _) => "Manual reminder. No recorded verdict.".to_string(),
         _ if model.judged.contains_key(word) => {
             let j = &model.judged[word];
             format!("Judgment: {} judged by {}. Record it with `probata judge --method {word} --by {}`.", j.kind, j.by, j.by)
         }
         (_, Some(runner)) => format!("Runner: `{}`", runner.path),
-        _ => "No runner configured.".to_string(),
+        _ => "Not installed.".to_string(),
     };
-    Some((format!("**method** `{word}`\n\n{detail}"), loc.clone()))
+    Some((format!("**{}** `{word}`\n\n{detail}", way_detail(model, word)), model.methods.get(word).cloned()))
+}
+
+fn located(found: Option<(String, Loc)>) -> Option<(String, Option<Loc>)> {
+    found.map(|(markdown, loc)| (markdown, Some(loc)))
 }
 
 /// What the tag or the `Rests on:` value under the cursor of a `.feature` file names.
-fn feature_symbol(model: &Model, path: &Path, text: &str, line: u32, col: u32) -> Option<(String, Loc)> {
+fn feature_symbol(model: &Model, path: &Path, text: &str, line: u32, col: u32) -> Option<(String, Option<Loc>)> {
     let comp = component_of_file(model, path).unwrap_or_default();
     let row = line_of(text, line);
     let trimmed = row.trim_start();
@@ -290,7 +305,7 @@ fn feature_symbol(model: &Model, path: &Path, text: &str, line: u32, col: u32) -
         let after: String = chars[at..].iter().collect();
         let close = after.find("]]")?;
         let name = format!("{}{}", &before[open + 2..], &after[..close]);
-        return describe(model, comp, name.trim());
+        return located(describe(model, comp, name.trim()));
     }
     if trimmed.starts_with('@') {
         let start = chars[..at].iter().rposition(|c| c.is_whitespace()).map_or(0, |i| i + 1);
@@ -298,14 +313,14 @@ fn feature_symbol(model: &Model, path: &Path, text: &str, line: u32, col: u32) -
         let token: String = chars[start..end].iter().collect();
         let token = token.trim_start_matches('@');
         return match token.split_once(':') {
-            Some(("decision", id)) => describe(model, comp, id),
-            Some(("spec", spec)) => spec.split_once('.').and_then(|(c, name)| describe(model, c, name)),
+            Some(("decision", id)) => located(describe(model, comp, id)),
+            Some(("spec", spec)) => spec.split_once('.').and_then(|(c, name)| located(describe(model, c, name))),
             Some(_) => None,
-            None => method_symbol(model, token),
+            None => way_symbol(model, token),
         };
     }
     let (key, value) = trimmed.split_once(':')?;
-    (key.trim().eq_ignore_ascii_case("rests on") || key.trim().eq_ignore_ascii_case("applies to")).then(|| describe(model, comp, value.trim())).flatten()
+    (key.trim().eq_ignore_ascii_case("rests on") || key.trim().eq_ignore_ascii_case("applies to")).then(|| located(describe(model, comp, value.trim()))).flatten()
 }
 
 #[cfg(test)]
@@ -317,7 +332,7 @@ mod tests {
 
     fn feature_model() -> Model {
         let sources = [
-            ("specs/probata.toml".to_string(), "[method.unit]\n\n[method.cli]\n".to_string()),
+            ("specs/probata.toml".to_string(), "[runner.unit]\n\n[runner.cli]\n".to_string()),
             ("specs/item.feature".to_string(), FEATURE.to_string()),
             ("specs/adr/keep.md".to_string(), "---\ntitle: Keep it\n---\nBecause.\n".to_string()),
             ("specs/item.toml".to_string(), "[boundary.api]\ntitle = \"The API\"\nconsumers = [{ outside = \"anyone\" }]\noperations = [\"charge\"]\ncompatibility = \"Additive\"\n".to_string()),
@@ -333,11 +348,11 @@ mod tests {
         feature_completion(model, Path::new("specs/item.feature"), text, line, col).into_iter().map(|(l, _)| l).collect()
     }
 
-    // spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion [unit]
+    // spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion
     #[test]
     fn feature_files_complete_tags_keys_and_decisions() {
         let model = feature_model();
-        assert_eq!(at(&model, "Feature: Item\n\n  @"), ["cli", "unit", "decision:", "id:", "spec:"]);
+        assert_eq!(at(&model, "Feature: Item\n\n  @"), ["agent", "capture", "cli", "manual", "person", "unit", "video", "decision:", "id:", "spec:"]);
         assert_eq!(at(&model, "Feature: Item\n\n  @unit @decision:"), ["keep"]);
         assert_eq!(at(&model, "Feature: Item\n\n  Scenario: Card\n    "), ["Rests on:", "Applies to:", "Criteria:", "Crosses:", "Assets:", "Evidence:"]);
         assert_eq!(at(&model, "Feature: Item\n\n  Rule: Group\n    "), ["Rests on:", "Applies to:", "Criteria:", "Crosses:", "Assets:", "Evidence:", "When:", "Then:"]);
@@ -349,32 +364,35 @@ mod tests {
         assert!(at(&model, "Feature: Item\n\n  Scenario: Card\n    Then ").is_empty());
     }
 
-    // spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion [unit]
+    // spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/contextual-completion
     #[test]
     fn feature_files_hover_and_define_methods_and_decisions() {
         let model = feature_model();
         let path = Path::new("specs/item.feature");
         let (md, loc) = feature_symbol(&model, path, FEATURE, 0, 2).unwrap();
-        assert!(md.contains("**method** `unit`"), "{md}");
-        assert_eq!(loc.file, "specs/probata.toml");
+        assert!(md.contains("**runs the tests** `unit`"), "{md}");
+        assert_eq!(loc.unwrap().file, "specs/probata.toml");
         let (md, loc) = feature_symbol(&model, path, FEATURE, 5, 16).unwrap();
         assert!(md.contains("Keep it"), "{md}");
-        assert_eq!(loc.file, "specs/adr/keep.md");
+        assert_eq!(loc.unwrap().file, "specs/adr/keep.md");
         assert!(feature_symbol(&model, path, FEATURE, 6, 6).is_none());
+        let (md, loc) = feature_symbol(&model, path, &FEATURE.replace("@unit", "@agent"), 0, 2).unwrap();
+        assert!(md.contains("`agent`") && loc.is_none(), "a built-in judgment is declared nowhere: {md}");
     }
 
-    // spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/the-same-help-for-a-program-that-links-the-library [unit]
+    // spec: clients/authors-can-edit-specs-and-follow-references-in-their-editor/authors-can-discover-valid-fields-and-jump-to-their-definitions/the-same-help-for-a-program-that-links-the-library
     #[test]
     fn a_program_asks_about_the_text_on_screen() {
         let model = feature_model();
         let path = Path::new("specs/item.feature");
         let on_screen = "Feature: Item\n\n  @";
         let offered = completions(&model, path, on_screen, Pos { line: 3, col: 4 });
-        assert_eq!(offered.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["cli", "unit", "decision:", "id:", "spec:"]);
-        assert_eq!(offered[0].detail, "verification method");
+        assert_eq!(offered.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["agent", "capture", "cli", "manual", "person", "unit", "video", "decision:", "id:", "spec:"]);
+        assert_eq!(offered[0].detail, "judgment");
         let under = symbol(&model, path, FEATURE, Pos { line: 6, col: 17 }).unwrap();
         assert!(under.markdown.contains("Keep it"), "{}", under.markdown);
-        assert_eq!((under.definition.file.as_str(), under.definition.line), ("specs/adr/keep.md", 1));
+        let at = under.definition.unwrap();
+        assert_eq!((at.file.as_str(), at.line), ("specs/adr/keep.md", 1));
         let other = Path::new("specs/probata.toml");
         assert!(completions(&model, other, on_screen, Pos { line: 3, col: 4 }).is_empty());
         assert!(symbol(&model, other, FEATURE, Pos { line: 6, col: 17 }).is_none());

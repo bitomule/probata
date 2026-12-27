@@ -194,7 +194,7 @@
         }
       ],
       "verify": [
-        "unit"
+        "bazel"
       ]
     }
   ],
@@ -202,6 +202,7 @@
     {
       "change": "unchanged",
       "component": "checkout",
+      "documents": [],
       "implementation_files": [
         "src/checkout/order.rs",
         "src/checkout/shipping.rs"
@@ -232,6 +233,7 @@
     {
       "change": "unchanged",
       "component": "checkout",
+      "documents": [],
       "implementation_files": [
         "src/checkout/order.rs",
         "src/checkout/shipping.rs"
@@ -241,9 +243,6 @@
           "hold-payments"
         ],
         "then": "the refund is granted, because the payment has not reached the seller yet",
-        "verify": [
-          "unit"
-        ],
         "when": "the buyer asks for a refund within 48 hours of delivery"
       },
       "ref": "checkout/refund-window",
@@ -263,15 +262,13 @@
       "change": "unchanged",
       "component": "checkout",
       "composition": "missing",
+      "documents": [],
       "implementation_files": [
         "src/checkout/order.rs",
         "src/checkout/shipping.rs"
       ],
       "properties": {
         "then": "shipping is charged by the parcel's weight and the basket's total",
-        "verify": [
-          "unit"
-        ],
         "when": "a basket is checked out"
       },
       "ref": "checkout/shipping-price",
@@ -288,6 +285,7 @@
     {
       "change": "changed",
       "component": "checkout",
+      "documents": [],
       "implementation_files": [
         "src/checkout/order.rs",
         "src/checkout/shipping.rs"
@@ -295,9 +293,6 @@
       "parent": "checkout/shipping-price",
       "properties": {
         "then": "shipping costs 12 €",
-        "verify": [
-          "unit"
-        ],
         "when": "the parcel weighs more than 30 kg"
       },
       "ref": "checkout/shipping-price/heavy-parcels",
@@ -314,9 +309,6 @@
       "was": {
         "properties": {
           "then": "shipping costs 10 €",
-          "verify": [
-            "unit"
-          ],
           "when": "the parcel weighs more than 30 kg"
         }
       },
@@ -325,6 +317,7 @@
     {
       "change": "unchanged",
       "component": "checkout",
+      "documents": [],
       "implementation_files": [
         "src/checkout/order.rs",
         "src/checkout/shipping.rs"
@@ -332,9 +325,6 @@
       "parent": "checkout/shipping-price",
       "properties": {
         "then": "shipping is free",
-        "verify": [
-          "unit"
-        ],
         "when": "the basket is over 50 € and the parcel is not heavy"
       },
       "ref": "checkout/shipping-price/free-over-50",
@@ -361,7 +351,7 @@
           "lines": [
             3
           ],
-          "method": "unit",
+          "method": "bazel",
           "rule": "checkout/Order/pay",
           "runner": "extensions/bazel/probata-bazel",
           "state": "missing"
@@ -378,7 +368,7 @@
           "lines": [
             3
           ],
-          "method": "unit",
+          "method": "bazel",
           "rule": "checkout/shipping-price/heavy-parcels",
           "runner": "extensions/bazel/probata-bazel",
           "state": "missing"

@@ -3,7 +3,7 @@
 //!
 //! - What a test proves is a **unit**: a rule, or an event of a state machine. A rule lists the
 //!   methods that prove it (a `@unit` tag), and a machine lists those of its events.
-//! - A test cites the unit and the method it proves (`spec: component/rule [unit]`). The runner of
+//! - A test cites the unit and the method it proves (`spec: component/rule`). The runner of
 //!   that method knows how to run it and read whether it passed. `probata validate` runs the pending
 //!   checks and writes a pass per check at its fingerprint. Nobody types "pass".
 //! - Whether passing checks really check a unit is an **adequate** review, made on demand for one
@@ -155,12 +155,20 @@ pub fn find_event<'a>(model: &'a Model, reference: &str) -> Option<(&'a Componen
     Some((comp, machine, event.event.as_str()))
 }
 
-/// The methods that prove a unit: a rule's `verify`, or its machine's for an event.
+/// What proves a unit: a rule, or its machine for an event.
 fn unit_methods<'a>(model: &'a Model, reference: &str) -> Option<Vec<&'a str>> {
     if let Some(r) = find_rule(model, reference) {
         return r.methods().map(|m| m.collect());
     }
-    find_event(model, reference).map(|(_, m, _)| m.verify.iter().map(String::as_str).collect())
+    find_event(model, reference).map(|(_, m, _)| m.methods().collect())
+}
+
+/// What runs the tests of a unit.
+pub(crate) fn unit_runner<'a>(model: &'a Model, reference: &str) -> Option<&'a str> {
+    match find_rule(model, reference) {
+        Some(r) => r.runner.as_deref(),
+        None => find_event(model, reference).and_then(|(_, m, _)| m.runner.as_deref()),
+    }
 }
 
 /// Every unit of the model: rules, then machine events.
@@ -195,7 +203,9 @@ pub struct Context<'a> {
     pub direct: crate::impact::Index,
     /// Unit → method → locations of explicit test links.
     pub method_links: BTreeMap<String, BTreeMap<String, Vec<String>>>,
-    /// Reference → the file and line of every `spec:` mark that cites it, whatever its method: the
+    /// Unit → the documents that cite it, or their sections: a `spec:` mark of a Markdown file.
+    pub documents: crate::impact::Index,
+    /// Reference → the file and line of every `spec:` mark of a test that cites it, whatever its method: the
     /// tests a convention reads of a rule it is checked on.
     pub mark_lines: BTreeMap<String, BTreeSet<(String, u32)>>,
     /// File hashes, kept once `memoize_hashes` is called: for commands that change nothing on disk.
@@ -218,7 +228,10 @@ type Known = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// The counted files and their marks (`survey::of`).
 pub fn context<'a>(model: &'a Model, root: &Path) -> Result<Context<'a>, String> {
-    let survey = Arc::new(crate::survey::of(root)?);
+    context_of(model, root, Arc::new(crate::survey::of(root)?))
+}
+
+pub(crate) fn context_of<'a>(model: &'a Model, root: &Path, survey: Arc<crate::survey::Survey>) -> Result<Context<'a>, String> {
     crate::timing::mark("counted files and marks");
     let exempt: Vec<_> = model.components.values().flat_map(|c| &c.exempt).collect();
     let marks = survey.marks().filter(|(file, _)| !exempt.iter().any(|e| path_matches(&e.path, file)));
@@ -257,6 +270,7 @@ impl<'a> Context<'a> {
             implementations: Default::default(),
             direct: Default::default(),
             method_links: BTreeMap::new(),
+            documents: Default::default(),
             mark_lines: BTreeMap::new(),
             hashes: Mutex::new(None),
             known: Arc::new(|_: &str| None),
@@ -279,7 +293,18 @@ impl<'a> Context<'a> {
             if noted.implements() {
                 crate::impact::resolve(model, &m)?;
                 direct.entry(m.reference).or_default().insert(noted.bound(file));
-            } else if coverage::resolves(model, &m.reference) {
+                continue;
+            }
+            if m.method.is_some() && !model.before {
+                return Err(format!("{file}:{}: {}", m.line, coverage::bracketed(&m)));
+            }
+            if !coverage::resolves(model, &m.reference) {
+                continue;
+            }
+            if crate::sections::is_markdown(file) && !model.before {
+                cx.marks.entry(file.into()).or_default().insert(m.reference.clone());
+                cx.documents.entry(m.reference).or_default().insert(noted.bound(file));
+            } else {
                 cx.add_mark(&m);
             }
         }
@@ -295,9 +320,16 @@ impl<'a> Context<'a> {
     }
 
     fn add_mark(&mut self, m: &coverage::Mark) {
-        if let Some(methods) = unit_methods(self.model, &m.reference) {
-            let Some(method) = m.method.as_ref().filter(|name| methods.contains(&name.as_str())) else { return };
-            let locations = self.method_links.entry(m.reference.clone()).or_default().entry(method.clone()).or_default();
+        let method = match (self.model.before, unit_methods(self.model, &m.reference)) {
+            (true, Some(methods)) => match m.method.as_ref().filter(|name| methods.contains(&name.as_str())) {
+                Some(method) => Some(method.clone()),
+                None => return,
+            },
+            (true, None) => None,
+            (false, _) => unit_runner(self.model, &m.reference).map(str::to_string),
+        };
+        if let Some(method) = method {
+            let locations = self.method_links.entry(m.reference.clone()).or_default().entry(method).or_default();
             let location = format!("{}:{}", m.file, m.line);
             if let Err(at) = locations.binary_search(&location) {
                 locations.insert(at, location);
@@ -458,7 +490,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
             if rule.is_some_and(crate::conventions::is_convention) {
                 return Err(format!("`{reference}` is a convention: its checks run on the rules that follow it, so judge the adequacy of their tests"));
             }
-            let review = evaluation.review.ok_or("every automated method must pass before an adequate review")?;
+            let review = evaluation.review.ok_or("every test must pass before an adequate review")?;
             (None, review.0, review.1)
         }
         k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition, or judgment with --method")),
@@ -499,7 +531,7 @@ fn convention_judgment(cx: &Context, reference: &str, r: &crate::model::Rule, me
         if on.is_some() {
             return Err(format!("--on names the rule a convention is judged on, and `{reference}` [{method}] is judged once: leave it out"));
         }
-        return mine.into_iter().next().ok_or_else(|| format!("`{reference}` lists no judgment method `{method}`"));
+        return mine.into_iter().next().ok_or_else(|| format!("`{reference}` has no `{method}` judgment"));
     }
     let subjects: Vec<&str> = mine.iter().filter_map(|j| j.on.as_deref()).collect();
     let Some(on) = on else {
@@ -786,7 +818,7 @@ pub mod tests {
     }
 
     /// The project file of the monorepo: its two methods.
-    const CHECKS: &str = "[method.unit]\n\n[method.manual]\n";
+    const CHECKS: &str = "[runner.unit]\n\n";
 
     const MONO_SHOP: &str = "Feature: Shop\n\n  @unit\n  Scenario: Hold\n    Rests on: hold-payments\n    When a buyer pays\n    Then the payment is held until the buyer confirms\n\n  @unit @manual\n  Scenario: Refund\n    When a buyer asks for a refund\n    Then it is paid within 48 hours\n";
 
@@ -807,14 +839,14 @@ pub mod tests {
             ("specs/shop/adr/hold-payments.md".into(), MONO_SHOP_ADR.into()),
             ("specs/pay/pay.feature".into(), MONO_PAY.into()),
             ("src/shop/gen/api.rs".into(), "// generated\n".into()),
-            ("src/pay/cites.rs".into(), concat!("// ", "spec: shop/hold [unit]\nfn cites() {}\n").into()),
+            ("src/pay/cites.rs".into(), concat!("// ", "spec: shop/hold\nfn cites() {}\n").into()),
             ("app/routes.rs".into(), "routes\n".into()),
-            ("tests/hold_test.rs".into(), concat!("// ", "spec: shop/hold [unit]\n").into()),
-            ("tests/refund_test.rs".into(), concat!("# ", "spec: shop/refund [unit]\n// ", "spec: pay/charge [unit]\n").into()),
-            ("tests/tight_test.rs".into(), concat!("//", "spec:pay/charge [unit]\n").into()),
-            ("tests/order_test.rs".into(), concat!("// ", "spec: shop/Order/pay [unit]\n").into()),
-            ("tests/unknown_test.rs".into(), concat!("// ", "spec: nobody/rule [unit]\n").into()),
-            ("data.bin".into(), concat!("// ", "spec: shop/hold [unit]\n\0").into()),
+            ("tests/hold_test.rs".into(), concat!("// ", "spec: shop/hold\n").into()),
+            ("tests/refund_test.rs".into(), concat!("# ", "spec: shop/refund\n// ", "spec: pay/charge\n").into()),
+            ("tests/tight_test.rs".into(), concat!("//", "spec:pay/charge\n").into()),
+            ("tests/order_test.rs".into(), concat!("// ", "spec: shop/Order/pay\n").into()),
+            ("tests/unknown_test.rs".into(), concat!("// ", "spec: nobody/rule\n").into()),
+            ("data.bin".into(), concat!("// ", "spec: shop/hold\n\0").into()),
             ("docs/notes.txt".into(), "notes\n".into()),
         ];
         files.extend((0..150).map(|i| (format!("src/shop/a{i:03}.rs"), format!("fn a{i}() {{}}\n"))));
@@ -832,7 +864,7 @@ pub mod tests {
         ws
     }
 
-    // spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/machine-events-are-checks [unit]
+    // spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/machine-events-are-checks
     #[test]
     fn each_event_of_a_machine_is_a_check_of_its_methods() {
         let root = monorepo("events");
@@ -864,86 +896,16 @@ pub mod tests {
         let args = |reference: &str, kind: &str| JudgeArgs { reference: reference.into(), kind: kind.into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None, model: None };
         assert!(judge(&cx, &args("shop/nothing", "adequate")).unwrap_err().contains("is not a rule or an event"));
         assert!(judge(&cx, &args("shop/hold", "judged")).unwrap_err().contains("adequate, composition, or judgment"));
-        assert!(judge(&cx, &args("shop/Order/pay", "adequate")).unwrap_err().contains("every automated method must pass"));
+        assert!(judge(&cx, &args("shop/Order/pay", "adequate")).unwrap_err().contains("every test must pass"));
         assert!(judge(&cx, &args("shop/hold", "composition")).unwrap_err().contains("requires a parent rule"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const JUDGED_METHODS: &str = "[method.look]\njudged = \"capture\"\n\n[method.read]\njudged = \"agent\"\n";
-
-    const JUDGED: &str = "Feature: X\n\n  @look @read\n  Scenario: Badge\n    Criteria: The badge reads shipped\n    Evidence: shots/*.png\n    When an order ships\n    Then the badge says shipped\n";
-
-    fn judgment_fingerprints(root: &Path) -> Vec<String> {
-        let ws = crate::load(&[root.join("specs")], root);
-        let cx = context(&ws.model, root).unwrap();
-        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
-        e.judgments.iter().map(|j| j.fingerprint.clone()).collect()
-    }
-
-    // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
-    #[test]
-    fn a_judgment_rests_on_its_meaning_criteria_judge_and_evidence() {
-        let root = repo("judgment", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n")), ("notes.txt", "n")]);
-        let [look, read] = <[String; 2]>::try_from(judgment_fingerprints(&root)).unwrap();
-        std::fs::write(root.join("notes.txt"), "changed").unwrap();
-        assert_eq!(judgment_fingerprints(&root), [look.clone(), read.clone()]);
-        std::fs::write(root.join("src/x.rs"), concat!("// ", "implements: x/badge\nfn x() { 1; }\n")).unwrap();
-        let edited = judgment_fingerprints(&root);
-        assert_eq!(edited[0], look, "a capture judge does not read the code");
-        assert_ne!(edited[1], read, "an agent judge reads the code that implements the rule");
-        let read = edited[1].clone();
-        std::fs::write(root.join("shots/a.png"), "second").unwrap();
-        let after = judgment_fingerprints(&root);
-        assert_ne!(after[0], look);
-        assert_eq!(after[1], read);
-        std::fs::write(root.join("specs/x.feature"), JUDGED.replace("reads shipped", "reads sent")).unwrap();
-        assert_ne!(judgment_fingerprints(&root)[0], after[0], "reads sent");
-        std::fs::write(root.join("specs/x.feature"), JUDGED).unwrap();
-        std::fs::write(root.join("specs/probata.toml"), JUDGED_METHODS.replace("judged = \"capture\"", "judged = \"capture\"\nby = \"person\"")).unwrap();
-        assert_ne!(judgment_fingerprints(&root)[0], after[0], "by person");
-        std::fs::write(root.join("specs/probata.toml"), JUDGED_METHODS).unwrap();
-        let ws = crate::load(&[root.join("specs")], &root);
-        let cx = context(&ws.model, &root).unwrap();
-        let args = |method: &str, by: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some(method.into()), by: Some(by.into()), on: None, model: None };
-        assert!(judge(&cx, &args("look", "person")).unwrap_err().contains("judged by agent"));
-        let path = judge(&cx, &args("look", "agent")).unwrap().address.unwrap();
-        let entry = ledger::read_judged(&path).unwrap();
-        assert_eq!(entry.entries[0].evidence.len(), 1);
-        assert!(entry.entries[0].evidence[0].starts_with("shots/a.png "));
-        judge(&cx, &args("read", "agent")).unwrap();
-        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
-        assert!(e.items.is_empty() && e.review.is_none(), "{:?}", e.items);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: verification/people-and-agents-judge-what-tests-cannot/record-a-judgment [unit]
-    #[test]
-    fn a_judgment_is_recorded_at_the_fingerprint_of_the_files_as_they_are_when_it_is_recorded() {
-        let root = repo("judge-now", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
-        let args = JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("look".into()), by: Some("agent".into()), on: None, model: None };
-        let judged = |root: &Path| {
-            let ws = crate::load(&[root.join("specs")], root);
-            judge(&context(&ws.model, root).unwrap(), &args).unwrap().address.unwrap()
-        };
-        let path = judged(&root);
-        let first = judgment_fingerprints(&root)[0].clone();
-        std::fs::write(root.join("shots/a.png"), "second").unwrap();
-        let second = judgment_fingerprints(&root)[0].clone();
-        assert_ne!(first, second);
-        assert_eq!(judged(&root), path);
-        let entry = ledger::read_judged(&path).unwrap();
-        let fingerprints: Vec<_> = entry.entries.iter().map(|e| e.fingerprint.as_str()).collect();
-        assert_eq!(fingerprints, [second.as_str(), first.as_str()]);
-        assert!(entry.entries.iter().all(|e| e.inputs.is_empty()), "what a judgment rests on stays in this clone");
-        assert!(!ledger::rested_on(&ledger::store::open(&root).unwrap(), &path, &entry).unwrap().is_empty());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger [unit]
+    // spec: ledger/every-program-that-links-probata-reads-the-same-ledger
     #[test]
     fn an_incomplete_verdict_in_a_judged_file_stops_the_command_that_reads_it() {
         let spec = "Feature: X\n\n  Rule: Parent\n\n    @unit\n    Scenario: Child\n      When a\n      Then b\n";
-        let root = repo("incomplete-judged", &[("specs/probata.toml", "[method.unit]\n"), ("specs/x.feature", spec)]);
+        let root = repo("incomplete-judged", &[("specs/probata.toml", "[runner.unit]\n"), ("specs/x.feature", spec)]);
         let ws = crate::load(&[root.join("specs")], &root);
         let cx = context(&ws.model, &root).unwrap();
         let parent = find_rule(&ws.model, "x/parent").unwrap();
@@ -957,116 +919,7 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    const READ_METHOD: &str = "[method.read]\njudged = \"agent\"\n";
-
-    const CODE_JUDGED: &str = "Feature: X\n\n  @read\n  Scenario: Safe\n    Criteria: Nothing is allowed\n    When a request arrives\n    Then it is refused\n";
-
-    // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-rests-on-the-code-it-reads [unit]
-    #[test]
-    fn a_code_judgment_rests_on_the_code_it_reads() {
-        let linked = concat!("// ", "implements: x/safe\nfn allowed() -> bool { false }\n");
-        let root = repo("code-judgment", &[
-            ("specs/probata.toml", READ_METHOD),
-            ("specs/x.feature", CODE_JUDGED),
-            ("src/safe.rs", linked),
-            ("src/other.rs", "fn other() {}\n"),
-            ("lib/z.rs", "fn z() {}\n"),
-        ]);
-        let judgment = || {
-            let ws = crate::load(&[root.join("specs")], &root);
-            let cx = context(&ws.model, &root).unwrap();
-            let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/safe").unwrap()).unwrap();
-            let j = e.judgments.into_iter().next().unwrap();
-            (j.fingerprint, j.read)
-        };
-        let (before, read) = judgment();
-        assert!(read.iter().any(|l| l == "[read] code src/safe.rs"), "{read:?}");
-        assert!(!read.iter().any(|l| l == "[read] code src/other.rs"), "{read:?}");
-        std::fs::write(root.join("lib/z.rs"), "fn z() { 1; }\n").unwrap();
-        std::fs::write(root.join("src/other.rs"), "fn other() { 1; }\n").unwrap();
-        assert_eq!(judgment().0, before, "a file that implements nothing");
-        std::fs::write(root.join("src/safe.rs"), linked.replace("false", "true")).unwrap();
-        let implementation = judgment().0;
-        assert_ne!(implementation, before, "the file that implements the rule");
-        std::fs::write(root.join("src/other.rs"), concat!("// ", "implements: x\nfn other() { 2; }\n")).unwrap();
-        let component = judgment().0;
-        assert_ne!(component, implementation, "a file that implements the component");
-        std::fs::write(root.join("src/other.rs"), concat!("// ", "implements: x\nfn other() { 3; }\n")).unwrap();
-        assert_ne!(judgment().0, component);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    const NO_CODE: &str = "Feature: Sample\n\n  @review\n  Scenario: Check\n    Criteria: the check is implemented\n    When starting\n    Then Inspect the code\n";
-
-    const REVIEW_METHOD: &str = "[method.review]\njudged = \"agent\"\n";
-
-    /// What validate lists for `sample/check`, and what judging it `met` answers.
-    fn review_of_check(root: &Path) -> (Vec<(&'static str, Vec<String>)>, Result<PathBuf, String>) {
-        let ws = crate::load(&[root.join("specs")], root);
-        let cx = context(&ws.model, root).unwrap();
-        cx.memoize_hashes();
-        let listed = validate(&cx).unwrap().into_iter().filter(|i| i.subject == "sample/check")
-            .map(|i| (i.state, i.read.into_iter().filter(|l| l.starts_with("[review] ")).collect())).collect();
-        let args = JudgeArgs { reference: "sample/check".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "checked".into(), nearest_wrong: None, method: Some("review".into()), by: Some("agent".into()), on: None, model: None };
-        (listed, judge(&context(&ws.model, root).unwrap(), &args).map(|j| j.address.unwrap()))
-    }
-
-    // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
-    #[test]
-    fn a_code_judgment_is_refused_once_the_file_it_reads_is_gone_from_disk() {
-        let root = repo("code-gone", &[("specs/probata.toml", REVIEW_METHOD), ("specs/sample.feature", NO_CODE), ("src/file.rs", concat!("// ", "implements: sample/check\nfn check() {}\n"))]);
-        let moved = root.with_extension("file.rs");
-        std::fs::rename(root.join("src/file.rs"), &moved).unwrap();
-        let why = "no code to read: no file says `implements:` this rule, its parent or its component";
-        let (_, judged) = review_of_check(&root);
-        assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
-        assert!(ledger::read_text(&ledger::address(&root, "sample/methods/check/review.json")).unwrap().is_none(), "nothing is recorded");
-        std::fs::rename(&moved, root.join("src/file.rs")).unwrap();
-        review_of_check(&root).1.unwrap();
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: verification/people-and-agents-judge-what-tests-cannot/a-code-judgment-needs-code-to-read [unit]
-    #[test]
-    fn a_code_judgment_is_refused_without_code_to_read() {
-        let root = repo("no-code", &[("specs/probata.toml", REVIEW_METHOD), ("specs/sample.feature", NO_CODE)]);
-        let ws = crate::load(&[root.join("specs")], &root);
-        assert!(ws.diags.iter().all(|d| d.severity != crate::diag::Severity::Error), "{:?}", ws.diags);
-        let why = "no code to read: no file says `implements:` this rule, its parent or its component";
-        let (listed, judged) = review_of_check(&root);
-        assert_eq!(listed, [("missing", vec![format!("[review] criterion: the check is implemented"), format!("[review] {why}")])]);
-        assert_eq!(judged.unwrap_err(), format!("{why}: add it before judging"));
-        std::fs::write(root.join("code.rs"), "fn check() {}\n").unwrap();
-        stage(&root, &["add", "-A"]);
-        assert_eq!(review_of_check(&root).1.unwrap_err(), format!("{why}: add it before judging"), "a file nothing links stays outside the review");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/rules-rest-on-approved-assets [unit]
-    #[test]
-    fn a_new_version_of_an_asset_reopens_the_rule() {
-        let spec = JUDGED.replace("    Evidence:", "    Assets: design/*.png\n    Evidence:");
-        let root = repo("assets", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", &spec), ("shots/a.png", "shot"), ("design/badge.png", "v1"), ("design/notes.txt", "n"), ("src/x.rs", "fn x() {}\n")]);
-        let before = judgment_fingerprints(&root);
-        std::fs::write(root.join("design/notes.txt"), "changed").unwrap();
-        assert_eq!(judgment_fingerprints(&root), before);
-        std::fs::write(root.join("design/badge.png"), "v2").unwrap();
-        let after = judgment_fingerprints(&root);
-        assert!(after.iter().zip(&before).all(|(a, b)| a != b), "{after:?}");
-        let ws = crate::load(&[root.join("specs")], &root);
-        let cx = context(&ws.model, &root).unwrap();
-        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
-        let look = e.judgments.iter().find(|j| j.method == "look").unwrap();
-        assert!(look.read.iter().any(|l| l == "[look] asset design/badge.png"), "{:?}", look.read);
-        std::fs::write(root.join("specs/x.feature"), spec.replace("design/*.png", "design/*.jpg")).unwrap();
-        let ws = crate::load(&[root.join("specs")], &root);
-        let cx = context(&ws.model, &root).unwrap();
-        let error = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).err().unwrap();
-        assert_eq!(error, "asset `design/*.jpg` of x/badge matches no file");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    const ON_DEMAND_PROJECT: &str = "[method.unit]\n\n[runner.unit]\npath = \"run.sh\"\n";
+    const ON_DEMAND_PROJECT: &str = "[runner.unit]\npath = \"run.sh\"\n";
 
     const ON_DEMAND: &str = "Feature: X\n\n  @unit\n  Scenario: Pay\n    When a buyer pays\n    Then the payment is held\n";
 
@@ -1089,7 +942,7 @@ pub mod tests {
         out
     }
 
-    // spec: verification/adequacy-is-judged-on-demand [unit]
+    // spec: verification/adequacy-is-judged-on-demand
     #[test]
     fn an_adequate_review_is_printed_never_recorded_and_never_waited_for() {
         let old = r#"{"format":1,"entries":[{"fingerprint":"f","verdict":"met","evidence":[]}]}"#;
@@ -1097,13 +950,13 @@ pub mod tests {
             ("specs/probata.toml", ON_DEMAND_PROJECT),
             ("specs/x.feature", ON_DEMAND),
             ("run.sh", "#!/bin/sh\n"),
-            ("tests/pay.rs", concat!("// ", "spec: x/pay [unit]\n")),
+            ("tests/pay.rs", concat!("// ", "spec: x/pay\n")),
             (".probata/ledger/x/adequate/pay.json", old),
         ]);
         let ws = crate::load(&[root.join("specs")], &root);
         let args = JudgeArgs { reference: "x/pay".into(), kind: "adequate".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None, model: None };
         let cx = context(&ws.model, &root).unwrap();
-        assert!(judge(&cx, &args).unwrap_err().contains("every automated method must pass"), "refused before the check passes");
+        assert!(judge(&cx, &args).unwrap_err().contains("every test must pass"), "refused before the check passes");
         let pay = find_rule(&ws.model, "x/pay").unwrap();
         let evaluation = crate::methods::evaluate(&cx, &ws.model.components["x"], pay).unwrap();
         evaluation.pass(&cx);
@@ -1132,165 +985,5 @@ pub mod tests {
 
     fn args_clone(a: &JudgeArgs) -> JudgeArgs {
         JudgeArgs { reference: a.reference.clone(), kind: a.kind.clone(), verdict: a.verdict.clone(), reasoning: a.reasoning.clone(), nearest_wrong: a.nearest_wrong.clone(), method: a.method.clone(), by: a.by.clone(), on: a.on.clone(), model: a.model.clone() }
-    }
-
-    const DESIGN: &str = "# Design\n\n## States\n<!-- implements: x/badge -->\nstates v1\n\n## Costs\ncosts v1\n";
-
-    fn design_repo(name: &str, design: &str) -> PathBuf {
-        repo(name, &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("docs/design.md", design)])
-    }
-
-    fn read_fingerprint(root: &Path) -> String {
-        judgment_fingerprints(root)[1].clone()
-    }
-
-    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section [unit]
-    #[test]
-    fn a_mark_in_a_section_reopens_only_when_that_section_changes() {
-        let root = design_repo("section-mark", DESIGN);
-        let before = read_fingerprint(&root);
-        std::fs::write(root.join("docs/design.md"), DESIGN.replace("costs v1", "costs v2")).unwrap();
-        assert_eq!(read_fingerprint(&root), before, "another section of the document changed");
-        std::fs::write(root.join("docs/design.md"), DESIGN.replace("states v1", "states v2")).unwrap();
-        assert_ne!(read_fingerprint(&root), before, "the marked section changed");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section [unit]
-    #[test]
-    fn a_section_is_named_by_its_titles_in_the_inputs_of_the_fingerprint() {
-        let root = design_repo("section-name", DESIGN);
-        let ws = crate::load(&[root.join("specs")], &root);
-        let cx = context(&ws.model, &root).unwrap();
-        assert_eq!(cx.implementations["x/badge"].iter().collect::<Vec<_>>(), ["docs/design.md#Design > States"]);
-        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
-        assert!(e.judgments[1].inputs.iter().any(|i| i.role == "code" && i.id == "docs/design.md#Design > States"), "{:?}", e.judgments[1].inputs);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-before-the-first-heading-binds-the-whole-file [unit]
-    #[test]
-    fn a_mark_before_the_first_heading_reopens_when_any_part_of_the_file_changes() {
-        let whole = format!("<!-- implements: x/badge -->\n{}", DESIGN.replace("<!-- implements: x/badge -->\n", ""));
-        let root = design_repo("whole-file-mark", &whole);
-        let before = read_fingerprint(&root);
-        std::fs::write(root.join("docs/design.md"), whole.replace("costs v1", "costs v2")).unwrap();
-        assert_ne!(read_fingerprint(&root), before);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section [unit]
-    #[test]
-    fn a_mark_in_a_code_file_still_binds_the_whole_file() {
-        let root = repo("code-mark", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn a() {}\n# not a section\nfn b() {}\n"))]);
-        let before = read_fingerprint(&root);
-        std::fs::write(root.join("src/x.rs"), concat!("// ", "implements: x/badge\nfn a() {}\n# not a section\nfn b() { 1; }\n")).unwrap();
-        assert_ne!(read_fingerprint(&root), before);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    const WITH_INSTRUCTIONS: &str = "[method.look]\njudged = \"capture\"\n\n[method.read]\njudged = \"agent\"\ninstructions = \"docs/judge.md\"\n";
-
-    // spec: verification/a-judgment-rests-on-the-instructions-its-judge-follows/instructions-are-part-of-the-fingerprint [unit]
-    #[test]
-    fn a_judgment_reopens_when_its_instructions_change() {
-        let root = repo("instructions", &[("specs/probata.toml", WITH_INSTRUCTIONS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("docs/judge.md", "read the code"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
-        let [look, read] = <[String; 2]>::try_from(judgment_fingerprints(&root)).unwrap();
-        std::fs::write(root.join("docs/judge.md"), "read the code twice").unwrap();
-        let edited = judgment_fingerprints(&root);
-        assert_eq!(edited[0], look, "a method without instructions is not affected");
-        assert_ne!(edited[1], read);
-        std::fs::remove_file(root.join("docs/judge.md")).unwrap();
-        let ws = crate::load(&[root.join("specs")], &root);
-        let cx = context(&ws.model, &root).unwrap();
-        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
-        assert!(e.judgments[1].missing.as_deref().is_some_and(|m| m.contains("docs/judge.md")), "{:?}", e.judgments[1].missing);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: verification/a-judgment-rests-on-the-instructions-its-judge-follows/instructions-are-part-of-the-fingerprint [unit]
-    #[test]
-    fn a_method_without_instructions_fingerprints_as_it_always_did() {
-        let files = |methods: &'static str| repo("no-instructions", &[("specs/probata.toml", methods), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("docs/judge.md", "unread"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
-        let without = judgment_fingerprints(&files(JUDGED_METHODS));
-        assert_eq!(without, judgment_fingerprints(&files(JUDGED_METHODS)));
-        assert_ne!(without[1], judgment_fingerprints(&files(WITH_INSTRUCTIONS))[1]);
-    }
-
-    // spec: verification/a-judgment-rests-on-the-instructions-its-judge-follows/the-model-that-judged-is-kept-not-fingerprinted [unit]
-    #[test]
-    fn the_model_that_judged_is_kept_and_changing_it_reopens_nothing() {
-        let root = repo("model", &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", JUDGED), ("shots/a.png", "first"), ("src/x.rs", concat!("// ", "implements: x/badge\nfn x() {}\n"))]);
-        let before = judgment_fingerprints(&root);
-        let ws = crate::load(&[root.join("specs")], &root);
-        let cx = context(&ws.model, &root).unwrap();
-        let args = |model: &str| JudgeArgs { reference: "x/badge".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("read".into()), by: Some("agent".into()), on: None, model: Some(model.into()) };
-        let path = judge(&cx, &args("model-a")).unwrap().address.unwrap();
-        assert_eq!(ledger::read_judged(&path).unwrap().entries[0].model.as_deref(), Some("model-a"));
-        assert_eq!(judgment_fingerprints(&root), before);
-        let e = crate::methods::evaluate(&cx, &ws.model.components["x"], find_rule(&ws.model, "x/badge").unwrap()).unwrap();
-        assert!(e.items.iter().all(|i| i.method.as_deref() != Some("read")), "{:?}", e.items);
-        judge(&cx, &args("model-b")).unwrap();
-        assert_eq!(judgment_fingerprints(&root), before);
-        assert_eq!(ledger::read_judged(&path).unwrap().entries.len(), 1, "the same fingerprint, so the same judgment");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    // spec: verification/a-judgment-rests-on-the-instructions-its-judge-follows/the-model-that-judged-is-kept-not-fingerprinted [unit]
-    #[test]
-    fn an_entry_recorded_without_a_model_still_reads() {
-        let old = r#"{"fingerprint":"f","verdict":"met","evidence":[]}"#;
-        assert_eq!(serde_json::from_str::<Judgement>(old).unwrap().model, None);
-    }
-
-    const RULES: usize = 12;
-
-    fn history_feature() -> String {
-        let scenarios: String = (1..=RULES).map(|i| format!("\n  @read\n  Scenario: Rule {i}\n    Criteria: Reads section {i}\n    When a caller asks\n    Then nothing is allowed\n")).collect();
-        format!("Feature: X\n{scenarios}")
-    }
-
-    /// A design document of `RULES` sections, each implementing one rule; its marks sit under their
-    /// headings, or all before the first heading.
-    fn history_document(by_section: bool, edited: &[usize]) -> String {
-        let mark = |i: usize| format!("<!-- implements: x/rule-{i} -->\n");
-        let top: String = if by_section { String::new() } else { (1..=RULES).map(mark).collect() };
-        let sections: String = (1..=RULES)
-            .map(|i| {
-                let marked = if by_section { mark(i) } else { String::new() };
-                let edit = if edited.contains(&i) { " edited" } else { "" };
-                format!("## Section {i}\n{marked}Text of section {i}{edit}.\n\n")
-            })
-            .collect();
-        format!("{top}# Design\n\n{sections}")
-    }
-
-    fn history_reopened(by_section: bool) -> usize {
-        let name = if by_section { "history-sections" } else { "history-file" };
-        let root = repo(name, &[("specs/probata.toml", JUDGED_METHODS), ("specs/x.feature", &history_feature()), ("docs/design.md", &history_document(by_section, &[]))]);
-        let fingerprints = |root: &Path| -> Vec<String> {
-            let ws = crate::load(&[root.join("specs")], root);
-            let cx = context(&ws.model, root).unwrap();
-            (1..=RULES).map(|i| {
-                let rule = find_rule(&ws.model, &format!("x/rule-{i}")).unwrap();
-                crate::methods::evaluate(&cx, &ws.model.components["x"], rule).unwrap().judgments[0].fingerprint.clone()
-            }).collect()
-        };
-        let validated = fingerprints(&root);
-        // Two small changes, each validated on its own branch, merged into one tree.
-        std::fs::write(root.join("docs/design.md"), history_document(by_section, &[1])).unwrap();
-        let first = fingerprints(&root).iter().zip(&validated).filter(|(a, b)| a != b).count();
-        std::fs::write(root.join("docs/design.md"), history_document(by_section, &[1, 2])).unwrap();
-        let merged = fingerprints(&root).iter().zip(&validated).filter(|(a, b)| a != b).count();
-        eprintln!("{}: the first change reopens {first} validations, the merge of both {merged}", if by_section { "marks by section" } else { "marks on the whole file" });
-        let _ = std::fs::remove_dir_all(&root);
-        merged
-    }
-
-    // spec: discovery/a-mark-inside-a-markdown-section-binds-only-that-section/a-mark-under-a-heading-binds-that-section [unit]
-    #[test]
-    fn merging_two_small_changes_to_a_document_reopens_only_the_sections_they_touch() {
-        assert_eq!(history_reopened(false), RULES, "a document bound whole reopens every rule that cites it");
-        assert_eq!(history_reopened(true), 2, "a document bound by section reopens the two rules of the sections that changed");
     }
 }

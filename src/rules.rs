@@ -1,6 +1,6 @@
 // implements: language
-//! Rules: a scenario with its `When` and `Then` steps and the tags that name the methods that
-//! verify it. A rule's title is the rule; its methods say what proves it. Property values are
+//! Rules: a scenario with its `When` and `Then` steps and the tags that say how it is proved. A
+//! rule's title is the rule. Property values are
 //! text, numbers, true/false, names or lists.
 
 use serde::Serialize;
@@ -170,6 +170,9 @@ pub fn described(c: &crate::model::Component, r: &Rule, mut v: Value) -> Value {
     if let Some(p) = properties.as_object_mut() {
         p.remove("given");
         p.remove("examples");
+        if let Some(methods) = r.methods() {
+            p.insert("verify".into(), json!(methods.collect::<Vec<_>>()));
+        }
     }
     v["properties"] = properties;
     if let Some(description) = &r.description {
@@ -264,7 +267,48 @@ fn check_steps(r: &Rule, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// Checks every rule's properties and methods, every machine's methods and every runner.
+/// Says what runs the tests of each rule and event: the one its tag names, or the only one there is.
+pub fn assign(model: &mut Model) -> Vec<Diagnostic> {
+    let mut out = vec![];
+    if model.before {
+        return out;
+    }
+    let known: Vec<String> = model.methods.keys().cloned().collect();
+    let all = known.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
+    let mut one = |what: String, how: &str, tagged: &[String], loc: (&str, u32)| -> Option<String> {
+        match (tagged, known.as_slice()) {
+            ([only], _) | ([], [only]) => Some(only.clone()),
+            ([], []) => Some(crate::model::TESTS.into()),
+            ([], _) => {
+                err(&mut out, loc.0, loc.1, "P119", format!("{what} does not say what runs its tests, and the project has {all}: {how}"));
+                None
+            }
+            ([first, second, ..], _) => {
+                err(&mut out, loc.0, loc.1, "P119", format!("{what} has its tests run by `{first}` and by `{second}`: one runs them, so split it in two"));
+                None
+            }
+        }
+    };
+    for c in model.components.values_mut() {
+        for r in &mut c.rules {
+            let contract = !r.has_children || r.props.iter().any(|p| matches!(p.name.as_str(), "when" | "then"));
+            let judged = r.props.iter().any(|p| p.name == "verify");
+            if contract && !(judged && r.tagged.is_empty()) {
+                r.runner = one(format!("rule `{}`", r.id), "name one in a tag of the scenario or its feature", &r.tagged, (&r.loc.file, r.loc.line));
+            }
+        }
+        for m in &mut c.machines {
+            let (tagged, rest): (Vec<String>, Vec<String>) = std::mem::take(&mut m.verify).into_iter().partition(|name| known.contains(name));
+            m.verify = rest;
+            if m.verify.is_empty() || !tagged.is_empty() {
+                m.runner = one(format!("machine `{}`", m.id), "name one in `verify`", &tagged, (&m.loc.file, m.verify_line.max(m.loc.line)));
+            }
+        }
+    }
+    out
+}
+
+/// Checks every rule's properties and how it is proved, every machine's, and every runner.
 pub fn check(model: &Model) -> Vec<Diagnostic> {
     let mut out = vec![];
     for d in model.runners.values() {
@@ -278,14 +322,14 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             check_methods(model, r, &mut out);
         }
         for m in &comp.machines {
-            if m.verify.is_empty() {
+            if model.before && m.verify.is_empty() {
                 err(&mut out, &m.loc.file, m.loc.line, "P113", format!("machine `{}` needs `verify = [...]`: the methods that prove its events", m.id));
             }
-            for n in m.verify.iter().filter(|n| !model.methods.contains_key(*n)) {
-                err(&mut out, &m.loc.file, m.verify_line, "P119", format!("unknown verification method `{n}`: declare `[method.{n}]` in probata.toml"));
+            for n in m.verify.iter().filter(|n| !model.proves(n)) {
+                err(&mut out, &m.loc.file, m.verify_line, "P119", format!("`{n}` is no installed extension and no `[runner.{n}]`: leave `verify` out when only one thing runs the tests"));
             }
             for n in m.verify.iter().filter(|n| model.judged.contains_key(*n)) {
-                err(&mut out, &m.loc.file, m.verify_line, "P119", format!("`{n}` is a judgment method: a machine's events are proved by tests"));
+                err(&mut out, &m.loc.file, m.verify_line, "P119", format!("`{n}` is a judgment: a machine's events are proved by tests"));
             }
         }
     }
@@ -347,13 +391,27 @@ pub fn step_text(props: &Value, key: &str) -> String {
 }
 
 impl Rule {
-    /// The methods the rule lists in `verify`; none for a parent that only groups its children.
+    /// What proves the rule: what runs its tests, then its judgments and its reminder. None for a
+    /// parent that only groups its children.
     pub fn methods(&self) -> Option<impl Iterator<Item = &str>> {
-        let PValue::List(names) = &self.props.iter().find(|p| p.name == "verify")?.value else { return None };
-        Some(names.iter().filter_map(|v| match v {
+        let listed = match self.props.iter().find(|p| p.name == "verify").map(|p| &p.value) {
+            Some(PValue::List(names)) => Some(names.as_slice()),
+            _ => None,
+        };
+        if self.runner.is_none() && listed.is_none() {
+            return None;
+        }
+        Some(self.runner.as_deref().into_iter().chain(listed.into_iter().flatten().filter_map(|v| match v {
             PValue::Name(n) => Some(n.as_str()),
             _ => None,
-        }))
+        })))
+    }
+}
+
+impl crate::model::Machine {
+    /// What proves its events, as `Rule::methods` says it.
+    pub fn methods(&self) -> impl Iterator<Item = &str> {
+        self.runner.iter().chain(&self.verify).map(String::as_str)
     }
 }
 
@@ -361,7 +419,8 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
     let file = &r.loc.file;
     check_steps(r, out);
     if r.has_children && r.props.iter().all(|p| p.name == "given") { return; }
-    for key in ["when", "then", "verify"] {
+    let needed: &[&str] = if model.before { &["when", "then", "verify"] } else { &["when", "then"] };
+    for key in needed.iter().copied() {
         if !r.props.iter().any(|p| p.name == key) {
             err(out, file, r.loc.line, "P113", if key == "verify" { format!("rule `{}` needs a method: tag its scenario with a declared method, such as `@unit`", r.id) } else { format!("rule `{}` needs a `{}`", r.id, key) });
         }
@@ -389,7 +448,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
                 let mut seen = std::collections::BTreeSet::new();
                 for name in names {
                     let message = match name {
-                        PValue::Name(n) if !model.methods.contains_key(n) => format!("unknown verification method `{n}`: declare `[method.{n}]` in probata.toml"),
+                        PValue::Name(n) if !model.proves(n) => format!("unknown verification method `{n}`: declare `[method.{n}]` in probata.toml"),
                         PValue::Name(n) if !seen.insert(n) => format!("repeated verification method `{n}`"),
                         PValue::Name(_) => continue,
                         _ => "verify expects unquoted method names".into(),
@@ -405,12 +464,12 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
     let has = |name: &str| r.props.iter().find(|p| p.name == name).map(|p| p.line);
     match (judged.is_empty(), has("criteria")) {
         (false, None) => err(out, file, r.loc.line, "P123", format!("rule `{}` is judged: give `criteria`, what the judge checks", r.id)),
-        (true, Some(line)) => err(out, file, line, "P123", "criteria is for rules a judgment method verifies".into()),
+        (true, Some(line)) => err(out, file, line, "P123", "criteria is for rules a judgment proves".into()),
         _ => {}
     }
     match (judged.iter().any(|j| j.looks_at_files()), has("evidence")) {
         (true, None) => err(out, file, r.loc.line, "P124", format!("rule `{}` is judged on a capture or a video: give `evidence`, the files to look at", r.id)),
-        (false, Some(line)) => err(out, file, line, "P124", "evidence is for rules a capture or a video method verifies".into()),
+        (false, Some(line)) => err(out, file, line, "P124", "evidence is for rules a capture or a video proves".into()),
         _ => {}
     }
 }
@@ -419,7 +478,7 @@ fn check_methods(model: &Model, r: &Rule, out: &mut Vec<Diagnostic>) {
 mod tests {
     use super::*;
 
-    // spec: language/authors-can-reuse-methods-across-files-and-find-naming-mistakes/titles-yield-readable-references [unit]
+    // spec: language/authors-can-name-rules-and-find-naming-mistakes/titles-yield-readable-references
     #[test]
     fn titles_slug_into_ids() {
         assert_eq!(slug("A logged-out user logs in before the chatbot opens"), "a-logged-out-user-logs-in-before-the-chatbot-opens");
@@ -431,7 +490,7 @@ mod tests {
     }
 
     /// The project file of the specs below: the method `unit`.
-    const UNIT: &str = "[method.unit]\n";
+    const UNIT: &str = "[runner.unit]\n";
 
     fn analyze(files: &[(&str, &str)]) -> (crate::model::Model, Vec<crate::diag::Diagnostic>) {
         let sources: Vec<(String, String)> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
@@ -440,7 +499,7 @@ mod tests {
 
     const STEPS: &str = "Feature: Shop\n\n  Rule: Shipping\n    Background:\n      Given a basket\n        | item | kg |\n        | lamp | 31 |\n      And the buyer lives abroad\n\n    @unit\n    Scenario Outline: Heavy\n      Given the parcel weighs <kg> kg\n      When it is checked out\n      Then shipping costs <price>\n\n      Examples:\n        | kg | price |\n        | 31 | 12 €  |\n        | 45 | 18 €  |\n";
 
-    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [unit]
+    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples
     #[test]
     fn steps_keep_their_order_and_tables_and_parents_give_the_background() {
         let (model, diags) = analyze(&[("probata.toml", UNIT), ("shop.feature", STEPS)]);
@@ -461,7 +520,7 @@ mod tests {
         assert!(described(c, parent, json!({})).get("background").is_none());
     }
 
-    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [unit]
+    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples
     #[test]
     fn uneven_rows_and_unknown_placeholders_are_reported() {
         let codes = |src: String| -> Vec<String> {
@@ -479,12 +538,12 @@ mod tests {
         assert_eq!(edit("\n      Examples:\n        | kg | price |\n        | 31 | 12 €  |\n        | 45 | 18 €  |\n", ""), plain);
     }
 
-    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples [unit]
+    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/steps-and-examples
     #[test]
     fn a_parent_s_steps_are_part_of_what_its_children_mean() {
         use crate::rename::tests::{PROJECT, SHOP, fingerprints};
         let with = |steps: &str| SHOP.replace("    Scenario: Heavy", &format!("    Background:\n      Given {steps}\n\n    Scenario: Heavy"));
-        let root = crate::verify::tests::repo("background", &[("specs/probata.toml", PROJECT), ("specs/shop.feature", &with("a basket")), ("run.sh", "#!/bin/sh\n"), ("tests/heavy.rs", "// spe\x63: shop/price/heavy [unit]\n")]);
+        let root = crate::verify::tests::repo("background", &[("specs/probata.toml", PROJECT), ("specs/shop.feature", &with("a basket")), ("run.sh", "#!/bin/sh\n"), ("tests/heavy.rs", "// spe\x63: shop/price/heavy\n")]);
         let specs = vec![root.join("specs")];
         let before = fingerprints(&root, &specs, "shop/price/heavy");
         std::fs::write(root.join("specs/shop.feature"), with("an empty basket")).unwrap();
@@ -496,12 +555,12 @@ mod tests {
     fn a_machine_names_the_methods_of_its_events() {
         let toml = "[machine.Order]\nverify = [\"unit\", \"e2e\"]\nstates = [\"placed*\", \"paid!\"]\ntransitions = [{ event = \"pay\", from = \"placed\", to = \"paid\" }]\n\n[machine.Cart]\nstates = [\"open*\", \"closed!\"]\ntransitions = [{ event = \"close\", from = \"open\", to = \"closed\" }]\n";
         let (model, diags) = analyze(&[("probata.toml", UNIT), ("x.feature", "Feature: X\n"), ("x.toml", toml)]);
-        assert_eq!(model.components["x"].machines[0].verify, ["unit", "e2e"]);
+        assert_eq!(model.components["x"].machines[0].verify, ["e2e"]);
         let got: Vec<String> = diags.iter().map(|d| format!("{}@{}", d.code, d.pos.line)).collect();
-        assert_eq!(got, ["P119@2", "P113@6"]);
+        assert_eq!(got, ["P119@2"]);
     }
 
-    const JUDGED: &str = "[method.unit]\n\n[method.look]\njudged = \"capture\"\n\n[method.film]\njudged = \"video\"\nby = \"person\"\n\n[method.read]\njudged = \"agent\"\n\n[method.ask]\njudged = \"person\"\n";
+    const JUDGED: &str = "[runner.unit]\n\n[judge.video]\nby = \"person\"\n";
 
     /// The diagnostics of the feature `x` with `JUDGED` and `project` as `probata.toml`, and
     /// `toml` as the file beside the feature.
@@ -518,29 +577,29 @@ mod tests {
         codes_in("", feature, "")
     }
 
-    // spec: verification/people-and-agents-judge-what-tests-cannot/declare-judgment-methods [unit]
+    // spec: verification/people-and-agents-judge-what-tests-cannot/four-judgments-are-built-in
     #[test]
-    fn judgment_methods_name_what_they_look_at_and_their_judge() {
+    fn each_kind_of_judgment_says_what_it_looks_at_and_who_judges_it() {
         let (model, diags) = analyze(&[("probata.toml", JUDGED)]);
         assert!(diags.is_empty(), "{diags:?}");
         let got: Vec<(&str, &str, &str, bool)> = model.judged.iter()
             .map(|(m, j)| (m.as_str(), j.kind.as_str(), j.by.as_str(), j.looks_at_files())).collect();
         assert_eq!(got, [
-            ("ask", "person", "person", false),
-            ("film", "video", "person", true),
-            ("look", "capture", "agent", true),
-            ("read", "agent", "agent", false),
+            ("agent", "agent", "agent", false),
+            ("capture", "capture", "agent", true),
+            ("person", "person", "person", false),
+            ("video", "video", "person", true),
         ]);
         let line = JUDGED.lines().count() + 2;
-        for wrong in ["[method.m]\njudged = \"bogus\"\n", "[method.m]\njudged = \"capture\"\nby = \"\"\n", "[method.m]\njudged = \"person\"\nby = \"agent\"\n", "[method.m]\njudged = \"capture\"\nuses = \"bazel/test\"\n", "[method.manual]\njudged = \"agent\"\n"] {
+        for wrong in ["[judge.bogus]\n", "[judge.capture]\nby = \"\"\n", "[judge.person]\nby = \"agent\"\n", "[judge.capture]\nuses = \"bazel/test\"\n", "[judge.manual]\n", "[method.m]\njudged = \"agent\"\n"] {
             let got = codes_in(&format!("\n{wrong}"), "Feature: X\n", "");
-            assert_eq!(got, [format!("P119@{line}")], "{wrong}");
+            assert_eq!(got, [format!("G011@{line}")], "{wrong}");
         }
-        let toml = "[machine.M]\nverify = [\"unit\", \"look\"]\nstates = [\"a*\", \"b!\"]\ntransitions = [{ event = \"go\", from = \"a\", to = \"b\" }]\n";
+        let toml = "[machine.M]\nverify = [\"unit\", \"capture\"]\nstates = [\"a*\", \"b!\"]\ntransitions = [{ event = \"go\", from = \"a\", to = \"b\" }]\n";
         assert_eq!(codes_in("", "Feature: X\n", toml), ["P119@2"]);
     }
 
-    // spec: verification/people-and-agents-judge-what-tests-cannot/rules-say-what-is-judged-and-on-what [unit]
+    // spec: verification/people-and-agents-judge-what-tests-cannot/rules-say-what-is-judged-and-on-what
     #[test]
     fn judged_rules_say_what_is_judged_and_on_what() {
         let rule = |verify: &str, extra: &str| {
@@ -549,16 +608,16 @@ mod tests {
         };
         let criteria = "    Criteria: c\n";
         let evidence = "    Evidence: shots/*.png\n";
-        assert!(codes(&rule("unit, look", &format!("{criteria}{evidence}"))).is_empty());
-        assert!(codes(&rule("ask", criteria)).is_empty());
-        assert_eq!(codes(&rule("read", "")), ["P123@4"]);
-        assert_eq!(codes(&rule("film", criteria)), ["P124@4"]);
+        assert!(codes(&rule("unit, capture", &format!("{criteria}{evidence}"))).is_empty());
+        assert!(codes(&rule("person", criteria)).is_empty());
+        assert_eq!(codes(&rule("agent", "")), ["P123@4"]);
+        assert_eq!(codes(&rule("video", criteria)), ["P124@4"]);
         assert_eq!(codes(&rule("unit", &format!("{criteria}{evidence}"))), ["P123@5", "P124@6"]);
-        assert_eq!(codes(&rule("read", &format!("{criteria}{evidence}"))), ["P124@6"]);
-        assert_eq!(codes(&rule("look", &format!("{criteria}    Evidence: ../x.png\n    Evidence: /y.png\n"))), ["P124@6", "P124@6"]);
+        assert_eq!(codes(&rule("agent", &format!("{criteria}{evidence}"))), ["P124@6"]);
+        assert_eq!(codes(&rule("capture", &format!("{criteria}    Evidence: ../x.png\n    Evidence: /y.png\n"))), ["P124@6", "P124@6"]);
     }
 
-    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/rules-rest-on-approved-assets [unit]
+    // spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/rules-rest-on-approved-assets
     #[test]
     fn assets_are_paths_inside_the_root() {
         let rule = |assets: &str| format!("Feature: X\n\n  @unit\n  Scenario: R\n{assets}    When w\n    Then t\n");
@@ -577,7 +636,7 @@ mod tests {
         assert!(found("Basket").is_empty());
     }
 
-    // spec: language/a-typo-in-a-tag-or-a-key-is-a-warning [unit]
+    // spec: language/a-typo-in-a-tag-or-a-key-is-a-warning
     #[test]
     fn a_key_one_typo_away_from_a_description_key_is_a_warning() {
         let feature = "Feature: X\n\n  @unit\n  Scenario: R\n    Evidnce: shots/a.png\n    When w\n    Then t\n";
@@ -585,7 +644,7 @@ mod tests {
         assert!(codes(&feature.replace("Evidnce", "Prose")).is_empty(), "any other line is prose");
     }
 
-    // spec: language/a-rule-s-when-and-then-may-be-lists-of-steps [unit]
+    // spec: language/a-rule-s-when-and-then-may-be-lists-of-steps
     #[test]
     fn when_and_then_may_be_lists_of_steps() {
         let rule = |when: &str, then: &str| format!("Feature: X\n\n  @unit\n  Scenario Outline: R\n    Given a basket\n{when}{then}\n    Examples:\n      | kg |\n      | 31 |\n");

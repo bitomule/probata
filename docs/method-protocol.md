@@ -1,4 +1,6 @@
-# Project methods · probata.methods/1
+<!-- spec: protocol/projects-can-connect-independent-tools-and-check-their-results/exchange-checks-with-independent-tools -->
+
+# Runner protocol · probata.methods/1
 
 This is the draft wire contract for [the protocol rules](../specs/protocol/protocol.feature).
 The host owns references, discovery, pending work, persistence and review.
@@ -9,37 +11,37 @@ works.
 
 ```toml
 # probata.toml
-[method.unit]
-
-[method.flow]
+[runner.make]
 ```
 
 ```gherkin
 Feature: Orders
 
-  @unit @flow
   Scenario: Protect checkout
     When a visitor opens checkout without a session
     Then require sign in and return to the same cart afterwards
 ```
 
-`check` must accept this project without an installed runner. Only projects
-declaring `manual` can use it. It is reserved for reminders and cannot have a
-runner. Each other method can have one runner in the loaded project. It can
-live in a separate spec. For example, a project that already has a Makefile
+`check` must accept this project before anything can run its tests. What runs them is
+an installed extension or an executable of the project, each with one name: the folder of the extension
+or the `[runner.<name>]` of the executable. A rule with no tag uses the only one there
+is. When there are several, a tag on the rule or its feature names one (`@make`), and a rule
+cannot name two. For example, a project that already has a Makefile
 can write a small executable of its own that speaks this protocol and runs it.
+The judgments (`agent`, `person`, `capture`, `video`) and the `manual` reminder are built in and
+never reach a runner.
 
 ```toml
 # probata.toml
-[runner.unit]
+[runner.make]
 path = "tools/probata-make"
 command = ["make", "test-unit"]
 inputs = ["Makefile", "src/**"]
 timeout = "10min"
 ```
 
-The author of a test links the rule and method in a comment. A bare
-reference or a directory name cannot choose the method. Put `spec: orders/protect-checkout [unit]`
+The author of a test links it to its rule in a comment. The mark names the rule
+and nothing else: the rule says what runs its tests. Put `spec: orders/protect-checkout`
 after the language's comment opener. Keep scenarios, assertions and tool
 steps in the test. The annotation is a claim for a reviewer to challenge.
 
@@ -56,17 +58,18 @@ host can show the last five stderr lines. Resolve and run each have one hour by 
 
 ## Resolve
 
-`validate --list` discovers links locally and calls no runner; `validate` calls method runners. Group
-pending linked checks by method, or include valid ones with `--all`. Pass a
-nonempty array to each resolver. Within a method a check id uniquely identifies
+`validate --list` discovers links locally and calls no runner; `validate` calls the runners. Group
+pending linked checks by runner, or include valid ones with `--all`. Pass a
+nonempty array to each resolver. The field `method` holds the name of the runner, `bazel` or
+`make`, and a check id is the rule and that name in brackets. Within a runner a check id uniquely identifies
 one rule. The file set is distinct and sorted. Lines are one-based. The runner
 gets user settings as JSON, excluding `inputs`, `selectors` and `timeout`. Treat the ids
 as opaque and echo them exactly.
 
 ```json
-{"protocol":"probata.methods/1","request":"resolve","method":"unit",
+{"protocol":"probata.methods/1","request":"resolve","method":"make",
  "config":{"command":["make","test-unit"]},
- "checks":[{"id":"orders/protect-checkout[unit]","rule":"orders/protect-checkout",
+ "checks":[{"id":"orders/protect-checkout[make]","rule":"orders/protect-checkout",
  "files":["tests/auth.py"],"links":[{"file":"tests/auth.py","line":7}]}]}
 ```
 
@@ -80,14 +83,14 @@ The host validates the whole plan before running a task in the group. Optional
 
 ```json
 {"protocol":"probata.methods/1","tasks":[
- {"id":"unit-auth","satisfies":["orders/protect-checkout[unit]"],
+ {"id":"unit-auth","satisfies":["orders/protect-checkout[make]"],
   "inputs":["Makefile"],"payload":{"target":"auth"}}]}
 ```
 
 ### Checks of a convention
 
 A convention is a rule that says `Applies to: <adr>`: it holds for every rule that rests on that
-ADR (reference §5, *Conventions*). Each of its automated methods is one check per such rule, its
+ADR (reference §5, *Conventions*). What runs its tests makes one check per such rule, its
 subject. The host sends it in the same `checks` array, with the same fields, and two more:
 
 ```json
@@ -98,11 +101,11 @@ subject. The host sends it in the same `checks` array, with the same fields, and
   "code":["src/hold.rs"]}}
 ```
 
-- `id` is `<convention>[<method>]@<subject>`; treat it as opaque, as any id.
+- `id` is `<convention>[<runner>]@<subject>`; treat it as opaque, as any id.
 - `rule` is the convention, the rule the check proves.
 - `convention` names the convention and the ADR it applies to.
 - `subject` is what the check looks at: `rule`, the rule it is checked on; `tests`, every `spec:`
-  mark that cites that rule or a rule under it, whatever its method, with the file and the line of
+  mark that cites that rule or a rule under it, with the file and the line of
   the mark, sorted; and `code`, the files whose `implements:` marks name that rule, one of its
   parents or its component, sorted. Each list says why a file is there: a file that both cites the
   rule and says it implements it is in both.
@@ -122,21 +125,21 @@ the task as `task` and restrict `checks` to its members. An extension should
 validate that the task still follows from its inputs before starting tools.
 
 ```json
-{"protocol":"probata.methods/1","request":"run","method":"unit",
+{"protocol":"probata.methods/1","request":"run","method":"make",
  "config":{"command":["make","test-unit"]},
- "checks":[{"id":"orders/protect-checkout[unit]","rule":"orders/protect-checkout",
+ "checks":[{"id":"orders/protect-checkout[make]","rule":"orders/protect-checkout",
  "files":["tests/auth.py"],"links":[{"file":"tests/auth.py","line":7}]}],
- "task":{"id":"unit-auth","satisfies":["orders/protect-checkout[unit]"],
+ "task":{"id":"unit-auth","satisfies":["orders/protect-checkout[make]"],
  "inputs":["Makefile"],"payload":{"target":"auth"}}}
 ```
 
 ```json
 {"protocol":"probata.methods/1","results":[
- {"id":"orders/protect-checkout[unit]","passed":true,
+ {"id":"orders/protect-checkout[make]","passed":true,
   "detail":"auth tests passed","artifacts":["reports/auth.xml"]}]}
 ```
 
-A run request also carries `limits.execution`, the method's `timeout` in
+A run request also carries `limits.execution`, the runner's `timeout` in
 seconds, and, during `probata validate`, `pass`: a folder that lasts the whole
 verification, where an extension can keep what it already ran so a target that
 two tasks share runs once. The host empties it before the pass and removes it
@@ -161,24 +164,24 @@ streams these files without copying bytes by default. Use an ignored output
 directory, such as .probata/runs/media, for ephemeral output. An existing
 tracked output file remains tracked. Probata never stages, uploads, downloads
 or deletes a recording. The graph exposes local availability separately from
-the verdict. No video requirement follows from a method's name.
+the verdict. No video requirement follows from a runner's name.
 
 ## Applying evidence
 
-Before the checks of each method, read the ledger again and, without `--all`,
+Before the checks of each runner, read the ledger again and, without `--all`,
 leave out those another run has passed since this one chose what to run. A
 retry marks any previous completed result incomplete before resolving. Recheck
 the spec snapshot and recompute linked files and fingerprints after execution.
 If a checked input changed, withhold credit. Keep one verdict per reported
 check in this clone, and write the state of a component to the ledger once every check of it passes. See [runtime](contracts/runtime.md) for fingerprints. A rule passes once
-all its automated methods pass. Whether their combined evidence proves it is an
-adequate review made on demand, refused before every method passes, printed and
-never recorded. The unit test might prove denial and the flow test the return
+all its tests pass and its judgments hold. Whether the tests together prove it is an
+adequate review made on demand, refused before every test passes, printed and
+never recorded. One test might prove denial and another the return
 path. Neither a tool exit code nor a claimed link can supply that verdict. The
 client chooses who reviews and when.
 
 Run `tools/protocol_test.sh /absolute/path/to/probata` for a standalone
-multi-method example, including invalid plans and two digest vectors. Use
+example with several runners, including invalid plans and two digest vectors. Use
 [the Bazel adapter](../extensions/bazel/README.md) for target-level evidence.
 
 ## Selection and inputs
@@ -199,16 +202,16 @@ In a trusted checkout export to a **new** file outside the files that count.
 probata validate --all --report /tmp/probata-ci.json
 ```
 
-The report is written for a completed set of configured method checks, even
+The report is written for a completed set of checks that have a runner, even
 if some tests fail or reviews are pending. A pending review still gives exit 1.
 Collect the report even on failure. Without --all the export may include
-current cached results. Missing links and methods without a runner still
+current cached results. Missing links and tests without a runner still
 block validation and have no report entry. The report never carries approvals.
 A retry interrupted before a complete result prevents a new complete export.
 
 ```json
 {"protocol":"probata.results/1","results":[
-  {"id":"cart/buy[unit]","fingerprint":"f1fa187d567b25d01113239c",
+  {"id":"cart/buy[make]","fingerprint":"f1fa187d567b25d01113239c",
    "passed":true,"artifacts":[{"path":"reports/receipt.txt",
    "digest":"blake3:6437b3ac38465133ffb63b75273a8db5"}]}
 ]}
@@ -230,7 +233,7 @@ inside the CI job to produce a bound report instead.
 
 ## Automatic delivery
 
-A plain `probata validate` publishes completed method results under
+A plain `probata validate` publishes completed results under
 `.probata/runs/results.json`, including failures and cases awaiting review.
 The location is ignored by Git. Read this file to collect a CI result or
 display a run in a client. The optional --report flag writes an additional
@@ -241,21 +244,15 @@ leaves no complete report. No upload, retention policy or media copy is implicit
 ## Installed capabilities
 
 ```toml
-# probata.toml
-[method.unit]
-uses = "bazel/test"
-
-[method.cli]
-uses = "bazel/test"
-
-[method.manual]
+probata install path/to/extensions/bazel
 ```
 
-A binding selects a package capability by name. See
+An installed extension runs the tests of every rule, or of those tagged with its name
+when there is more than one; nothing in `probata.toml` declares it. See
 extensions/bazel/extension.json for a complete descriptor. Before installation
 a marked test is unrun. Once installed, the host reads
-extensions/NAME/extension.json, checks the package name, version and protocol
-and requires the requested capability. Each capability supplies three executable
+extensions/NAME/extension.json and checks the package name, version and protocol.
+An extension offers exactly one capability: one with several is refused. It supplies three executable
 paths relative to its package, invoked from the project root without a shell.
 A single executable can implement all three. No executable runs during discovery.
 Do not install or run untrusted extensions.
@@ -268,23 +265,19 @@ files and current fingerprints remains with the host. A package's version,
 descriptor and commands are part of the fingerprint. Discovery uses a conservative
 scope of tracked project files outside .probata/ and excludes the spec files
 (`.feature` and their TOML and Markdown companions), whose rule meanings are tracked separately. The optional selectors in the
-descriptor name build inputs that also reopen the checks of the method. A descriptor and
-each capability may carry a `description`, which `probata extensions` shows.
+descriptor name build inputs that also reopen its checks. A descriptor and
+its capability may carry a `description`, which `probata extensions` shows.
 
-A `runner` for a method that uses a capability gives that capability its
-settings; it must name the capability's run command (`P119` otherwise):
+A `[runner.<extension>]` table gives an installed extension its
+settings. It needs no `path`; one it gives must be the extension's run command (`P119` otherwise):
 
 ```toml
 # probata.toml
-[method.unit]
-uses = "bazel/test"
-
-[runner.unit]
-path = "extensions/bazel/probata-bazel"
+[runner.bazel]
 timeout = "20min"
 ```
 
-A `runner` for a method without `uses` names any executable that speaks the
+A `[runner.<name>]` with the name of no extension names, with its `path`, any executable that speaks the
 same protocol and answers `run` with its results directly, with no evidence
 operation.
 
@@ -292,7 +285,6 @@ operation.
 capability's commands and limits) and copies the folder to `extensions/<name>`, leaving out the files that carry spec marks (the package's own tests) unless they are commands;
 it refuses to replace an installed one without `--replace` and runs none of its
 commands. It checks the copy, staged beside its place, before swapping it in, so
-a link it refuses or a hidden command it leaves out installs nothing. `probata extensions` lists what is installed, each capability's
-`uses` name, what it says it does and the methods that use it.
+a link it refuses or a hidden command it leaves out installs nothing. `probata extensions` lists what is installed, what each
+says it does and the rules it runs.
 
-<!-- implements: repository -->

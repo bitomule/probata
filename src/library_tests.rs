@@ -14,7 +14,7 @@ const ORDERS: &str = "Feature: Orders\n";
 /// A machine with a state nobody reaches: W104 on purpose.
 const ORDERS_MACHINE: &str = "[machine.Order]\nverify = [\"unit\"]\nstates = [\"placed*\", \"paid\", \"lost\"]\ntransitions = [{ event = \"pay\", from = \"placed\", to = \"paid\" }]\n";
 
-const METHODS: &str = "[method.unit]\n\n[method.manual]\n\n[runner.unit]\npath = \"tools/marker.sh\"\n";
+const METHODS: &str = "[runner.unit]\npath = \"tools/marker.sh\"\n";
 
 const MARKER: &str = "#!/bin/sh\ntouch \"$(dirname \"$0\")/../ran\"\n";
 
@@ -55,7 +55,7 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
+// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files
 #[test]
 fn a_folder_a_commit_and_proposed_files_read_the_same() {
     let root = project("three-sources");
@@ -83,7 +83,7 @@ fn a_folder_a_commit_and_proposed_files_read_the_same() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/a-proposal-reads-only-what-the-folder-would [unit]
+// spec: library/programs-can-use-probata-as-a-library/a-proposal-reads-only-what-the-folder-would
 #[test]
 fn a_proposal_reads_what_the_folder_reads_once_written() {
     let root = project("proposal-scope");
@@ -123,7 +123,7 @@ fn a_proposal_reads_what_the_folder_reads_once_written() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/reading-runs-and-writes-nothing [unit]
+// spec: library/programs-can-use-probata-as-a-library/reading-runs-and-writes-nothing
 #[test]
 fn reading_runs_nothing_and_writes_nothing() {
     let root = project("read-only");
@@ -164,15 +164,15 @@ fn with_runner(root: &Path) -> Workspace {
     read(&Source::Folder, &[root.join("specs")], root).unwrap()
 }
 
-// spec: library/programs-can-use-probata-as-a-library/run-the-checks-of-one-component [unit]
+// spec: library/programs-can-use-probata-as-a-library/run-the-checks-of-one-component
 #[test]
 fn running_one_component_runs_only_its_checks() {
     let root = repo("one-component", &[
-        ("specs/probata.toml", "[method.unit]\n\n[runner.unit]\npath = \"tools/runner.py\"\ninputs = [\"state.txt\"]\n"),
+        ("specs/probata.toml", "[runner.unit]\npath = \"tools/runner.py\"\ninputs = [\"state.txt\"]\n"),
         ("specs/billing.feature", "Feature: Billing\n\n  @unit\n  Scenario: Refund\n    When a buyer asks\n    Then it is paid\n"),
         ("specs/shipping.feature", "Feature: Shipping\n\n  @unit\n  Scenario: Label\n    When a parcel leaves\n    Then its label carries the address\n"),
-        ("src/refund_test.rs", concat!("// ", "spec: billing/refund [unit]\n")),
-        ("src/label_test.rs", concat!("// ", "spec: shipping/label [unit]\n")),
+        ("src/refund_test.rs", concat!("// ", "spec: billing/refund\n")),
+        ("src/label_test.rs", concat!("// ", "spec: shipping/label\n")),
         ("state.txt", "ok\n"),
         ("tools/runner.py", RUNNER),
     ]);
@@ -198,7 +198,7 @@ fn running_one_component_runs_only_its_checks() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-const SHOP_METHODS: &str = "[method.unit]\n\n[method.lint]\n\n[method.manual]\n\n[method.look]\njudged = \"capture\"\nby = \"person\"\n\n[runner.unit]\npath = \"tools/runner.py\"\ninputs = [\"state.txt\"]\n";
+const SHOP_METHODS: &str = "[runner.lint]\n\n[judge.capture]\nby = \"person\"\n\n[runner.unit]\npath = \"tools/runner.py\"\ninputs = [\"state.txt\"]\n";
 
 const SHOP: &str = "Feature: Shop
 
@@ -227,13 +227,13 @@ const SHOP: &str = "Feature: Shop
     When a parcel is packed
     Then it looks tidy
 
-  @look
+  @capture
   Scenario: Badge
     Evidence: shots/badge*.png
     When an order ships
     Then the badge says shipped
 
-  @look
+  @capture
   Scenario: Banner
     Evidence: shots/banner*.png
     When a sale starts
@@ -255,11 +255,11 @@ fn shop(name: &str) -> (PathBuf, Workspace) {
         ("specs/probata.toml", SHOP_METHODS),
         ("specs/shop.feature", SHOP),
         ("specs/shop.toml", SHOP_MACHINE),
-        ("src/charge_test.rs", concat!("// ", "spec: shop/charge [unit]\n")),
-        ("src/receipt_test.rs", concat!("// ", "spec: shop/receipt [unit]\n")),
-        ("src/wording_test.rs", concat!("// ", "spec: shop/wording [lint]\n")),
-        ("src/label_test.rs", concat!("// ", "spec: shop/parcels-arrive/label [unit]\n")),
-        ("src/pay_test.rs", concat!("// ", "spec: shop/Order/pay [unit]\n")),
+        ("src/charge_test.rs", concat!("// ", "spec: shop/charge\n")),
+        ("src/receipt_test.rs", concat!("// ", "spec: shop/receipt\n")),
+        ("src/wording_test.rs", concat!("// ", "spec: shop/wording\n")),
+        ("src/label_test.rs", concat!("// ", "spec: shop/parcels-arrive/label\n")),
+        ("src/pay_test.rs", concat!("// ", "spec: shop/Order/pay\n")),
         ("shots/badge.png", "shipped"),
         ("state.txt", "ok\n"),
         ("tools/runner.py", RUNNER),
@@ -269,7 +269,7 @@ fn shop(name: &str) -> (PathBuf, Workspace) {
     assert!(ran.iter().all(|r| r.passed), "{ran:?}");
     ws.judge(&root, &by_hand("shop/badge", "judgment")).unwrap();
     ws.judge(&root, &by_hand("shop/parcels-arrive", "composition")).unwrap();
-    std::fs::write(root.join("src/receipt_test.rs"), concat!("// ", "spec: shop/receipt [unit]\n// edited\n")).unwrap();
+    std::fs::write(root.join("src/receipt_test.rs"), concat!("// ", "spec: shop/receipt\n// edited\n")).unwrap();
     (root, ws)
 }
 
@@ -281,7 +281,7 @@ fn by_hand(reference: &str, kind: &str) -> crate::verify::JudgeArgs {
         verdict: "met".into(),
         reasoning: "read it".into(),
         nearest_wrong: Some("a parcel without an address".into()),
-        method: look.then(|| "look".into()),
+        method: look.then(|| "capture".into()),
         by: look.then(|| "person".into()),
         on: None,
         model: None,
@@ -297,7 +297,7 @@ fn ledger_key(check: &crate::verify::Check) -> String {
     }
 }
 
-// spec: library/programs-can-use-probata-as-a-library/list-every-check-with-its-fingerprint [unit]
+// spec: library/programs-can-use-probata-as-a-library/list-every-check-with-its-fingerprint
 #[test]
 fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
     let (root, ws) = shop("every-check");
@@ -313,14 +313,14 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
         ("shop/refund", Some("unit"), "untested", "missing", false),
         ("shop/wording", Some("lint"), "unrun", "missing", false),
         ("shop/packing", Some("manual"), "manual", "advice", false),
-        ("shop/badge", Some("look"), "judgment", "valid", true),
-        ("shop/banner", Some("look"), "judgment", "missing", false),
+        ("shop/badge", Some("capture"), "judgment", "valid", true),
+        ("shop/banner", Some("capture"), "judgment", "missing", false),
         ("shop/parcels-arrive", None, "composition", "valid", true),
         ("shop/parcels-arrive/label", Some("unit"), "test", "stale", true),
         ("shop/Order/pay", Some("unit"), "test", "stale", true),
     ]);
     for c in &checks {
-        assert_eq!(c.by.as_deref(), (c.method.as_deref() == Some("look")).then_some("person"), "{c:?}");
+        assert_eq!(c.by.as_deref(), (c.method.as_deref() == Some("capture")).then_some("person"), "{c:?}");
         assert_eq!(c.evidence, if c.subject == "shop/badge" { vec!["shots/badge.png"] } else { vec![] }, "{c:?}");
     }
     assert_eq!(checks[0].read, ["src/charge_test.rs:1"]);
@@ -332,7 +332,7 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
         ("method", "unit"), ("runner", "tools/runner.py"), ("runner-input", "state.txt"),
         ("test", "src/charge_test.rs"), ("test", "src/label_test.rs"), ("test", "src/pay_test.rs"), ("test", "src/receipt_test.rs"), ("test", "src/wording_test.rs"),
     ]);
-    assert_eq!(rests_on(5), [("criteria", "rule"), ("evidence", "shots/badge.png"), ("meaning", "rule"), ("method", "look")]);
+    assert_eq!(rests_on(5), [("criteria", "rule"), ("evidence", "shots/badge.png"), ("meaning", "rule"), ("method", "capture")]);
     assert_eq!(checks[1].changed, ["changed test src/receipt_test.rs"]);
 
     let ledger = crate::ledger::store::open(&root).unwrap();
@@ -354,7 +354,7 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/say-which-results-the-remote-holds [unit]
+// spec: library/programs-can-use-probata-as-a-library/say-which-results-the-remote-holds
 #[test]
 fn each_check_says_whether_the_remote_holds_its_result() {
     use crate::ledger::{self, store};
@@ -380,7 +380,7 @@ fn each_check_says_whether_the_remote_holds_its_result() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/every-operation-without-the-command-line [unit]
+// spec: library/programs-can-use-probata-as-a-library/every-operation-without-the-command-line
 #[test]
 fn every_operation_runs_from_the_library() {
     let root = project("operations");
@@ -407,7 +407,7 @@ fn every_operation_runs_from_the_library() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/every-operation-without-the-command-line [unit]
+// spec: library/programs-can-use-probata-as-a-library/every-operation-without-the-command-line
 #[test]
 fn a_verdict_is_not_recorded_over_specs_that_are_not_the_ones_on_disk() {
     let root = project("judge-old-specs");
@@ -438,7 +438,7 @@ fn a_verdict_is_not_recorded_over_specs_that_are_not_the_ones_on_disk() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/leaves-the-json-of-the-program-alone [unit]
+// spec: library/programs-can-use-probata-as-a-library/leaves-the-json-of-the-program-alone
 #[test]
 fn objects_of_a_program_keep_their_key_order() {
     let mut object = json!({"b": 1, "a": 2, "c": 3});
@@ -446,7 +446,7 @@ fn objects_of_a_program_keep_their_key_order() {
     assert_eq!(object.to_string(), r#"{"a":2,"c":3}"#);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
+// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files
 #[test]
 fn a_spec_that_is_not_utf8_is_p000() {
     let root = project("encoding");
@@ -467,7 +467,7 @@ fn crlf_project(name: &str, extra: &[(&str, &str)]) -> PathBuf {
     root
 }
 
-// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
+// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files
 #[test]
 fn the_three_sources_read_crlf_as_lf() {
     let root = crlf_project("crlf-sources", &[]);
@@ -482,7 +482,7 @@ fn the_three_sources_read_crlf_as_lf() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
+// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files
 #[test]
 fn a_spec_of_a_commit_that_is_not_utf8_is_p000_as_in_a_folder() {
     let root = repo("encoding-commit", &[("specs/ok.feature", "Feature: Ok\n")]);
@@ -501,7 +501,7 @@ fn a_spec_of_a_commit_that_is_not_utf8_is_p000_as_in_a_folder() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files [unit]
+// spec: library/programs-can-use-probata-as-a-library/read-from-a-folder-a-commit-or-proposed-files
 #[test]
 fn only_the_walk_of_a_folder_applies_ignore_files() {
     let root = repo("ignored-specs", &[
@@ -576,13 +576,13 @@ impl Drop for Worktrees {
     }
 }
 
-/// A rule that `lint` and `unit` check, in two worktrees.
+/// A component with a rule that `lint` checks and another that `unit` checks, in two worktrees.
 fn two_worktrees(name: &str) -> Worktrees {
     let root = repo(name, &[
         (".gitignore", ".probata/\n"),
-        ("specs/probata.toml", "[method.lint]\n\n[method.unit]\n\n[runner.lint]\npath = \"tools/runner.py\"\n\n[runner.unit]\npath = \"tools/runner.py\"\n"),
-        ("specs/billing.feature", "Feature: Billing\n\n  @lint @unit\n  Scenario: Refund\n    When a buyer asks\n    Then it is paid\n"),
-        ("src/refund_test.rs", concat!("// ", "spec: billing/refund [lint]\n// ", "spec: billing/refund [unit]\n")),
+        ("specs/probata.toml", "[runner.lint]\npath = \"tools/runner.py\"\n\n[runner.unit]\npath = \"tools/runner.py\"\n"),
+        ("specs/billing.feature", "Feature: Billing\n\n  @lint\n  Scenario: Receipt\n    When a buyer pays\n    Then a receipt is sent\n\n  @unit\n  Scenario: Refund\n    When a buyer asks\n    Then it is paid\n"),
+        ("src/refund_test.rs", concat!("// ", "spec: billing/receipt\n// ", "spec: billing/refund\n")),
         ("tools/runner.py", HELD_RUNNER),
     ]);
     let trees = Worktrees { fast: root.with_extension("other"), slow: root };
@@ -596,17 +596,19 @@ fn two_worktrees(name: &str) -> Worktrees {
     trees
 }
 
-/// Fails both checks of `billing/refund`, whatever was recorded of them.
+/// Fails both checks of `billing`, whatever was recorded of them.
 fn fail_both(root: &Path) {
     let ws = with_runner(root);
     let cx = crate::verify::context(&ws.model, root).unwrap();
     let billing = &ws.model.components["billing"];
-    crate::verify::evaluation(&cx, billing, "billing/refund").unwrap().unwrap().fail(&cx);
+    for rule in ["billing/receipt", "billing/refund"] {
+        crate::verify::evaluation(&cx, billing, rule).unwrap().unwrap().fail(&cx);
+    }
     cx.ledger().unwrap().save().unwrap();
     assert_eq!(unit_state(root), "unmet");
 }
 
-/// The state of `billing/refund [unit]`, as a new process reads it.
+/// The state of `billing/refund`, as a new process reads it.
 fn unit_state(root: &Path) -> &'static str {
     crate::ledger::store::close(root);
     let checks = with_runner(root).checks(root).unwrap();
@@ -631,7 +633,7 @@ fn overlap(slow: &Path, fast: &Path, request: &str) {
     });
 }
 
-// spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes [unit]
+// spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes
 #[test]
 fn a_pass_leaves_alone_what_another_passed_since_it_began() {
     let trees = two_worktrees("overlapping-passes");
@@ -640,7 +642,7 @@ fn a_pass_leaves_alone_what_another_passed_since_it_began() {
     assert!(!trees.slow.join(".probata/asked-unit").exists(), "a check already passed ran again");
 }
 
-// spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes [unit]
+// spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes
 #[test]
 fn a_pass_reads_the_ledger_again_before_it_retries_a_failure() {
     let trees = two_worktrees("overlapping-retry");
@@ -650,7 +652,7 @@ fn a_pass_reads_the_ledger_again_before_it_retries_a_failure() {
     assert_eq!(unit_state(&trees.slow), "valid", "the slow pass undid what the fast one passed");
 }
 
-// spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes [unit]
+// spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes
 #[test]
 fn a_check_started_over_and_cut_short_is_incomplete() {
     let trees = two_worktrees("recheck-cut-short");

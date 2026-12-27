@@ -1,3 +1,5 @@
+<!-- spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/explain-what-a-file-belongs-to -->
+
 # `probata context` and `probata.context/0`
 
 Status: **normative** for schema `probata.context/0`. The key words MUST, SHOULD and MAY are used as
@@ -85,7 +87,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
       "decisions": [],
       "depends_on": [],
       "reopens": [
-        { "kind": "run", "subject": "checkout/shipping-price/heavy-parcels[unit]", "rules": ["checkout/shipping-price/heavy-parcels"],
+        { "kind": "run", "subject": "checkout/shipping-price/heavy-parcels[bazel]", "rules": ["checkout/shipping-price/heavy-parcels"],
           "state": "not-verified", "because": ["src/checkout/shipping.rs"] }
       ],
       "conventions": [
@@ -147,11 +149,12 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 | Field | Type | Meaning |
 |---|---|---|
 | `ref`, `id`, `title` | string | `title` is the rule's title. |
-| `type` | string | How it is proven: the methods it requires joined with ` + ` (`unit + manual`), or `children` for a parent that lists none. |
+| `type` | string | How it is proven: what runs its tests and its judgments, joined with ` + ` (`bazel + manual`), or `children` for a parent that lists none. |
 | `properties` | object | Its properties as written, without `verify` and `examples`: `when` and `then`. |
 | `examples` | [string] | Example texts, if any. |
 | `rests_on` | [string] | As written. |
 | `proof.evidence` | [string] | The files that count and cite the rule, sorted. |
+| `documents` | [string] | The Markdown documents, or their sections (`docs/design.md#States > Closing`), whose `spec:` marks name the rule, sorted. They prove nothing; the judgments of the rule rest on them. |
 | `proof.by` | [string] \| null | What `status` weighed: test file names, `composition`, child rules. |
 | `state` | `"passed"` \| `"failed"` \| `"stale"` \| `"not-verified"` \| null | As `probata status` computes it. |
 | `why` | string \| null | Why it is not passed. |
@@ -169,7 +172,7 @@ from the rule it is about to implement, never from a file.
 | `ref`, `title` | string | The convention. |
 | `applies_to` | string | The ADR it applies to, `component/adr`. |
 | `properties` | object | Its properties as written, without `verify` and `examples`: its `when` and `then`, the text of the norm. |
-| `methods` | [string] | The methods that check it. |
+| `methods` | [string] | What checks it: the runner and the judgments. |
 | `state` | same values as `Rule.state` | In a `Rule`: the worst state of its checks on that rule. In a `Component`: the convention's state, as `status` gives it. |
 | `source` | {file, line} | |
 | `subjects` | [{ref, title, state}] | In a `Component` only: every rule it is checked on, in model order, with the worst state of its checks on that rule. Empty when no rule rests on its ADR: it cannot pass. |
@@ -178,8 +181,8 @@ from the rule it is about to implement, never from a file.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `kind` | `"run"` | A method check's pass. Earlier versions also gave `"adequate"`, for an adequate judgement, which is now made on demand and never recorded; integrators MUST ignore a kind they do not know. |
-| `subject` | string | The check (`component/rule[method]`, or `component/rule[method]@component/rule` for a convention's check on a rule). |
+| `kind` | `"run"` | A test's pass. Earlier versions also gave `"adequate"`, for an adequate judgement, which is now made on demand and never recorded; integrators MUST ignore a kind they do not know. |
+| `subject` | string | The check (`component/rule[runner]`, or `component/rule[runner]@component/rule` for a convention's check on a rule). |
 | `rules` | [string] | The rules it proves: for a convention's check, the convention and the rule it is on. A change to that rule's tests or code reopens the check in the convention's component. |
 | `state` | same values as `Rule.state` | Its state now, before the change. |
 | `because` | [string] | Which given files its fingerprint hashes, sorted. |
@@ -197,19 +200,19 @@ Integrators SHOULD check `schema` and MUST ignore unknown fields.
 ```text
 checkout
   Heavy parcels
-    unit · shipping_test.rs · not verified — shipping_test.rs has not passed yet
+    bazel · shipping_test.rs · not verified — shipping_test.rs has not passed yet
     when: the parcel weighs more than 30 kg
     then: shipping costs 12 €
   if you change src/checkout/shipping.rs:
-    "Heavy parcels" [unit] would run again (not verified today)
+    "Heavy parcels" [bazel] would run again (not verified today)
 ```
 
-Per component: the rule titles first, each with `methods · evidence · state` on one line and its key
-properties below, and one `follows "<convention>" (<ref>, <methods>): <then> · <state>` line per
+Per component: the rule titles first, each with `type · evidence · state` on one line and its key
+properties below, a `cited in <documents>` line when some document cites it, and one `follows "<convention>" (<ref>, <methods>): <then> · <state>` line per
 convention that applies to it; then one `convention "<title>" applies to <adr>: <subject> (<state>), …`
 line per convention it owns; then `depends on <component>: <rule titles>`, `rests on <decision> (<status>):
 <title>`, and one `if you change <files>:` block per set of causes. In it, one line per reopen:
-`<rule> [<method>] would run again`, each with where the
+`<rule> [<runner>] would run again`, each with where the
 item stands before the change: `passes today`, `fails today`, `stale already` or `not verified today`
 (the reopen's `state`; the JSON is unchanged). Then one line per uncovered file.
 The text is for reading; its layout is not part of the protocol. Parse the JSON.
@@ -227,5 +230,3 @@ The text is for reading; its layout is not part of the protocol. Parse the JSON.
   (`probata judge`).
 
 The command never runs tests or writes the ledger.
-
-<!-- implements: repository -->

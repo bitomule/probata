@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every command explains itself and does nothing else when asked for help.
 set -euo pipefail
-# spec: runtime/automation-can-distinguish-command-results-from-diagnostics/help-runs-nothing [cli]
+# spec: runtime/automation-can-distinguish-command-results-from-diagnostics/help-runs-nothing
 probata="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 unset BUILD_WORKING_DIRECTORY GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 work="$(mktemp -d)"
@@ -13,7 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-COMMANDS = ["check", "view", "graph", "coverage", "validate", "rename", "judge",
+COMMANDS = ["check", "view", "graph", "coverage", "validate", "rename", "migrate", "judge",
             "status", "context", "extensions", "install", "init", "lsp", "version"]
 
 

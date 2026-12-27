@@ -217,12 +217,11 @@ pub fn component_meaning(c: &Component) -> Fields {
     m
 }
 
-/// An event's meaning: its transitions (sources, target, guard) and the methods that verify it.
+/// An event's meaning: its transitions (sources, target, guard). What runs its tests is no part of it.
 pub fn event_meaning(m: &Machine, event: &str) -> Fields {
     let ts: Vec<Value> = m.transitions.iter().filter(|t| t.event == event).map(|t| json!({ "from": t.from, "to": t.to, "guard": t.guard })).collect();
     let mut f = Fields::new();
     f.insert("transitions".into(), json!(ts));
-    f.insert("verify".into(), json!(m.verify));
     f
 }
 
@@ -614,7 +613,7 @@ pub(crate) fn summarize(base: &Baseline, after: &Model, cx: Option<&Context>) ->
     let pairs = rule_pairs(before, after);
     let decisions_changed: BTreeSet<String> =
         union(decision_refs(after), decision_refs(before)).into_iter().filter(|d| decision_mark(before, after, &pairs, d).0 != "unchanged").collect();
-    let settings = |model: &Model, method: &str| model.runners.get(method).map(|d| (d.path.clone(), crate::rules::props_json(&d.settings)));
+    let settings = |model: &Model, name: &str| model.declared.get(name).map(|d| (d.path.clone(), crate::rules::props_json(&d.settings)));
     for (new, (old, how)) in &pairs.of_new {
         if *how == "moved" {
             reopened.extend([component_of(new), component_of(old)]);
@@ -701,7 +700,7 @@ mod tests {
         assert_eq!(split_batch(out).unwrap(), [b"he\nlo".to_vec(), vec![], b"ok".to_vec()]);
     }
 
-    const PROJECT: &str = "[method.unit]\n";
+    const PROJECT: &str = "[runner.unit]\n";
 
     fn models(files: &[(&str, &str)]) -> Model {
         let sources: Vec<(String, String)> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
@@ -766,12 +765,24 @@ mod tests {
         assert_eq!(rule_mark(&base, &head, &rule_pairs(&base, &head), "x/new-one").0, "new");
         let (change, was) = rule_mark(&base, &head, &rule_pairs(&base, &head), "x/pay");
         assert_eq!(change, "changed");
-        assert_eq!(was.unwrap(), json!({ "properties": { "when": "the buyer pays", "then": "hold the payment", "verify": ["unit"] } }));
+        assert_eq!(was.unwrap(), json!({ "properties": { "when": "the buyer pays", "then": "hold the payment" } }));
+    }
+
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/compare-rules-and-decisions
+    #[test]
+    fn what_runs_the_tests_is_no_change_of_a_rule_or_an_event() {
+        let files = [("x.feature", "Feature: X\n\n  Scenario: Pay\n    When the buyer pays\n    Then hold the payment\n"), ("x.toml", "[machine.Order]\nstates = [\"open*\", \"paid!\"]\ntransitions = [{ event = \"pay\", from = \"open\", to = \"paid\" }]\n")];
+        let sources: Vec<(String, String)> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
+        let base = Baseline::from_read("HEAD", &sources, &[]);
+        let head = models(&[files[0], files[1], ("probata.toml", PROJECT)]);
+        assert_eq!(head.components["x"].machines[0].runner.as_deref(), Some("unit"));
+        assert_eq!(event_mark(&base.model, &head, "x", "Order", "pay").0, "unchanged");
+        assert_eq!(rule_mark(&base.model, &head, &rule_pairs(&base.model, &head), "x/pay").0, "unchanged");
     }
 
     const NESTED: &str = "@unit\nFeature: X\n\n  Scenario: Pay\n    When the buyer pays\n    Then hold the payment\n\n  Rule: Parent\n    Scenario: Leaf\n      When input\n      Then output\n";
 
-    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-move-and-a-rename-from-a-change [unit]
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-move-and-a-rename-from-a-change
     #[test]
     fn a_new_title_is_a_rename_and_a_new_place_is_a_move() {
         let base = model(NESTED);
@@ -814,7 +825,7 @@ mod tests {
         format!("  @decision:{decision}\n  Scenario: Pay\n    When the buyer pays\n    Then hold the payment\n")
     }
 
-    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one
     #[test]
     fn a_decision_in_another_component_is_a_move_and_so_are_the_rules_that_move_with_it() {
         let before = two(&pay("keep"), "", &[("x", "keep", KEEP)]);
@@ -836,7 +847,7 @@ mod tests {
         assert_eq!(listed(&graph["decisions"]), [(json!("y/keep"), json!("moved"))]);
     }
 
-    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one
     #[test]
     fn a_rule_that_moves_away_from_its_decision_or_names_it_by_its_component_still_moved() {
         let before = two(&pay("keep"), "", &[("x", "keep", KEEP)]);
@@ -857,7 +868,7 @@ mod tests {
         assert_eq!((change, &was.unwrap()["rests_on"]), ("changed", &json!(["x/keep"])));
     }
 
-    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one
     #[test]
     fn a_decision_whose_content_changes_or_that_is_copied_is_not_a_move() {
         let before = two(&pay("keep"), "", &[("x", "keep", KEEP)]);
@@ -870,7 +881,7 @@ mod tests {
         assert_eq!(decision_mark(&before, &copied, &rule_pairs(&before, &copied), "y/keep").0, "new");
     }
 
-    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one
     #[test]
     fn a_decision_and_the_one_it_replaces_move_together() {
         let rest = pay("later");
@@ -886,7 +897,7 @@ mod tests {
         assert_eq!(decision_mark(&alone, &superseded, &rule_pairs(&alone, &superseded), "y/keep").0, "new", "it is now superseded");
     }
 
-    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one
     #[test]
     fn a_move_reopens_the_composition_of_the_parent_it_left_and_of_the_one_it_joined() {
         let parent = |name: &str, scenarios: &str| format!("  Rule: {name}\n    Scenario: Leaf\n      When l\n      Then m\n\n{scenarios}");
@@ -912,7 +923,7 @@ mod tests {
         assert_eq!(s["reopens"], json!({ "tests": [], "judgements": [] }));
     }
 
-    // spec: discovery/inherit-implementation-inputs [unit]
+    // spec: discovery/inherit-implementation-inputs
     #[test]
     fn a_changed_child_or_parent_reopens_the_composition_and_nothing_else_is_judged_again() {
         let root = crate::verify::tests::repo("summary-composition", &[("specs/probata.toml", PROJECT), ("specs/x.feature", NESTED)]);

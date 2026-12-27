@@ -1,11 +1,7 @@
-[method.unit]
-uses = "bazel/test"
+# Two things run tests here, so each rule or feature names one in a tag.
+[runner.bazel]
 
-[method.manual]
-
-# The shop's conventions: a rule that says `Applies to: <decision>` is checked by this method on
+# The shop's conventions: a rule that says `Applies to: <decision>` is checked by this runner on
 # every rule that rests on that decision.
-[method.lint]
-
 [runner.lint]
 path = "tools/fake-clock"

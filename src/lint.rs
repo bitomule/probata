@@ -73,14 +73,14 @@ mod tests {
         m
     }
 
-    const SPEC: &str = "[method.unit]\n\n[runner.unit]\npath = \"tools/unit.sh\"\n";
+    const SPEC: &str = "[runner.unit]\npath = \"tools/unit.sh\"\n";
 
-    // spec: library/check-warns-about-validations-that-rest-on-too-much/two-methods-that-run-the-same [unit]
+    // spec: library/check-warns-about-validations-that-rest-on-too-much/two-runners-that-run-the-same
     #[test]
     fn two_methods_that_run_the_same_are_reported_once() {
-        let two = "[method.unit]\n[method.again]\n[method.other]\n\n[runner.unit]\npath = \"tools/unit.sh\"\ntarget = \"//a\"\n\n[runner.again]\npath = \"tools/unit.sh\"\ntarget = \"//a\"\n\n[runner.other]\npath = \"tools/unit.sh\"\ntarget = \"//b\"\n";
+        let two = "[runner.unit]\npath = \"tools/unit.sh\"\ntarget = \"//a\"\n\n[runner.again]\npath = \"tools/unit.sh\"\ntarget = \"//a\"\n\n[runner.other]\npath = \"tools/unit.sh\"\ntarget = \"//b\"\n";
         let ws = check(&model(two));
-        let by_marks = format!("{SPEC}\n[method.again]\n\n[runner.again]\npath = \"tools/unit.sh\"\n");
+        let by_marks = format!("{SPEC}\n[runner.again]\npath = \"tools/unit.sh\"\n");
         assert!(check(&model(&by_marks)).is_empty(), "methods with no settings run what is marked with each");
         assert_eq!(ws.iter().map(|d| d.code).collect::<Vec<_>>(), ["W113"], "{ws:?}");
         assert!(ws[0].message.contains("methods `again` and `unit` run `tools/unit.sh`") || ws[0].message.contains("methods `unit` and `again`"), "{}", ws[0].message);
@@ -96,7 +96,7 @@ mod tests {
         found
     }
 
-    // spec: library/check-asks-for-marks-by-section-in-a-large-markdown-document/a-large-document-bound-whole [unit]
+    // spec: library/check-asks-for-marks-by-section-in-a-large-markdown-document/a-large-document-bound-whole
     #[test]
     fn a_large_document_bound_whole_is_reported() {
         assert_eq!(document(600, 0, 3), ["W118@1:docs/design.md"]);

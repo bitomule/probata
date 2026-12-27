@@ -11,8 +11,8 @@ For the exact rules of each file, every diagnostic and the JSON shapes, see the
 ## What Probata is
 
 Probata is a spec engine. A spec says what a part of your system does, as a list of **rules**,
-written as Gherkin scenarios. Each rule says when it applies, what must then happen and which
-**methods** prove it, so that whoever changes the code later knows what the behaviour protects.
+written as Gherkin scenarios. Each rule says when it applies, what must then happen and, when tests
+are not what proves it, what does, so that whoever changes the code later knows what the behaviour protects.
 
 Four ideas shape everything else:
 
@@ -60,8 +60,8 @@ otherwise the whole project):
 
 | File | Holds |
 |---|---|
-| `<name>.feature` | One component, as Gherkin: its rules, with the methods that prove them. |
-| `probata.toml` | The project's methods and runners. |
+| `<name>.feature` | One component, as Gherkin: its rules, with a tag where tests are not what proves them. |
+| `probata.toml` | The settings of what runs the tests and of the judgments. It may be empty. |
 | `<name>.toml`, beside `<name>.feature` | What Gherkin has no place for: the component's dependencies, exempt files, terms, boundaries and state machines. |
 | `adr/<id>.md` | One architecture decision record. |
 
@@ -75,17 +75,12 @@ A component is a `Feature`. Its ID is the slug of its title. Create `specs/check
 ```gherkin
 Feature: Checkout
 
-  @unit
   Scenario: Refund window
     When the buyer asks for a refund within 48 hours of delivery
     Then the refund is granted
 ```
 
-and, next to it, `specs/probata.toml`, which declares the method the tag names:
-
-```toml
-[method.unit]
-```
+and, next to it, an empty `specs/probata.toml`, which marks the folder as a project's specs.
 
 A few things to notice:
 
@@ -94,11 +89,9 @@ A few things to notice:
 - A `Scenario` is a rule. It has no ID of its own: its title is the rule, and its ID is the title's
   slug, here `refund-window`. Its full reference is `checkout/refund-window`.
 - The `When` step is the rule's `when`, the `Then` step its `then`.
-- A tag that names a declared method is a method that proves the rule: `@unit` is the rule's
-  `verify`. A scenario with no method tag is an error (`P113`). Other tags, such as `@wip`, are not
-  Probata's.
-- `[method.unit]` declares a way of proving rules. It needs no executable yet: a project can write
-  its rules first and say how to run them later.
+- A scenario with no tag is proved by tests, which the installed extension runs. Nothing has to be
+  installed yet: a project can write its rules first and say how to run them later. Tags such as
+  `@wip` are not Probata's.
 - `#` starts a comment in Gherkin and in TOML. Comments are not part of the model.
 
 A component can be split across several files: every feature with the same title adds to the same
@@ -117,7 +110,7 @@ The rule is the unit of a spec. A scenario holds:
 |---|---|
 | `When` steps | The condition: the event, state or situation the rule covers. |
 | `Then` steps | What must happen. |
-| tags | The methods that prove it, as `@unit` or `@unit @flow`. All of them are required. |
+| tags | Optional. What proves it when tests alone do not: `@agent`, `@person`, `@capture`, `@video` or `@manual`; and, with several extensions, the one that runs its tests, as `@bazel`. |
 | `Given` steps | Optional. What is already true. |
 | `Rests on:` | Optional. The decisions behind the rule (see [Decisions](#decisions)). |
 
@@ -126,12 +119,10 @@ A shop's basket, with one rule per behaviour (`specs/basket.feature`):
 ```gherkin
 Feature: Basket
 
-  @unit
   Scenario: Reserve on add
     When the buyer adds an item to the basket
     Then one unit of the item's stock is held for 30 minutes, so two buyers do not both pay for the last unit
 
-  @unit
   Scenario: Release when expired
     When a hold is older than 30 minutes
     Then the unit goes back on sale
@@ -142,9 +133,9 @@ Feature: Basket
     Then the basket shows how many units are left next to it
 ```
 
-`manual` is a method a person checks: declare it with `[method.manual]` in `probata.toml`. Probata
-shows a reminder and never records a pass for it. Any other method is automated: a test cites the
-rule with its method, and a runner runs it (see [Methods and runners](#methods-and-runners)).
+`@manual` is for what a person checks by hand: Probata shows a reminder and never records a pass for
+it. The other two rules are proved by tests: a test cites the rule, and the installed extension runs it
+(see [What runs the tests](#what-runs-the-tests)).
 
 A lesson learned is also a rule: write what the system does now, and put the incident in the
 decision it rests on. A property that always holds is a rule too, so a property-based test can cite
@@ -156,7 +147,6 @@ separate "journey" or "flow" construct.
 `Given` steps say what is already true, in order. A data table after a step belongs to that step:
 
 ```gherkin
-  @unit
   Scenario: Total of a basket
     Given a basket with
       | item  | price |
@@ -170,7 +160,6 @@ A `Scenario Outline` with an `Examples` table is one rule that holds several cas
 rule's `examples`:
 
 ```gherkin
-  @unit
   Scenario Outline: Parcel price by weight
     Given a parcel of <kg> kg
     When the parcel is priced
@@ -193,7 +182,7 @@ A `Rule:` groups related behaviours under a heading, and the scenarios under it 
 The shop's shipping price (`specs/checkout.feature`):
 
 ```gherkin
-  @unit
+  @bazel
   Rule: Shipping price
     When: a basket is checked out
     Then: shipping is charged by the parcel's weight and the basket's total
@@ -254,7 +243,7 @@ that component, its scenarios are the rules under it, and its description may ca
 `Then:` of the parent:
 
 ```gherkin
-@spec:checkout.receipt @unit
+@spec:checkout.receipt @bazel
 Feature: Receipt
   When: an order is paid
   Then: a receipt is shown
@@ -274,7 +263,7 @@ Here `[[Order/deliver]]` names the `deliver` event of the shop's `Order` machine
 [State machines](#state-machines)):
 
 ```gherkin
-  @unit
+  @bazel
   Scenario: Refund window
     When the buyer asks for a refund within 48 hours of delivery
     Then the refund is granted, because after [[Order/deliver]] the payment is still on its way to the seller
@@ -341,13 +330,12 @@ whom: the top of a component's TOML file tells you what else to read.
 
 ## State machines
 
-A machine lists the methods that prove it, its states and its transitions. It is a
+A machine lists its states and its transitions. It is a
 `[machine.<Name>]` table in the component's TOML file. A parcel tracker
 (`specs/parcel-tracking/parcel-tracking.toml`):
 
 ```toml
 [machine.Delivery]
-verify = ["unit"]
 states = ["registered*", "in-transit", "out-for-delivery", "delivered!", "returned!", "lost!"]
 transitions = [
   { event = "pick-up", from = "registered", to = "in-transit" },
@@ -359,8 +347,8 @@ transitions = [
 ]
 ```
 
-- `verify` says which methods prove the machine. Every event is a check of each of them, as a rule
-  is.
+- Every event is a check that tests prove, as a rule is. With several extensions, `verify = ["bazel"]`
+  says which one runs them, since a machine has no tags.
 - `*` marks an initial state (at least one is required) and `!` a final one (no transitions may
   leave it). A state can be both: `"empty*!"` is a machine that may start already done.
 - A transition is `{ event, from, to }`. Several sources are a list in `from`.
@@ -377,7 +365,7 @@ The shop's `checkout` component has a smaller one, the life of an order, in `spe
 exempt = ["BUILD.bazel"]
 
 [machine.Order]
-verify = ["unit"]
+verify = ["bazel"]
 states = ["placed*", "paid", "shipped", "delivered!", "cancelled!"]
 transitions = [
   { event = "pay", from = "placed", to = "paid" },
@@ -387,13 +375,13 @@ transitions = [
 ]
 ```
 
-A test cites a transition by its event, `component/Machine/event`, with the method it exercises.
-An event is a unit of verification of its own, like a rule: it needs a test that cites it for each
-method, and a validator judges whether those tests really check it. The shop's order test cites
+A test cites a transition by its event, `component/Machine/event`.
+An event is a unit of verification of its own, like a rule: it needs a test that cites it, and a
+validator judges whether those tests really check it. The shop's order test cites
 one:
 
 ```rust
-// spec: checkout/Order/pay [unit]
+// spec: checkout/Order/pay
 #[test]
 fn paying_moves_a_placed_order_to_paid() {
     assert_eq!(Order::placed().pay().state(), "paid");
@@ -432,8 +420,8 @@ its title and its first step:
 ```
 
 When several rules rest on the same decision, tag the `Feature` or the `Rule` with
-`@decision:hold-payments` instead: a decision tag is inherited by the scenarios below it, like a
-method tag.
+`@decision:hold-payments` instead: a decision tag is inherited by the scenarios below it, like
+every tag.
 
 - `title` (in the front matter) is one line and the body is free text, Markdown if you like. Neither
   is searched for `[[…]]`. When several features share one `adr/` folder, the front matter also
@@ -468,20 +456,20 @@ component that depends on this one. Nothing names a file: the subjects come from
 the files a check reads come from the marks, the tests that cite each subject (`spec:`) and its
 code (`implements:`).
 
-Each automated method of the convention is one check per subject, named
+The convention is one check per subject, named
 `checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/refund-window`. The shop's `lint`
-method has a small runner, `tools/fake-clock`, that receives each subject with the lines of its
+is a small runner of its own, `tools/fake-clock`, that receives each subject with the lines of its
 test marks and its code, and fails the subject whose tests call `SystemTime::now()`. A test that
 breaks the convention fails the check on its rule, and only that one; the rule keeps its own state.
 A convention whose decision no rule rests on is a warning (`W117`) and cannot pass: it has nothing
 to check. See [boundaries](boundaries.md#conventions) for how to write one.
 
 Some conventions no script can check: whether a test proves the rule through the screen a buyer
-sees, whether it names the amounts it compares. Give such a convention a judgment method of an
-agent (`judged = "agent"` in `probata.toml`) and the criteria the judge checks:
+sees, whether it names the amounts it compares. Tag such a convention
+`@agent` and give it the criteria the judge checks:
 
 ```gherkin
-  @review
+  @agent
   Rule: Tests of a held payment say when the money moves
     Applies to: hold-payments
     Criteria: each test names the moment the payment is held and the moment it is released
@@ -489,71 +477,82 @@ agent (`judged = "agent"` in `probata.toml`) and the criteria the judge checks:
     Then: it says when the money is held and when it reaches the seller
 ```
 
-The method is one judgment per subject. `probata validate` lists each as a `judgment` item on its
+It is one judgment per subject. `probata validate` lists each as a `judgment` item on its
 rule, with what the judge reads: the convention, the criteria, the subject, each test that cites
 it and its code. The validator records one verdict per subject:
 
 ```sh
 probata judge checkout/tests-of-a-held-payment-say-when-the-money-moves met \
-  --method review --by agent --on checkout/refund-window \
+  --method agent --by agent --on checkout/refund-window \
   --reasoning "both refund tests name the hold and the release"
 ```
 
 The verdict rests on that subject's tests and code: changing them reopens the judgment on that
 subject alone. A subject with no test and no code cannot be judged until it has one.
 
-## Methods and runners
+## What runs the tests
 
-A method says how a rule is proven, by name. `specs/probata.toml` declares the shop's methods; the
-first is backed by an installed package:
+An **extension** does: `probata install extensions/bazel` puts the Bazel one in the project's
+`extensions/bazel` folder, and from then on it finds the Bazel targets of each test file and runs
+them. With one installed there is nothing else to say. Its settings, when it needs any, go in
+`specs/probata.toml`, in a table with its name:
 
 ```toml
-[method.unit]
-uses = "bazel/test"
-
-[method.manual]
+[runner.bazel]
+timeout = "10min"
 ```
 
-`uses = "bazel/test"` binds `unit` to the Bazel package of the project's `extensions/bazel` folder
-(`probata install extensions/bazel` puts it there): it finds each test file's Bazel targets and runs
-them. Another method can run any executable of the project, with a `runner`:
+An executable of the project can run tests too. It is a `[runner.<name>]` with its `path`, and counts
+as one more extension:
 
 ```toml
 [runner.e2e]
 path = "tools/e2e.sh"
-timeout = "10min"
 ```
+
+With more than one, each rule says which runs its tests with a tag, `@bazel` or `@e2e`. Put it once on
+the `Feature` and its rules inherit it. A rule that names none, or two, is an error (`P119`): when
+two kinds of tests prove a behaviour, write two rules. The shop has two, `bazel` and its own `lint`,
+so its rules carry a tag.
 
 A runner speaks the [method protocol](method-protocol.md). Every key besides `path` is a setting:
 `inputs` lists files whose changes re-open the checks, and `timeout` limits a run (`"90s"`,
 `"10min"`, `"2h"`). A runner is trusted code and runs with your permissions: only run `validate` in
 a checkout you trust, or `validate --list`, which runs nothing.
 
-Methods are global: they are declared only in `probata.toml`, once, and every feature may tag with
-them.
-
 ## Linking code and tests with `spec:` marks
 
-A test says which rule it proves, and with which method, with a comment that starts with `spec:`,
+A test says which rule it proves with a comment that starts with `spec:`,
 in whatever comment syntax the file uses:
 
 ```rust
-// spec: checkout/shipping-price/heavy-parcels [unit]
+// spec: checkout/shipping-price/heavy-parcels
 #[test]
 fn heavy_parcel_costs_twelve() {
     assert_eq!(shipping_price(31.0, 10.0), 12.0);
 }
 ```
 
-A mark names a rule (`component/rule`) or a transition (`component/Machine/event`), followed by the
-bracketed method it exercises. It must come right after the comment opener (`//`, `//!`, `///`, `#`,
-`--`, `/*`, `*`, `<!--` or `;`): `// spec: a/b [unit]` is a mark, `// TODO spec: a/b` is not, and
-neither is `spec:` inside a string or after a `#!` shebang. A mark proves a rule only for the
-methods it names: a rule that requires `unit` and `flow` needs a mark for each. A mark that names
+A mark names a rule (`component/rule`) or a transition (`component/Machine/event`). It must come right after the comment opener (`//`, `//!`, `///`, `#`,
+`--`, `/*`, `*`, `<!--` or `;`): `// spec: a/b` is a mark, `// TODO spec: a/b` is not, and
+neither is `spec:` inside a string or after a `#!` shebang. The rule says what runs its
+tests, so the mark never does: `spec: a/b [unit]`, the form before 0.11, is error `C015`. A mark that names
 something that does not exist is reported by `coverage` (the shop's `tests/shipping_test.rs` cites
 `checkout/shipping-price/fre-over-50` and `tests/order_test.rs` cites `checkout/Order/refund` on
 purpose). A mark with characters no reference has, such as `spec: checkout/shipping_price`, is
 reported as warning `C008` instead of being cut short.
+
+In a Markdown file a `spec:` mark is a **citation**, not a test: it ties the section it sits in, or the
+whole document when it comes before the first heading, to the rule. `coverage`, `context` and `graph`
+show it apart from the tests. It proves nothing, it does not make the document part of the component
+and editing the document reopens no test; it reopens the judgments of the rule, whose judge reads that
+section.
+
+```markdown
+## Shipping
+<!-- spec: checkout/shipping-price -->
+A parcel over 30 kg costs a flat 12 €.
+```
 
 Production code says which rules it implements, on a line of its own:
 
@@ -586,7 +585,8 @@ Code is tied to a spec by a comment in the file itself, on its own line:
 
 - `implements: <component>` covers all the rules of the component.
 - `implements: <component>/<rule>` covers that rule and its child rules.
-- A file belongs to the component named by its marks. Two components in one file is error `C002`.
+- A file belongs to the component named by its marks. Two components in one file is error `C002`, of
+  `check` too. A file with no marks is no error: no owner is asked of it.
 
 A check rests on the tests that cite the rule, the files that `implements:` the rule, its parent or
 its component, the project's `global` files, the runner's `inputs` and `selectors`, and the boundary and contract of the
@@ -620,12 +620,12 @@ probata coverage --root examples/shop
 Coverage of examples/shop (14 counted files)
 
 Rules
-  checkout/buyer-completes-purchase               — no artifact cites it
-  checkout/refund-window                          1 artifact
-  checkout/shipping-price                         — no artifact cites it
-  checkout/shipping-price/heavy-parcels           1 artifact
-  checkout/shipping-price/free-over-50            — no artifact cites it
-  checkout/tests-of-a-held-payment-give-the-time  — no artifact cites it
+  checkout/buyer-completes-purchase               — no test cites it
+  checkout/refund-window                          1 test file
+  checkout/shipping-price                         — no test cites it
+  checkout/shipping-price/heavy-parcels           1 test file
+  checkout/shipping-price/free-over-50            — no test cites it
+  checkout/tests-of-a-held-payment-give-the-time  — no test cites it
 
 Machines (transitions cited by event)
   checkout/Order   [pay ✓, ship ·, deliver ·, cancel ·]
@@ -663,16 +663,16 @@ file (`C002`), or a file both marked and exempt, are errors.
 
 ## Verifying rules
 
-A spec says what must hold; the **ledger** says what verified it. Nobody types "pass": a method's
-pass is written only when its runner says it passed, and a judgement rests on fingerprints of what
+A spec says what must hold; the **ledger** says what verified it. Nobody types "pass": a
+pass is written only when what ran the tests says they passed, and a judgement rests on fingerprints of what
 was read.
 
 What a test proves on its own is a **unit**: a rule, or an event of a machine
-(`checkout/Order/pay`). Each method a unit requires is one **check** of it, named
-`checkout/shipping-price/heavy-parcels[unit]`. A unit proven by tests needs two things:
+(`checkout/Order/pay`). Its tests are one **check** of it, named after what runs them,
+`checkout/shipping-price/heavy-parcels[bazel]`, and each judgment is another. A unit proven by tests needs two things:
 
-- a test that cites each check, with its method, run by a runner;
-- every such check passed.
+- a test that cites it, run by an extension;
+- that check passed.
 
 Whether those tests really check the unit is an **adequate** review a validator makes on demand,
 for a unit someone wants to check; it is printed and never recorded, and validation never waits
@@ -695,17 +695,17 @@ probata validate --list --root examples/shop
 manual   advice  checkout/buyer-completes-purchase [manual]
                  examples/shop/specs/checkout.feature:4
                  the transaction closes and the held payment reaches the seller within one day
-unrun    missing checkout/refund-window [unit]
+unrun    missing checkout/refund-window [bazel]
                  tests/refund_test.rs:3
 composition missing checkout/shipping-price
                  checkout/shipping-price examples/shop/specs/checkout.feature:16
                  checkout/shipping-price/free-over-50 examples/shop/specs/checkout.feature:24
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.feature:20
-untested missing checkout/shipping-price [unit]
+untested missing checkout/shipping-price [bazel]
                  examples/shop/specs/checkout.feature:16
-unrun    missing checkout/shipping-price/heavy-parcels [unit]
+unrun    missing checkout/shipping-price/heavy-parcels [bazel]
                  tests/shipping_test.rs:3
-untested missing checkout/shipping-price/free-over-50 [unit]
+untested missing checkout/shipping-price/free-over-50 [bazel]
                  examples/shop/specs/checkout.feature:24
 test     missing checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/buyer-completes-purchase
                  examples/shop/specs/checkout.feature:29
@@ -719,13 +719,13 @@ test     missing checkout/tests-of-a-held-payment-give-the-time [lint] on checko
                  [lint] code src/checkout/order.rs
                  [lint] code src/checkout/refund.rs
                  [lint] code src/checkout/shipping.rs
-unrun    missing checkout/Order/pay [unit]
+unrun    missing checkout/Order/pay [bazel]
                  tests/order_test.rs:3
-untested missing checkout/Order/ship [unit]
+untested missing checkout/Order/ship [bazel]
                  examples/shop/specs/checkout.toml:8
-untested missing checkout/Order/deliver [unit]
+untested missing checkout/Order/deliver [bazel]
                  examples/shop/specs/checkout.toml:9
-untested missing checkout/Order/cancel [unit]
+untested missing checkout/Order/cancel [bazel]
                  examples/shop/specs/checkout.toml:10
 1 parent rules to review against their children
 
@@ -735,16 +735,16 @@ pending: 5 untested (its author writes the test), 3 linked without a runner, 2 c
 Each item has a kind, a state and what to read. Locations are lines of the `.feature` or `.toml`
 file, or of the test:
 
-- `untested`: a check no test cites with its method. Only its author can resolve it, by writing
+- `untested`: a check no test cites. Only its author can resolve it, by writing
   the test; a validator reports it and moves on. For a convention, a rule with neither a test nor
   code to read, or no rule at all to check.
-- `unrun`: a test cites the check, but its method has no runner. Declare one: the shop's `unit`
-  uses `bazel/test`, which needs the Bazel extension installed in the project.
+- `unrun`: a test cites the check, but nothing runs it: the shop's rules are tagged `@bazel`, which
+  needs the Bazel extension installed in the project.
 - `test`: a check with a test and a runner but no pass at its current fingerprint. `probata
   validate` runs it. A convention's check says `on <rule>`: the rule it checks, whose tests and
   code it reads.
 - `manual`: a reminder for a person. It blocks nothing and is never recorded as passed.
-- `judgment`: a check of a judgment method waiting for its judge (see "Judging what tests
+- `judgment`: a judgment waiting for its judge (see "Judging what tests
   cannot" below).
 - `composition`: a parent rule waiting for a validator to judge it against its direct children.
 
@@ -760,7 +760,7 @@ and three of the order's events have no test at all.
 ### Running the tests
 
 Fix the mark in `examples/shop/tests/shipping_test.rs` (`fre-over-50` to `free-over-50`) and give
-the project its runner. The shop's tests are Bazel targets, so install the Bazel extension in the
+the project what runs them. The shop's tests are Bazel targets, so install the Bazel extension in the
 project (`probata install extensions/bazel --root examples/shop`). The output below comes from a
 copy of the shop that is a Bazel workspace of its own, so its targets are `//:order_test` and
 `//:shipping_test`; in your project they are your own. Then:
@@ -771,13 +771,13 @@ probata validate --root examples/shop
 
 ```text
 ▶ lint / fake-clock (2 checks)
-▶ unit / bazel-unit (4 checks)
+▶ bazel / bazel-bazel (4 checks)
 ✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/buyer-completes-purchase  no test of checkout/buyer-completes-purchase reads the system clock (0 read)
 ✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/refund-window  no test of checkout/refund-window reads the system clock (1 read)
-✓ checkout/refund-window[unit]  Bazel passed: //:refund_test
-✓ checkout/shipping-price/heavy-parcels[unit]  Bazel passed: //:shipping_test
-✓ checkout/shipping-price/free-over-50[unit]  Bazel passed: //:shipping_test
-✓ checkout/Order/pay[unit]  Bazel passed (cached): //:order_test
+✓ checkout/refund-window[bazel]  Bazel passed: //:refund_test
+✓ checkout/shipping-price/heavy-parcels[bazel]  Bazel passed: //:shipping_test
+✓ checkout/shipping-price/free-over-50[bazel]  Bazel passed: //:shipping_test
+✓ checkout/Order/pay[bazel]  Bazel passed (cached): //:order_test
 ```
 
 After those lines, `validate` prints the list again, without the items that just passed. The two
@@ -809,8 +809,8 @@ probata judge checkout/Order/pay met --kind adequate --root examples/shop \
 ```text
 judged checkout/Order/pay adequate met at 53049d41a4b9902bc0dc328eae201e57 (on demand: nothing recorded)
   read examples/shop/specs/checkout.toml:7
-  read [unit] runner examples/shop/specs/probata.toml:1
-  read [unit] tests/order_test.rs:3
+  read [bazel] runner examples/shop/specs/probata.toml:1
+  read [bazel] tests/order_test.rs:3
 ```
 
 - The verdict is `met` or `unmet`; `unmet` exits `1`, so a script or an agent can act on it.
@@ -840,22 +840,13 @@ they rest on, not on code or tests.
 
 ### Judging what tests cannot
 
-Some promises are seen, not asserted: a screen that reads well, a flow that feels right. Declare a
-judgment method for them in `probata.toml`:
-
-```toml
-[method.look]
-judged = "capture"
-
-[method.review]
-judged = "person"
-```
-
-and say on the scenario what is judged and on what, with `Criteria:` and `Evidence:` lines (one item
+Some promises are seen, not asserted: a screen that reads well, a flow that feels right. Tag the
+scenario with who or what judges it (`@agent`, `@person`, `@capture` or `@video`; nothing has to be
+declared) and say what is judged and on what, with `Criteria:` and `Evidence:` lines (one item
 per line) between its title and its first step:
 
 ```gherkin
-  @look
+  @capture
   Scenario: The receipt reads well
     Criteria: The total is the largest figure
     Criteria: Shipping has its own line
@@ -864,12 +855,21 @@ per line) between its title and its first step:
     Then the receipt shows the total, the shipping and the date
 ```
 
-A `capture` or a `video` looks at the `Evidence` files and is judged by an agent unless the method
-says `by = "person"`; an `agent` or a `person` method reads the rule and its code. The judge records
-the verdict:
+A capture or a video looks at the `Evidence` files and an agent judges it, unless the project says
+otherwise; `@agent` and `@person` read the rule and its code. Settings go in `probata.toml`:
+
+```toml
+[judge.capture]
+by = "person"
+
+[judge.agent]
+instructions = "docs/how-to-judge.md"
+```
+
+The judge records the verdict:
 
 ```sh
-probata judge checkout/the-receipt-reads-well met --method look --by agent \
+probata judge checkout/the-receipt-reads-well met --method capture --by agent \
   --reasoning "the total is the largest figure and shipping has its own line"
 ```
 
@@ -877,17 +877,17 @@ With a capture in `captures/` (here the scenario sits at line 10 of the shop's f
 shows the item with what the judge reads:
 
 ```text
-judgment missing checkout/the-receipt-reads-well [look]
+judgment missing checkout/the-receipt-reads-well [capture]
                  examples/shop/specs/checkout.feature:10
-                 [look] criterion: The total is the largest figure
-                 [look] criterion: Shipping has its own line
-                 [look] evidence captures/receipt-1.png
+                 [capture] criterion: The total is the largest figure
+                 [capture] criterion: Shipping has its own line
+                 [capture] evidence captures/receipt-1.png
 ```
 
-The judgment rests on the rule, its criteria, the method and its judge, and the content of each
-evidence file: a new capture asks for it again. An `agent` or a `person` judgment also rests on the
-code it reads: the files marked `implements:` the rule (or its component or a parent rule) and the
-files its runner selects. A change to that code asks for it again; a change elsewhere does not. The
+The judgment rests on the rule, its criteria, its judge and their instructions, the content of each
+evidence file, and the documents or sections that cite the rule with `spec:`: a new capture asks for it
+again, and so does an edit to a section that cites it. `validate --why` says which one changed. An `agent` or a `person` judgment also rests on the
+code it reads: the files marked `implements:` the rule (or its component or a parent rule). A change to that code asks for it again; a change elsewhere does not. The
 rule can be written before its code: until a file `implements:` the rule and there is code to read,
 validate lists the judgment as missing and `probata judge` refuses it. When the rule must match an
 approved design, name it with an `Assets: design/receipt.png` line: its content becomes part of
@@ -914,15 +914,15 @@ probata status --root examples/shop
 ```
 
 ```text
-· checkout/Order/cancel                           not verified (unit) — unit untested missing
-· checkout/Order/deliver                          not verified (unit) — unit untested missing
-· checkout/Order/ship                             not verified (unit) — unit untested missing
-· checkout/shipping-price                         not verified (unit, composition met, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — unit untested missing
+· checkout/Order/cancel                           not verified (bazel) — bazel untested missing
+· checkout/Order/deliver                          not verified (bazel) — bazel untested missing
+· checkout/Order/ship                             not verified (bazel) — bazel untested missing
+· checkout/shipping-price                         not verified (bazel, composition met, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — bazel untested missing
 ! checkout/buyer-completes-purchase               manual (manual) — manual manual advice
-✓ checkout/Order/pay                              passed (unit)
-✓ checkout/refund-window                          passed (unit)
-✓ checkout/shipping-price/free-over-50            passed (unit)
-✓ checkout/shipping-price/heavy-parcels           passed (unit)
+✓ checkout/Order/pay                              passed (bazel)
+✓ checkout/refund-window                          passed (bazel)
+✓ checkout/shipping-price/free-over-50            passed (bazel)
+✓ checkout/shipping-price/heavy-parcels           passed (bazel)
 ✓ checkout/tests-of-a-held-payment-give-the-time  passed (lint)
                                                   lint on checkout/buyer-completes-purchase: passed
                                                   lint on checkout/refund-window: passed
@@ -963,21 +963,21 @@ checkout
     rests on: "hold-payments"
     follows "Tests of a held payment give the time" (checkout/tests-of-a-held-payment-give-the-time, lint): it gives the time as a value and never reads the system clock · passed
   Refund window
-    unit · refund_test.rs · passed
+    bazel · refund_test.rs · passed
     when: the buyer asks for a refund within 48 hours of delivery
     then: the refund is granted, because the payment has not reached the seller yet
     rests on: "hold-payments"
     follows "Tests of a held payment give the time" (checkout/tests-of-a-held-payment-give-the-time, lint): it gives the time as a value and never reads the system clock · passed
   Shipping price
-    unit · no evidence · not verified — unit untested missing
+    bazel · no evidence · not verified — bazel untested missing
     when: a basket is checked out
     then: shipping is charged by the parcel's weight and the basket's total
   Heavy parcels
-    unit · shipping_test.rs · passed
+    bazel · shipping_test.rs · passed
     when: the parcel weighs more than 30 kg
     then: shipping costs 12 €
   Free over 50
-    unit · shipping_test.rs · passed
+    bazel · shipping_test.rs · passed
     when: the basket is over 50 € and the parcel is not heavy
     then: shipping is free
   Tests of a held payment give the time
@@ -988,10 +988,10 @@ checkout
   convention "Tests of a held payment give the time" applies to checkout/hold-payments: checkout/buyer-completes-purchase (passed), checkout/refund-window (passed)
   rests on checkout/hold-payments (accepted): Hold the buyer's payment until the item arrives
   if you change src/checkout/shipping.rs:
-    checkout/Order/pay [unit] would run again (passes today)
-    "Refund window" [unit] would run again (passes today)
-    "Free over 50" [unit] would run again (passes today)
-    "Heavy parcels" [unit] would run again (passes today)
+    checkout/Order/pay [bazel] would run again (passes today)
+    "Refund window" [bazel] would run again (passes today)
+    "Free over 50" [bazel] would run again (passes today)
+    "Heavy parcels" [bazel] would run again (passes today)
     "Tests of a held payment give the time" [lint] on checkout/buyer-completes-purchase would run again (passes today)
     "Tests of a held payment give the time" [lint] on checkout/refund-window would run again (passes today)
 ```
@@ -1015,11 +1015,11 @@ belongs to the old state and no longer counts: the tests of `refund-window`,
 covers, whose code includes the component's files:
 
 ```text
-test     stale   checkout/refund-window [unit]
+test     stale   checkout/refund-window [bazel]
                  tests/refund_test.rs:3
-test     stale   checkout/shipping-price/heavy-parcels [unit]
+test     stale   checkout/shipping-price/heavy-parcels [bazel]
                  tests/shipping_test.rs:3
-test     stale   checkout/shipping-price/free-over-50 [unit]
+test     stale   checkout/shipping-price/free-over-50 [bazel]
                  tests/shipping_test.rs:9
 test     stale   checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/buyer-completes-purchase
                  examples/shop/specs/checkout.feature:29
@@ -1033,7 +1033,7 @@ test     stale   checkout/tests-of-a-held-payment-give-the-time [lint] on checko
                  [lint] code src/checkout/order.rs
                  [lint] code src/checkout/refund.rs
                  [lint] code src/checkout/shipping.rs
-test     stale   checkout/Order/pay [unit]
+test     stale   checkout/Order/pay [bazel]
                  tests/order_test.rs:3
 ```
 
@@ -1042,13 +1042,13 @@ clone, the shipping tests fail, so the component gets no pass in the ledger, and
 
 ```text
 ▶ lint / fake-clock (2 checks)
-▶ unit / bazel-unit (4 checks)
+▶ bazel / bazel-bazel (4 checks)
 ✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/buyer-completes-purchase  no test of checkout/buyer-completes-purchase reads the system clock (0 read)
 ✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/refund-window  no test of checkout/refund-window reads the system clock (1 read)
-✓ checkout/refund-window[unit]  Bazel passed (cached): //:refund_test
-✗ checkout/shipping-price/heavy-parcels[unit]  //:shipping_test (FAILED)
-✗ checkout/shipping-price/free-over-50[unit]  //:shipping_test (FAILED)
-✓ checkout/Order/pay[unit]  Bazel passed (cached): //:order_test
+✓ checkout/refund-window[bazel]  Bazel passed (cached): //:refund_test
+✗ checkout/shipping-price/heavy-parcels[bazel]  //:shipping_test (FAILED)
+✗ checkout/shipping-price/free-over-50[bazel]  //:shipping_test (FAILED)
+✓ checkout/Order/pay[bazel]  Bazel passed (cached): //:order_test
 ```
 
 Put `12.0` back and the checks are valid again without running anything, because the ledger still
@@ -1217,7 +1217,7 @@ One rule of it:
   "properties": {
     "then": "shipping costs 12 €",
     "verify": [
-      "unit"
+      "bazel"
     ],
     "when": "the parcel weighs more than 30 kg"
   },
@@ -1232,7 +1232,7 @@ One rule of it:
     "tests/shipping_test.rs"
   ],
   "title": "Heavy parcels",
-  "why": "unit unrun missing"
+  "why": "bazel unrun missing"
 }
 ```
 
@@ -1244,9 +1244,9 @@ revision, compared by meaning, and the graph says which tests and judgements the
 
 `probata lsp` is a language server for any LSP editor; `editors/vscode/` holds the VS Code
 extension. It re-checks the whole workspace as you type, so its diagnostics are those of `check`,
-and it works in `.feature` files: it completes methods after `@`, the ADRs of `Rests on:` and
+and it works in `.feature` files: it completes what proves a rule after `@`, the ADRs of `Rests on:` and
 `@decision:`, the keys of a scenario's description, and anything a `[[` can name. It shows a hover
-and goes to the definition of methods, decisions and references. Probata does not format or
+and goes to the definition of runners, decisions and references. Probata does not format or
 highlight Gherkin; a Cucumber extension does that.
 
 If a repository holds several independent sets of specs, list them in the `probata.roots` setting,
@@ -1271,7 +1271,7 @@ probata graph specs                 # the whole graph as JSON
 ```
 
 - Run `check` while you write. Warnings (`W…`) do not fail the command; errors (`P…`, `G…`) do.
-- When you add a rule, write the test that cites it with its method in the same change: `validate`
+- When you add a rule, write the test that cites it in the same change: `validate`
   lists it as `untested` until you do.
 - Before a pull request whose specs or code changed, have someone who did not write it run a
   round (`validate`, `judge`; the skill `skills/probata-validation/SKILL.md` guides an

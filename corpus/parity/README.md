@@ -14,7 +14,7 @@ writes the build events the Bazel extension reads, and appends each label it run
 | A superseded ADR | `refund-to-balance` supersedes `refund-to-card`, which "Refunds are recorded" still rests on | `probata check` gives one warning, `W110`, naming `billing/refund-to-balance`. |
 | An adequate review on demand | `probata judge billing/refunds-are-recorded met --kind adequate` after every check passed | It prints its verdict and writes nothing; `validate` never lists adequacy. After `tests/refunds_test.py` changes, the checks of the two components it holds tests of run again. |
 | An open proposal | `proposal/billing.feature`, the proposed version of `specs/billing/billing.feature` | Over the approved specs, `probata graph --against HEAD` marks "Refund what is left" changed and "Refunds name their reason" new, and reopens `tests/billing_test.py`. |
-| A target two components share | `//tests:refunds_test` holds the marks of `billing` (`unit`) and `shipping` (`integration`) | One `probata validate` runs it once. |
+| A target two components share | `//tests:refunds_test` holds the marks of `billing` and of `shipping` | One `probata validate` runs it once. |
 
 The same test walks a change end to end: the validated corpus takes the proposal, `graph --against`
 shows its difference, a commit approves it, and `validate --list` refuses delivery while the new rule

@@ -1,3 +1,5 @@
+<!-- spec: language/authors-can-combine-declarations-and-locate-invalid-inputs/assemble-component-declarations -->
+
 # Language contract
 
 Use this contract with the [language rules](../../specs/language/language.feature) and
@@ -27,8 +29,8 @@ defines the meanings. `check` exits 1 for errors and 0 for warnings alone.
 
 ### Which files are specs
 
-A file is a spec by its name. `<name>.feature` is a feature. `probata.toml` is the project's methods
-and runners. Another `<name>.toml` is a component's companion only when `<name>.feature` sits
+A file is a spec by its name. `<name>.feature` is a feature. `probata.toml` holds the project's runners,
+judges and `global` files. Another `<name>.toml` is a component's companion only when `<name>.feature` sits
 beside it; one given directly with no such feature is G014, and one found while walking a folder is
 not a spec. `adr/<id>.md` is an ADR only in the folder of a feature. Hidden folders, `target`,
 `node_modules` and what the ignore files name are not walked. These files hold no `spec:` or
@@ -36,7 +38,7 @@ not a spec. `adr/<id>.md` is an ADR only in the folder of a feature. Hidden fold
 
 ### Reading order
 
-Read `probata.toml` first: it declares the methods the tags of a feature name. Then the features in
+Read `probata.toml` first: with the installed extensions, it says which tags of a feature name what runs its tests. Then the features in
 path order. Then each `<name>.toml` and each `adr/<id>.md` in path order. Keep a component's rules
 in the order written, and its tables in the order written.
 
@@ -65,7 +67,7 @@ Resolve references after all files have contributed. Apply the
 [namespace rules](../reference.md#8-namespaces-and-resolution). Bare names are local.
 A qualified name chooses the named component. Dependencies authorize qualified references
 without importing bare names. Reject self or repeated dependencies (P090), missing
-dependencies (P091) and unknown dependency targets (P092). Check method bindings, decision links
+dependencies (P091) and unknown dependency targets (P092). Check what runs each rule, decision links
 and explanation links. Warn on unused dependencies and terms (W106, W107).
 
 In the texts of terms and rules, scan non-overlapping `[[…]]` pairs, trim the interior and
@@ -79,15 +81,14 @@ yields qualified IDs.
 
 ```toml
 # probata.toml
-[method.unit]
-
-[method.flow]
+[judge.agent]
+instructions = "docs/review.md"
 ```
 
 ```gherkin
 Feature: Shop
 
-  @unit @flow
+  @agent
   Scenario: Return to cart
     When payment is cancelled
     Then show the same items in the cart
@@ -100,12 +101,13 @@ one item per step. A doc string is G005, a table on a `When` or `Then` is G006, 
 holds `|` or a line break. An `Examples` table is `examples` (stored as text, one `| a | b |` row per
 line with one space around each cell); more than one is G007.
 
-The tags of the `Feature`, the `Rule` and the scenario that name a declared method are the
-rule's `verify`, in that order, each once; other tags are not Probata's, and one a typo away from a
-method is W115. Require non-blank `when` and `then` texts and a nonempty `verify` (P113, P114).
-Every listed method is required. P112 means unknown property, P113 missing, P114 incorrect value
-and P119 invalid method or runner declaration or use. A project can describe verification before it
-has executables.
+Read the tags of the `Feature`, the `Rule` and the scenario, in that order, each once. `agent`, `person`,
+`capture`, `video` and `manual` are the rule's `verify`. The name of an installed extension or of a
+`[runner.<name>]` says what runs its tests; it is not a property and no part of the rule's meaning. With one
+name to choose from, a rule without such a tag and without `verify` uses it, and with several it is P119, as is a rule
+with two such tags. With none the rule is valid and its tests unrun. A test and a judgment can prove one rule together.
+Other tags are not Probata's, and one a typo away from a known name is W115. Require non-blank `when` and `then` texts
+(P113, P114). P112 means unknown property, P113 missing, P114 incorrect value and P119 an invalid runner or judge.
 
 Lines of a description written `Key: value` are list properties, one item per line: `Rests on`,
 `Applies to`, `Criteria`, `Crosses`, `Assets` and `Evidence`. A `Rule` may also give `When:` and `Then:` lines:
@@ -113,10 +115,10 @@ its own contract. Keys are English whatever the language of the file. Any other 
 key with no value is G009 and a key a typo away from a real one is W116. `@decision:<id>` tags are
 items of `Rests on`.
 
-Register each method once across the entire project, in `probata.toml`. A method may bind itself to
-an installed package with `uses = "bazel/test"`. A `[runner.<method>]` table may supply
-settings. Require a declared automated method, one runner at most per method and a relative
-executable `path`. `manual` is reserved for reminders when declared. Extract `inputs` as a list of
+A `[runner.<name>]` table of `probata.toml` holds the settings of the installed extension of that name, or
+declares an executable of the project with a relative `path`. A `[judge.<kind>]` table gives a judgment its
+`instructions` (a file) or, for `capture` and `video`, who judges it (`by`, `agent` or `person`). `[method.<name>]`, which earlier versions read, is an
+error that names `probata migrate`. Extract `inputs` as a list of
 relative project paths or globs and `timeout` as positive integer seconds, minutes or hours with
 suffix `s`, `min` or `h`, in a text. Pass remaining settings to the runner as JSON. Checking these
 declarations requires no test execution.
@@ -239,5 +241,3 @@ table's cells are kept as text with one space around each, so only a change of c
 fingerprint. ADR metadata is structural: the id is the file's name, the title is text, `supersedes`
 is an optional resolved decision reference and status is derived. The body is opaque Markdown.
 Domain-specific content never requires a schema.
-
-<!-- implements: repository -->

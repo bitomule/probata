@@ -19,7 +19,7 @@ repeated (5).
 
 ## The project
 
-- 20 checks per component, all of one method; one component in four depends on another.
+- 20 checks per component, all of one runner; one component in four depends on another.
 - Five annotated files per component, two of code and three of tests, of 2 KB.
 - A ledger where every component passed, with sixteen states each.
 

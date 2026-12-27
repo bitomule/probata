@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# spec: runtime/a-developer-can-start-a-project-with-one-command/initialise-a-project [cli]
+# spec: runtime/a-developer-can-start-a-project-with-one-command/initialise-a-project
 probata="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 unset BUILD_WORKING_DIRECTORY GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 work="$(mktemp -d)"

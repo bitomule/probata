@@ -1,10 +1,12 @@
+<!-- spec: library/programs-can-use-probata-as-a-library/every-operation-without-the-command-line -->
+
 # Probata as a library
 
 The `probata` crate is a library first. The command line and the language server are its `cli`
 feature, on by default; a program that only needs the library leaves them out:
 
 ```toml
-probata = { git = "https://github.com/bitomule/probata", tag = "v0.10.0", default-features = false }
+probata = { git = "https://github.com/bitomule/probata", tag = "v0.11.0", default-features = false }
 ```
 
 ## Reading
@@ -37,12 +39,12 @@ out with `git worktree add` and validate that folder.
 
 | Call | What it does |
 |---|---|
-| `ws.check()` | The diagnostics `probata check` prints, with the warning about methods that run the same (`W113`). |
+| `ws.check()` | The diagnostics `probata check` prints, with the warning about runners that run the same (`W113`). |
 | `ws.validate(&root, Validation::List)` | Every item not valid, as `probata validate --list` lists them. Runs nothing. |
 | `probata::pending(&root, &specs)` | The same items without reading the project first, from the last validation of this clone and what changed since. `None` when that is not enough: read the project and validate it. |
 | `ws.validate(&root, Validation::Run { all, component, report })` / `ws.validate(&root, Validation::Import(report))` | Runs the pending checks through their runners, every check with `all`, only those of one component with `component` (or records a trusted CI report), writes the state of each component whose tests all pass to the ledger, then lists what is left in the whole project, as `probata validate` does. |
 | `probata::merge::Merge::of(&root, "origin/main")`, then `merge.pending(&specs)` and `merge.run(&specs, all)` | What merging a revision into `HEAD` would leave not valid, and a run of its pending checks in a temporary checkout, as `probata validate --merge-with` does ([reference §10](reference.md#before-a-merge)). An error when they conflict. |
-| `ws.checks(&root)` | Every check, valid ones included: its subject, method, kind, state, who judges it, its evidence files, the fingerprint its result is recorded at (the tests of a component share its state), what that rests on (`inputs`) and whether the remote's ledger holds it (`shared`); a check of a convention also gives `on`, the rule it is checked on. It reads the remote's ledger as the clone last fetched it. Runs nothing. |
+| `ws.checks(&root)` | Every check, valid ones included: its subject, method (the runner or the judgment), kind, state, who judges it, its evidence files, the fingerprint its result is recorded at (the tests of a component share its state), what that rests on (`inputs`) and whether the remote's ledger holds it (`shared`); a check of a convention also gives `on`, the rule it is checked on. It reads the remote's ledger as the clone last fetched it. Runs nothing. |
 | `ws.judge(&root, &JudgeArgs { … })` | Records a validator's judgement. For a convention judged on each rule that rests on its decision, `on` names that rule. `JudgeArgs` implements `Default`. |
 | `ws.status(&root)` | Every rule as passed, failed, stale or not verified; a convention also gives each of its checks (`checks`) with the rule it is on. |
 | `ws.graph(&root, base)` / `ws.views(&root, only, base)` | `probata.graph/0` and `probata.views/0`, marked against a baseline when given. |
@@ -55,5 +57,3 @@ out with `git worktree add` and validate that folder.
 | `probata::ledger::store::close(&root)` | Forgets the ledger of a project the process keeps in memory: for a program that goes on after it is done with it. |
 
 `validate` (unless `Validation::List`), `judge` and `rename` write to the project; the others only read. What a validation read is kept in the git folder for the next one ([reference §14](reference.md), *The ledger in git*).
-
-<!-- implements: repository -->
