@@ -34,12 +34,12 @@ fn named<'a>(list: &'a Value, key: &str, name: &str) -> &'a Value {
     list.as_array().unwrap().iter().find(|x| x[key] == json!(name)).unwrap_or_else(|| panic!("no {name} in {list}"))
 }
 
-const PROSE: &str = "Feature: Shop\n  Why the shop holds money.\n\n  Rule: Payments\n    Why payments are held.\n\n    Given: not a key\n\n    @unit\n    Scenario: Hold\n      A held payment protects the buyer.\n      Criteria: the money is held\n      When the buyer pays\n      Then hold the money\n";
+const PROSE: &str = "Feature: Shop\n  Why the shop holds money.\n\n  Rule: Payments\n    Why payments are held.\n\n    Given: not a key\n\n    @read\n    Scenario: Hold\n      A held payment protects the buyer.\n      Criteria: the money is held\n      When the buyer pays\n      Then hold the money\n";
 
 // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/explain-specs-and-scenarios-in-prose [unit]
 #[test]
 fn components_specs_and_scenarios_carry_their_prose() {
-    let files = [("specs/probata.toml", PROJECT), ("specs/shop.feature", PROSE)];
+    let files = [("specs/probata.toml", JUDGED), ("specs/shop.feature", PROSE)];
     let (graph, views) = outputs(&model(&files), None, &files);
     for (rules, key) in [(&graph["rules"], "ref"), (&views["views"], "ref")] {
         assert_eq!(named(rules, key, "shop/payments")["description"], json!("Why payments are held.\n\nGiven: not a key"));
@@ -54,7 +54,7 @@ fn components_specs_and_scenarios_carry_their_prose() {
 #[test]
 fn prose_alone_changes_no_mark_and_keeps_every_fingerprint() {
     let edited = PROSE.replace("Why the shop holds money.", "Why it holds it.").replace("A held payment protects the buyer.\n", "");
-    let files = |feature| [("specs/probata.toml", PROJECT), ("specs/shop.feature", feature)];
+    let files = |feature| [("specs/probata.toml", JUDGED), ("specs/shop.feature", feature)];
     let (graph, views) = compare(&files(PROSE), &files(&edited));
     for rules in [&graph["rules"], &views["views"]] {
         let hold = named(rules, "ref", "shop/payments/hold");

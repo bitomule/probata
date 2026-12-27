@@ -312,11 +312,11 @@ function overview() {
     const events = G.events.filter(e => e.component === c.id);
     if (!rules.length && !machines.length && !decisions.length && (c.change ?? "unchanged") === "unchanged") return "";
     const boxes = rules.map(r => `<a class="box mk-${esc(r.change ?? "")}" data-go="#/r/${esc(r.ref)}" style="background:var(--band);color:${stateColor(r.state)}" title="${esc(r.title)}${r.change && r.change !== "unchanged" ? " — " + r.change : ""}"><span class="dot"></span><span style="color:var(--ink)">${esc(r.title.length > 46 ? r.title.slice(0, 44) + "…" : r.title)}</span></a>`).join("");
-    const ms = machines.map(m => `<div class="sec">${esc(m.id)} lifecycle</div>${machineSvg(m, events.filter(e => e.machine === m.id && live(e)))}`).join("");
+    const ms = machines.map(m => `<div class="sec">${esc(m.id)} lifecycle ${m.change === "removed" ? mark(m.change) : ""}</div>${machineSvg(m, events.filter(e => e.machine === m.id && live(e)))}`).join("");
     const ds = decisions.map(d => `<span class="decision-chip">${status(d.status)} ${esc(d.title.length > 60 ? d.title.slice(0, 58) + "…" : d.title)} ${mark(d.change)}</span>`).join("");
     return `<section class="comp" data-go="#/c/${esc(c.id)}">
       <h2>${esc(c.id)} ${mark(c.change)}</h2>
-      <p class="sentence">${compSentence(c, rules.filter(live), machines, decisions.filter(live))}</p>
+      <p class="sentence">${compSentence(c, rules.filter(live), machines.filter(live), decisions.filter(live))}</p>
       <div class="tally">${tally([...rules.filter(live), ...events.filter(live)])}${changeTally([...rules, ...decisions, ...events])}</div>
       ${rules.length ? `<div class="boxes">${boxes}</div>` : ""}
       ${ms}
@@ -342,7 +342,7 @@ function rulesView(cid) {
     const machines = (G.machines ?? []).filter(m => m.component === id);
     if (!rules.length && !decisions.length && !machines.length) return "";
     const events = G.events.filter(e => e.component === id);
-    const ms = machines.map(m => `<article class="rule"><div class="say"><b>${esc(m.id)}</b> moves through ${m.states.map(s => esc(s.id)).join(" → ")}</div>
+    const ms = machines.map(m => `<article class="rule"><div class="say">${m.change === "removed" ? mark(m.change) : ""}<b>${esc(m.id)}</b> moves through ${m.states.map(s => esc(s.id)).join(" → ")}</div>
       <div style="margin-top:6px">${machineSvg(m, events.filter(e => e.machine === m.id && live(e)))}</div>
       <div class="meta">${events.filter(e => e.machine === m.id).map(e => `<span class="pill">${esc(e.event)} ${STATE[e.state]?.[0] ?? ""}</span>${mark(e.change)}`).join("")}</div></article>`).join("");
     const ds = decisions.map(d => `<article class="rule mk-${esc(d.change ?? "")}"><div class="say">${status(d.status)} ${md(d.title)}</div>${adrText(d)}<div class="meta">${mark(d.change)}<span>${d.rested_on_by.length ? `${plural(d.rested_on_by.length, "rule")} rest on it` : "no rule rests on it"}</span></div></article>`).join("");
@@ -461,10 +461,10 @@ function changesView() {
   const runner = f => G.tests.find(t => t.file === f)?.runner ?? "";
   const reopen = `<div class="reopen"><h3>What this change re-opens</h3><div class="cols">
     <div><strong class="small">Tests to run again</strong>${a.reopens.tests.length ? `<ul>${a.reopens.tests.map(t => `<li><code>${esc(t)}</code> <span class="muted small">${esc(runner(t))}</span></li>`).join("")}</ul>` : `<p class="muted small">None: no test cites what changed.</p>`}</div>
-    <div><strong class="small">Judgements to make again</strong>${a.reopens.judgements.length ? `<ul>${a.reopens.judgements.map(j => `<li><a data-go="#/r/${esc(j.ref)}">${esc(j.ref)}</a> <span class="pill">${esc(j.kind)}</span></li>`).join("")}</ul>` : `<p class="muted small">None.</p>`}</div>
+    <div><strong class="small">Judgements to make again</strong>${a.reopens.judgements.length ? `<ul>${a.reopens.judgements.map(j => `<li><a data-go="#/r/${esc(j.ref)}">${esc(j.ref)}</a> <span class="pill">${esc(j.method ?? j.kind)}</span>${j.on ? ` <span class="muted small">on ${esc(j.on)}</span>` : ""}</li>`).join("")}</ul>` : `<p class="muted small">None.</p>`}</div>
     </div></div>`;
   const reopenOf = new Map();
-  for (const j of a.reopens.judgements) (reopenOf.get(j.ref) ?? reopenOf.set(j.ref, []).get(j.ref)).push(j.kind);
+  for (const j of a.reopens.judgements) (reopenOf.get(j.ref) ?? reopenOf.set(j.ref, []).get(j.ref)).push(j.method ?? j.kind);
   const order = { new: 0, changed: 1, moved: 2, renamed: 3, removed: 4 };
   const sheets = G.components.map(comp => {
     const cid = comp.id;
