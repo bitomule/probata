@@ -1,4 +1,4 @@
-<!-- implements: language -->
+<!-- spec: language/a-feature-file-is-a-component-and-its-scenarios-are-rules -->
 # Moving Probata's specs to Gherkin
 
 Probata used to have a language of its own, `.probata`. Specs are now Gherkin: `.feature` files, with
@@ -34,12 +34,13 @@ reads it, or by hand following the mapping below.
 | `Background:` (in a `Rule` or an `@spec` feature) | the `given` of the parent |
 | `Given`, `When`, `Then`, `And`, `But` | `given`, `when`, `then`; several `When` or `Then` steps are a list |
 | `Examples:` | `examples` |
-| tags that name a declared method | `verify` |
+| `@agent`, `@person`, `@capture`, `@video`, `@manual` | `verify` |
+| a tag that names an installed extension or a runner (`@bazel`) | what runs the tests of the rule |
 | `@decision:<id>`, or `Rests on:` | `rests on` |
 | `Criteria:`, `Crosses:`, `Assets:`, `Evidence:` lines of a description | the property of that name |
 | `When:` and `Then:` lines in a `Rule`'s or an `@spec` feature's description | the parent rule's own contract |
 | `# language: es` | `Característica`, `Regla`, `Escenario`, `Dado`, `Cuando`, `Entonces` |
-| `probata.toml` | methods (`uses`, `judged`) and runners |
+| `probata.toml` | `global`, runners (`[runner.<name>]`) and judges (`[judge.<kind>]`) |
 | `<name>.toml` beside `<name>.feature` | `depends`, `exempt`, terms, boundaries, state machines |
 | `adr/<id>.md` with `---` or `+++` front matter | a decision |
 
@@ -95,5 +96,5 @@ model: they are kept unchanged. What the notation gave on top and is lost or red
 - A `<name>.toml` beside a `<name>.feature` is read as that component's file, whatever else it is
   called: a folder that already keeps unrelated TOML files next to features of the same name needs
   them renamed.
-- Tying tests to scenarios stays by marks in the tests (`spec:`) and by method tags; running the
+- Tying tests to scenarios stays by marks in the tests (`spec:`); running the
   scenarios themselves (a Cucumber runner) is not part of this change.

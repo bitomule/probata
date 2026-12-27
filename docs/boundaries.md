@@ -1,3 +1,5 @@
+<!-- spec: boundaries/components-say-what-crosses-their-boundaries/declare-a-boundary -->
+
 # Boundaries in Probata
 
 A boundary describes what one party can rely on when another is replaced.
@@ -17,7 +19,7 @@ says what it does.
 | May a spec in A refer to a decision declared by B? | `depends = ["b"]` in A's TOML file | Name resolution in Probata |
 | Which files implement A today? | `implements:` marks in the files and `exempt` | Repository discovery and change tracking |
 | What can a consumer of B rely on? | A public boundary, its contract and linked rules | Contract checks and review |
-| May code in A import B? | An architecture rule with a verification method | A dependency checker or a reviewer |
+| May code in A import B? | An architecture rule with a test | A dependency checker or a reviewer |
 
 For example, a service spec can cite an ADR in a feature spec while the
 service code must never import the feature. Conversely two programs can
@@ -49,11 +51,11 @@ runners. The [wire contract](method-protocol.md) defines the messages of
 
 | Crossing | Responsibility | Rule |
 |---|---|---|
-| The host requests resolution | The runner receives the selected method and file locations. The host retains execution limits. | `protocol/exchange-checks-with-independent-tools` |
+| The host requests resolution | The runner receives its name and the file locations. The host retains execution limits. | `protocol/exchange-checks-with-independent-tools` |
 | The runner returns a plan | Each requested check must be assigned exactly once. The host rejects an invalid plan before running it. | `protocol/partition-checks-before-running` |
 | The runner reports outcomes | The host rejects duplicate or unrequested results and leaves missing checks pending. | `verification/only-requested-results-count` |
 
-A **check** pairs a rule with one method. A **task** can satisfy several checks.
+A **check** pairs a rule with what runs its tests. A **task** can satisfy several checks.
 The runner proposes a plan and reports observations. The host owns the accepted
 results and verification history. A passing result says nothing on its own
 about whether its tests really check the rule: that is an adequate review, made on
@@ -68,11 +70,12 @@ representation for the plan.
 ## A separate architecture constraint
 
 Suppose service modules may never directly import feature modules. A rule can
-already express this in a project that declares the method `architecture`.
+already express this in a project with a runner of its own called `architecture`.
 
 ```toml
 # probata.toml
-[method.architecture]
+[runner.architecture]
+path = "tools/check-architecture"
 ```
 
 ```gherkin
@@ -106,7 +109,7 @@ files or a path pattern: a spec that names paths ties the requirement to today's
    the declaration of membership: the rule says what kind of rule it is, and nothing names its files.
 3. **Write the convention.** A rule of the owning component, with `Applies to: <id>`, a `When`
    that says which rules it is about and a `Then` that says what each of them must do, and the
-   method that checks it:
+   tag of the runner that checks it, when there is more than one:
 
    ```gherkin
    @lint
@@ -115,9 +118,9 @@ files or a path pattern: a spec that names paths ties the requirement to today's
      When: a test proves a rule that rests on holding the buyer's payment
      Then: it gives the time as a value and never reads the system clock
    ```
-4. **Check it with a method.** The method's runner receives, for each rule that rests on the ADR,
+4. **Check it with a runner.** The runner receives, for each rule that rests on the ADR,
    the files of its tests (each `spec:` mark that cites the rule, with its line) and of its code
-   (its `implements:` marks), and passes or fails that rule ([method
+   (its `implements:` marks), and passes or fails that rule ([runner
    protocol](method-protocol.md#checks-of-a-convention)). It reads only what it is given: it does
    not search the repository.
 
@@ -142,5 +145,3 @@ Resolve references and validate available schemas mechanically. Human or agent
 review covers missing consumers, ambiguous language and semantic compatibility.
 A passing schema check alone cannot establish that the operation still behaves
 the same way.
-
-<!-- implements: repository -->

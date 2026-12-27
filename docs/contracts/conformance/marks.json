@@ -5,68 +5,68 @@
     "marks": [
       {
         "line": 1,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 2,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 3,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 4,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 5,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 6,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 7,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 8,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 9,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 10,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 11,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 12,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       }
     ],
     "name": "spec-comment-openers",
-    "stripped": "// spe\u0063:  [unit]\n/// spe\u0063:  [unit]\n//! spe\u0063:  [unit]\n/* spe\u0063:  [unit]\n/** spe\u0063:  [unit]\n/*! spe\u0063:  [unit]\n * spe\u0063:  [unit]\n# spe\u0063:  [unit]\n## spe\u0063:  [unit]\n-- spe\u0063:  [unit]\n<!-- spe\u0063:  [unit]\n; spe\u0063:  [unit]\n// TODO spe\u0063: a/b [unit]\n#! spe\u0063: a/b [unit]\nlet spe\u0063: Spec = x;\n\"spe\u0063: a/b\"\n",
-    "text": "// spe\u0063: a/b [unit]\n/// spe\u0063: a/b [unit]\n//! spe\u0063: a/b [unit]\n/* spe\u0063: a/b [unit]\n/** spe\u0063: a/b [unit]\n/*! spe\u0063: a/b [unit]\n * spe\u0063: a/b [unit]\n# spe\u0063: a/b [unit]\n## spe\u0063: a/b [unit]\n-- spe\u0063: a/b [unit]\n<!-- spe\u0063: a/b [unit]\n; spe\u0063: a/b [unit]\n// TODO spe\u0063: a/b [unit]\n#! spe\u0063: a/b [unit]\nlet spe\u0063: Spec = x;\n\"spe\u0063: a/b\"\n"
+    "stripped": "// spe\u0063: \n/// spe\u0063: \n//! spe\u0063: \n/* spe\u0063: \n/** spe\u0063: \n/*! spe\u0063: \n * spe\u0063: \n# spe\u0063: \n## spe\u0063: \n-- spe\u0063: \n<!-- spe\u0063: \n; spe\u0063: \n// TODO spe\u0063: a/b\n#! spe\u0063: a/b\nlet spe\u0063: Spec = x;\n\"spe\u0063: a/b\"\n",
+    "text": "// spe\u0063: a/b\n/// spe\u0063: a/b\n//! spe\u0063: a/b\n/* spe\u0063: a/b\n/** spe\u0063: a/b\n/*! spe\u0063: a/b\n * spe\u0063: a/b\n# spe\u0063: a/b\n## spe\u0063: a/b\n-- spe\u0063: a/b\n<!-- spe\u0063: a/b\n; spe\u0063: a/b\n// TODO spe\u0063: a/b\n#! spe\u0063: a/b\nlet spe\u0063: Spec = x;\n\"spe\u0063: a/b\"\n"
   },
   {
     "about": "The reference of a mark is the next run of non-space characters without a trailing comment closer (`*/`, `-->`), trailing `.`, `,`, `;`, `:` or `)`, and trailing `/`.",
@@ -138,12 +138,12 @@
     "marks": [
       {
         "line": 1,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
         "line": 2,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       },
       {
@@ -153,8 +153,8 @@
       }
     ],
     "name": "spec-code-before-the-comment",
-    "stripped": "let x = 1; // spe\u0063:  [unit]\ncall(); # spe\u0063:  [unit]\n<p>text</p> <!-- spe\u0063:  -->\n",
-    "text": "let x = 1; // spe\u0063: a/b [unit]\ncall(); # spe\u0063: a/b [unit]\n<p>text</p> <!-- spe\u0063: a/b -->\n"
+    "stripped": "let x = 1; // spe\u0063: \ncall(); # spe\u0063: \n<p>text</p> <!-- spe\u0063:  -->\n",
+    "text": "let x = 1; // spe\u0063: a/b\ncall(); # spe\u0063: a/b\n<p>text</p> <!-- spe\u0063: a/b -->\n"
   },
   {
     "about": "Each `spe\u0063:` that follows an opener is a mark of its own.",
@@ -177,21 +177,21 @@
       },
       {
         "line": 2,
-        "method": "unit",
+        "method": null,
         "reference": "c/d"
       },
       {
         "line": 3,
-        "method": "unit",
+        "method": null,
         "reference": "a/b"
       }
     ],
     "name": "spec-several-marks-on-a-line",
-    "stripped": "// spe\u0063:  // spe\u0063: \n/* spe\u0063:  */ /* spe\u0063:  [unit] */\n// spe\u0063:  [unit] spe\u0063: c/d\n",
-    "text": "// spe\u0063: a/b // spe\u0063: c/d\n/* spe\u0063: a/b */ /* spe\u0063: c/d [unit] */\n// spe\u0063: a/b [unit] spe\u0063: c/d\n"
+    "stripped": "// spe\u0063:  // spe\u0063: \n/* spe\u0063:  */ /* spe\u0063:  */\n// spe\u0063:  spe\u0063: c/d\n",
+    "text": "// spe\u0063: a/b // spe\u0063: c/d\n/* spe\u0063: a/b */ /* spe\u0063: c/d */\n// spe\u0063: a/b spe\u0063: c/d\n"
   },
   {
-    "about": "A mark names its methods in brackets after the reference: one, or a list; a name that is not a method name voids the whole list.",
+    "about": "Methods between brackets are the form before 0.11: a client reads the mark, once for each method, and says it must be written without them.",
     "implements": [],
     "marks": [
       {
@@ -265,7 +265,7 @@
     "marks": [
       {
         "line": 2,
-        "method": "unit",
+        "method": null,
         "reference": "a/Order/pay"
       },
       {
@@ -275,8 +275,8 @@
       }
     ],
     "name": "spec-characters-no-reference-has",
-    "stripped": "// spe\u0063: a/b_c [unit]\n// spe\u0063:  [unit]\n// spe\u0063:  c/d\n",
-    "text": "// spe\u0063: a/b_c [unit]\n// spe\u0063: a/Order/pay [unit]\n// spe\u0063: a/b c/d\n"
+    "stripped": "// spe\u0063: a/b_c\n// spe\u0063: \n// spe\u0063:  c/d\n",
+    "text": "// spe\u0063: a/b_c\n// spe\u0063: a/Order/pay\n// spe\u0063: a/b c/d\n"
   },
   {
     "about": "`implement\u0073:` follows an opener at the start of its line, as `spe\u0063:` does, with more of the opener's characters allowed after it.",

@@ -35,7 +35,7 @@ A project's specs are four kinds of file:
 | File | Is |
 |---|---|
 | `<name>.feature` | A Gherkin file: one `Feature`, which is a component (or one rule of a component, §5). Its scenarios are the rules. |
-| `probata.toml` | The project's methods and runners (§4). Read wherever it is under the specs. |
+| `probata.toml` | The settings of what runs the tests and of the judgments, and the global files (§4). It may be empty. Read wherever it is under the specs. |
 | `<name>.toml` | Beside `<name>.feature`: that component's dependencies, exemptions, terms, boundaries and machines (§4, §6). A TOML file with no feature of its name beside it is not read. |
 | `adr/<id>.md` | An architecture decision record of the feature in the folder above `adr/`; its id is the file's name (§4). |
 
@@ -64,45 +64,35 @@ The shop example keeps its specs in `examples/shop/specs/`.
   description lines that are not `Key: value` lines of §5, is for the reader and is not part of the
   model either.
 
-### Project verification methods
-
-```toml
-# probata.toml
-[method.unit]
-uses = "bazel/test"
-
-[method.cli]
-
-[method.manual]
-```
+### What proves a rule
 
 ```gherkin
-@unit @cli
-Scenario: Heavy parcels
-  When the parcel weighs more than 30 kg
-  Then shipping costs 12 €
+Feature: Checkout
+
+  Scenario: Heavy parcels
+    When the parcel weighs more than 30 kg
+    Then shipping costs 12 €
 ```
 
-A method is declared once, in `probata.toml`, and no executable is needed.
-`[method.unit] uses = "bazel/test"` binds the method to an installed package, here
-[`extensions/bazel`](../extensions/bazel/README.md). A scenario requires non-empty `When` and `Then`
-steps and at least one method, named by a tag (§5). All listed methods are required. The title
-supplies the rule's id, its slug (§5).
+A scenario with no tag is proved by **tests**, and the project's extension runs them
+([`extensions/bazel`](../extensions/bazel/README.md), for example). Nothing has to be declared or
+installed to write the rule. Tags say the rest (§5): which extension runs the tests when there are
+several, and which judgments the rule needs besides them or instead of them.
 
-A test comment such as `// spec: checkout/shipping-price/heavy-parcels [unit]` supplies one link.
-The bracketed method must match exactly. A bare reference supplies no method. Only files that count
-(see [Files and bytes](#files-and-bytes)) supply links.
+A test comment such as `// spec: checkout/shipping-price/heavy-parcels` supplies one link (§11). Only
+files that count (see [Files and bytes](#files-and-bytes)) supply links.
 
-`probata validate` reports each rule and method pair once, with each matching location.
-In JSON, `method` names the method, `kind: untested` means the link is missing and
-`kind: unrun` means it exists but execution evidence is missing. Both are pending
-(exit 1). With a configured runner, `test` names a pending execution. Once every
-automated method passes the rule passes; an adequate review of its tests is made on
-demand (`judge --kind adequate`) and never recorded. The reserved
-method `manual` must be declared and gives a nonblocking reminder. A project binds a runner with
-`[runner.cli] path = "path/to/executable"` and `command = ["make", "test"]`.
+`probata validate` reports each check once, with each matching location.
+In JSON, `method` names the extension that runs the tests, or the judgment; `kind: untested` means the
+link is missing and `kind: unrun` means it exists but nothing installed runs it. Both are pending
+(exit 1). Once something runs it, `test` names a pending execution. When everything that proves the
+rule has passed the rule passes; an adequate review of its tests is made on
+demand (`judge --kind adequate`) and never recorded.
 See the [method protocol](method-protocol.md) and [runtime contract](contracts/runtime.md)
 for execution, staleness and review.
+
+A project written for a version before 0.11 declared its methods (`[method.unit]`) and named them in
+each mark (`[unit]`). Both are errors now (`G011`, `C015`): run [`probata migrate`](#migrate) once.
 
 ### Decision records and CI
 
@@ -110,7 +100,7 @@ See [architecture decision records](contracts/language.md#append-only-architectu
 The optional `probata check --against REV` reports P125 when an existing ADR
 is removed or edited. Use a new record with `supersedes` to revise a decision.
 See [CI exchange](method-protocol.md) for `validate --report NEW_FILE` and
-`validate --import TRUSTED_FILE`. The latter imports method results without test
+`validate --import TRUSTED_FILE`. The latter imports results without test
 execution. For runner discovery see [Bazel](../extensions/bazel/README.md).
 
 ## 2. Texts and `[[references]]`
@@ -144,7 +134,7 @@ A term is there to be cited: a term that no `[[…]]` names is warning `W107`.
 
 | Name | Rule | Used for |
 |---|---|---|
-| kebab-case ID | Starts with `a`–`z`; only `a`–`z`, `0`–`9` and `-`; no trailing `-`; no `--`. | components, terms, ADRs, methods, states, events |
+| kebab-case ID | Starts with `a`–`z`; only `a`–`z`, `0`–`9` and `-`; no trailing `-`; no `--`. | components, terms, ADRs, runners, states, events |
 | rule ID | The slug of the rule's title (§5), or the text of its `@id:` tag. | rules |
 | type name | Starts with `A`–`Z`; only ASCII letters and digits. | machines |
 
@@ -164,13 +154,12 @@ Inside its own component, a reference may leave out the component: `shipping-pri
 `Order/pay`. That short form is accepted in `[[…]]` (§2) and in `Rests on`; a `spec:` mark (§11),
 `view --ref` and `judge` always take the full form.
 
-`spec:` marks accept `component/rule` and `component/Machine/event`, each with an optional
-`[method]`. `view --ref` (§10) accepts any of the references above.
+`spec:` marks accept `component/rule` and `component/Machine/event`. `view --ref` (§10) accepts any of the references above.
 
 ## 4. Declarations
 
 A component is the `Feature` of a `.feature` file (§1). What a feature has no place for is written in
-TOML and Markdown: methods and runners in `probata.toml`, the rest of a component in `<name>.toml`,
+TOML and Markdown: runners and judgments in `probata.toml`, the rest of a component in `<name>.toml`,
 decisions in `adr/<id>.md`.
 
 ### `depends`
@@ -193,65 +182,68 @@ Dependencies need not be acyclic. This declaration grants permission to referenc
 in a specification. It establishes no permission or prohibition on imports in the implementation.
 See [boundaries](boundaries.md).
 
-### Methods
-
-```toml
-# probata.toml
-[method.unit]
-uses = "bazel/test"
-
-[method.cli]
-
-[method.manual]
-
-[method.look]
-judged = "capture"
-
-[method.demo]
-judged = "video"
-by = "person"
-
-[method.review]
-judged = "person"
-```
-
-Declares a way of proving a rule, by name. A method is declared once anywhere in the loaded
-specs, with a kebab-case name (`P119` otherwise). A scenario names the methods it requires with
-tags (§5). `uses = "<package>/<capability>"` binds it to an installed package of the project's
-extensions (`extensions/bazel` offers `bazel/test`); without `uses`, a runner can still supply an
-executable. `manual` is reserved: a method a person checks, which gives a reminder and has no
-runner and no ledger pass. A method's name carries no meaning of its own and no method ranks above
-another: a rule requires every method it lists, and the reviewer judges whether their combined
-evidence demonstrates the rule.
-
-`judged = "<kind>"` with an optional `by = "<judge>"` and an optional `instructions = "<file>"` declares a judgment method (the content of the instructions file is part of the fingerprint of each of its judgments, so changing the instructions reopens them): a judge records a
-verdict with `probata judge --method` (§10) instead of a runner running a test. The kind says what
-the judge looks at: `capture` and `video` look at the rule's `Evidence` files; `agent` and `person`
-read the rule and its code. A capture or a video is judged by an agent unless it says `by =
-"person"`; an agent or a person method is judged by itself and takes no `by`. A judgment method
-takes no `uses` or runner, `manual` cannot be one, and a machine's `verify` cannot list one: its
-events are proved by tests (`P119`). Obligation, criteria, evidence and judge stay apart: the
-rule's tag asks for the judgment, its `Criteria` say what is judged, its `Evidence` what is looked
-at, and the method who judges. Any other key of a method table is `G011`.
-
 ### Runners
 
 ```toml
 # probata.toml
+[runner.bazel]
+timeout = "10min"
+
 [runner.e2e]
 path = "tools/e2e.sh"
-timeout = "10min"
 ```
 
-`[runner.<method>]` binds an automated method to a local executable that speaks the
-[method protocol](method-protocol.md). The method must be declared and not `manual`, a method has
-one runner, and the `path` is relative to the root, without `.` or `..` (`P117`, `P119`). Every
-other key is a setting. The host reads `inputs` (a list of relative paths or globs whose changes
+What runs the tests of a rule is an installed extension, by its name, or an executable of the project.
+`[runner.<extension>]` holds the settings of an installed extension and needs no `path` (one that names
+another program is `P119`). `[runner.<name>]` with a `path` is an executable of the project's own that
+speaks the [method protocol](method-protocol.md), and counts as one more. A `[runner.<name>]` with
+neither an extension of that name nor a `path` is a known name that runs nothing yet: its checks are
+`unrun`.
+
+- With **one** in the project, it runs the tests of every rule and event, and no tag is needed.
+- With **several**, each rule names one with a tag, `@bazel` or `@e2e`, its own or one it inherits
+  from its `Rule` or `Feature`, and each machine with `verify` (§6). One that names none is `P119`,
+  and the message lists them.
+- A rule names **one** at most: two are `P119`. When two kinds of tests prove a behaviour, they
+  prove two rules.
+- With **none** the specs are valid and nothing runs.
+
+What runs the tests is not part of what the rule means: installing a second extension reopens nothing
+while each rule keeps its own.
+
+A name is kebab-case, not one of `agent`, `person`, `capture`, `video` and `manual`, and is set once
+(`P119`). The `path` is relative to the root, without `.` or `..` (`P117`). Every other key is a
+setting. The host reads `inputs` (a list of relative paths or globs whose changes
 re-open the check), `selectors` (more such paths), `timeout` (`"90s"`, `"10min"` or `"2h"`, more
 than zero, one hour by default) and `hang` (the same form, four hours by default: the bound of the
 whole call when the extension applies `timeout` to execution alone, [method
 protocol](method-protocol.md)); every other setting is sent to the runner as JSON. A setting is a
 text, a number, `true` or `false`, or a list of them (`G011` otherwise).
+
+### Judgments
+
+```toml
+# probata.toml
+[judge.agent]
+instructions = "docs/how-to-judge.md"
+
+[judge.capture]
+by = "person"
+```
+
+Four judgments are built in, and a rule asks for one with its tag: a judge records a verdict with
+`probata judge --method` (§10) instead of a test running. `@capture` and `@video` look at the rule's
+`Evidence` files; `@agent` and `@person` read the rule and its code. An agent judges a capture or a
+video unless its table says `by = "person"`; `agent` and `person` are judged by themselves and take
+no `by`. None needs a table.
+
+`instructions = "<file>"` names what the judge follows: the content of the file is part of the
+fingerprint of each judgment of that kind, so changing it reopens them. Any other key or kind is
+`G011`. A machine's `verify` cannot list a judgment: its events are proved by tests (`P119`).
+
+The rule's tag asks for the judgment, its `Criteria` say what is judged, its `Evidence` what is looked
+at, and the table who judges and how. `@manual` is not a judgment but a reminder of what a person
+checks by hand: it blocks nothing and records no pass.
 
 ### Global files
 
@@ -267,8 +259,8 @@ every check a runner runs, and `validate --why` says `global` and the file. Judg
 composition reviews do not reopen: they rest on what they cite. A pattern that matches no file that
 counts stops `validate` (exit 2) and names it.
 
-Keep the list short, since each change to it runs everything again. What only one method rests on
-goes in the `inputs` of its runner, and code goes in no list: it says `implements:`. TOML reads a key written
+Keep the list short, since each change to it runs everything again. What the tests of one runner rest on
+goes in its `inputs`, and code goes in no list: it says `implements:`. TOML reads a key written
 below a table as part of that table, so `global` comes first in the file.
 
 ### Boundaries
@@ -369,7 +361,7 @@ See §5 and §6.
 ## 5. Rules
 
 ```gherkin
-@unit
+@bazel
 Feature: Checkout
 
   @manual
@@ -378,7 +370,6 @@ Feature: Checkout
     When the buyer confirms the item arrived as described
     Then the transaction closes and the held payment reaches the seller within one day
 
-  @unit
   Rule: Shipping price
     When: a basket is checked out
     Then: shipping is charged by the parcel's weight and the basket's total
@@ -392,7 +383,7 @@ A `Scenario`, `Example` or `Scenario Outline` is a rule. A `Rule:` is a parent r
 under it are its children.
 
 - **The title is the rule.** Its id is the title's slug (§3). `spec:` marks cite that id
-  (`spec: checkout/shipping-price/free-over-50 [unit]`), and it shares the component's namespace
+  (`spec: checkout/shipping-price/free-over-50`), and it shares the component's namespace
   with every other declaration (`P070`). A title with no letter or digit is `G013`.
 - **`@id:<id>`** on a scenario or a `Rule` is its id in place of the slug of its title (lowercase
   letters, digits, dots and hyphens, `G016`), so retitling it keeps its reference, its fingerprint
@@ -406,14 +397,16 @@ under it are its children.
   scenarios are its children, and a `Rule` inside it is a parent below it with its own scenarios:
   three levels in all (`<name>/<rule>/<scenario>`). Several features may name one component. A tag
   that is not `<component>.<name>` is `G015`.
-- **Methods.** A tag that names a declared method is part of the scenario's `verify`, in the order of
-  the tags of the `Feature`, the `Rule` and the scenario, each once. Other tags (`@wip`) are not
-  Probata's. A `Rule`'s tags are inherited by its scenarios. A scenario with no method tag has no
-  `verify` and is `P113`. A tag a typo away from a declared method is warning `W115`: a tag that is not
-  a method is not Probata's, so a typo would be silent.
+- **What proves it.** A scenario with no tag is proved by tests. `@<extension>` or `@<runner>` says which
+  one runs them (§4, *Runners*); `@agent`, `@person`, `@capture` and `@video` ask for a judgment
+  (§4, *Judgments*), and `@manual` for a reminder. A rule may have tests and judgments, as
+  `@bazel @agent`, and needs all of them; one whose only tags are judgments or `@manual` has no tests.
+  The tags of the `Feature`, the `Rule` and the scenario add up, in that order, each once. Other tags
+  (`@wip`) are not Probata's; one a typo away from a real one is warning `W115`, since it would be
+  silent.
 - **A parent's own contract.** A `Rule` (or a `@spec` feature) has a contract of its own when its
-  description gives `When:` and `Then:` lines, which Gherkin gives it no steps for. Only then does it
-  take `verify`, from its tags and those it inherits. A parent with no contract only groups: its
+  description gives `When:` and `Then:` lines, which Gherkin gives it no steps for. Only then is it
+  proved itself, as its tags and those it inherits say. A parent with no contract only groups: its
   children prove it.
 - **Description lines.** A line of a scenario's description (between the title and the first step)
   written `Key: value` is one item of the list property of that name, one item per line. Keys are
@@ -431,20 +424,19 @@ The properties of a rule, with what each means:
 | `given` | `Given`, `And` and `But` steps before the first `When`, each optionally followed by a data table | Optional. What holds before `when`, in order. A parent's `Background` is its `given`: a `Background` outside a `Rule` or a `@spec` feature is `G004`, one with `When` or `Then` steps `G008`. |
 | `when` | the `When` step; several `When` and `And` steps are a list, one item per step | The condition. Required (`P113`, `P114`). |
 | `then` | the `Then` step; several are a list | What must happen. Required. |
-| `verify` | the tags that name declared methods | Every listed method is required. Required (`P113`, `P119`). |
+| `verify` | the tags of its judgments and `@manual` | Optional. Views and the graph put what runs its tests first in the list, `["bazel", "agent"]`. |
 | `examples` | an `Examples` table of a `Scenario Outline` | Optional. Each `<name>` in a step names one of its columns (`P122`); the rule holds for every row. Without `Examples`, `<name>` is plain text. |
 | `rests on` | `Rests on: <adr>` lines and `@decision:` tags | Optional. Each must name an ADR (`P096`); one that is superseded is a warning (`W110`) naming its successor; another component's needs `depends` (`P091`). |
 | `applies to` | one `Applies to: <adr>` line | Optional. Makes the rule a **convention** of that ADR (see [Conventions](#conventions)). It names one ADR (`P096` for none, an unknown one or two lines), of its component or of one it `depends` on (`P091`); a superseded one is `W110`, and one no rule rests on is `W117`. |
-| `criteria` | `Criteria: <text>` lines | What a judge checks. Required when `verify` lists a judgment method, and only then (`P123`). |
+| `criteria` | `Criteria: <text>` lines | What a judge checks. Required when a judgment proves the rule, and only then (`P123`). |
 | `crosses` | `Crosses: <boundary>/<name>` or `<component>/<boundary>/<name>` lines | Optional. The operations, events or data of a boundary (§4) the rule promises. One that names nothing is `P142`; another component's needs `depends` (`P091`). |
 | `assets` | `Assets: <path or glob>` lines, relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every file they match is part of the rule's meaning: a new version reopens its tests and judgments, and a capture or video judge reads them beside the evidence. A pattern that matches no file stops `validate` (exit 2). A file it matches that cannot be read leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
-| `evidence` | `Evidence: <path or glob>` lines, relative to the root, without `..` | The files a capture or a video judge looks at. Required when `verify` lists one, and only then (`P124`). |
+| `evidence` | `Evidence: <path or glob>` lines, relative to the root, without `..` | The files a capture or a video judge looks at. Required when one of them proves the rule, and only then (`P124`). |
 
 The order of properties in the model is fixed: `given`, `when`, `then`, `verify`, `examples`, then
 the list properties in the order they are written.
 
 ```gherkin
-@unit
 Scenario Outline: Heavy parcels
   Rests on: hold-payments
   Given a basket
@@ -462,7 +454,7 @@ Scenario Outline: Heavy parcels
   ancestor's first (`background` in views and the graph), and are part of what each child means:
   changing them reopens the children.
 - **A parent that only groups.** A rule with child rules and no property but `given` is a heading:
-  it needs no `when`, `then` or `verify`, and its children prove it. Any parent also gets a
+  it needs no `when` or `then`, and its children prove it. Any parent also gets a
   composition judgement of its own contract and the contracts of its direct children (§10,
   `judge`).
 
@@ -478,7 +470,7 @@ Scenario Outline: Heavy parcels
 
 A convention is a rule written once that holds for every rule resting on one ADR. It is a rule
 like any other of the component that owns the ADR (or of one that `depends` on it), with its own
-title, contract and methods, and one `Applies to:` line that names the ADR.
+title and contract, and one `Applies to:` line that names the ADR.
 
 - **Its subjects** are the rules, of any component, that rest on that ADR: by a `Rests on:` line, or
   by a `@decision:` tag, including the one a scenario inherits from its `Rule` or `Feature`. The
@@ -487,18 +479,17 @@ title, contract and methods, and one `Applies to:` line that names the ADR.
   A convention no rule rests on is warning `W117`, which names the ADR: it has nothing to check and
   cannot pass.
 - **Its files come from the marks.** A check of a convention on a subject reads the subject's
-  tests, each `spec:` mark that cites the subject or a rule under it (whatever its method), with its
+  tests, each `spec:` mark that cites the subject or a rule under it, with its
   line, and the subject's code, the files whose `implements:` marks name it, a parent or its
   component. Nothing else tells Probata which files a convention looks at.
-- **One check per method and subject.** Each automated method of the convention (one with a
-  runner, §4) is a check on each subject, named `<convention>[<method>]@<subject>`, sent to the
-  method's runner with the subject and its files ([method protocol](method-protocol.md)) and
+- **One check per subject.** A convention that tests prove is a check on each subject, named
+  `<convention>[<runner>]@<subject>`, sent to its runner with the subject and its files ([method protocol](method-protocol.md)) and
   recorded in the ledger of the convention's component (§14). A subject with neither a test nor
   code leaves its check `untested`.
-- **One judgment per judge and subject.** Each judgment method of an `agent` or a `person` (§4) is
+- **One judgment per judge and subject.** `@agent` or `@person` (§4) is
   a judgment on each subject, of the subject's tests and code against the convention's `criteria`:
   the judge reads the convention, its criteria, the subject, each mark of a test that cites it and
-  its code, and records one verdict per subject with `judge --method <name> --on <subject>`. It is
+  its code, and records one verdict per subject with `judge --method agent|person --on <subject>`. It is
   kept beside the checks, in the ledger of the convention's component (§14). A subject with neither
   a test nor code cannot be judged until one exists. A `capture` or `video` judgment, or `manual`,
   on a convention is a judgment or a reminder of the convention itself, as for any rule.
@@ -521,7 +512,6 @@ subjects (§10, [context](context.md)). How to write a convention without a path
 ```toml
 # checkout.toml
 [machine.Order]
-verify = ["unit"]
 states = ["placed*", "paid", "shipped", "delivered!", "cancelled!"]
 transitions = [
   { event = "pay", from = "placed", to = "paid" },
@@ -533,9 +523,9 @@ transitions = [
 
 A `[machine.<Name>]` table has a type name (`P011` otherwise) and holds:
 
-- **`verify`**: the methods that prove its events, required (`P113`, `P119`). Each event is a check
-  of each listed method, cited as `component/Machine/event`, and run like a rule. An unknown or
-  repeated method is `P119`.
+- **`verify`**: optional; which extension or runner runs its tests when the project has several, as
+  `verify = ["bazel"]` (`P119` for two, an unknown one or a judgment). Each event is a check, cited as
+  `component/Machine/event` and run like a rule.
 - **`states`**: a list of state names. A trailing `*` marks an initial state and a trailing `!` a
   final one. A state can be both (`"a*!"` or `"a!*"`): the machine may start already done. A state
   that is not a text, or a `states` that is not a list, is `P061`. Names are kebab-case
@@ -593,14 +583,13 @@ to tell them apart. A transition's line is the line of its `event` in the TOML f
   its own slug, so a child shares the namespace with its parent. A second declaration with an ID
   already used is `P070`, reported at the later declaration (by file order, then line) and pointing
   at the earlier one.
-- **Methods and runners** are global to the project: a method name is declared once (`P119`), and
-  a method has one runner.
+- **Runners and judgments** are global to the project: each is set once (`P119`).
 - **Inside a machine**, state names are unique (`P060`). Events may repeat with different sources or
   guards.
 
 ## 9. Reading order and positions
 
-`probata.toml` is read first, because the tags of a feature name its methods. Then the features, in
+`probata.toml` is read first, because the tags of a feature name its runners. Then the features, in
 path order. Then what hangs from them: each `<name>.toml` and each `adr/<id>.md`, in path order. A
 component's rules are in the order they are written: a feature's own scenarios, then its `Rule`s
 with their scenarios under each. Tables of a TOML file are read in the order written.
@@ -622,6 +611,7 @@ probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--me
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
 probata judge <component/rule> <met|unmet> --method NAME --by agent|person [--on <component/rule>] --reasoning TEXT [--model NAME] [--json] [--root dir] [--offline | --no-share] [specs…]
 probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [--offline | --no-share] [specs…]
+probata migrate [specs…] [--root dir] [--dry-run] [--offline | --no-share]
 probata extensions [--root dir] [--json]
 probata install <folder> [--root dir] [--replace]
 probata status [specs…] [--root dir] [--json] [--strict]
@@ -651,11 +641,13 @@ probata check [paths…] [--root dir] [--against git-rev]
 ```
 
 Reads every spec file (`.feature`, `probata.toml`, `<name>.toml` and `adr/*.md`), builds the model,
-and runs all checks: the files themselves, structure, names, methods, machines, namespaces and
-references. With `--against <git-rev>` it also compares the ADRs with
+and runs all checks: the files themselves, structure, names, runners, machines, namespaces and
+references. It also reads the marks of the files under its root (`--root`, else the one folder given,
+else the current one): a mark of the form before 0.11 is `C015`, and a file whose `implements:` marks
+name two components `C002`. With `--against <git-rev>` it also compares the ADRs with
 the specs at that revision and reports `P125` for one that was removed or edited (§4, ADRs).
-It also warns when two methods run the same runner with the same settings, other than `inputs`
-and `selectors` (`W113`; without such settings each method runs only the tests marked with it).
+It warns when two runners run the same program with the same settings, other than `inputs`
+and `selectors` (`W113`; without such settings each runs only the tests of the rules that name it).
 Prints every diagnostic as
 
 ```text
@@ -704,7 +696,7 @@ probata graph [specs…] [--root dir] [--against git-rev]
 
 Prints the spec graph as JSON (§16): every component, every rule with its parent, the ADRs it
 rests on, the files that implement it, the tests that cite it and its state; every ADR with its status; every
-machine event; and every test with the methods it serves, their runners and state. Reads the specs (default `specs/` if present, otherwise the root). States and
+machine event; and every test with the checks it serves, their runners and state. Reads the specs (default `specs/` if present, otherwise the root). States and
 tests come from the same code as `status`, over the files that count under `--root` (default `.`). With
 `--against <git-rev>`, every item is marked against the specs at that revision (§17).
 `renderers/web/review.html` draws it: the map of levels, and the change review.
@@ -724,12 +716,11 @@ probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <
 What applies to some code before working on it, for an agent, an editor or a CI job: the
 components whose `implements:` marks name the given paths (and the rules they implement or that cite them),
 a named component, one rule, or what changed since the merge-base with `<base-rev>` (default: the upstream,
-else `main`). For each: its rules with their key properties, how each is proven (its methods and the
-tests that cite it) and its state (from the same code as `status`; `null` is never given: files that cannot be read are an error), the
-ADRs they rest on, the conventions that apply to each rule (title, contract, methods and the state
+else `main`). For each: its rules with their key properties, how each is proven (what proves it, the tests that cite it and, apart, the documents that do) and its state (from the same code as `status`; `null` is never given: files that cannot be read are an error), the
+ADRs they rest on, the conventions that apply to each rule (title, contract, what checks them and the state
 of their checks on it) and, for the component that owns a convention, the rules it is checked on,
 the rule titles of the components it depends on, and, for paths, what a
-change to those files reopens (method passes whose fingerprints
+change to those files reopens (passes whose fingerprints
 hash them, computed without changing anything). Files no spec covers are listed. Specs are the
 spec files given, or `--specs dir` (default `specs/` if present, otherwise the root). `--json` prints
 `probata.context/0`, normative in [context.md](context.md). No hooks: integration is the
@@ -779,48 +770,48 @@ With `--json` it prints `{ "status", "ran", "items" }`: `ran` holds each check r
 `--root` (default `.`), like `coverage`.
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
-(`component/Machine/event`). Each method a unit requires is a **check** of that unit, named
-`component/rule[method]`. There are seven kinds of item:
+(`component/Machine/event`). Its tests are one **check** of it and each judgment another, named
+after what proves it: `component/rule[bazel]`, `component/rule[agent]`. There are seven kinds of item:
 
 | Kind | Subject | Valid when | What to read |
 |---|---|---|---|
-| `untested` | A check no test cites: no file has a `spec:` mark with that method. | A test cites it. Its author writes that test: no validator can. | The rule or machine event (`file:line`). |
-| `unrun` | A check that a test cites but whose method has no runner. | The project declares a runner for the method (§4). | The test locations. |
+| `untested` | A check no test cites: no test has a `spec:` mark of it; a document that cites it is no test. | A test cites it. Its author writes that test: no validator can. | The rule or machine event (`file:line`). |
+| `unrun` | A check that a test cites and nothing runs. | The project installs the extension or gives the runner a `path` (§4). | The test locations. |
 | `test` | A check that a test cites and a runner runs. | The ledger holds the current state of its component, or this clone recorded a pass of the check at it. | The test locations. |
-| `manual` | A check of the reserved method `manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
-| `judgment` | A check of a judgment method (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; for an agent or a person method, the code it reads, or that there is no code to read; or a file it reads that cannot be read. |
+| `manual` | A rule tagged `@manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
+| `judgment` | A judgment of a rule (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; the documents or sections that cite the rule; for an agent or a person, the code it reads, or that there is no code to read; or a file it reads that cannot be read. |
 | `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
 Each item is in one state: `missing` (nothing recorded yet), `stale` (recorded, but not at the
 current fingerprint), `unmet` (judged or run `unmet` at the current fingerprint), `incomplete`
 (a run that started it over was interrupted or has not finished), or `advice` (a `manual` item).
 The output lists one item per line, kind, state, subject and `[method]`, with what to read below it,
-then a count. On the shop, before anything ran (it declares no runner, so the two checks that tests
+then a count. On the shop, before anything ran (no extension is installed, so the checks that tests
 cite are `unrun`):
 
 ```text
 manual   advice  checkout/buyer-completes-purchase [manual]
                  examples/shop/specs/checkout.feature:4
                  the transaction closes and the held payment reaches the seller within one day
-untested missing checkout/refund-window [unit]
+untested missing checkout/refund-window [bazel]
                  examples/shop/specs/checkout.feature:10
 composition missing checkout/shipping-price
                  checkout/shipping-price examples/shop/specs/checkout.feature:16
                  checkout/shipping-price/free-over-50 examples/shop/specs/checkout.feature:24
                  checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.feature:20
-untested missing checkout/shipping-price [unit]
+untested missing checkout/shipping-price [bazel]
                  examples/shop/specs/checkout.feature:16
-unrun    missing checkout/shipping-price/heavy-parcels [unit]
+unrun    missing checkout/shipping-price/heavy-parcels [bazel]
                  tests/shipping_test.rs:3
-untested missing checkout/shipping-price/free-over-50 [unit]
+untested missing checkout/shipping-price/free-over-50 [bazel]
                  examples/shop/specs/checkout.feature:24
-unrun    missing checkout/Order/pay [unit]
+unrun    missing checkout/Order/pay [bazel]
                  tests/order_test.rs:3
-untested missing checkout/Order/ship [unit]
+untested missing checkout/Order/ship [bazel]
                  examples/shop/specs/checkout.toml:8
-untested missing checkout/Order/deliver [unit]
+untested missing checkout/Order/deliver [bazel]
                  examples/shop/specs/checkout.toml:9
-untested missing checkout/Order/cancel [unit]
+untested missing checkout/Order/cancel [bazel]
                  examples/shop/specs/checkout.toml:10
 1 parent rules to review against their children
 
@@ -853,8 +844,8 @@ test     missing checkout/tests-of-a-held-payment-give-the-time [lint] on checko
 
 It reads the convention, the rule it is on, each mark of a test that cites that rule and its code.
 Its kind is `test` once a runner runs it, `unrun` without a runner, and `untested` when the rule has
-neither a test nor code to read. A convention no rule rests on gives one `untested` item per
-method, with no `on`, that says so: it cannot pass.
+neither a test nor code to read. A convention no rule rests on gives one `untested` item,
+with no `on`, that says so: it cannot pass.
 
 A judgment of a convention by an `agent` or a `person` is a `judgment` item on each rule, with the
 same `on`. Its `read` is what the judge reads: the convention, the rule, each criterion, each mark
@@ -863,12 +854,12 @@ line, and the item stays `missing`; a convention no rule rests on gives one `jud
 `on` that says it has nothing to judge.
 
 ```text
-judgment missing checkout/tests-of-a-held-payment-give-the-time [review] on checkout/refund-window
+judgment missing checkout/tests-of-a-held-payment-give-the-time [agent] on checkout/refund-window
                  examples/shop/specs/checkout.feature:29
-                 [review] on checkout/refund-window examples/shop/specs/checkout.feature:10
-                 [review] criterion: every test gives the time as a value
-                 [review] test tests/refund_test.rs:3
-                 [review] code src/checkout/refund.rs
+                 [agent] on checkout/refund-window examples/shop/specs/checkout.feature:10
+                 [agent] criterion: every test gives the time as a value
+                 [agent] test tests/refund_test.rs:3
+                 [agent] code src/checkout/refund.rs
 ```
 
 A `stale` item carries `changed`: what was added, removed or changed since the last result this
@@ -879,7 +870,7 @@ or an earlier version, recorded it`.
 
 #### Running checks
 
-For each method with pending `test` checks, `validate` asks the runner to resolve them into tasks,
+For each runner with pending `test` checks, `validate` asks it to resolve them into tasks,
 runs each task ([method protocol](method-protocol.md)) and keeps each result in this clone. Once
 every `test` check of a component has passed at its present state, it writes that state to the ledger (§14). Nothing runs when no `test` item is pending. A runner is trusted code and
 runs with the caller's permissions.
@@ -890,16 +881,16 @@ runs with the caller's permissions.
 | `--all` | Run every check, even one that already passed at its current fingerprint. Without it, a check that another run passes while this one works, and that this one has not started, keeps its result and does not run. |
 | `--root <dir>` | The repository root to measure, run from and write under (default `.`). |
 | `--merge-with <git-rev>` | Validate what merging that revision into `HEAD` would give (below). Takes neither `--report` nor `--import`. |
-| `--report <file>` | Also write the complete method results to a new file for a CI job to exchange; never overwrites one. |
+| `--report <file>` | Also write the complete results to a new file for a CI job to exchange; never overwrites one. |
 | `--import <file>` | Restore the passes and failures a trusted CI job reported for identical inputs, without running anything or importing a judgement. Takes neither `--all` nor `--report`. |
 
-Before each task it prints `▶ <method> / <task> (<n> checks)` on stderr; then one line per check,
+Before each task it prints `▶ <runner> / <task> (<n> checks)` on stderr; then one line per check,
 before the items still not valid:
 
 ```text
-▶ unit / bazel-unit (2 checks)
-✓ checkout/shipping-price/heavy-parcels[unit]  Bazel passed: //examples/shop:shipping_test
-✓ checkout/Order/pay[unit]  Bazel passed: //examples/shop:order_test
+▶ bazel / bazel-bazel (2 checks)
+✓ checkout/shipping-price/heavy-parcels[bazel]  Bazel passed: //examples/shop:shipping_test
+✓ checkout/Order/pay[bazel]  Bazel passed: //examples/shop:order_test
 ```
 
 The line ends with what the runner reported, `✗` instead of `✓` for a check that failed. A check
@@ -952,8 +943,7 @@ recording it: a rule, `component/rule`, or a machine event,
 `component/Machine/event`, always in full form. The verdict is `met` or `unmet`. Positional
 arguments after the verdict are spec paths (default `specs/` if present, otherwise the root).
 
-- `--kind adequate` judges, on demand, that the tests citing the unit really check it, all its
-  methods together. Its fingerprint covers the unit's meaning, the ADRs it rests on, the selection
+- `--kind adequate` judges, on demand, that the tests citing the unit really check it. Its fingerprint covers the unit's meaning, the ADRs it rests on, the selection
   of runners and every test file that cites it. `--nearest-wrong` names the closest broken
   behaviour the tests would still accept. It prints the verdict, the fingerprint and what was
   read (`--json`: `{"ref", "kind", "verdict", "fingerprint", "read", "recorded": null}`), exits `1`
@@ -963,12 +953,13 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
   parent promises. It rests on the contract of the parent and of each direct child. `--nearest-wrong`
   names a possible gap between them.
 - `--model NAME` stores the model that judged in the ledger entry. It is not part of the fingerprint: judging again with another model reopens nothing.
-- `--method NAME --by agent|person` records the judgment a judgment method of the rule asks for
-  (§4, Methods). `--by` must be the method's judge. It rests on the rule's meaning (with its
-  parents' `given` and the ADRs it rests on), its `criteria`, the method, its kind and judge, and
-  the content of every file its `evidence` matches; each of those files and its hash go to the
+- `--method NAME --by agent|person` records the judgment the rule asks for (§4, *Judgments*): NAME is `agent`,
+  `person`, `capture` or `video`. `--by` must be its judge. It rests on the rule's meaning (with its
+  parents' `given` and the ADRs it rests on), its `criteria`, the kind of judgment, its judge and
+  their instructions, the content of every file its `evidence` matches and each document or section
+  that cites the rule (`document`, `[<judgment>] document <file#section>` in `validate`); each of those files and its hash go to the
   ledger entry as evidence. An `agent` or a `person` judgment also rests on the content of the code
-  it reads, each file whole (`code`), which `validate` lists as `[<method>] code <file>`: the files marked `implements:` the
+  it reads, each file whole (`code`), which `validate` lists as `[<judgment>] code <file>`: the files marked `implements:` the
   rule, its component or a parent rule; when nothing is marked as implementing the rule, there is
   no code to read and the judgment is refused. It goes to `.probata/ledger/<component>/methods/<rule>/<method>.json`,
   like a test's pass. `validate` lists it as a `judgment` until it is recorded, again when any of
@@ -977,7 +968,7 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
 - `--on <component/rule>` names, for a convention (§5, *Conventions*), the rule a judgment of an
   `agent` or a `person` is on: one verdict per convention and rule, recorded at
   `<component>/conventions/<convention>/<method>/<rule>.json`. It reads and rests on the
-  convention's meaning and `criteria`, the method, its kind and judge, the ADR the convention
+  convention's meaning and `criteria`, its judge, the ADR the convention
   applies to (`decision`), the meaning of the rule (`subject`), each file of a test that cites the
   rule (`test`) and its code (`code`): the lines `validate` lists for the item. A change to them
   reopens that judgment only. `--json` then also gives `on`, and the text says `on <rule>`.
@@ -993,12 +984,12 @@ A judgement is refused when:
 
 - the reference is neither a rule nor an event, the verdict is neither `met` nor `unmet`, the kind
   is neither `adequate` nor `composition`, or `--reasoning` or `--nearest-wrong` is missing or empty;
-- `adequate`: the unit lists no methods because its children prove it (judge its composition
-  instead), or an automated check of it has not passed (`every automated method must pass before an
+- `adequate`: no test proves the unit because its children do (judge its composition
+  instead), or a test of it has not passed (`every test must pass before an
   adequate review`);
 - `composition`: the rule has no child rules;
-- a judgment: the rule lists no judgment method of that name, `--by` is not the method's judge,
-  an `evidence` pattern matches no file, or, for an agent or a person method, there is no code to read, or an evidence or code file cannot be read;
+- a judgment: the rule asks for no judgment of that kind, `--by` is not its judge,
+  an `evidence` pattern matches no file, or, for an agent or a person, there is no code to read, or an evidence or code file cannot be read;
 - a judgment of a convention: `--on` is missing, or names a rule the convention does not apply to
   (the message lists the rules it applies to); the rule has neither a test that cites it nor code;
   or no rule rests on the convention's ADR, so it has nothing to judge;
@@ -1025,21 +1016,21 @@ Computes the state of every unit, rules and machine events, from the ledger agai
 (§14) and prints one line per unit, worst first, then a count per state:
 
 ```text
-· checkout/Order/cancel                  not verified (unit) — unit untested missing
-· checkout/Order/deliver                 not verified (unit) — unit untested missing
-· checkout/Order/pay                     not verified (unit) — unit unrun missing
-· checkout/Order/ship                    not verified (unit) — unit untested missing
-· checkout/refund-window                 not verified (unit) — unit untested missing
-· checkout/shipping-price                not verified (unit, composition missing, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — unit untested missing
-· checkout/shipping-price/free-over-50   not verified (unit) — unit untested missing
-· checkout/shipping-price/heavy-parcels  not verified (unit) — unit unrun missing
+· checkout/Order/cancel                  not verified (bazel) — bazel untested missing
+· checkout/Order/deliver                 not verified (bazel) — bazel untested missing
+· checkout/Order/pay                     not verified (bazel) — bazel unrun missing
+· checkout/Order/ship                    not verified (bazel) — bazel untested missing
+· checkout/refund-window                 not verified (bazel) — bazel untested missing
+· checkout/shipping-price                not verified (bazel, composition missing, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — bazel untested missing
+· checkout/shipping-price/free-over-50   not verified (bazel) — bazel untested missing
+· checkout/shipping-price/heavy-parcels  not verified (bazel) — bazel unrun missing
 ! checkout/buyer-completes-purchase      manual (manual) — manual manual advice
 1 manual checks
 
 9 rules and events: 0 passed, 0 failed, 0 stale, 8 not verified
 ```
 
-In brackets, what verifies the unit: the methods it requires, and for a parent
+In brackets, what verifies the unit: what proves it, and for a parent
 `composition <state>` and its child rules. After the dash, the reason it has
 not passed. Under a convention, one line per check, with the rule it is on and its state:
 
@@ -1051,8 +1042,7 @@ not passed. Under a convention, one line per check, with the rule it is on and i
 
 With `--json`, prints the rows as `[{ "ref", "state", "by": [what verifies it], "why": text or null }]`,
 in model order, where `state` is `failed`, `stale`, `not-verified`, `manual` or `passed`. A
-convention's row also has `checks`: `[{ "method", "on", "state" }]`, one per check of an automated
-method, `on` being `null` when no rule rests on its ADR.
+convention's row also has `checks`: `[{ "method", "on", "state" }]`, one per check, `on` being `null` when no rule rests on its ADR.
 
 `status` never uses the network. In a git project it says on stderr, after the rows, how many
 ledger files this clone has not shared yet, and that the remote's ledger has not been read in a
@@ -1087,6 +1077,35 @@ A `[[reference]]` is not part of a rule's meaning, so rewriting one never reopen
 holds it. A move to another component changes what both components hold, so the tests of both run
 again.
 
+### `migrate`
+
+```text
+probata migrate [specs…] [--root dir] [--dry-run] [--offline | --no-share]
+```
+
+Writes a project of the form before 0.11 in the present one, all at once: its `probata.toml`, the tags of
+its features, its machines and every mark of its files (except in `exempt` files). Then it records again,
+at their new fingerprints, the tests, judgments, conventions and composition reviews that held; what was
+pending stays pending.
+
+- `[method.x]` with `uses = "bazel/test"` and its `[runner.x]` become `[runner.bazel]`, or nothing when it
+  has no settings. Several methods of one extension become one: a rule that asked for two of them had
+  passed only if both had, and the longest `timeout` stays.
+- A method with an executable of its own keeps its name as `[runner.x]`. A judged one becomes `@agent`,
+  `@person`, `@capture` or `@video`.
+- Tags that would say nothing, because one extension runs everything, go; the others move to the `Feature`
+  when all its rules share them.
+- What has no equal here stops it: two methods of one extension with different settings, or a rule two
+  extensions prove. It says what and where, and changes no file and no result.
+
+`--dry-run` lists each line it would change and writes nothing. It can run again: in a branch written
+before the migration, merge the default branch and run it once more to take its brackets out.
+
+| Exit | When |
+|---|---|
+| 0 | The project was rewritten, would be, or has nothing to migrate. |
+| 1 | Something stops it (on stderr), and nothing changed. |
+
 ### `extensions` and `install`
 
 ```text
@@ -1095,7 +1114,7 @@ probata install <folder> [--root dir] [--replace]
 ```
 
 `extensions` lists the extensions under `extensions/`: name, version, description, and each
-capability with its `uses` name, what it says it does and the methods that use it. A folder whose
+capability with its name, what it says it does and how many rules it runs the tests of. A folder whose
 descriptor cannot be read, or that names another extension, is listed with its `problem` and the
 command exits 1. `install` checks the descriptor of the extension in `<folder>` and copies it to
 `extensions/<name>`; an installed one is replaced only with `--replace`. The copy goes first to a
@@ -1112,12 +1131,12 @@ files of the workspace (`.feature`, `probata.toml`, `<name>.toml` and `adr/*.md`
 place of their files on disk), so its diagnostics are those of `check`. In `.feature` files it
 also offers:
 
-- **Completion**: after `@`, the methods you declared and the keywords `decision:`, `id:` and
+- **Completion**: after `@`, what proves a rule (each extension and runner, the four judgments and `manual`) and the keywords `decision:`, `id:` and
   `spec:`; the ADRs after `@decision:` and the components after `@spec:`; the keys of a
   description (`Rests on:`, `Criteria:`, `Crosses:`, `Assets:`, `Evidence:`, and in a `Rule`
   `When:` and `Then:`); the ADRs after `Rests on:`; the crossings of the boundaries after
   `Crosses:`; and, after `[[` in a text, everything a reference can name.
-- **Hover and go to definition** for the tag or the `Rests on:` value under the cursor (a method,
+- **Hover and go to definition** for the tag or the `Rests on:` value under the cursor (what proves a rule,
   an ADR, a rule named by `@spec:`) and for a `[[reference]]` (terms, rules, ADRs, machines and
   transitions: `Machine/event`, `component/Machine/event`). A definition may be in a
   `probata.toml`, a `<name>.toml` or an `adr/<id>.md` file.
@@ -1130,13 +1149,12 @@ here.
 
 ## 11. `spec:` marks
 
-A test links itself to a rule or a machine event, and the method it exercises, with a mark in a
-comment:
+A test links itself to a rule or a machine event with a mark in a comment:
 
 ```text
-// spec: checkout/shipping-price/heavy-parcels [unit]
-# spec: checkout/shipping-price [unit, cli]
-// spec: checkout/Order/pay [unit]
+// spec: checkout/shipping-price/heavy-parcels
+# spec: checkout/shipping-price
+// spec: checkout/Order/pay
 ```
 
 Rules for a mark, line by line:
@@ -1157,10 +1175,16 @@ Rules for a mark, line by line:
 
 A reference must be `component/rule`, where `rule` is any rule, a child rule included, or
 `component/Machine/event`, where `event` is an event of the machine whose transitions all have the
-same guard. Anything else is a broken mark (`C003`). The reference may be followed by a bracketed
-method name, `[unit]`, or a list of them: a mark proves a check only for the methods it names, so a
-bare reference supplies no method and satisfies none (§10, `validate`). A mark on a parent rule does
-not cite its children.
+same guard. Anything else is a broken mark (`C003`). A mark says nothing of what runs the
+test, since the rule does (§4, *Runners*): one with a name in brackets, `[unit]`, the form before 0.11,
+is `C015`, which says what to write instead, and stops `validate`, `status` and `judge`. A mark on a
+parent rule does not cite its children.
+
+**In a Markdown file** a `spec:` mark is a citation, not a test. It ties to the rule the section it
+sits in, from its heading to the next one of the same level or a higher one, or the whole file when it
+comes before the first heading. `coverage`, `context` and `graph` list it apart (`documents`, as
+`docs/design.md#States > Closing`). It gives the rule no test and the document no component, and an
+edit to it reopens no test; each judgment of the rule rests on that section (§14) and reopens with it.
 
 Production code links itself with `// implements: checkout/shipping-price`, on its own comment
 line, using the same comment openers. Its references are components (`checkout`, all of the
@@ -1184,7 +1208,8 @@ taken relative to the root.
 ### Membership
 
 - A file belongs to the component its `implements:` marks name (a component or one of its rules).
-  A file that implements two components is `C002`.
+  A file that implements two components is `C002`, which `check` reports too. A file with no marks is
+  no error.
 - Every `exempt` path must match at least one file that counts (`C004`).
 - An exempt file holds no marks: its `spec:` and `implements:` lines are quoted text.
 
@@ -1193,9 +1218,10 @@ taken relative to the root.
 For every rule of every component:
 
 - the artifacts (test marks) that cite the rule, as a count of files; a rule nobody cites is shown
-  as `— no artifact cites it`.
+  as `— no test cites it`;
+- the documents that cite it, or their sections, as `cited in …`.
 
-For every convention (§5), under "Conventions", each check: its method, the rule it is on, how
+For every convention (§5), under "Conventions", each check: what runs it, the rule it is on, how
 many tests and code files it reads and its state, from the ledger as `status` gives it:
 
 ```text
@@ -1232,7 +1258,7 @@ are listed apart with their reason. Problems are printed last as
   "rules": [
     {
       "ref": "checkout/shipping-price/heavy-parcels",
-      "cited_by": [ { "method": "unit", "file": "tests/shipping_test.rs", "line": 3, "ref": "checkout/shipping-price/heavy-parcels" } ]
+      "cited_by": [ { "file": "tests/shipping_test.rs", "line": 3, "ref": "checkout/shipping-price/heavy-parcels" } ]
     }
   ],
   "machines": [
@@ -1254,7 +1280,7 @@ are listed apart with their reason. Problems are printed last as
 }
 ```
 
-A mark's `method` is absent when the mark names none. `implements` is absent when a file has no
+`documents` lists the documents, or their sections, that cite the rule, and is absent when none does. `implements` is absent when a file has no
 implementation links. `conventions` is absent when the specs have none; a check's `on` is `null`
 when no rule rests on the convention's ADR, and its `state` is one of `status`'s. A problem's `severity` is `error` or `warning`; `line` is `0` in a problem
 that has no line (`C002`, `C005`). `C001` and `C004` point at the spec file and line of the
@@ -1362,9 +1388,9 @@ the whole of `.probata/` out of git.
 
 ```text
 _components-2/<xx>.txt
-<component>/methods/<rule>/<method>.json
+<component>/methods/<rule>/<judgment>.json
 <component>/composition/<rule>.json
-<component>/conventions/<rule>/<method>/<subject component>/<subject rule>.json
+<component>/conventions/<rule>/<runner or judgment>/<subject component>/<subject rule>.json
 ```
 
 **Tests: one line per component.** `<xx>` are the first two hexadecimal digits of the BLAKE3 of the
@@ -1408,8 +1434,8 @@ deleting them loses no pass of the ledger.
 **What a clone keeps to go faster.** Also there, in `probata/cache/`: what each file it read holds, by its
 content, and what the last validation of each worktree listed. `validate` does not read again a file git says is as it
 was, and `validate --list` evaluates again only the components a change reaches. Each line, and each list
-as a whole, carries a digest: what is damaged is not used. A change to a spec, to an ignore file or to how a method
-runs validates the whole project. The cache can be deleted at any moment, and its format is not
+as a whole, carries a digest: what is damaged is not used. A change to a spec, to an ignore file or to how tests
+run validates the whole project. The cache can be deleted at any moment, and its format is not
 one another program can rely on. Outside git there is none.
 
 **Ledgers of earlier versions.** Versions before 0.10 wrote one `methods/…` file for each test. Nothing
@@ -1493,8 +1519,7 @@ model without source locations, so moving a rule, reformatting the file or editi
 keeps it, and so does changing its id, its title or its parent; changing any property or the ADRs
 it rests on changes it, and so does gaining its first child or losing its last one. The `given`
 steps of its parents and the content of its ADRs and `assets` count beside it. An
-event's meaning is hashed over its transitions (sources, target and guard) and the methods its
-machine lists. A file is hashed over its bytes as [Files and bytes](#files-and-bytes) reads them.
+event's meaning is hashed over its transitions (sources, target and guard). A file is hashed over its bytes as [Files and bytes](#files-and-bytes) reads them.
 
 Every JSON value a fingerprint hashes is written with the keys of each object sorted at every
 depth and arrays in their order, whatever serde_json features the program that links Probata turns
@@ -1504,9 +1529,9 @@ read the same ledger.
 - A **component's state** is the fingerprint of every check its tests prove. It covers the meaning of every
   rule and event of the component (`meaning`), which tests prove which rule (`check`), the test
   files (`test`), every file that says it implements the component or one of its rules
-  (`implementation`) and, for each method that runs its tests, the runner and its settings
+  (`implementation`) and, for each extension or runner that runs its tests, its name, program and settings
   (`method`, `runner`) and its `inputs` and `selectors` (`runner-input`).
-  For an extension method, also the package's own files (`package`) and the files its selectors
+  For an extension, also the package's own files (`package`) and the files its selectors
   match (`selector`). When a runner runs any of its tests, also the global files of the project
   (`global`, §4). So one change to any of them reopens every test of the component, and of no
   other. The only link between code and a component is an `implements:` mark: rules, tests and code
@@ -1525,18 +1550,22 @@ read the same ledger.
   of each component its own `depends on` (`dependency`), without the contracts that one rests on in
   turn nor the global files. So a change in a component reopens the reviews of the components that depend on it directly, not
   of those that reach it through another.
-- A **convention check's fingerprint**, for one convention, one of its methods and one subject (§5,
+- A **convention check's fingerprint**, for one convention, what runs it and one subject (§5,
   *Conventions*), covers the meaning of the convention (`meaning`), the ADR it applies to
   (`decision`, its status, texts and replacement), the meaning of the subject with its parents'
   `given` and its own ADRs (`subject`, counted by its meaning, not its reference, so renaming the
   subject keeps it), the files of the tests that cite the subject or a rule under it (`test`), the
   files that say they implement the subject, a parent or its component (`implementation`), and the
-  method, runner, package and global files as for a component. A change to one subject's tests or code reopens
+  runner, package and global files as for a component. A change to one subject's tests or code reopens
   only the checks on that subject; a change to the convention or its ADR reopens all of them.
-- A **convention judgment's fingerprint**, for one convention, one judgment method of an `agent`
+- A **convention judgment's fingerprint**, for one convention, one judgment of an `agent`
   or a `person` and one subject, covers the same `meaning`, `decision` and `subject`, the
-  convention's `criteria`, the method with its kind and judge (`method`), the files of the tests
-  that cite the subject (`test`) and the subject's code (`code`).
+  convention's `criteria`, the kind of judgment and its judge (`method`), the files of the tests
+  that cite the subject (`test`), the subject's code (`code`) and the documents or sections that cite
+  the subject (`document`).
+- A **judgment's fingerprint** covers the meaning of its rule and its `criteria`, the kind of judgment, its judge and their
+  instructions, the evidence files, the code an agent or a person reads (`code`) and each document or section
+  that cites the rule (`document`), so editing another section of the document reopens nothing.
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
 A change to one component's code, tests or rules re-opens all the tests of that component and the
@@ -1549,12 +1578,11 @@ what it cites.
 
 `probata status` gives every unit (rule or machine event) one state from its parts:
 
-- Each check of each method the unit requires (for a convention, each check of each automated
-  method and each judgment of an agent or a person on each subject, §5): **passed** when it has a `met` verdict at
+- Each check the unit requires (for a convention, each check and each judgment of an agent or a person on each subject, §5): **passed** when it has a `met` verdict at
   its current fingerprint, or the ledger holds the state of its component; **failed** when the verdict there is `unmet`; **stale** when there
   is history (for a test, of its component) but nothing at the current fingerprint; **not verified** when there is none, or
   when no test cites the check (`untested`) or no runner runs it (`unrun`).
-- A unit that requires `manual` shows the reminder as **manual**: it blocks nothing, is not a
+- A unit tagged `@manual` shows the reminder as **manual**: it blocks nothing, is not a
   pass and is never written to the ledger.
 - A parent rule takes the worst state of its own checks, its composition judgement and its child
   rules; a parent with no properties of its own has no checks.
@@ -1568,7 +1596,7 @@ what it cites.
 | passed | `✓` | `passed` |
 
 A unit takes the worst state of its parts, in the order of the table. A unit that no test cites is
-not verified. So a rule passes when every method it requires passed, or was judged `met`, at its
+not verified. So a rule passes when everything that proves it passed, or was judged `met`, at its
 current fingerprint; an event, the same. Adequacy does not count: it is reviewed on demand. A
 parent passes when its composition was judged `met` and every child passed. `probata validate`
 lists the same parts as items (§10).
@@ -1670,15 +1698,15 @@ A diagnostic is printed with the file and line it is found at (§9).
 | `P095` | ADR `d` supersedes unknown decision `x` / cannot supersede itself / is already superseded / conflicts with `y` / cyclic ADR replacement | A supersession that does not hold: it names no ADR, the ADR itself, one already replaced, one another ADR also replaces, or it closes a cycle. |
 | `P096` | `Rests on c/d` names no decision / repeated decision `d` / `applies to c/d` names no decision / a convention applies to one decision | An unknown or repeated item of `Rests on`, counting `@decision:` tags; an `Applies to` that names no ADR, or more than one `Applies to` line. |
 | `P112` | unknown property `p` | A property the model does not have (§5). |
-| `P113` | rule `r` needs `p` / machine `M` needs `verify` | A required property is missing: a scenario with no `When`, no `Then`, or no tag that names a method. |
+| `P113` | rule `r` needs `p` | A required property is missing: a scenario with no `When` or no `Then`. |
 | `P114` | `p` needs non-empty text, or a list of them | A `when` or `then` whose text is blank. |
 | `P117` | not a valid runner name / a runner's path is relative to the root | A malformed runner (§4). |
-| `P119` | invalid method declaration or verification list | Methods need unique kebab-case names, then optionally `uses = "<package>/<capability>"` (`manual` takes none), or `judged` and `by` (§4). Each verify list names one or more distinct declared methods; a machine lists no judgment method. |
+| `P119` | what runs the tests is missing, repeated or not valid | With several extensions or runners a rule or a machine names one, and one only; a runner has one table and a kebab-case name of its own; an extension's `path` is the extension's; an extension offers one capability; a machine lists no judgment (§4, *Runners*). |
 | `P120` | a table in `given` follows the step it belongs to / a step needs text | A malformed `given` (§7). |
 | `P121` | every row of a table has the same number of cells / `examples` is a table | A table with rows of different widths, or `examples` that is not a table of a header and at least one row (§7). |
 | `P122` | `<name>` names no column of the rule's `examples` | A placeholder in a step that is not a column of `examples` (§7). |
-| `P123` | rule `r` is judged: give `criteria` | `Criteria` missing on a rule a judgment method verifies, present on one none does, or not a non-empty list of texts (§5). |
-| `P124` | rule `r` is judged on a capture or a video: give `evidence` | `Evidence` missing on a rule a capture or video method verifies, present on one none does, or not a list of relative paths (§5). |
+| `P123` | rule `r` is judged: give `criteria` | `Criteria` missing on a rule a judgment proves, present on one none does, or not a non-empty list of texts (§5). |
+| `P124` | rule `r` is judged on a capture or a video: give `evidence` | `Evidence` missing on a rule a capture or a video proves, present on one none does, or not a list of relative paths (§5). |
 | `P125` | ADR changed or removed since the baseline | Preserve the earlier record and append a successor with `supersedes`. |
 | `P126` | assets needs a non-empty list of paths or globs | `Assets` that is not a non-empty list of relative paths inside the root (§5). |
 | `P127` | units whose ledger files differ only by case: `a` and `b` | Two units whose ledger paths differ only by upper or lower case collide on case-insensitive disks. Rename one of them. |
@@ -1717,9 +1745,9 @@ A diagnostic is printed with the file and line it is found at (§9).
 | `W107` | term `t` is cited by no `[[t]]` | A term no text cites: say where it applies, or drop it. |
 | `W110` | rule `r` rests on `c/d`, which is superseded: rest on `c/e` instead | A rule resting on an ADR that a later one superseded, or a convention applying to one: the rule still checks, but what it was judged against no longer stands. |
 | `W111` | boundary `b` declares operation `x`, but no rule crosses it | A crossing of a boundary without a rule that says what it does (§4). |
-| `W113` | methods `a` and `b` run `p` with the same settings | Each pass runs the same tests twice: verify the rules with one of them (§10, `check`). |
+| `W113` | runners `a` and `b` run `p` with the same settings | Each pass runs the same tests twice: verify the rules with one of them (§10, `check`). |
 | `W114` | proposed file `f` is not a spec under the paths read: it is not read | A library caller's proposal adds or replaces a file that reading the folder would not read once written: outside the spec paths, inside a hidden, `target` or `node_modules` folder, ignored by `.gitignore` or `.probataignore`, or not a spec file by its name ([library](library.md)). |
-| `W115` | tag `@t` names no method, and `m` is declared | A tag that is a typo away from a declared method: a tag that is not a method is not Probata's, so a typo would be silent. |
+| `W115` | tag `@t` says nothing of how the rule is proved, and `@m` does | A tag a typo away from one that says what proves a rule: any other tag is not Probata's, so a typo would be silent. |
 | `W116` | `k:` is not a key of a description, and `r:` is | A description line whose key is a typo away from `Rests on`, `Applies to`, `Criteria`, `Crosses`, `Assets`, `Evidence` (or, in a `Rule`, `When`, `Then`): it would be read as prose. |
 | `W117` | convention `r` applies to `c/d`, and no rule rests on it | A convention whose ADR no rule rests on: it has nothing to check and cannot pass (§5, *Conventions*). |
 | `W118` | `f` has N lines and its `implements:` marks bind it whole | A Markdown document of more than 500 lines whose `implements:` marks all sit before its first heading: any edit to it reopens everything that cites it. Put each mark under the heading of the section it implements ([implementation links](impact.md)). Reported by `probata check`, which reads the files of the root. |
@@ -1732,9 +1760,9 @@ rests on reopens its results.
 
 | Code | Message (abridged) | Meaning |
 |---|---|---|
-| `W119` | component `c` has n rules, or n files that say `implements:` it; split it by spec file… | More than 30 rules or more than 40 files. A rule a method proves counts, and so does each event of a machine; a parent rule no method proves does not. The message says [how to split it](#how-w119-says-to-split-a-component). |
+| `W119` | component `c` has n rules, or n files that say `implements:` it; split it by spec file… | More than 30 rules or more than 40 files. A rule that tests or a judgment prove counts, and so does each event of a machine; a parent rule that only groups does not. The message says [how to split it](#how-w119-says-to-split-a-component). |
 | `P150` | component `c` has n files that say `implements:` it | More than 100 files mark the component or one of its rules. Split it. |
-| `P151` | `f` is an input of n components | A file implements or tests more than 3 components. A method's runner, inputs, selectors and package are declared in `probata.toml` and do not count. |
+| `P151` | `f` is an input of n components | A file implements or tests more than 3 components. A document that cites rules is no input of their components, and a runner's program, inputs, selectors and package are declared in `probata.toml`: neither counts. |
 | `P152` | rule `r` is judged but no file says `implements:` it | An agent or person judgment with no mark on the rule or a parent rule would read the code of the whole component. Mark the files that implement the rule. |
 
 #### How `W119` says to split a component
@@ -1754,12 +1782,13 @@ suggestion: whether two rules are about the same thing is for the author to deci
 
 | Code | Message (abridged) | Meaning |
 |---|---|---|
-| `C002` | implements `a` and `b` | A file whose `implements:` marks name two components. Error. |
+| `C002` | implements `a` and `b` | A file whose `implements:` marks name two components. Error, of `check` too. |
 | `C003` | `ref` is not a reference / there is no component / has no rule / has no machine / has no event / event `e` has n transitions with different guards | A broken `spec:` mark. Error. |
 | `C004` | `exempt p` matches no file that counts | An exemption that matches nothing. Error. |
 | `C008` | `spec: x` has `c`, which no reference has | A mark with characters no reference has; it is not read. Warning. |
 | `C011` | Invalid implementation link | A production annotation must name a declared component or rule. |
 | `C014` | contract `p` of boundary `b` is not a file that counts | Error. |
+| `C015` | `spec: x [m]` names a method, the form before 0.11: write `spec: x` | The rule says what runs its tests, not the mark. Error, of `check` too, and it stops `validate`, `status` and `judge`. [`probata migrate`](#migrate) rewrites every mark. |
 
 Positions: a Gherkin error carries the line the parser stopped at, and a model error the line of the
 scenario, `Rule`, key or table it is about (§9). `P070`, the dependency and reference checks
@@ -1789,12 +1818,12 @@ events, the tests that cite them and the runners that run those tests, with ever
       "title": "Heavy parcels",
       "parent": "checkout/shipping-price",
       "rests_on": [],
-      "properties": { "when": "the parcel weighs more than 30 kg", "then": "shipping costs 12 €", "verify": ["unit"] },
+      "properties": { "when": "the parcel weighs more than 30 kg", "then": "shipping costs 12 €", "verify": ["bazel"] },
       "implementation_files": ["src/checkout/shipping.rs"],
       "source": { "file": "examples/shop/specs/checkout.feature", "line": 20 },
       "tests": ["tests/shipping_test.rs"],
       "state": "not-verified",                       // passed, failed, stale, not-verified, manual, or null
-      "why": "unit test missing"
+      "why": "bazel test missing"
     }
   ],
   "decisions": [
@@ -1803,7 +1832,7 @@ events, the tests that cite them and the runners that run those tests, with ever
       "rested_on_by": ["checkout/buyer-completes-purchase", "checkout/refund-window"], "source": { … } }
   ],
   "machines": [
-    { "ref": "checkout/Order", "component": "checkout", "id": "Order", "verify": ["unit"],
+    { "ref": "checkout/Order", "component": "checkout", "id": "Order", "verify": ["bazel"],
       "states": [ { "id": "placed", "initial": true, "final": false }, … ], "source": { … } }
   ],
   "events": [
@@ -1813,7 +1842,7 @@ events, the tests that cite them and the runners that run those tests, with ever
   ],
   "tests": [
     { "file": "tests/order_test.rs", "cites": ["checkout/Order/pay"],
-      "methods": [ { "rule": "checkout/Order/pay", "method": "unit", "lines": [3],
+      "methods": [ { "rule": "checkout/Order/pay", "method": "bazel", "lines": [3],
                      "runner": "extensions/bazel/probata-bazel", "state": "missing" } ] }
   ]
 }
@@ -1830,11 +1859,12 @@ events, the tests that cite them and the runners that run those tests, with ever
 | `rules[].applies_to` | For a convention only (§5): the ADR it applies to, `component/adr`. Absent on any other rule. |
 | `rules[].implementation_files` | The files whose `implements:` link names the rule, its parents or its component. |
 | `rules[].composition` | For a rule with child rules: `missing`, `stale`, `met` or `unmet`. |
-| `rules[].tests`, `events[].tests` | The test files that cite the unit. A test is a file linked to a method, or a file with a mark that implements nothing; production code that carries a mark is not listed. |
-| `machines`, `events` | Every machine with its states (`initial`, `final`) and the methods that verify it, for drawing it; each event once, with its transitions. |
+| `rules[].tests`, `events[].tests` | The test files that cite the unit. Production code that carries a mark is not listed. |
+| `rules[].documents` | The documents, or their sections, that cite the rule (§11). Absent when none does. |
+| `machines`, `events` | Every machine with its states (`initial`, `final`) and what runs their tests (`verify`), for drawing it; each event once, with its transitions. |
 | `decisions` | Every ADR: its status, title, body, the ADR it replaces and its successor, and the rules that rest on it. |
 | `state`, `why` | As `probata status --json` gives them (§10, §14). |
-| `tests[]` | Every test file and the units it cites; `methods` lists, for each rule or event and method it serves, the lines of its marks, the method's `runner` (or `null`), its `state` as `validate` sees it (`valid`, `missing`, `stale`, `unmet`, `incomplete`) and, when the runner reported them, its `artifacts`. |
+| `tests[]` | Every test file and the units it cites; `methods` lists, for each rule or event it serves, what runs it (`method`), the lines of its marks, the program (`runner`) (or `null`), its `state` as `validate` sees it (`valid`, `missing`, `stale`, `unmet`, `incomplete`) and, when the runner reported them, its `artifacts`. |
 
 When the files of the root cannot be read, every `state` and `why` is `null` and `tests` lists
 nothing. Every rule and event appears once, in model order; absent lists are `[]`.
@@ -1882,7 +1912,7 @@ steps of a parent's `Background` are compared on the parent.
 |---|---|---|
 | component | `depends`, `exempt` | `components[]` of both outputs |
 | rule | its meaning: `title`, `properties`, `parent`, `rests_on` | `rules[]` (graph); the `rule` view (views) |
-| event | its `transitions` and the methods that verify it | `events[]` (graph); each edge of the `state-machine` view |
+| event | its `transitions` | `events[]` (graph); each edge of the `state-machine` view |
 | ADR | `status`, `title`, `body`, `supersedes`, `superseded_by` | `decisions[]` (graph); the `decision` view (views) |
 
 A removed rule or ADR keeps its old content (in the graph, with `tests` empty and `state` and

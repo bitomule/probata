@@ -1,3 +1,5 @@
+<!-- spec: verification/a-rule-is-proved-by-tests-judgments-or-both -->
+
 # What Probata is for
 
 People own the specification. An agent should be able to build a replacement
@@ -27,8 +29,8 @@ language features. The current prototype has yet to pass that test.
 6. **Stable boundaries.** State what consumers may rely on and who can change
    shared data. Keep internal decomposition replaceable. See
    [boundaries](boundaries.md).
-7. **Verifiable promises.** Authors choose verification methods. Implementers
-   choose cases and assertions. All required automated methods must pass.
+7. **Verifiable promises.** Authors choose what proves a rule: tests, judgments or both. Implementers
+   choose cases and assertions. All of it must pass.
    People or agents assess whether their combined evidence supports the rule
    and whether child rules cover their parent. Manual reminders stay visible.
 8. **Traceable change.** Follow a rule to the decisions, contracts, tests and
@@ -65,7 +67,7 @@ language features. The current prototype has yet to pass that test.
 
 | Material | Where it belongs | Available to the rebuilding agent |
 |---|---|---|
-| Product and quality rules, method declarations, boundaries, terms, public contracts, required design assets and ADR history | Versioned specification, including explicitly referenced normative assets | Yes |
+| Product and quality rules, runner and judgment settings, boundaries, terms, public contracts, required design assets and ADR history | Versioned specification, including explicitly referenced normative assets | Yes |
 | Current technology decisions and mandatory operational constraints | Versioned decisions and rules in the spec | Yes, for the selected target |
 | Language reference and tooling needed to read the input | Declared bootstrap material | Only the minimum needed to read the specs |
 | Original tests, private evaluation cases, captured outputs and original binary | Isolated evaluator | No |
@@ -97,5 +99,3 @@ The goal is one intentional technology change. The existing project still
 mixes portable requirements with Rust paths and build choices. The
 [reconstruction procedure](contracts/rebuild.md) distinguishes a strict test
 from a reconstruction aided by the old build and tests.
-
-<!-- implements: repository -->

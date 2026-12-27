@@ -1,3 +1,5 @@
+<!-- spec: repository/probata-s-own-specs-are-clean -->
+
 # Reconstructing Probata
 
 Probata is a language, a reference engine, open protocols and a validation skill
@@ -47,7 +49,7 @@ interaction details only when explicitly declared in the input manifest.
 |---|---|---|
 | Input and model | [Language](language.md), [reference](../reference.md), language and discovery specs | language_contract_test, dogfood_test, methods_test |
 | Command engine and storage | [Runtime](runtime.md), runtime, ledger and verification specs | runtime_contract_test, ledger_merge_test, method_safety_test |
-| External tools | [Method wire format](../method-protocol.md), [catalogue](../../extensions/README.md), adapters and protocol specs | protocol_test, extensions_test and the test_*.py modules |
+| External tools | [Runner wire format](../method-protocol.md), [catalogue](../../extensions/README.md), adapters and protocol specs | protocol_test, extensions_test and the test_*.py modules |
 | Client data | [Projections](projections.md), [context](../context.md), projections specs | projections_contract_test, changed and unchanged Git fixtures |
 | Editor, visualizations and agent | [Clients](clients.md), clients specs | clients_contract_test and the manual walkthroughs |
 | Distribution and examples | distribution specs, packaging below | packaging_test, examples_test and installation walkthrough |
@@ -65,10 +67,10 @@ test call validate on the outer checkout from inside a Bazel test.
 
 The layout under src/ is part of this repository's own verification inputs. Under
 src/ provide the CLI and timing, the readers of Gherkin, TOML and Markdown, diagnostics, model, rules,
-discovery, verification, ledger, methods, reviews, views,
+discovery, verification, ledger, runners, judgments, migration, reviews, views,
 graph, context, changes and LSP. Keep each domain independently
 testable. A new implementation may move boundaries if it updates the `implements:` marks and
-test mapping explicitly. Recreate unit tests for every [unit] obligation, linked
+test mapping explicitly. Recreate unit tests for every rule a unit test marks, linked
 in the relevant source files. Avoid duplicating expectations by generating tests
 from current output. Check the nearest wrong implementations separately.
 
@@ -109,11 +111,9 @@ The LSP, editor, two offline HTML clients and validation skill are deliverables.
 Use an append-only ADR with a long body and a supersedes reference from
 the new record. Run `probata check --against HEAD` to enforce immutability.
 Keep tool settings in runner declarations. A dependency boundary can use a
-project method backed by a Bazel test. Qualitative criteria can use the
-manual method. The client chooses the reviewer. Test the trusted CI exchange and the
-separation of local artifacts and portable results in the method protocol.
+rule with a Bazel test. Qualitative criteria can use an `@agent` or `@person`
+judgment, or an `@manual` reminder. The client chooses the reviewer. Test the trusted CI exchange and the
+separation of local artifacts and portable results in the runner protocol.
 No built-in AI service, hosted artifact storage or upload credentials are required.
 
-Recreate the installed capability from extensions/bazel/extension.json and the method protocol. A plain validate that runs checks publishes .probata/runs/results.json locally.
-
-<!-- implements: repository -->
+Recreate the installed capability from extensions/bazel/extension.json and the runner protocol. A plain validate that runs checks publishes .probata/runs/results.json locally.

@@ -1,21 +1,20 @@
-# Contract checks for Probata methods
+# Contract checks for Probata
 
 A rule can rest on a structured contract: a public surface, a schema, a list of
 commands. Put the contract in a text file whose mark names the rule, and let a
 command print what the code offers now. The check passes when the two are equal
 line for line. It compares structure only: it never reads the rule's prose.
 
-```toml
-[method.surface]
-uses = "contract/snapshot"
+Install it with `probata install extensions/contract`. In a project with another
+extension, tag the rules it checks `@contract`.
 
-[runner.surface]
-path = "extensions/contract/probata-contract"
+```toml
+[runner.contract]
 contracts = [["specs/billing/surface.txt", ["python3", "tools/surface.py", "src/billing"]]]
 ```
 
 ```text
-# spec: billing/the-public-surface-is-the-contract [surface]
+# spec: billing/the-public-surface-is-the-contract
 fn refund(order: OrderId) -> Result<Refund, Error>
 struct Refund { amount: Money }
 ```

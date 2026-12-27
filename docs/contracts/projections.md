@@ -1,3 +1,5 @@
+<!-- spec: projections/reviewers-can-explore-behavior-and-see-what-changed/connect-the-graph -->
+
 # Rebuilding the read commands
 
 An editor can start with one file, follow a rule into the graph, open its
@@ -9,7 +11,7 @@ Start with [the executable examples](../../tools/projections_contract_test.sh)
 and [the rules](../../specs/projections/projections.feature). The [language reference](../reference.md)
 specifies the full JSON shapes in §§12, 13, 16 and 17. The [context protocol](../context.md)
 defines field order within lists, scope and text output. The additions below
-cover project methods. JSON object key order is immaterial.
+cover what runs the tests. JSON object key order is immaterial.
 
 ## Inputs and common conventions
 
@@ -36,9 +38,9 @@ repository. Only what compares revisions (`--against`, `--changed`) needs git.
 2. Apply each component's ownership patterns minus its exclusions. Preserve
    exemptions separately with their reason. Watching a file conveys no
    ownership. Follow §12 for conflicts and extension-discovered evidence.
-3. Scan comment marks as specified in §11. A bracketed method after a
-   reference belongs to that mark. Store file, line, exact reference and
-   method when present. Keep the two directions of this relation. A part
+3. Scan comment marks as specified in §11. A method in brackets after a
+   reference is error C015. Store file, line and exact reference. In a Markdown file a
+   `spec:` mark is a citation: list its document or section apart from the tests. Keep the two directions of this relation. A part
    contributes to its parent rule's citations, but marking a parent never
    increments a child's count. Group transitions by event.
 4. Emit the valid subset alongside problems. Invalid reference characters
@@ -64,10 +66,10 @@ implementations and declared components. A file with none of these links is
 uncovered. Include every rule of an owner or a component declared in a
 selected spec. For other components include only touched rules. Attach the decisions those rules rely on
 and the public rule names and titles of each dependency. Compute status
-from the same evidence as `status --json`. A method rule exposes its
-requirements under `properties.verify`, including methods with missing tests.
+from the same evidence as `status --json`. A rule exposes its
+judgments under `properties.verify` and what runs its tests in `type`.
 Its `proof.evidence` lists linked files, so the presence of a path alone
-cannot establish that every method has passed.
+cannot establish that every test has passed.
 
 ## Overview and detail
 
@@ -75,7 +77,7 @@ cannot establish that every method has passed.
 Emit one rule per reference and retain edges in both directions for decisions
 and tests. Group transitions under `component/Machine/event`. Show the same
 state and explanation as status. For titled rules expose the title and
-properties, including the ordered method list.
+properties, including the ordered judgments, and its citing `documents`.
 
 `view` emits `probata.views/0`. Preserve the whole component index when
 filtering `views` by `--ref`. Emit a rule followed by its decision table if
@@ -102,13 +104,13 @@ the same marks to both outputs. Count domain objects once even when they
 produce multiple views. Report affected tests and reviews in
 `against.reopens` separately from the semantic counts.
 
-## Project method evidence
+## Evidence of each test
 
-For a declared method, a valid explicit link counts even when the file is
-marked `implements:`. A file can serve several rules and methods. Preserve the existing
+A valid explicit link counts even when the file is
+marked `implements:`. A file can serve several rules. Preserve the existing
 `tests[].runner` and `state` fields for file-based extensions. For explicit
-automated links, attach a `methods` array to the graph test file. Group by
-rule and method, sort by their names and collect the one-based lines for
+links, attach a `methods` array to the graph test file. Group by
+rule and runner (`method`), sort by their names and collect the one-based lines for
 that pair. The runner is its project-relative executable path or null.
 States are `valid`, `missing`, `stale`, `unmet` or `incomplete`. A missing
 runner gives `missing`. These states describe execution alone. The rule's
@@ -121,23 +123,22 @@ own state also depends on its judgments and, for a parent, its composition.
   "state": null,
   "cites": ["shop/take-payment"],
   "methods": [
-    {"rule": "shop/take-payment", "method": "cli", "lines": [3], "runner": "other-runner", "state": "valid"},
-    {"rule": "shop/take-payment", "method": "unit", "lines": [2], "runner": "runner", "state": "valid"}
+    {"rule": "shop/take-payment", "method": "bazel", "lines": [2, 3], "runner": "extensions/bazel/probata-bazel", "state": "valid"}
   ]
 }
 ```
 
-For context, intersect the selected paths with each configured method
+For context, intersect the selected paths with each configured
 check's actual hashed inputs, even when an input lies outside all
-owners. Report each match as a `run` with subject `component/rule[method]`
+owners. Report each match as a `run` with subject `component/rule[runner]`
 and the matching files under `because`. Adequacy is reviewed on demand and
 never recorded, so nothing about it reopens. A change to a rule's meaning in
 `--against` lists the linked files with configured runners once each, and the
 composition of its parent, or its own when it has children, under `judgements`.
 Manual reminders introduce no automated run.
 
-Changes to runner settings alone reopen the tests mapped to the changed
-method, even when the rule's wording is unchanged. Timeout and
+Changes to runner settings alone reopen the tests that runner
+runs, even when the rule's wording is unchanged. Timeout and
 input settings alone preserve review. Selection changes reopen the joint
 review. Changes to a linked ADR reopen both execution and review.
 
@@ -148,5 +149,3 @@ a null path on another checkout. Available requires a readable regular file
 inside the project whose bytes still match. Compute the digest once per path
 per graph request. Never open a file from untrusted JSON without independent
 validation in the client.
-
-<!-- implements: repository -->
