@@ -80,6 +80,9 @@ pub struct Component {
     /// What crosses between this component, their provider, and their consumers.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub boundaries: Vec<Boundary>,
+    /// The prose of the `Feature`'s description. It is not part of any meaning or fingerprint.
+    #[serde(skip)]
+    pub description: Option<String>,
 }
 
 /// `boundary <id> { … }`: a contract the component provides; `crate::boundaries` reads its
@@ -168,6 +171,9 @@ pub struct Rule {
     /// The rule's properties, in the order written.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub props: Vec<crate::rules::Prop>,
+    /// The prose of the rule's description. It is not part of its meaning or of any fingerprint.
+    #[serde(skip)]
+    pub description: Option<String>,
     pub loc: Loc,
 }
 
@@ -380,7 +386,7 @@ impl<'a> Builder<'a> {
                 _ => self.err(pos, "P096", "applies to expects one quoted decision identifier"),
             }
         }
-        Rule { parent: None, has_children, id, rests_on, applies_to, title, props, loc }
+        Rule { parent: None, has_children, id, rests_on, applies_to, title, props, description: None, loc }
     }
 
     /// An ADR needs a nonblank title and body.

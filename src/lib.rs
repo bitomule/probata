@@ -42,6 +42,9 @@ mod conformance;
 #[cfg(test)]
 mod convention_tests;
 
+#[cfg(test)]
+mod map_tests;
+
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

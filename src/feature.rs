@@ -130,6 +130,15 @@ pub fn read(b: &mut Builder, src: &str) -> Option<String> {
     }
     let mut comp = b.open_component(&id, line as u32);
     let mut r = Reader { b, lines: src.lines().collect(), component: id.clone() };
+    if spec.is_none() {
+        let written: Vec<usize> = r.located(&feature.description, line).into_iter().map(|(_, at)| at).collect();
+        if let Some(description) = r.prose(&written) {
+            comp.description = Some(match comp.description.take() {
+                Some(earlier) => format!("{earlier}\n\n{description}"),
+                None => description,
+            });
+        }
+    }
     r.lint_tags(&feature.tags, line);
     match parent_id {
         // `@spec:<component>.<name>`: the feature is one rule of the component, its scenarios and
@@ -194,20 +203,22 @@ impl Reader<'_, '_> {
     }
 
     /// The `Key: value` lines of a description: the key, the value and the line of the file, for
-    /// the keys `allowed` names.
-    fn keys(&mut self, description: &Option<String>, from: usize, allowed: &[&str]) -> Vec<(String, String, usize)> {
+    /// the keys `allowed` names; and the prose, every other line.
+    fn keys(&mut self, description: &Option<String>, from: usize, allowed: &[&str]) -> (Vec<(String, String, usize)>, Option<String>) {
         let mut out = vec![];
-        let mut at = from;
-        for text in description.iter().flat_map(|d| d.lines()) {
-            let line = (at..self.lines.len()).find(|i| self.lines[*i].trim() == text.trim()).map_or(from, |i| i + 1);
-            at = line;
-            let Some((key, value)) = text.split_once(':') else { continue };
+        let mut said = vec![];
+        for (text, line) in self.located(description, from) {
+            let Some((key, value)) = text.split_once(':') else {
+                said.push(line);
+                continue;
+            };
             let key = key.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
             if !allowed.contains(&key.as_str()) {
                 let near = allowed.iter().find(|k| distance(&key, k) <= 2 && distance(&key, k) * 2 <= key.len().max(k.len()));
                 if let (Some(known), false) = (near, text.starts_with(' ')) {
                     self.b.warn(pos(line), "W116", format!("`{}:` is not a key of a description, and `{known}:` is: a typo? any other line is prose", text.split(':').next().unwrap_or_default().trim()));
                 }
+                said.push(line);
                 continue;
             }
             if value.trim().is_empty() {
@@ -216,7 +227,33 @@ impl Reader<'_, '_> {
             }
             out.push((key, value.trim().to_string(), line));
         }
-        out
+        (out, self.prose(&said))
+    }
+
+    /// Each line of a description under the title at line `from`, with its line in the file.
+    fn located<'d>(&self, description: &'d Option<String>, from: usize) -> Vec<(&'d str, usize)> {
+        let mut at = from;
+        description.iter().flat_map(|d| d.lines()).map(|text| {
+            let line = (at..self.lines.len()).find(|i| self.lines[*i].trim() == text.trim()).map_or(from, |i| i + 1);
+            at = line;
+            (text, line)
+        }).collect()
+    }
+
+    /// The prose lines of a description as one text. Gherkin drops blank lines, so where the file
+    /// has them between two lines of prose they are read from it.
+    fn prose(&self, lines: &[usize]) -> Option<String> {
+        let mut out: Vec<&str> = vec![];
+        let mut last = None;
+        for &line in lines {
+            if last.is_some_and(|last| self.lines.get(last..line - 1).is_some_and(|between| between.iter().any(|l| l.trim().is_empty()))) {
+                out.push("");
+            }
+            out.push(self.lines[line - 1].trim());
+            last = Some(line);
+        }
+        let text = out.join("\n");
+        (!text.trim().is_empty()).then(|| text.trim().to_string())
     }
 
     /// The steps of a section, in order: the `given` items, and the `when` and `then` texts.
@@ -307,7 +344,7 @@ impl Reader<'_, '_> {
                 props.push(Prop { name: "given".into(), value: PValue::List(given), line: line_given });
             }
         }
-        let mut keys = self.keys(n.description, line, &RULE_KEYS);
+        let (mut keys, description) = self.keys(n.description, line, &RULE_KEYS);
         let contract = keys.iter().any(|(k, ..)| k == "when" || k == "then");
         let tags_of = [&inherited.to_vec(), n.tags];
         if contract {
@@ -333,6 +370,7 @@ impl Reader<'_, '_> {
         let has_children = !n.scenarios.is_empty() || !n.rules.is_empty();
         let mut parent = self.b.rule(&self.component, full.clone(), n.name.to_string(), props, has_children, loc);
         parent.parent = outer.map(|o| format!("{}/{o}", comp.id));
+        parent.description = description;
         comp.rules.push(parent);
         let inherited_tags: Vec<String> = inherited.iter().chain(n.tags.iter()).cloned().collect();
         for sc in n.scenarios {
@@ -384,7 +422,8 @@ impl Reader<'_, '_> {
             }
         }
         let mut keys: Vec<(String, String, usize)> = tag_values(&tags, "decision").into_iter().map(|d| ("rests on".to_string(), d, line)).collect();
-        keys.extend(self.keys(&sc.description, line, &SCENARIO_KEYS));
+        let (written, description) = self.keys(&sc.description, line, &SCENARIO_KEYS);
+        keys.extend(written);
         props.extend(list_props(&keys));
         let mut id = slugged;
         let mut parent_ref = None;
@@ -395,6 +434,7 @@ impl Reader<'_, '_> {
         let loc = Loc { file: self.b.file.clone(), line: line as u32 };
         let mut rule = self.b.rule(&self.component, id, sc.name.clone(), props, false, loc);
         rule.parent = parent_ref;
+        rule.description = description;
         comp.rules.push(rule);
     }
 }

@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::model::{Component, Decision, Link, Machine, Model, Rule};
+use crate::rules::PValue;
 use crate::verify::Context;
 
 pub type Fields = Map<String, Value>;
@@ -296,6 +297,95 @@ pub fn event_refs(m: &Model) -> Vec<(String, String, String)> {
 }
 
 pub fn rule_mark(before: &Model, after: &Model, pairs: &RulePairs, reference: &str) -> (&'static str, Option<Value>) {
+    let earlier = pairs.of_new.get(reference).map_or(reference, |(old, _)| old.as_str());
+    let said = |m, r| find_rule(m, r).map(|(_, rule)| rule.description.as_deref());
+    with_description(meaning_mark(before, after, pairs, reference), said(before, earlier), said(after, reference))
+}
+
+/// Adds the earlier prose of an item whose prose differs. Prose is not meaning, so the mark stays.
+fn with_description((change, was): (&'static str, Option<Value>), before: Option<Option<&str>>, after: Option<Option<&str>>) -> (&'static str, Option<Value>) {
+    match (before, after) {
+        (Some(before), Some(after)) if before != after => {
+            let mut was = was.unwrap_or_else(|| json!({}));
+            was["description"] = json!(before);
+            (change, Some(was))
+        }
+        _ => (change, was),
+    }
+}
+
+/// Writes on a rule its mark and, when its steps changed, which were added and removed.
+pub fn put_rule(v: &mut Value, before: &Model, after: &Model, pairs: &RulePairs, reference: &str) {
+    let mark = rule_mark(before, after, pairs, reference);
+    if mark.0 == "changed"
+        && let (Some((_, old)), Some((_, new))) = (find_rule(before, reference), find_rule(after, reference))
+        && let Some(steps) = step_changes(old, new)
+    {
+        v["step_changes"] = steps;
+    }
+    put(v, mark);
+}
+
+fn section_steps(r: &Rule, section: &str) -> Vec<Value> {
+    if section == "given" {
+        return crate::rules::steps(r);
+    }
+    let text = |value: &PValue| match value {
+        PValue::Text(text) => Some(json!({ "text": text })),
+        _ => None,
+    };
+    match r.props.iter().find(|p| p.name == section).map(|p| &p.value) {
+        Some(PValue::List(items)) => items.iter().filter_map(text).collect(),
+        Some(value) => text(value).into_iter().collect(),
+        None => vec![],
+    }
+}
+
+/// The `given`, `when` and `then` steps of a rule before and after, or `None` when all are equal.
+fn step_changes(before: &Rule, after: &Rule) -> Option<Value> {
+    let mut out = Fields::new();
+    let mut differs = false;
+    for section in ["given", "when", "then"] {
+        let (old, new) = (section_steps(before, section), section_steps(after, section));
+        differs |= old != new;
+        if !old.is_empty() || !new.is_empty() {
+            out.insert(section.into(), json!(diff_steps(&old, &new)));
+        }
+    }
+    differs.then_some(Value::Object(out))
+}
+
+/// Two lists of steps as one, in order: those of their longest common sequence are `unchanged`,
+/// the others `removed` or `added`.
+fn diff_steps(before: &[Value], after: &[Value]) -> Vec<Value> {
+    let mut common = vec![vec![0usize; after.len() + 1]; before.len() + 1];
+    for i in (0..before.len()).rev() {
+        for j in (0..after.len()).rev() {
+            common[i][j] = if before[i] == after[j] { common[i + 1][j + 1] + 1 } else { common[i + 1][j].max(common[i][j + 1]) };
+        }
+    }
+    let marked = |step: &Value, change: &str| {
+        let mut step = step.clone();
+        step["change"] = json!(change);
+        step
+    };
+    let (mut i, mut j, mut out) = (0, 0, vec![]);
+    while i < before.len() || j < after.len() {
+        if i < before.len() && j < after.len() && before[i] == after[j] {
+            out.push(marked(&after[j], "unchanged"));
+            (i, j) = (i + 1, j + 1);
+        } else if i < before.len() && (j == after.len() || common[i + 1][j] >= common[i][j + 1]) {
+            out.push(marked(&before[i], "removed"));
+            i += 1;
+        } else {
+            out.push(marked(&after[j], "added"));
+            j += 1;
+        }
+    }
+    out
+}
+
+fn meaning_mark(before: &Model, after: &Model, pairs: &RulePairs, reference: &str) -> (&'static str, Option<Value>) {
     let b = find_rule(before, reference).map(|(_, r)| rule_meaning(r));
     let a = find_rule(after, reference).map(|(_, r)| rule_meaning(r));
     if let (None, Some(_)) = (&b, &a) {
@@ -448,7 +538,9 @@ pub fn decision_mark(before: &Model, after: &Model, pairs: &RulePairs, reference
 pub fn component_mark(before: &Model, after: &Model, id: &str) -> (&'static str, Option<Value>) {
     let b = before.components.get(id).map(component_meaning);
     let a = after.components.get(id).map(component_meaning);
-    mark(b.as_ref(), a.as_ref())
+    let said = |m: &'_ Model| m.components.get(id).map(|c| c.description.clone());
+    let (was_said, says) = (said(before), said(after));
+    with_description(mark(b.as_ref(), a.as_ref()), was_said.as_ref().map(Option::as_deref), says.as_ref().map(Option::as_deref))
 }
 
 pub fn event_mark(before: &Model, after: &Model, c: &str, m: &str, e: &str) -> (&'static str, Option<Value>) {
@@ -461,17 +553,28 @@ pub fn event_mark(before: &Model, after: &Model, c: &str, m: &str, e: &str) -> (
 /// The top-level `against` object: the revision, how many items of each kind are new, changed,
 /// removed or unchanged, and what the change re-opens in validation in the working tree.
 pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
-    let before = &base.model;
+    summarize(base, after, cx).0
+}
+
+/// The counts of rules, events and decisions, all at zero.
+fn no_counts() -> Fields {
     let mut counts = Fields::new();
-    for k in ["components", "rules", "events", "decisions"] {
-        counts.insert(k.into(), json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 0 }));
-    }
     counts.insert("rules".into(), json!({ "new": 0, "changed": 0, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 0 }));
+    counts.insert("events".into(), json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 0 }));
     counts.insert("decisions".into(), json!({ "new": 0, "changed": 0, "moved": 0, "removed": 0, "unchanged": 0 }));
-    let mut count = |kind: &str, change: &str| {
-        let e = counts.entry(kind).or_insert_with(|| json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 0 }));
-        e[change] = json!(e[change].as_u64().unwrap_or(0) + 1);
-    };
+    counts
+}
+
+fn add_one(counts: &mut Fields, kind: &str, change: &str) {
+    let e = &mut counts[kind];
+    e[change] = json!(e[change].as_u64().unwrap_or(0) + 1);
+}
+
+/// `summary` and, by component, the counts that add up to its totals.
+pub(crate) fn summarize(base: &Baseline, after: &Model, cx: Option<&Context>) -> (Value, BTreeMap<String, Value>) {
+    let before = &base.model;
+    let mut counts = no_counts();
+    counts.insert("components".into(), json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 0 }));
     let union = |a: Vec<String>, b: Vec<String>| {
         let mut seen: std::collections::HashSet<String> = a.iter().cloned().collect();
         let mut v = a;
@@ -479,9 +582,15 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
         v
     };
     let comps = union(after.components.keys().cloned().collect(), before.components.keys().cloned().collect());
+    let mut by_component: BTreeMap<String, Fields> = BTreeMap::new();
     for c in &comps {
-        count("components", component_mark(before, after, c).0);
+        add_one(&mut counts, "components", component_mark(before, after, c).0);
+        by_component.insert(c.clone(), no_counts());
     }
+    let mut count = |kind: &str, reference: &str, change: &str| {
+        add_one(&mut counts, kind, change);
+        add_one(by_component.entry(reference.split('/').next().unwrap_or_default().to_string()).or_insert_with(no_counts), kind, change);
+    };
     let mut tests: BTreeSet<String> = BTreeSet::new();
     let mut judgements: BTreeSet<(String, &'static str)> = BTreeSet::new();
     let linked = |cx: &Context, r: &str| cx.method_links.get(r).is_some_and(|m| m.keys().any(|k| cx.model.runners.contains_key(k)));
@@ -513,7 +622,7 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
     let settings = |model: &Model, method: &str| model.runners.get(method).map(|d| (d.path.clone(), crate::rules::props_json(&d.settings)));
     for r in union(rule_refs(after), rule_refs(before)).into_iter().filter(|r| !pairs.old.contains(r)) {
         let (change, _) = rule_mark(before, after, &pairs, &r);
-        count("rules", change);
+        count("rules", &r, change);
         if cx.is_some() && change != "unchanged" {
             compose(&r, &mut judgements);
             if let Some((old, _)) = pairs.of_new.get(&r) {
@@ -539,23 +648,37 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
         v
     } {
         let (change, _) = event_mark(before, after, &c, &m, &e);
-        count("events", change);
+        count("events", &c, change);
         let r = format!("{c}/{m}/{e}");
         if let (Some(cx), "new" | "changed") = (cx, change) {
             reopen(cx, &r, &mut tests, None);
         }
     }
     for d in union(decision_refs(after), decision_refs(before)).into_iter().filter(|d| !pairs.decisions.old.contains(d)) {
-        count("decisions", decision_mark(before, after, &pairs, &d).0);
+        count("decisions", &d, decision_mark(before, after, &pairs, &d).0);
     }
-    json!({
+    let mut asked: Vec<Value> = vec![];
+    if cx.is_some() {
+        let judged_before = crate::methods::asked_judgments(before);
+        for ((reference, method, on), (by, rests_on)) in crate::methods::asked_judgments(after) {
+            if judged_before.get(&(reference.clone(), method.clone(), on.clone())).is_some_and(|(_, was)| *was == rests_on) {
+                continue;
+            }
+            let mut entry = json!({ "ref": reference, "kind": "judgment", "method": method, "by": by });
+            if let Some(on) = on {
+                entry["on"] = json!(on);
+            }
+            asked.push(entry);
+        }
+    }
+    let mut reopened_judgements: Vec<Value> = judgements.iter().map(|(r, k)| json!({ "ref": r, "kind": k })).chain(asked).collect();
+    reopened_judgements.sort_by_cached_key(|j| ["ref", "kind", "method", "on"].map(|k| j[k].as_str().unwrap_or_default().to_string()));
+    let summary = json!({
         "rev": base.rev,
         "counts": counts,
-        "reopens": {
-            "tests": tests,
-            "judgements": judgements.iter().map(|(r, k)| json!({ "ref": r, "kind": k })).collect::<Vec<_>>(),
-        },
-    })
+        "reopens": { "tests": tests, "judgements": reopened_judgements },
+    });
+    (summary, by_component.into_iter().map(|(id, counts)| (id, Value::Object(counts))).collect())
 }
 
 #[cfg(test)]
