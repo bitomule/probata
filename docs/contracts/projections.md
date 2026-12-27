@@ -95,7 +95,8 @@ Join the union of qualified identities at each level defined in §17.
 Insertions are new, deletions keep their old content with a removed mark,
 and equal semantic values are unchanged even after source moves or comments.
 For changed entries put only prior values of differing model fields in
-`was`. The entire ordered `props` list is one such field. Compare parts
+`was`. The entire ordered `props` list is one such field. Prose is not a model
+field: an earlier `description` goes in `was` without changing the mark. Compare parts
 and decisions independently of their containing rule or component. Apply
 the same marks to both outputs. Count domain objects once even when they
 produce multiple views. Report affected tests and reviews in

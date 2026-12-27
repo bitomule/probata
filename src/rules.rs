@@ -172,6 +172,9 @@ pub fn described(c: &crate::model::Component, r: &Rule, mut v: Value) -> Value {
         p.remove("examples");
     }
     v["properties"] = properties;
+    if let Some(description) = &r.description {
+        v["description"] = json!(description);
+    }
     for (key, value) in [("background", json!(background(c, r))), ("given", json!(steps(r))), ("examples", json!(examples(r)))] {
         if !value.is_null() && value.as_array().is_none_or(|a| !a.is_empty()) {
             v[key] = value;
