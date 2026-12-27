@@ -411,7 +411,7 @@ fn method_digest(cx: &Context, method: &str, d: &RunnerDecl) -> Result<String, S
 
 /// The meaning a check of a rule rests on: the rule, the `given` of its parents and the decisions
 /// it rests on.
-fn rule_meaning(cx: &Context, c: &Component, r: &Rule) -> String {
+fn rule_meaning(model: &Model, c: &Component, r: &Rule) -> String {
     let mut meaning = verify::rule_hash(r);
     let mut background = crate::rules::background(c, r);
     background.iter_mut().for_each(crate::links::blank_references_in);
@@ -420,11 +420,46 @@ fn rule_meaning(cx: &Context, c: &Component, r: &Rule) -> String {
     }
     if !r.rests_on.is_empty() {
         let decisions: Vec<_> = r.rests_on.iter().map(|l| {
-            crate::links::find_decision(cx.model, &l.path).map(verify::decision_hash)
+            crate::links::find_decision(model, &l.path).map(verify::decision_hash)
         }).collect();
         meaning = digest(json!([meaning, decisions]));
     }
     meaning
+}
+
+fn applied_hash(model: &Model, decision: &str) -> String {
+    digest(json!(crate::links::find_decision(model, decision).map(verify::decision_hash)))
+}
+
+/// A judgment the specs ask for: the rule, the method and, for a convention judged on each rule
+/// that follows it, that rule.
+pub(crate) type Asked = (String, String, Option<String>);
+
+/// Each judgment the specs ask for, with who judges it and a digest of what it rests on among the
+/// specs: a change of that digest leaves the judgment pending.
+pub(crate) fn asked_judgments(model: &Model) -> BTreeMap<Asked, (String, String)> {
+    let mut out = BTreeMap::new();
+    for c in model.components.values() {
+        for r in &c.rules {
+            for method in r.methods().into_iter().flatten() {
+                let Some(j) = model.judged.get(method) else { continue };
+                let reference = format!("{}/{}", c.id, r.id);
+                let judging = json!([rule_meaning(model, c, r), j.kind, j.by]);
+                match &r.applies_to {
+                    Some(applied) if !j.looks_at_files() => {
+                        for (sc, s) in crate::conventions::subjects(model, c, r) {
+                            let rests = json!([judging, applied_hash(model, &applied.path), rule_meaning(model, sc, s)]);
+                            out.insert((reference.clone(), method.to_string(), Some(format!("{}/{}", sc.id, s.id))), (j.by.clone(), digest(rests)));
+                        }
+                    }
+                    _ => {
+                        out.insert((reference, method.to_string(), None), (j.by.clone(), digest(json!([judging, j.instructions]))));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// A convention as its checks read it: the decision it applies to and the rules it is checked on.
@@ -446,7 +481,7 @@ struct ConventionSubject {
 /// Convention `r` of `c` and its subjects, from the spec and the marks of the files that count.
 fn convention(cx: &Context, c: &Component, r: &Rule) -> Option<Convention> {
     let decision = r.applies_to.as_ref()?;
-    let decision_hash = digest(json!(crate::links::find_decision(cx.model, &decision.path).map(verify::decision_hash)));
+    let decision_hash = applied_hash(cx.model, &decision.path);
     let subjects = crate::conventions::subjects(cx.model, c, r).into_iter().map(|(sc, s)| {
         let reference = format!("{}/{}", sc.id, s.id);
         let below = format!("{reference}/");
@@ -455,7 +490,7 @@ fn convention(cx: &Context, c: &Component, r: &Rule) -> Option<Convention> {
             .flat_map(|(_, lines)| lines).collect();
         ConventionSubject {
             spec: format!("{}:{}", s.loc.file, s.loc.line),
-            meaning: rule_meaning(cx, sc, s),
+            meaning: rule_meaning(cx.model, sc, s),
             tests: tests.into_iter().map(|(file, line)| Link { file: file.clone(), line: *line }).collect(),
             code: code_read(cx, sc, &reference).into_iter().collect(),
             reference,
@@ -698,7 +733,7 @@ struct Meaning {
 }
 
 fn meaning_with_assets(cx: &Context, c: &Component, r: &Rule) -> Result<Meaning, String> {
-    let mut meaning = rule_meaning(cx, c, r);
+    let mut meaning = rule_meaning(cx.model, c, r);
     let mut assets = BTreeMap::new();
     let mut gone = None;
     for pattern in crate::rules::texts(r, "assets") {

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 
 use crate::changes::{self, Baseline};
-use crate::model::{Component, Decision, Loc, Model, Rule};
+use crate::model::{Component, Decision, Loc, Machine, Model, Rule};
 use crate::verify::{self, Context};
 
 pub const SCHEMA: &str = "probata.graph/0";
@@ -61,8 +61,19 @@ fn component_json(model: &Model, c: &Component) -> Value {
     if !c.boundaries.is_empty() {
         v["boundaries"] = json!(c.boundaries.iter().map(|b| crate::boundaries::json(model, c, b)).collect::<Vec<_>>());
     }
+    if let Some(description) = &c.description {
+        v["description"] = json!(description);
+    }
     v["source"] = json!(c.loc.as_ref().map(source));
     v
+}
+
+fn machine_json(c: &Component, m: &Machine) -> Value {
+    json!({
+        "ref": format!("{}/{}", c.id, m.id), "component": c.id, "id": m.id, "verify": m.verify,
+        "states": m.states.iter().map(|x| json!({ "id": x.id, "initial": x.initial, "final": x.is_final })).collect::<Vec<_>>(),
+        "source": source(&m.loc),
+    })
 }
 
 /// Decision → the rules that rest on it, in model order.
@@ -159,7 +170,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
                 }
             }
             if let Some(o) = old {
-                changes::put(&mut v, changes::rule_mark(o, model, pairs.as_ref().expect("a baseline is paired"), &reference));
+                changes::put_rule(&mut v, o, model, pairs.as_ref().expect("a baseline is paired"), &reference);
             }
             rules.push(v);
         }
@@ -172,11 +183,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
             decisions.push(v);
         }
         for m in &c.machines {
-            machines.push(json!({
-                "ref": format!("{}/{}", c.id, m.id), "component": c.id, "id": m.id, "verify": m.verify,
-                "states": m.states.iter().map(|x| json!({ "id": x.id, "initial": x.initial, "final": x.is_final })).collect::<Vec<_>>(),
-                "source": source(&m.loc),
-            }));
+            machines.push(machine_json(c, m));
             let mut seen = BTreeSet::new();
             for t in m.transitions.iter().filter(|t| seen.insert(t.event.clone())) {
                 let reference = format!("{}/{}/{}", c.id, m.id, t.event);
@@ -217,6 +224,11 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
                 changes::put(&mut v, ("removed", None));
                 decisions.push(v);
             }
+            for m in c.machines.iter().filter(|m| changes::find_machine(model, &c.id, &m.id).is_none()) {
+                let mut v = machine_json(c, m);
+                changes::put(&mut v, ("removed", None));
+                machines.push(v);
+            }
         }
         for (c, m, e) in changes::event_refs(o) {
             if now_events.contains(&(c.clone(), m.clone(), e.clone())) {
@@ -240,6 +252,12 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
             tests.push(test);
         }
     }
+    let against = base.map(|b| changes::summarize(b, model, cx));
+    if let Some((_, counts)) = &against {
+        for c in &mut components {
+            c["counts"] = counts[c["id"].as_str().unwrap_or_default()].clone();
+        }
+    }
     let mut out = json!({
         "schema": SCHEMA,
         "components": components,
@@ -249,8 +267,8 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
         "events": events,
         "tests": tests,
     });
-    if let Some(b) = base {
-        out["against"] = changes::summary(b, model, cx);
+    if let Some((summary, _)) = against {
+        out["against"] = summary;
     }
     Ok(out)
 }
