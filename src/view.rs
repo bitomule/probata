@@ -7,7 +7,7 @@
 use serde_json::{Value, json};
 
 use crate::changes::{self, Baseline};
-use crate::model::{Component, Decision, Loc, Model, Rule};
+use crate::model::{Component, Decision, Loc, Machine, Model, Rule};
 
 pub const SCHEMA: &str = "probata.views/0";
 
@@ -78,24 +78,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
             if !wanted(&reference, &events) {
                 continue;
             }
-            let edges: Vec<Value> = m
-                .transitions
-                .iter()
-                .flat_map(|t| {
-                    t.from.iter().map(move |f| json!({
-                        "event": t.event, "from": f, "to": t.to, "guard": t.guard, "source": source(&t.loc),
-                    }))
-                })
-                .collect();
-            let mut v = json!({
-                "view": "state-machine",
-                "ref": reference,
-                "id": m.id,
-                "component": comp.id,
-                "states": m.states.iter().map(|s| json!({ "id": s.id, "initial": s.initial, "final": s.is_final })).collect::<Vec<_>>(),
-                "edges": edges,
-                "source": source(&m.loc),
-            });
+            let mut v = machine_view(comp, m);
             if let Some(o) = old {
                 // Each edge carries the mark of its event; an event the baseline had and this one
                 // does not comes back as removed edges.
@@ -129,7 +112,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
             if wanted(&reference, &[]) {
                 let mut v = rule_view(comp, r);
                 if let Some(o) = old {
-                    changes::put(&mut v, changes::rule_mark(o, model, pairs.as_ref().expect("a baseline is paired"), &reference));
+                    changes::put_rule(&mut v, o, model, pairs.as_ref().expect("a baseline is paired"), &reference);
                 }
                 out.push(v);
             }
@@ -157,6 +140,19 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
                 changes::put(&mut v, ("removed", None));
                 out.push(v);
             }
+            for m in comp.machines.iter().filter(|m| changes::find_machine(model, &comp.id, &m.id).is_none()) {
+                let reference = format!("{}/{}", comp.id, m.id);
+                let events: Vec<String> = m.transitions.iter().map(|t| format!("{reference}/{}", t.event)).collect();
+                if !wanted(&reference, &events) {
+                    continue;
+                }
+                let mut v = machine_view(comp, m);
+                for e in v["edges"].as_array_mut().unwrap() {
+                    changes::put(e, ("removed", None));
+                }
+                changes::put(&mut v, ("removed", None));
+                out.push(v);
+            }
         }
     }
     let mut components: Vec<Value> = model.components.values().map(|c| {
@@ -173,21 +169,52 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
             components.push(v);
         }
     }
+    let against = base.map(|b| changes::summarize(b, model, cx));
+    if let Some((_, counts)) = &against {
+        for c in &mut components {
+            c["counts"] = counts[c["id"].as_str().unwrap_or_default()].clone();
+        }
+    }
     let mut result = json!({ "schema": SCHEMA, "components": components, "views": out });
-    if let Some(b) = base {
-        result["against"] = changes::summary(b, model, cx);
+    if let Some((summary, _)) = against {
+        result["against"] = summary;
     }
     result
 }
 
-fn component_view(model: &Model, c: &Component) -> Value {
+fn machine_view(comp: &Component, m: &Machine) -> Value {
+    let edges: Vec<Value> = m
+        .transitions
+        .iter()
+        .flat_map(|t| {
+            t.from.iter().map(move |f| json!({
+                "event": t.event, "from": f, "to": t.to, "guard": t.guard, "source": source(&t.loc),
+            }))
+        })
+        .collect();
     json!({
+        "view": "state-machine",
+        "ref": format!("{}/{}", comp.id, m.id),
+        "id": m.id,
+        "component": comp.id,
+        "states": m.states.iter().map(|s| json!({ "id": s.id, "initial": s.initial, "final": s.is_final })).collect::<Vec<_>>(),
+        "edges": edges,
+        "source": source(&m.loc),
+    })
+}
+
+fn component_view(model: &Model, c: &Component) -> Value {
+    let mut v = json!({
             "boundaries": c.boundaries.iter().map(|b| crate::boundaries::json(model, c, b)).collect::<Vec<_>>(),
             "id": c.id, "files": c.files,
             "exempt": c.exempt.iter().map(|e| json!({ "path": e.path, "source": source(&e.loc) })).collect::<Vec<_>>(),
             "depends": c.depends.iter().map(|d| &d.component).collect::<Vec<_>>(),
             "rules": c.rules.len(), "machines": c.machines.len(), "decisions": c.decisions.len(),
-    })
+    });
+    if let Some(description) = &c.description {
+        v["description"] = json!(description);
+    }
+    v
 }
 
 #[cfg(test)]

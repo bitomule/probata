@@ -1280,6 +1280,10 @@ declaration, with the spec path as given on the command line.
 }
 ```
 
+A component written as a `Feature` with a description, and a rule whose description has lines that
+are not `Key: value` (§5), also carry that prose as `description`, one text with its paragraphs. It
+is absent otherwise, in both `view` and `graph`, and it is part of no meaning or fingerprint.
+
 `components` lists every component (sorted by ID), with its files, its exemptions,
  the components it depends on, the number of rules, machines and ADRs, and its boundaries
 (`boundaries`, each with its consumers, its crossings and the rules that cross them). It is not
@@ -1288,7 +1292,7 @@ filtered by `--ref`.
 `views` holds, for each component in ID order: its glossary (if it has terms), one state-machine
 view per machine, one decision view per ADR, and one rule view per rule, children included. With
 `--against`, every component, rule view, state-machine edge and decision view carries a change mark,
-and removed rules and decisions follow (§17). Every item that comes from a spec carries `source`:
+and removed rules, decisions and state machines follow (§17). Every item that comes from a spec carries `source`:
 `{ "file": "…", "line": N }`, so a client can go back to the text. Fields that are absent in the
 spec are `null` (single values) or `[]` (lists).
 
@@ -1310,6 +1314,7 @@ spec are `null` (single values) or `[]` (lists).
 | `states` | `[{ "id", "initial": bool, "final": bool }]` in declaration order. |
 | `edges` | One per source state: `[{ "event", "from", "to", "guard": text or null, "source" }]`. A transition with several sources (`from = ["a", "b"]`) gives one edge per source, all with the same `source`. |
 | `source` | |
+| `change` | With `--against`, only on a machine that was removed: `"removed"`. |
 
 ### `rule`
 
@@ -1818,6 +1823,7 @@ events, the tests that cite them and the runners that run those tests, with ever
 |---|---|
 | `components` | Every component, sorted by ID: the components it depends on, its `exempt` paths, and where it is first declared (`source`, or `null`). |
 | `rules[].title` | The rule's title as written. |
+| `rules[].description`, `components[].description` | The prose, when there is any (§13). |
 | `rules[].parent` | The parent rule, `component/rule`, when the rule is a child; absent otherwise. |
 | `rules[].properties` | The rule's properties, name → value as written. |
 | `rules[].rests_on` | The ADRs the rule rests on, `component/adr`; their status is in `decisions`. |
@@ -1853,6 +1859,25 @@ with its mark, folds what did not change, and shows what each changed item held 
 Items are compared by meaning (§14), never by layout: moving a rule, reformatting it or editing a
 comment leaves it `unchanged`.
 
+Prose is not meaning. A component or rule whose `description` differs keeps its mark and counts as
+before, and `"was"` also holds `description`, the earlier text or `null`: this is the one case where
+an `unchanged` item carries `was`.
+
+A rule marked `changed` whose steps differ also carries `step_changes`, its `given`, `when` and
+`then` steps before and after as one list each, in order:
+
+```text
+"step_changes": {
+  "given": [ { "text": "a buyer", "change": "unchanged" },
+             { "text": "a seller", "change": "removed" },
+             { "text": "an escrow", "table": [["holds"], ["money"]], "change": "added" } ],
+  "when":  [ { "text": "the buyer pays", "change": "unchanged" } ]
+}
+```
+
+A step that was reworded is one removed and one added. A section neither version has is absent. The
+steps of a parent's `Background` are compared on the parent.
+
 | Item | Compared over | Marked in |
 |---|---|---|
 | component | `depends`, `exempt` | `components[]` of both outputs |
@@ -1861,7 +1886,11 @@ comment leaves it `unchanged`.
 | ADR | `status`, `title`, `body`, `supersedes`, `superseded_by` | `decisions[]` (graph); the `decision` view (views) |
 
 A removed rule or ADR keeps its old content (in the graph, with `tests` empty and `state` and
-`why` `null`); a removed event comes back as its old edges. Both outputs gain a top-level
+`why` `null`); a removed event comes back as its old edges, and a removed state machine whole, with
+its `states` and `"change": "removed"` (`machines[]` of the graph; its `state-machine` view, every
+edge removed). Each entry of `components` gains `counts`, its own `rules`, `events` and
+`decisions` in the shape of the totals below, which they add up to; a moved item counts where it is
+now. Both outputs gain a top-level
 `against`:
 
 ```text
@@ -1875,7 +1904,10 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
   },
   "reopens": {
     "tests": ["tests/shipping_test.rs"],
-    "judgements": [ { "ref": "checkout/shipping-price", "kind": "composition" } ]
+    "judgements": [
+      { "ref": "checkout/shipping-price", "kind": "composition" },
+      { "ref": "checkout/shipping-price/heavy-parcels", "kind": "judgment", "method": "review", "by": "agent" }
+    ]
   }
 }
 ```
@@ -1885,7 +1917,15 @@ reopens when a rule or an event of it is new, changed or removed, a rule moves i
 rules rests on changes or moves, or the settings of a runner of its tests change: `tests` then has every test file of it that
 a runner runs, and `judgements` the composition of each parent rule of the components that depend on
 it. A rule that is new, changed, renamed or moved also reopens the composition of its parent, of the parent it left, or its own when it has
-children. When the files under the root cannot be read, it is empty.
+children.
+
+`judgements` also has one entry of `"kind": "judgment"` for each judgment of a method (§4) that the
+change to the specs leaves pending: the rule (`ref`), the `method` and who judges it (`by`, `agent`
+or `person`). That is a new, renamed or moved rule, or one whose meaning, parent's `given`, ADRs,
+method kind, judge or instructions path changed. A convention judged on each rule that follows it
+gives one entry per rule, with `on`. As with `tests`, a change to code or evidence alone is not
+listed: `validate` says what is pending. Entries are ordered by `ref`, `kind`, `method` and `on`.
+When the files under the root cannot be read, both lists are empty.
 
 The specs at the revision may have errors: they are compared as far as they can be read, with a
 note on stderr. A revision git does not know exits `2`.
