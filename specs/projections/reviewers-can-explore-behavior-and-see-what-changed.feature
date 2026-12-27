@@ -26,7 +26,7 @@ Feature: Reviewers can explore behavior and see what changed
     @cli
     Scenario: Compare rule meanings
       When A developer opens graph or view against a Git revision
-      Then Distinguish new, changed, removed and unchanged rules with matching counts. Ignore layout edits, retain removed content and report old values only for changed fields. Leave the working tree and index intact.
+      Then Distinguish new, changed, removed and unchanged rules with matching counts. Ignore layout edits, retain removed content and report old values only for changed fields. Leave the working tree and index intact. Only `was.description` may accompany an unchanged item.
 
     @unit
     Scenario: Tell a move and a rename from a change
@@ -52,3 +52,33 @@ Feature: Reviewers can explore behavior and see what changed
     Scenario: Compare runner configuration
       When A runner setting changes without editing any rule
       Then List affected tests under reopens, for a test selection change and for a timeout change alone, and no judgement to make again.
+
+    @unit
+    Scenario: Explain specs and scenarios in prose
+      When A feature, a rule or a scenario has description lines that are not `Key: value`
+      Then Give them as `description` on the component or rule in graph and view.
+
+    @unit
+    Scenario: Show earlier prose without calling it a change
+      When Only the prose of a component or rule differs from the baseline
+      Then Keep its mark and the counts, give the earlier text in `was.description`, and reopen nothing.
+
+    @unit
+    Scenario: Name the steps a change adds and removes
+      When The `Given`, `When` or `Then` steps of a changed rule differ
+      Then List each step in order as added, removed or unchanged in `step_changes`.
+
+    @unit
+    Scenario: Count changes by component
+      When Graph or view compares with a revision
+      Then Give each component its counts of rules, events and decisions, which add up to the totals.
+
+    @unit
+    Scenario: Name the judgments a change reopens
+      When A change to the specs makes a judgment of a rule pending
+      Then List it under `reopens.judgements` with the rule, the method and who judges, and for a convention the rule it is judged on.
+
+    @unit
+    Scenario: Keep a removed state machine whole
+      When A state machine of the baseline is gone
+      Then Give it in graph and view with its states, marked removed.
