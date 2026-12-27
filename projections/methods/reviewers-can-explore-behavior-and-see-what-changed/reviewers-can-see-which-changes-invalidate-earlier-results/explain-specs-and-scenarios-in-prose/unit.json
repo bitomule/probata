@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "96f3c1a3720db06d4e72e3628c849f53",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": "src/changes.rs",
+          "digest": "c2d52fc3a6abd138a0c223ce37da1e25"
+        },
+        {
+          "role": "implementation",
+          "id": "src/context.rs",
+          "digest": "a27e25e3e2f24db4e25f2bf99e9962e4"
+        },
+        {
+          "role": "implementation",
+          "id": "src/graph.rs",
+          "digest": "b499f1edc9d17a791dace83b193770d4"
+        },
+        {
+          "role": "implementation",
+          "id": "src/view.rs",
+          "digest": "52cfb065886cb50c07ae6939046ec552"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "69d28755b876f617cf7a20a55c35d12f"
+        },
+        {
+          "role": "method",
+          "id": "unit",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
+        },
+        {
+          "role": "test",
+          "id": "src/map_tests.rs",
+          "digest": "489e1950e5328ef7e14394dd55254d72"
+        }
+      ]
+    }
+  ]
+}

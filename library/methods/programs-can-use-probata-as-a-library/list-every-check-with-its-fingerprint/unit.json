@@ -2,7 +2,7 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "d394682811b39bd7ac9e422c4c705803",
+      "fingerprint": "35c0d2e6ca6cca78d35c3105c2124df0",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -14,7 +14,7 @@
         {
           "role": "implementation",
           "id": "src/lib.rs",
-          "digest": "2e8f998eaa53c49449c5d039a0488f8b"
+          "digest": "71d60a12239130c0245dd8a281285fa0"
         },
         {
           "role": "implementation",
@@ -52,6 +52,11 @@
           "digest": "7a703c3f273b52132b0dfd3a7342ca01"
         }
       ]
+    },
+    {
+      "fingerprint": "d394682811b39bd7ac9e422c4c705803",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "2ac2cbc1eb030f76447e10b4b610d413",

@@ -2,7 +2,7 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "b391afb9c819cc103f9cec30c757931e",
+      "fingerprint": "551f20d7569297fc0600e4eba30c9c56",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -19,7 +19,7 @@
         {
           "role": "implementation",
           "id": "src/feature.rs",
-          "digest": "1d48bc9d198f0e1e939e23f1509a6366"
+          "digest": "aee09fd66ac377b1d11dde7e85c6d41d"
         },
         {
           "role": "implementation",
@@ -29,7 +29,7 @@
         {
           "role": "implementation",
           "id": "src/model.rs",
-          "digest": "42840c22f92a01f5bef1debc0ec2bd32"
+          "digest": "e6fbf67e4226054a9b0089c7e574a35e"
         },
         {
           "role": "implementation",
@@ -39,7 +39,7 @@
         {
           "role": "implementation",
           "id": "src/rules.rs",
-          "digest": "9cc135f770d282b4f8325ccb31093b91"
+          "digest": "60611c19f7ff3cb1a01313907cc3a0de"
         },
         {
           "role": "implementation",
@@ -64,14 +64,19 @@
         {
           "role": "test",
           "id": "src/feature.rs",
-          "digest": "1d48bc9d198f0e1e939e23f1509a6366"
+          "digest": "aee09fd66ac377b1d11dde7e85c6d41d"
         },
         {
           "role": "test",
           "id": "src/rules.rs",
-          "digest": "9cc135f770d282b4f8325ccb31093b91"
+          "digest": "60611c19f7ff3cb1a01313907cc3a0de"
         }
       ]
+    },
+    {
+      "fingerprint": "b391afb9c819cc103f9cec30c757931e",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "968201dd9eb3aae8d7a55d9c81d0f429",
