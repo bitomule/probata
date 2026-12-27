@@ -2,7 +2,7 @@
 //! Change marks: the specs read over a baseline. With `--against <git-rev>`, `view` and `graph`
 //! read the specs at that revision (with `git ls-tree` and `git show`, never checking anything
 //! out) and mark every component, rule, event and decision as `new`, `changed`, `removed`
-//! or `unchanged` against it. A `changed` item carries `was`: the previous value of exactly the
+//! or `unchanged` against it, a rule also as `renamed`, and a rule or decision as `moved`. A `changed` item carries `was`: the previous value of exactly the
 //! fields that changed. Items are compared by meaning, never by layout: moving a rule, reformatting
 //! it or editing a comment changes nothing. Removed items are kept, with their old content, so a
 //! client draws a change to the specs as marked sheets.
@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::model::{Component, Decision, Machine, Model, Rule};
+use crate::model::{Component, Decision, Link, Machine, Model, Rule};
 use crate::verify::Context;
 
 pub type Fields = Map<String, Value>;
@@ -315,42 +315,100 @@ pub fn rule_mark(before: &Model, after: &Model, pairs: &RulePairs, reference: &s
     mark(b.as_ref(), a.as_ref())
 }
 
-/// The rules renamed or moved between two models. Pairing compares every removed rule with every
-/// added one, so it is found once and asked for each rule.
+/// The rules renamed or moved between two models, and the decisions moved. Pairing compares every
+/// removed rule with every added one, so it is found once and asked for each rule.
 pub struct RulePairs {
     of_new: BTreeMap<String, (String, &'static str)>,
     old: BTreeSet<String>,
+    decisions: DecisionPairs,
+}
+
+/// The decisions moved to another component: new reference → old one, and the old ones.
+#[derive(Default)]
+struct DecisionPairs {
+    of_new: BTreeMap<String, String>,
+    old: BTreeSet<String>,
+}
+
+impl DecisionPairs {
+    fn of(found: &[(String, &Decision, String, &Decision)]) -> DecisionPairs {
+        DecisionPairs {
+            of_new: found.iter().map(|(new, _, old, _)| (new.clone(), old.clone())).collect(),
+            old: found.iter().map(|(_, _, old, _)| old.clone()).collect(),
+        }
+    }
+
+    /// The reference in the earlier model of the decision `reference` of the later one.
+    fn before<'a>(&'a self, reference: &'a String) -> &'a String {
+        self.of_new.get(reference).unwrap_or(reference)
+    }
+}
+
+/// The decisions of `after` that `before` held in another component with the same ID and content.
+/// The decision one supersedes, or that supersedes it, may have moved too.
+fn decision_pairs(before: &Model, after: &Model) -> DecisionPairs {
+    let of = |m: &Model, other: &Model| -> Vec<String> { decision_refs(m).into_iter().filter(|d| find_decision(other, d).is_none()).collect() };
+    let mut removed: BTreeMap<&str, Vec<(String, &Decision)>> = BTreeMap::new();
+    for old in of(before, after) {
+        let d = find_decision(before, &old).expect("listed").1;
+        removed.entry(&d.id).or_default().push((old, d));
+    }
+    let mut found = vec![];
+    for new in of(after, before) {
+        let d = find_decision(after, &new).expect("listed").1;
+        let Some(olds) = removed.get_mut(d.id.as_str()) else { continue };
+        if let Some(at) = olds.iter().position(|(_, o)| (&o.status, &o.title, &o.body) == (&d.status, &d.title, &d.body)) {
+            let (old, o) = olds.remove(at);
+            found.push((new, d, old, o));
+        }
+    }
+    // One that now supersedes another decision did more than move, and so did those linked to it.
+    loop {
+        let pairs = DecisionPairs::of(&found);
+        let paired = found.len();
+        found.retain(|(_, d, _, o)| {
+            [(&o.supersedes, &d.supersedes), (&o.superseded_by, &d.superseded_by)]
+                .into_iter()
+                .all(|(was, now)| was.as_ref().map(|l| &l.path) == now.as_ref().map(|l| pairs.before(&l.path)))
+        });
+        if found.len() == paired {
+            return pairs;
+        }
+    }
 }
 
 /// The rules of `after` under a reference `before` lacks that `before` held under another one with
 /// the same meaning: new reference → (old reference, `renamed` or `moved`). A rule is `renamed`
 /// when it keeps its component and parent (a parent's rename renames its children too), and
-/// `moved` when it keeps its title under another parent or component.
+/// `moved` when it keeps its title under another parent or component. A decision that only moved is
+/// still the same one for the rules that rest on it.
 pub fn rule_pairs(before: &Model, after: &Model) -> RulePairs {
-    let none = RulePairs { of_new: BTreeMap::new(), old: BTreeSet::new() };
+    let decisions = decision_pairs(before, after);
     let removed: Vec<String> = rule_refs(before).into_iter().filter(|r| find_rule(after, r).is_none()).collect();
     let mut added: Vec<String> = rule_refs(after).into_iter().filter(|r| find_rule(before, r).is_none()).collect();
     if removed.is_empty() || added.is_empty() {
-        return none;
+        return RulePairs { of_new: BTreeMap::new(), old: BTreeSet::new(), decisions };
     }
     // Parents first, so a child compares its parent as it is called now.
     added.sort_by_key(|r| r.matches('/').count());
-    let rest = |r: &Rule| {
-        let mut m = rule_meaning(r);
-        m.remove("title");
-        m.remove("parent");
-        Value::Object(m).to_string()
+    // A decision is compared by what it is, not by how it is written: `keep` or `shop/keep`.
+    let rest = |r: &Rule, cited: &dyn Fn(&Link) -> String| {
+        let mut properties = crate::rules::props_json(&r.props);
+        if let Some(written) = properties.as_object_mut() {
+            written.retain(|name, _| name != "rests on" && name != "applies to");
+        }
+        json!([properties, r.rests_on.iter().map(cited).collect::<Vec<_>>(), r.applies_to.as_ref().map(cited)]).to_string()
     };
     // Only rules that say the same can pair, so each added one looks among those, in their order.
     let mut alike: std::collections::HashMap<String, Vec<(&String, &Component, &Rule)>> = Default::default();
     for old in &removed {
         let (oc, or) = find_rule(before, old).expect("listed");
-        alike.entry(rest(or)).or_default().push((old, oc, or));
+        alike.entry(rest(or, &|l| l.path.clone())).or_default().push((old, oc, or));
     }
     let (mut pairs, mut taken) = (BTreeMap::new(), BTreeMap::<String, String>::new());
     for new in &added {
         let (nc, nr) = find_rule(after, new).expect("listed");
-        let found = alike.get(&rest(nr)).into_iter().flatten().filter(|(old, ..)| !taken.contains_key(*old)).find_map(|(old, oc, or)| {
+        let found = alike.get(&rest(nr, &|l| decisions.before(&l.path).clone())).into_iter().flatten().filter(|(old, ..)| !taken.contains_key(*old)).find_map(|(old, oc, or)| {
             let parent = or.parent.as_ref().map(|p| taken.get(p).unwrap_or(p));
             if oc.id == nc.id && parent == nr.parent.as_ref() {
                 Some(((*old).clone(), "renamed"))
@@ -365,7 +423,7 @@ pub fn rule_pairs(before: &Model, after: &Model) -> RulePairs {
             pairs.insert(new.clone(), (old, kind));
         }
     }
-    RulePairs { of_new: pairs, old: taken.into_keys().collect() }
+    RulePairs { of_new: pairs, old: taken.into_keys().collect(), decisions }
 }
 
 /// Whether the rule `reference` of `before` is gone from `after`, not renamed nor moved.
@@ -373,7 +431,15 @@ pub fn rule_gone(after: &Model, pairs: &RulePairs, reference: &str) -> bool {
     find_rule(after, reference).is_none() && !pairs.old.contains(reference)
 }
 
-pub fn decision_mark(before: &Model, after: &Model, reference: &str) -> (&'static str, Option<Value>) {
+/// Whether the decision `reference` of `before` is gone from `after`, not moved.
+pub fn decision_gone(after: &Model, pairs: &RulePairs, reference: &str) -> bool {
+    find_decision(after, reference).is_none() && !pairs.decisions.old.contains(reference)
+}
+
+pub fn decision_mark(before: &Model, after: &Model, pairs: &RulePairs, reference: &str) -> (&'static str, Option<Value>) {
+    if let Some(old) = pairs.decisions.of_new.get(reference) {
+        return ("moved", Some(json!({ "ref": old })));
+    }
     let b = find_decision(before, reference).map(|(_, d)| decision_meaning(d));
     let a = find_decision(after, reference).map(|(_, d)| decision_meaning(d));
     mark(b.as_ref(), a.as_ref())
@@ -401,6 +467,7 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
         counts.insert(k.into(), json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 0 }));
     }
     counts.insert("rules".into(), json!({ "new": 0, "changed": 0, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 0 }));
+    counts.insert("decisions".into(), json!({ "new": 0, "changed": 0, "moved": 0, "removed": 0, "unchanged": 0 }));
     let mut count = |kind: &str, change: &str| {
         let e = counts.entry(kind).or_insert_with(|| json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 0 }));
         e[change] = json!(e[change].as_u64().unwrap_or(0) + 1);
@@ -440,15 +507,18 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
             }
         }
     };
-    let decisions_changed: BTreeSet<String> =
-        union(decision_refs(after), decision_refs(before)).into_iter().filter(|d| decision_mark(before, after, d).0 != "unchanged").collect();
-    let settings = |model: &Model, method: &str| model.runners.get(method).map(|d| (d.path.clone(), crate::rules::props_json(&d.settings)));
     let pairs = rule_pairs(before, after);
+    let decisions_changed: BTreeSet<String> =
+        union(decision_refs(after), decision_refs(before)).into_iter().filter(|d| decision_mark(before, after, &pairs, d).0 != "unchanged").collect();
+    let settings = |model: &Model, method: &str| model.runners.get(method).map(|d| (d.path.clone(), crate::rules::props_json(&d.settings)));
     for r in union(rule_refs(after), rule_refs(before)).into_iter().filter(|r| !pairs.old.contains(r)) {
         let (change, _) = rule_mark(before, after, &pairs, &r);
         count("rules", change);
         if cx.is_some() && change != "unchanged" {
             compose(&r, &mut judgements);
+            if let Some((old, _)) = pairs.of_new.get(&r) {
+                compose(old, &mut judgements);
+            }
         }
         let (Some(cx), Some(ar)) = (cx, find_rule(after, &r).map(|x| x.1)) else { continue };
         if change != "unchanged" {
@@ -475,8 +545,8 @@ pub fn summary(base: &Baseline, after: &Model, cx: Option<&Context>) -> Value {
             reopen(cx, &r, &mut tests, None);
         }
     }
-    for d in union(decision_refs(after), decision_refs(before)) {
-        count("decisions", decision_mark(before, after, &d).0);
+    for d in union(decision_refs(after), decision_refs(before)).into_iter().filter(|d| !pairs.decisions.old.contains(d)) {
+        count("decisions", decision_mark(before, after, &pairs, &d).0);
     }
     json!({
         "rev": base.rev,
@@ -590,6 +660,114 @@ mod tests {
         assert!(rule_gone(&changed, &rule_pairs(&base, &changed), "x/pay"));
     }
 
+    const KEEP: &str = "---\ntitle: Keep it\n---\nBecause a.\n";
+    const LATER: &str = "---\ntitle: Keep it longer\nsupersedes: keep\n---\nBecause b.\n";
+    const CALM: &str = "  Scenario: Calm\n    When c\n    Then d\n";
+
+    /// A component `x` with the rules `x_rules` and the component `y` with `y_rules`, and `adrs` as
+    /// (component, id, text).
+    fn two(x_rules: &str, y_rules: &str, adrs: &[(&str, &str, &str)]) -> Model {
+        let mut files = vec![
+            ("specs/probata.toml".to_owned(), PROJECT.to_owned()),
+            ("specs/x/x.feature".to_owned(), format!("@unit\nFeature: X\n\n{CALM}\n{x_rules}")),
+            ("specs/y/y.feature".to_owned(), format!("@unit\nFeature: Y\n\n{CALM}\n{y_rules}")),
+            ("specs/y/y.toml".to_owned(), "depends = [\"x\"]\n".to_owned()),
+        ];
+        files.extend(adrs.iter().map(|(c, id, text)| (format!("specs/{c}/adr/{id}.md"), text.to_string())));
+        models(&files.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect::<Vec<_>>())
+    }
+
+    fn pay(decision: &str) -> String {
+        format!("  @decision:{decision}\n  Scenario: Pay\n    When the buyer pays\n    Then hold the payment\n")
+    }
+
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]
+    #[test]
+    fn a_decision_in_another_component_is_a_move_and_so_are_the_rules_that_move_with_it() {
+        let before = two(&pay("keep"), "", &[("x", "keep", KEEP)]);
+        let after = two("", &pay("keep"), &[("y", "keep", KEEP)]);
+        let pairs = rule_pairs(&before, &after);
+        assert_eq!(decision_mark(&before, &after, &pairs, "y/keep"), ("moved", Some(json!({ "ref": "x/keep" }))));
+        assert_eq!(rule_mark(&before, &after, &pairs, "y/pay"), ("moved", Some(json!({ "ref": "x/pay" }))));
+        assert!(!decision_gone(&after, &pairs, "x/keep") && !rule_gone(&after, &pairs, "x/pay"));
+        let base = Baseline { rev: "HEAD".into(), model: before, errors: 0 };
+        let view = crate::view::views_against(&after, None, Some(&base), None);
+        let graph = crate::graph::graph(&after, None, Some(&base)).unwrap();
+        for output in [&view, &graph] {
+            let counts = &output["against"]["counts"];
+            assert_eq!(counts["decisions"], json!({ "new": 0, "changed": 0, "moved": 1, "removed": 0, "unchanged": 0 }));
+            assert_eq!(counts["rules"], json!({ "new": 0, "changed": 0, "moved": 1, "renamed": 0, "removed": 0, "unchanged": 2 }));
+        }
+        let listed = |items: &Value| items.as_array().unwrap().iter().filter(|d| d["id"] == "keep").map(|d| (d["ref"].clone(), d["change"].clone())).collect::<Vec<_>>();
+        assert_eq!(listed(&view["views"]), [(json!("y/keep"), json!("moved"))], "the old one does not come back as removed");
+        assert_eq!(listed(&graph["decisions"]), [(json!("y/keep"), json!("moved"))]);
+    }
+
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]
+    #[test]
+    fn a_rule_that_moves_away_from_its_decision_or_names_it_by_its_component_still_moved() {
+        let before = two(&pay("keep"), "", &[("x", "keep", KEEP)]);
+        let stays = two("", &pay("x/keep"), &[("x", "keep", KEEP)]);
+        let pairs = rule_pairs(&before, &stays);
+        assert_eq!(decision_mark(&before, &stays, &pairs, "x/keep").0, "unchanged");
+        assert_eq!(rule_mark(&before, &stays, &pairs, "y/pay").0, "moved");
+        let back = rule_pairs(&stays, &before);
+        assert_eq!(rule_mark(&stays, &before, &back, "x/pay").0, "moved");
+        let convention = |scenario: &str| format!("  Scenario: No clock\n    Applies to: {scenario}\n    When a test runs\n    Then it reads no clock\n");
+        let (here, there) = (two(&convention("keep"), "", &[("x", "keep", KEEP)]), two("", &convention("x/keep"), &[("x", "keep", KEEP)]));
+        assert_eq!(rule_mark(&here, &there, &rule_pairs(&here, &there), "y/no-clock").0, "moved");
+        // The rule keeps its place and names the decision where it is now: its citation changed.
+        let cited = two("", &pay("keep"), &[("y", "keep", KEEP)]);
+        let pairs = rule_pairs(&stays, &cited);
+        assert_eq!(decision_mark(&stays, &cited, &pairs, "y/keep").0, "moved");
+        let (change, was) = rule_mark(&stays, &cited, &pairs, "y/pay");
+        assert_eq!((change, &was.unwrap()["rests_on"]), ("changed", &json!(["x/keep"])));
+    }
+
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]
+    #[test]
+    fn a_decision_whose_content_changes_or_that_is_copied_is_not_a_move() {
+        let before = two(&pay("keep"), "", &[("x", "keep", KEEP)]);
+        let rewritten = two("", &pay("keep"), &[("y", "keep", "---\ntitle: Keep it\n---\nBecause z.\n")]);
+        let pairs = rule_pairs(&before, &rewritten);
+        assert_eq!(decision_mark(&before, &rewritten, &pairs, "y/keep").0, "new");
+        assert_eq!(rule_mark(&before, &rewritten, &pairs, "y/pay").0, "new", "it rests on another decision");
+        assert!(decision_gone(&rewritten, &pairs, "x/keep") && rule_gone(&rewritten, &pairs, "x/pay"));
+        let copied = two(&pay("keep"), "", &[("x", "keep", KEEP), ("y", "keep", KEEP)]);
+        assert_eq!(decision_mark(&before, &copied, &rule_pairs(&before, &copied), "y/keep").0, "new");
+    }
+
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]
+    #[test]
+    fn a_decision_and_the_one_it_replaces_move_together() {
+        let rest = pay("later");
+        let before = two(&rest, "", &[("x", "keep", KEEP), ("x", "later", LATER)]);
+        let after = two("", &rest, &[("y", "keep", KEEP), ("y", "later", LATER)]);
+        let pairs = rule_pairs(&before, &after);
+        for (new, old) in [("y/keep", "x/keep"), ("y/later", "x/later")] {
+            assert_eq!(decision_mark(&before, &after, &pairs, new), ("moved", Some(json!({ "ref": old }))));
+        }
+        assert_eq!(rule_mark(&before, &after, &pairs, "y/pay").0, "moved");
+        let superseded = two("", &rest, &[("y", "keep", KEEP), ("y", "later", LATER)]);
+        let alone = two(&pay("keep"), "", &[("x", "keep", KEEP)]);
+        assert_eq!(decision_mark(&alone, &superseded, &rule_pairs(&alone, &superseded), "y/keep").0, "new", "it is now superseded");
+    }
+
+    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one [unit]
+    #[test]
+    fn a_move_reopens_the_composition_of_the_parent_it_left_and_of_the_one_it_joined() {
+        let parent = |name: &str, scenarios: &str| format!("  Rule: {name}\n    Scenario: Leaf\n      When l\n      Then m\n\n{scenarios}");
+        let nested = |decision: &str| pay(decision).lines().map(|l| format!("  {l}\n")).collect::<String>();
+        let before = two(&parent("Old", &nested("keep")), &parent("New", ""), &[("x", "keep", KEEP)]);
+        let after = two(&parent("Old", ""), &parent("New", &nested("keep")), &[("y", "keep", KEEP)]);
+        assert_eq!(rule_mark(&before, &after, &rule_pairs(&before, &after), "y/new/pay").0, "moved");
+        let root = crate::verify::tests::repo("summary-moved-decision", &[("specs/probata.toml", PROJECT)]);
+        let cx = crate::verify::context(&after, &root).unwrap();
+        let judgements = summary(&Baseline { rev: "HEAD".into(), model: before, errors: 0 }, &after, Some(&cx))["reopens"]["judgements"].clone();
+        assert_eq!(judgements, json!([{ "ref": "x/old", "kind": "composition" }, { "ref": "y/new", "kind": "composition" }]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn the_summary_counts_and_says_what_reopens() {
         let base = Baseline { rev: "HEAD".into(), model: model(BASE), errors: 0 };
@@ -623,7 +801,7 @@ mod tests {
         let adr = "---\ntitle: Keep it\n---\nBecause b.\n";
         let files = |adr: &'static str| [("specs/probata.toml", PROJECT), ("specs/x.feature", feature), ("specs/adr/keep.md", adr)];
         let (before, after) = (models(&files("---\ntitle: Keep it\n---\nBecause a.\n")), models(&files(adr)));
-        assert_eq!(decision_mark(&before, &after, "x/keep"), ("changed", Some(json!({ "body": "\nBecause a.\n" }))));
+        assert_eq!(decision_mark(&before, &after, &rule_pairs(&before, &after), "x/keep"), ("changed", Some(json!({ "body": "\nBecause a.\n" }))));
         let two = models(&[("specs/probata.toml", PROJECT), ("specs/x.feature", feature), ("specs/adr/keep.md", adr), ("specs/y/y.feature", "@unit\nFeature: Y\n\n  Scenario: R\n    When w\n    Then r\n")]);
         assert_eq!(component_mark(&after, &two, "y").0, "new");
         assert_eq!(component_mark(&two, &after, "y").0, "removed");

@@ -184,7 +184,7 @@ const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const STATE = { manual: ["○", "manual reminder"], incomplete: ["…", "incomplete"], "passed": ["✓", "proven"], "failed": ["✗", "failed"], "stale": ["⟳", "stale"], "not-verified": ["·", "not proven yet"] };
 const chip = st => st ? `<span class="chip s-${esc(st)}">${STATE[st]?.[0] ?? ""} ${STATE[st]?.[1] ?? esc(st)}</span>` : "";
-const MARK = { new: "＋ new", changed: "± changed", removed: "− removed" };
+const MARK = { new: "＋ new", changed: "± changed", moved: "→ moved", renamed: "→ renamed", removed: "− removed" };
 const mark = c => MARK[c] ? `<span class="chip m-${c}">${MARK[c]}</span>` : "";
 const STATUS = { proposed: "◌ proposed", accepted: "● accepted", rejected: "✗ rejected", superseded: "↷ superseded" };
 const status = st => `<span class="chip st-${esc(st)}">${STATUS[st] ?? esc(st)}</span>`;
@@ -267,7 +267,7 @@ function tally(items) {
   return ["failed", "stale", "not-verified", "passed"].filter(s => n[s]).map(s => `<span class="chip s-${s}">${STATE[s][0]} ${n[s]} ${STATE[s][1]}</span>`).join("");
 }
 function changeTally(items) {
-  const n = { new: 0, changed: 0, removed: 0 };
+  const n = { new: 0, changed: 0, moved: 0, renamed: 0, removed: 0 };
   for (const x of items) if (n[x.change] !== undefined) n[x.change]++;
   return Object.entries(n).filter(([, k]) => k).map(([c, k]) => `<span class="chip m-${c}">${MARK[c].split(" ")[0]} ${k} ${c}</span>`).join("");
 }
@@ -450,7 +450,7 @@ function decisionSheet(d) {
 function changesView() {
   const a = G.against;
   if (!a) return `<div class="empty">This graph has no change marks. Make it with <code>probata graph --against &lt;git-rev&gt;</code>.</div>`;
-  const c = a.counts, sum = k => c[k].new + c[k].changed + c[k].removed;
+  const c = a.counts, sum = k => c[k].new + c[k].changed + (c[k].moved ?? 0) + c[k].removed;
   const tiles = `<div class="tiles">
     <div class="tile new"><b>${c.rules.new}</b><span>rules new</span></div>
     <div class="tile changed"><b>${c.rules.changed}</b><span>rules changed</span></div>
@@ -465,7 +465,7 @@ function changesView() {
     </div></div>`;
   const reopenOf = new Map();
   for (const j of a.reopens.judgements) (reopenOf.get(j.ref) ?? reopenOf.set(j.ref, []).get(j.ref)).push(j.kind);
-  const order = { new: 0, changed: 1, removed: 2 };
+  const order = { new: 0, changed: 1, moved: 2, renamed: 3, removed: 4 };
   const sheets = G.components.map(comp => {
     const cid = comp.id;
     const rs = rulesOf(cid), ds = (G.decisions ?? []).filter(d => d.component === cid), evs = G.events.filter(e => e.component === cid);
@@ -497,7 +497,7 @@ function render() {
   for (const t of ["overview", "rules", "detail", "changes"]) $("t-" + t).classList.toggle("on", t === tab);
   $("t-detail").disabled = !S.last;
   $("t-changes").disabled = !marked();
-  if (marked()) { const c = G.against.counts; $("t-changes").innerHTML = `Changes <span class="n">${c.rules.new + c.rules.changed + c.rules.removed + c.decisions.new + c.decisions.changed + c.decisions.removed}</span>`; }
+  if (marked()) { const c = G.against.counts; $("t-changes").innerHTML = `Changes <span class="n">${c.rules.new + c.rules.changed + c.rules.removed + c.decisions.new + c.decisions.changed + (c.decisions.moved ?? 0) + c.decisions.removed}</span>`; }
   $("sub").textContent = marked() ? `Marked against ${G.against.rev}` : "The specs at three zoom levels";
   $("main").innerHTML = view;
   scrollTo(0, 0);

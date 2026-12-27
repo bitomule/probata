@@ -120,7 +120,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
             }
             let mut v = decision_view(comp, d, rested.get(&reference).cloned().unwrap_or_default());
             if let Some(o) = old {
-                changes::put(&mut v, changes::decision_mark(o, model, &reference));
+                changes::put(&mut v, changes::decision_mark(o, model, pairs.as_ref().expect("a baseline is paired"), &reference));
             }
             out.push(v);
         }
@@ -150,7 +150,7 @@ pub fn views_against(model: &Model, only: Option<&str>, base: Option<&Baseline>,
             }
             for d in &comp.decisions {
                 let reference = format!("{}/{}", comp.id, d.id);
-                if changes::find_decision(model, &reference).is_some() || !wanted(&reference, &[]) {
+                if !changes::decision_gone(model, pairs.as_ref().expect("a baseline is paired"), &reference) || !wanted(&reference, &[]) {
                     continue;
                 }
                 let mut v = decision_view(comp, d, o_rested.get(&reference).cloned().unwrap_or_default());
