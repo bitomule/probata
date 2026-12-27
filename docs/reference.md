@@ -1846,7 +1846,7 @@ with its mark, folds what did not change, and shows what each changed item held 
 | `"change": "new"` | The baseline has no item with this reference. |
 | `"change": "changed"` | Its meaning differs. `"was"` holds the previous value of exactly the fields that changed, as the model holds them (`null` for a field the item lacked). |
 | `"change": "renamed"` | A rule only: the baseline held the same meaning under another reference in the same component and under the same parent, with another title. `"was"` holds its old `ref`, and its old `title` and `parent` when they differ. A parent's rename renames its children. |
-| `"change": "moved"` | A rule only: the baseline held it, same title and meaning, under another parent or component. `"was"` holds its old `ref` and `parent`. |
+| `"change": "moved"` | A rule: the baseline held it, same title and meaning, under another parent or component. `"was"` holds its old `ref` and `parent`. An ADR: the baseline held it, same ID and content, in another component. `"was"` holds its old `ref`. An ADR that only moved is the same one for the rules that rest on it, so a rule that moves with it is `moved` too; a rule that stays and names its new reference is `changed`. |
 | `"change": "removed"` | The baseline had it and the working tree does not, nor under another reference. It is kept, with its old content. |
 | `"change": "unchanged"` | Same meaning. |
 
@@ -1870,7 +1870,8 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
   "counts": {
     "components": { "new": 0, "changed": 0, "removed": 0, "unchanged": 1 },
     "rules":      { "new": 0, "changed": 1, "moved": 0, "renamed": 0, "removed": 0, "unchanged": 4 },
-    "events":     { … }, "decisions": { … }
+    "events":     { … },
+    "decisions":  { "new": 0, "changed": 0, "moved": 0, "removed": 0, "unchanged": 1 }
   },
   "reopens": {
     "tests": ["tests/shipping_test.rs"],
@@ -1881,9 +1882,9 @@ A removed rule or ADR keeps its old content (in the graph, with `tests` empty an
 
 `reopens` says what the change opens again in validation, in the working tree (§14). A component
 reopens when a rule or an event of it is new, changed or removed, a rule moves into or out of it, an ADR one of its
-rules rests on changes, or the settings of a runner of its tests change: `tests` then has every test file of it that
+rules rests on changes or moves, or the settings of a runner of its tests change: `tests` then has every test file of it that
 a runner runs, and `judgements` the composition of each parent rule of the components that depend on
-it. A rule that is new, changed, renamed or moved also reopens the composition of its parent, or its own when it has
+it. A rule that is new, changed, renamed or moved also reopens the composition of its parent, of the parent it left, or its own when it has
 children. When the files under the root cannot be read, it is empty.
 
 The specs at the revision may have errors: they are compared as far as they can be read, with a
