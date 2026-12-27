@@ -33,6 +33,11 @@ Feature: Reviewers can explore behavior and see what changed
       When A rule keeps its meaning under a new title, or keeps its title and meaning under another parent or component
       Then Mark it `renamed` or `moved` with its old reference in `was`, never as one removed and one new rule. A parent's rename renames its children. A new title with a new meaning is a removed and a new rule. Counts of rules give `moved` and `renamed`.
 
+    @unit
+    Scenario: Tell a moved decision from a new one
+      When An ADR keeps its ID, status, title, body and supersedes links in another component, and rules that rest on it move too
+      Then Mark the ADR `moved` with its old reference in `was`, and each of those rules `moved` or `renamed`, whether they name the ADR by its ID or with its component. An ADR with other content, or a copy of one that stays, is new. A rule that stays and names the ADR at its new reference is changed. Counts of ADRs give `moved`. What the change reopens is the same as when both were marked removed and new.
+
     @cli
     Scenario: Compare rules and decisions
       When A rule's condition and an ADR change in an existing component

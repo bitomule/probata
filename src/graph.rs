@@ -167,7 +167,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
             let reference = format!("{}/{}", c.id, d.id);
             let mut v = decision_json(c, d, rested.get(&reference).cloned().unwrap_or_default());
             if let Some(o) = old {
-                changes::put(&mut v, changes::decision_mark(o, model, &reference));
+                changes::put(&mut v, changes::decision_mark(o, model, pairs.as_ref().expect("a baseline is paired"), &reference));
             }
             decisions.push(v);
         }
@@ -211,7 +211,7 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
                 changes::put(&mut v, ("removed", None));
                 rules.push(v);
             }
-            for d in c.decisions.iter().filter(|d| changes::find_decision(model, &format!("{}/{}", c.id, d.id)).is_none()) {
+            for d in c.decisions.iter().filter(|d| changes::decision_gone(model, pairs.as_ref().expect("a baseline is paired"), &format!("{}/{}", c.id, d.id))) {
                 let reference = format!("{}/{}", c.id, d.id);
                 let mut v = decision_json(c, d, o_rested.get(&reference).cloned().unwrap_or_default());
                 changes::put(&mut v, ("removed", None));
