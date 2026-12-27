@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "6f0a73863a24e93d1e73fe053575ce6a",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": "src/convention_tests.rs",
+          "digest": "9952de4b4762a9205c48eb782951cb44"
+        },
+        {
+          "role": "implementation",
+          "id": "src/conventions.rs",
+          "digest": "11be65c53332e4dddafe30f860fff1b9"
+        },
+        {
+          "role": "implementation",
+          "id": "src/methods.rs",
+          "digest": "9a1b114ff8a65985f99927f5f76b80ce"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "4b9c70d4949ae63e765b1f53ea01f2e4"
+        },
+        {
+          "role": "method",
+          "id": "cli",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
+        },
+        {
+          "role": "test",
+          "id": "tools/judgments_test.sh",
+          "digest": "79f8c4f042a12a35e34f9f2ca0ce9a01"
+        }
+      ]
+    }
+  ]
+}

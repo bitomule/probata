@@ -2,7 +2,7 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "f14f8e5a4404063508f59684b87fb864",
+      "fingerprint": "bf50fc9cc89496d0791a18e54bded8ff",
       "verdict": "met",
       "evidence": [],
       "inputs": [
@@ -34,7 +34,7 @@
         {
           "role": "implementation",
           "id": "renderers/web/review.html",
-          "digest": "414c603a05fd6ecb629b3d58eeff6dd2"
+          "digest": "774a4fe4c7f2a811aa9c125f61f26d4a"
         },
         {
           "role": "implementation",
@@ -48,13 +48,8 @@
         },
         {
           "role": "implementation",
-          "id": "src/editor.rs",
-          "digest": "e16f2cebed317c760b8e1857b469cec4"
-        },
-        {
-          "role": "implementation",
           "id": "src/lsp.rs",
-          "digest": "6ad49375c64210f276c50dd41ddd799b"
+          "digest": "7ef0fa4073b8fc1079bba2a1f67a785a"
         },
         {
           "role": "meaning",
@@ -77,6 +72,11 @@
           "digest": "319b4437ba8bf88bd03f6f860f333292"
         }
       ]
+    },
+    {
+      "fingerprint": "f14f8e5a4404063508f59684b87fb864",
+      "verdict": "met",
+      "evidence": []
     },
     {
       "fingerprint": "6bad7fbd2de7643f3102102451a07c3c",

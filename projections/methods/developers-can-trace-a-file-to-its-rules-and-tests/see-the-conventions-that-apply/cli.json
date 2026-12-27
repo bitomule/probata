@@ -2,14 +2,14 @@
   "format": 1,
   "entries": [
     {
-      "fingerprint": "5a9c73042fd91fcf8e30e936e9f4c4b0",
+      "fingerprint": "1a6d75e2c858e8511fb28aa86f76d01f",
       "verdict": "met",
       "evidence": [],
       "inputs": [
         {
           "role": "implementation",
           "id": "src/changes.rs",
-          "digest": "a8325f30207c453d5b8ea947437c9ce7"
+          "digest": "c2d52fc3a6abd138a0c223ce37da1e25"
         },
         {
           "role": "implementation",
@@ -19,12 +19,12 @@
         {
           "role": "implementation",
           "id": "src/graph.rs",
-          "digest": "d59d31142258a4d1f1ca04b9a7be2193"
+          "digest": "b499f1edc9d17a791dace83b193770d4"
         },
         {
           "role": "implementation",
           "id": "src/view.rs",
-          "digest": "d81598f1e8f0f70bf8dfe16bc7e0a77d"
+          "digest": "52cfb065886cb50c07ae6939046ec552"
         },
         {
           "role": "meaning",
@@ -47,6 +47,11 @@
           "digest": "40a06de1150af40b3186d2ded4e371c3"
         }
       ]
+    },
+    {
+      "fingerprint": "5a9c73042fd91fcf8e30e936e9f4c4b0",
+      "verdict": "met",
+      "evidence": []
     }
   ]
 }

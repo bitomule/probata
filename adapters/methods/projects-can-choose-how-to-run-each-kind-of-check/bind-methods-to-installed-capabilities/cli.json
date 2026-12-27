@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "e54a9403b73bdac7f3ce2d39d3aea774",
+      "verdict": "met",
+      "evidence": [],
+      "inputs": [
+        {
+          "role": "implementation",
+          "id": "src/methods/package.rs",
+          "digest": "b0d2d24e1bbe20a4453ae748488993c2"
+        },
+        {
+          "role": "meaning",
+          "id": "rule",
+          "digest": "aa0aa1a727e8960daf9e0940c995f006"
+        },
+        {
+          "role": "method",
+          "id": "cli",
+          "digest": "d5b8bb448d4cb4fabc79fce7860454ac"
+        },
+        {
+          "role": "runner",
+          "id": "extensions/bazel/probata-bazel",
+          "digest": "c48c6d157771b677b445fe83e78fbf34"
+        },
+        {
+          "role": "test",
+          "id": "tools/protocol_test.sh",
+          "digest": "5ddde759b6e0253f1a97037ee5d89715"
+        }
+      ]
+    }
+  ]
+}
