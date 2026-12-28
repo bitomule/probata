@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "fingerprint": "701968abf0dd125f8551c9da478f701d",
+      "verdict": "met",
+      "evidence": [],
+      "model": "claude-sonnet-5-6"
+    }
+  ]
+}
