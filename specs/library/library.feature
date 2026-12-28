@@ -35,7 +35,7 @@ Feature: Library
       When A program that writes JSON objects with serde_json depends on the library
       Then Its objects keep the key order they had without Probata: the library turns on no serde_json feature, such as `preserve_order`, that would change how every object of the program is ordered and hashed
 
-  Rule: Check warns about validations that rest on too much
+  Rule: Check warns when two runners would run the same tests
 
     Scenario: Two runners that run the same
       When Two runners name the same program with the same settings, and those settings say what it runs

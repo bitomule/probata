@@ -27,7 +27,7 @@ Feature: Distribution
       When A developer opens an example
       Then Each workspace passes check independently.
 
-  Rule: A reader can follow every link of the documentation
+  Rule: Every relative link of the documentation leads to a file
 
     @bazel
     Scenario: Relative links resolve

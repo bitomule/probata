@@ -1,4 +1,4 @@
-<!-- spec: distribution/a-reader-can-follow-every-link-of-the-documentation/relative-links-resolve -->
+<!-- spec: distribution/every-relative-link-of-the-documentation-leads-to-a-file/relative-links-resolve -->
 
 # Probata documentation
 
