@@ -1,5 +1,5 @@
 @spec:adapters.projects-can-choose-how-to-run-each-kind-of-check @bazel
-Feature: Projects can choose how to run each kind of check
+Feature: Installed extensions run a project's tests
 
   Scenario: Run tests with the installed extension
     When A project cites its rules in tests before installing an extension

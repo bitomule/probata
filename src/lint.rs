@@ -75,7 +75,7 @@ mod tests {
 
     const SPEC: &str = "[runner.unit]\npath = \"tools/unit.sh\"\n";
 
-    // spec: library/check-warns-about-validations-that-rest-on-too-much/two-runners-that-run-the-same
+    // spec: library/check-warns-when-two-runners-would-run-the-same-tests/two-runners-that-run-the-same
     #[test]
     fn two_methods_that_run_the_same_are_reported_once() {
         let two = "[runner.unit]\npath = \"tools/unit.sh\"\ntarget = \"//a\"\n\n[runner.again]\npath = \"tools/unit.sh\"\ntarget = \"//a\"\n\n[runner.other]\npath = \"tools/unit.sh\"\ntarget = \"//b\"\n";
