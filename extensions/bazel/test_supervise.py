@@ -74,18 +74,19 @@ class SuperviseTests(unittest.TestCase):
         self.started = []
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        records, fingerprints = bazel.RECORDS, bazel.fingerprints
+        records, query = bazel.RECORDS, bazel.query_deps
         bazel.RECORDS = Path(scratch.name) / "records.json"
-        bazel.fingerprints = lambda command, targets, flags: {t: t for t in targets}
+        rules = "".join(f'<rule class="sh_test" name="//:{name}"/>' for name in "abcdefgh")
+        bazel.query_deps = lambda command, select: bazel.ET.fromstring(f"<query>{rules}</query>")
         self.addCleanup(setattr, bazel, "RECORDS", records)
-        self.addCleanup(setattr, bazel, "fingerprints", fingerprints)
+        self.addCleanup(setattr, bazel, "query_deps", query)
 
     def run_with(self, t, events, exit_at, code=0, stubborn=False, **kw):
         def popen(argv, **_):
             self.started.append(argv)
             self.bazel = FakeBazel(self.clock, argv, events, exit_at, code, stubborn)
             return self.bazel
-        return bazel.run(t, popen=popen, clock=self.clock, sleep=self.clock.sleep, **kw)
+        return bazel.run(t, popen=popen, clock=self.clock, sleep=self.clock.sleep, **kw)[0]
 
     def test_a_queue_wait_over_the_limit_still_records_a_pass(self):
         # Queued for 100 s, no event; then 5 s of tests under a 10 s limit.

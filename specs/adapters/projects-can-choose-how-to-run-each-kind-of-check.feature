@@ -24,8 +24,12 @@ Feature: Installed extensions run a project's tests
       Then Run the union once. Credit a check only when every required target has a passing summary. Isolate unrelated failures on a reported test failure.
 
     Scenario: Reuse unchanged targets
-      When A target's fingerprint, from its rule, its sources and everything it depends on, equals the one recorded with a pass
-      Then Credit it from the record and run only the targets whose fingerprint changed, which includes the dependents of a changed package. Never record a target from a refused or failing report.
+      When A target's fingerprint, from its rule, its sources and everything it depends on, equals the one recorded with a pass, in this clone or in the shared ledger
+      Then Credit it from the record and run only the targets whose fingerprint changed, which includes the dependents of a changed package. Never record a target from a refused or failing report, nor one whose files changed while it ran. The fingerprint is the same in clones at different paths.
+
+    Scenario: List the targets nobody has passed
+      When validate --list --targets is given a Bazel query expression
+      Then Print the label of each test it chooses whose present fingerprint has no pass in the ledger, one per line or as JSON with its fingerprint, whether or not a rule cites it. A change to anything the test depends on lists it again, also when no spec names what changed. Run no test and write nothing. Exit 0 when none is left, 1 when some are, and 2 when they cannot be told.
 
     Scenario: Run shared targets once
       When Several checks require the same target

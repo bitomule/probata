@@ -46,14 +46,18 @@ pub(crate) fn parse_joined(text: &str) -> Result<Lines, String> {
     parse_within(text, 2 * KEEP_STATES)
 }
 
+/// Whether `text` is a state: `STATE` lowercase hexadecimal digits.
+pub(crate) fn is_state(text: &str) -> bool {
+    text.len() == STATE && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn parse_within(text: &str, most: usize) -> Result<Lines, String> {
     let mut lines = Lines::new();
     for line in text.lines() {
         let mut words = line.split(' ');
         let component = words.next().unwrap_or_default().to_string();
         let states: Vec<String> = words.map(str::to_string).collect();
-        let state = |s: &String| s.len() == STATE && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if component.is_empty() || states.is_empty() || states.len() > most || !states.iter().all(state) {
+        if component.is_empty() || states.is_empty() || states.len() > most || !states.iter().all(|s| is_state(s)) {
             return Err(format!("`{line}` is not `<component> <state>…`"));
         }
         if lines.insert(component.clone(), states).is_some() {

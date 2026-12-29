@@ -105,6 +105,21 @@ impl Workspace {
         Ok(Validated { runs, items, retired })
     }
 
+    /// The targets that `select` chooses, in the terms of the runner `runner`, with no pass in the ledger
+    /// at their present fingerprint, whether or not a rule cites them. `runner` may be left out when the
+    /// project has one. Runs no test and writes nothing.
+    pub fn unpassed_targets(&self, root: &Path, runner: Option<&str>, select: &str) -> Result<Vec<ledger::targets::Target>, String> {
+        let names = || self.model.runners.keys().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+        let runner = match runner {
+            Some(name) => self.model.runners.get(name).ok_or_else(|| format!("no runner `{name}`: there is {}", names()))?,
+            None if self.model.runners.len() == 1 => self.model.runners.values().next().unwrap(),
+            None if self.model.runners.is_empty() => return Err("no extension or runner is installed".into()),
+            None => return Err(format!("choose a runner with --runner: {}", names())),
+        };
+        let cx = verify::context_with_ledger(&self.model, root)?;
+        methods::unpassed(&cx, runner, select)
+    }
+
     fn settle(&self, root: &Path, component: Option<&str>) -> Result<(), String> {
         let cx = verify::context(&self.model, root)?;
         cx.memoize_hashes();

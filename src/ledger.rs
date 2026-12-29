@@ -3,6 +3,7 @@
 //! names, no free text), in small files:
 //!
 //!   _components-2/<xx>.txt                    a line per component: the states its tests passed at (`lines`)
+//!   _targets/<runner>/<xx>.txt                a line per target of a runner: the fingerprints it passed at (`targets`)
 //!   <component>/methods/<unit>/<method>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
 //!                                             a judgment of a unit
 //!   <component>/composition/<rule>.json       the review of a parent by its children
@@ -33,6 +34,7 @@
 pub mod lines;
 pub(crate) mod local;
 pub mod store;
+pub mod targets;
 
 use std::path::{Path, PathBuf};
 
@@ -390,6 +392,9 @@ pub fn join_texts(ours: &str, theirs: &str) -> Result<String, String> {
 pub(crate) fn join_from(key: &str, base: &str, ours: &str, theirs: &str) -> Result<String, String> {
     if lines::is_key(key) {
         return lines::join(base, ours, theirs);
+    }
+    if targets::is_key(key) {
+        return targets::join(base, ours, theirs);
     }
     let mut joined = parse_text(&join_texts(ours, theirs)?).ok_or("invalid_ledger: the join is not a ledger entry")?;
     if let (Some(was), Some(a), Some(b)) = (parse_text(base), parse_text(ours), parse_text(theirs)) {

@@ -7,6 +7,7 @@
 
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -52,16 +53,21 @@ if args[0] == "query" and args[-1].startswith("deps("):
     import re
     with open("deps-queries", "a") as log:
         print(json.dumps(args), file=log)
-    wanted = args[-1][len("deps(set("):-2].split()
+    chosen = re.fullmatch("deps[(]set[(](.*)[)][)]", args[-1])
+    wanted = chosen[1].split() if chosen else []
     graph = json.loads(Path("deps.json").read_text()) if Path("deps.json").exists() else {}
     rules = dict.fromkeys(wanted, []) | graph
     out = ['<query version="2">']
     for label, inputs in rules.items():
         out.append(f'<rule class="sh_test" name="{label}" location="BUILD:1:1">')
+        out.append(f'<string name="generator_location" value="{Path.cwd()}/BUILD:1:1"/>')
         out += [f'<rule-input name="{i}"/>' for i in inputs]
         out.append("</rule>")
     out.append("</query>")
     print("".join(out))
+    sys.exit(0)
+if args[0] == "query" and "--output=label" in args:
+    print("\\n".join(json.loads(Path("tests.json").read_text())))
     sys.exit(0)
 if args[0] == "query":
     with open("queries", "a") as log:
@@ -74,6 +80,8 @@ with open("calls", "a") as log:
     print(json.dumps(args), file=log)
 print("noise on stdout")
 report, = [a.split("=", 1)[1] for a in args if a.startswith("--build_event_json_file=")]
+if Path("edit").exists():
+    Path(Path("edit").read_text()).write_text("edited while the tests ran")
 if Path("events").exists():
     Path(report).write_bytes(Path("events").read_bytes())
 sys.exit(int(Path("code").read_text()))
@@ -278,7 +286,7 @@ class TargetFingerprintTests(unittest.TestCase):
         self.checks = [{"id": "x/rule[test]", "rule": "x/rule", "files": ["a/test.rs"]}]
         self.exit = 0
 
-    def execute(self, checks=None):
+    def execute(self, checks=None, **more):
         req = {"protocol": PROTOCOL, "request": "resolve", "method": "test", "config": self.cfg,
                "checks": checks or self.checks}
         def call(request):
@@ -291,7 +299,8 @@ class TargetFingerprintTests(unittest.TestCase):
         statuses = getattr(self, "statuses", None)
         requested = sorted({t for labels in task["payload"]["targets"].values() for t in labels})
         self.report(statuses or {t: "PASSED" for t in requested})
-        results = call({**req, "request": "run", "task": task})["results"]
+        answer = call({**req, **more, "request": "run", "task": task})
+        results, self.targets = answer["results"], answer["targets"]
         calls = self.calls.read_text().splitlines()[before:] if self.calls.exists() else []
         return results, [json.loads(c) for c in calls]
 
@@ -350,6 +359,49 @@ class TargetFingerprintTests(unittest.TestCase):
         results, calls = self.execute(other)
         self.assertEqual(calls, [])
         self.assertTrue(results[0]["passed"])
+
+    # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reuse-unchanged-targets [cli]
+    def test_a_pass_another_clone_shared_does_not_run_here(self):
+        self.execute()
+        shared = {t["id"]: ["0" * 24, t["fingerprint"]] for t in self.targets}
+        self.assertEqual({t["passed"] for t in self.targets}, {True})
+        elsewhere = self.root / "elsewhere"
+        shutil.copytree(self.root, elsewhere, ignore=shutil.ignore_patterns(".probata", "calls"))
+        self.root, self.calls = elsewhere, elsewhere / "calls"
+        results, calls = self.execute(passed=shared)
+        self.assertEqual(calls, [])
+        self.assertTrue(results[0]["passed"])
+        (self.root / "a" / "lib.rs").write_text("v2")
+        _, calls = self.execute(passed=shared)
+        self.assertEqual(self.ran(calls), ["//a:test", "//c:test"])
+
+    def test_the_answer_says_which_targets_passed_and_failed(self):
+        self.statuses = {"//a:test": "FAILED", "//b:test": "PASSED", "//c:test": "FLAKY"}
+        self.execute()
+        self.assertEqual({t["id"]: t["passed"] for t in self.targets}, {"//a:test": False, "//b:test": True, "//c:test": False})
+
+    def test_a_target_whose_files_changed_while_it_ran_has_no_pass(self):
+        (self.root / "edit").write_text("a/lib.rs")
+        self.execute()
+        self.assertEqual([t["id"] for t in self.targets], ["//b:test"])
+        (self.root / "edit").write_text("BUILD")
+        (self.root / "b" / "lib.rs").write_text("v2")
+        self.execute()
+        self.assertEqual([t["id"] for t in self.targets], [])
+
+    def test_the_tests_a_query_chooses_come_with_their_fingerprint(self):
+        self.execute()
+        ran = {t["id"]: t["fingerprint"] for t in self.targets}
+        (self.root / "tests.json").write_text('["//b:test", "//a:test"]')
+        def listed(select):
+            req = {"protocol": PROTOCOL, "request": "targets", "method": "test", "config": self.cfg, "checks": [], "select": select}
+            return json.loads(subprocess.run([EXE], input=json.dumps(req), cwd=self.root, capture_output=True, text=True).stdout)
+        calls = self.calls.read_text()
+        self.assertEqual(listed("//...")["targets"], [{"id": t, "fingerprint": ran[t]} for t in ("//a:test", "//b:test")])
+        self.assertIn("Bazel query expression", listed(" ")["error"])
+        (self.root / "tests.json").write_text("[]")
+        self.assertEqual(listed("//none/...")["targets"], [])
+        self.assertEqual(self.calls.read_text(), calls, "listing runs no test")
 
     # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/a-shared-bazel-run-credits-only-checks-whose-targets-passed/reuse-unchanged-targets [cli]
     def test_a_refused_report_records_nothing(self):

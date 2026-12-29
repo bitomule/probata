@@ -1123,6 +1123,18 @@ Why not let the CI write the ledger:
 - Branch rulesets cover branches and tags, not `refs/probata/*`.
 - Whoever writes the ledger can record a pass that never happened.
 
+With the Bazel extension the CI can also skip each test someone already passed with the same code, cited by a
+rule or not, and run the rest itself:
+
+```sh
+git fetch origin '+refs/probata/ledger:refs/probata/remotes/origin/ledger'
+probata validate --list --targets '//...' > pending.txt || [ $? -eq 1 ]
+[ ! -s pending.txt ] || bazel test --target_pattern_file=pending.txt
+```
+
+It exits 1 when it lists something and 2 when it could not tell, which must fail the job. A pass on one operating system counts on
+another ([Bazel extension](../extensions/bazel/README.md)).
+
 What it costs: the CI's passes are not shared, so developers run `probata validate` before they
 open a pull request, and their passes are what the CI finds. To reuse a CI run anyway, the CI
 saves `probata validate --all --report probata-ci.json` as an artifact and a developer imports it

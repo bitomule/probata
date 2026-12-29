@@ -607,7 +607,7 @@ probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
 probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <component/rule> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
-probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
+probata validate [specs…] [--root dir] [--json] [--why] [--list [--targets expression [--runner name]] | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
 probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
 probata judge <component/rule> <met|unmet> --method NAME --by agent|person [--on <component/rule>] --reasoning TEXT [--model NAME] [--json] [--root dir] [--offline | --no-share] [specs…]
 probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [--offline | --no-share] [specs…]
@@ -749,7 +749,7 @@ relative to `--root`.
 ### `validate`
 
 ```text
-probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
+probata validate [specs…] [--root dir] [--json] [--why] [--list [--targets expression [--runner name]] | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
 ```
 
 Unless `--list` is given, first reads the remote's ledger (§14, *The ledger in git*), so a check a
@@ -765,6 +765,13 @@ lists every item that is still not valid at the current fingerprints (§14), as 
 what is left needs a test that does not exist yet, a judge or a person. With `--list` it runs
 nothing and only lists, which is what a gate that may not start tests uses (the library's
 `validate` with `Validation::List`).
+
+`--list --targets <expression>` lists something else: the targets of a runner that have no pass in the ledger at their
+present fingerprint (§14, *Targets*), one per line, cited by a rule or not. The runner reads the expression:
+for the Bazel extension it is a query, such as `//...`. With `--json` it prints a list of `{ "target", "fingerprint" }`. `--runner` names
+the runner when the project has several. It runs no test, writes nothing and reads the ledger without the network. Exit 0 when none
+is left, 1 when some are, 2 when they cannot be told (the library's `unpassed_targets`).
+
 With `--json` it prints `{ "status", "ran", "items" }`: `ran` holds each check run, with
 `check`, `passed` and `detail` (empty with `--list`). Reads the specs (default `specs/` if present, otherwise the root) and measures the files that count under
 `--root` (default `.`), like `coverage`.
@@ -1388,6 +1395,7 @@ the whole of `.probata/` out of git.
 
 ```text
 _components-2/<xx>.txt
+_targets/<runner>/<xx>.txt
 <component>/methods/<rule>/<judgment>.json
 <component>/composition/<rule>.json
 <component>/conventions/<rule>/<runner or judgment>/<subject component>/<subject rule>.json
@@ -1406,6 +1414,22 @@ _components-2/fc.txt    checkout 0c1f6d1e8a3b4f6a9e2d7c5b 4b8e2a6c0d9f1e3a5c7b9d
 - A test that fails, or starts again, at a state in the line takes that state out.
 - Going back to a state in the line (a revert, another branch) runs nothing.
 - When there is no room the oldest goes, but never the default branch's.
+
+**Targets: one line per target of a runner.** A runner can say which of its targets passed, each at a
+fingerprint of everything it depends on, as the Bazel extension does. `<runner>` is the extension, which every
+runner whose `path` is in its folder shares, or the name of a runner of the project's own. `<xx>` are the first two digits of the BLAKE3 of
+the target, and a line is the target and the last sixteen fingerprints it passed at, newest first:
+
+```text
+_targets/bazel/4e.txt    //shop:pay_test 0c1f6d1e8a3b4f6a9e2d7c5b 4b8e2a6c0d9f1e3a5c7b9d1f
+```
+
+- A target another clone passed at its present fingerprint does not run again, even when its component is
+  pending: a changed rule whose test did not change runs nothing.
+- A target that fails writes no pass, and takes its fingerprint out of the line.
+- When there is no room the oldest goes, the default branch's too: that target runs again there.
+- `probata validate --list --targets <expression>` lists the targets with no pass at their present fingerprint,
+  cited by a rule or not (§10).
 
 **The state of the default branch.** Only when a state has to go out of a line, Probata works out which one the
 component has on the default branch: what its files, specs and extensions give at that branch's last commit, whoever

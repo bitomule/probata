@@ -145,6 +145,29 @@ verification, where an extension can keep what it already ran so a target that
 two tasks share runs once. The host empties it before the pass and removes it
 after.
 
+### Targets
+
+A runner whose tests are made of targets with a fingerprint of their own, such as the ones of a build tool, can
+share what passed. Its answer to `run` then carries `targets`, beside `results` or `evidence`:
+
+```json
+{"protocol":"probata.methods/1","results":[],
+ "targets":[{"id":"//shop:pay_test","fingerprint":"0c1f6d1e8a3b4f6a9e2d7c5b","passed":true}]}
+```
+
+`id` has no spaces, and `fingerprint` is 24 lowercase hexadecimal digits that change with anything the target
+depends on and do not depend on where the clone is. Name only targets that ran, or whose pass was already
+recorded: one that was skipped or could not be built has no outcome. The host keeps each pass in the
+ledger, takes out the fingerprint of a failure, and refuses the whole answer when a target is malformed or comes twice.
+
+The next `run` request carries `passed`, a table of each target of that runner, or of any that runs the same extension, to the fingerprints it passed at. A
+target whose present fingerprint is there need not run. Without passes the field is absent. Both fields are
+optional: a runner that ignores them works as before.
+
+`validate --list --targets <expression>` sends the run command a request with `"request":"targets"`, the
+`config`, and the expression as `select`. The runner answers with `targets`, the ones the expression chooses with their
+present fingerprint and no `passed`, and runs no test. A runner that cannot answers with an `error`.
+
 By default the host stops a run that takes longer than `timeout`. A capability
 that declares `"limits": ["execution"]` in its descriptor applies the timeout
 itself, to the execution alone: a tool waiting in a queue does not use it up.

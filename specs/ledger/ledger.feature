@@ -9,6 +9,10 @@ Feature: Ledger
     When Every check that tests prove in a component has passed at the component's present state
     Then The component has one line in the ledger, its name and the last sixteen states it passed at, newest first, in one of 256 files chosen by its name. A check has no record of its own there and no list of what it rests on. While a check of the component has not passed there is no line for that state, and a failure at a state takes that state out of the line. Going back to a state the line keeps runs nothing.
 
+  Scenario: A target keeps the last fingerprints it passed at
+    When A runner says which of its targets passed or failed, each at a fingerprint of everything it depends on
+    Then The ledger keeps one line per target of that runner, with the last sixteen fingerprints it passed at, newest first, whichever clone or operating system ran it. Runners that run the same installed extension share the lines. A failure writes no pass and takes its fingerprint out of the line. When a line has no room the oldest goes. Two clones are joined as the lines of components are.
+
   Scenario: The state of the default branch is never pushed out
     When A line has no room, because a component passed at a new state or two clones are joined
     Then Take out the oldest state other than the one the component has on the default branch, worked out from that branch's last commit without touching the work tree, the index or a ref. The branch is the one the remote answers, else the one this clone last fetched, and without a remote main, master or the only branch. When it cannot be told, take no state out: say so, keep the new state in this clone and do not push the join. While every line has room, none of this is worked out.

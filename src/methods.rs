@@ -4,7 +4,7 @@
 //! rule's linked tests really check it, is judged on demand over their union and never recorded.
 use crate::coverage::path_matches;
 use crate::process;
-use crate::ledger::{self, Inputs, JudgedEntry, Judgement};
+use crate::ledger::{self, Inputs, JudgedEntry, Judgement, targets::Target};
 use crate::model::{Component, Machine, Model, Rule, RunnerDecl};
 use crate::verify::{self, Context, FileRun, Item, MISSING, RuleStatus, State};
 use serde::{Deserialize, Serialize};
@@ -1053,12 +1053,45 @@ struct Report {
     artifacts: Vec<String>,
 }
 
+/// The name the ledger keeps the targets of `d` under: the extension it runs, so that every runner that runs
+/// the same one shares what passed, or its own name.
+fn owner(d: &RunnerDecl) -> &str {
+    d.path.strip_prefix("extensions/").and_then(|rest| rest.split_once('/')).map_or(d.name.as_str(), |(extension, _)| extension)
+}
+
+/// The targets a runner names in its answer; none when it names none.
+fn targets_of(response: &mut Value) -> Result<Vec<Target>, String> {
+    let targets: Option<Vec<Target>> = serde_json::from_value(response["targets"].take()).map_err(|e| format!("invalid targets: {e}"))?;
+    let targets = targets.unwrap_or_default();
+    ledger::targets::check(&targets)?;
+    Ok(targets)
+}
+
+/// The targets of the runner `d` that `select` chooses, in its own terms, whose present fingerprint has
+/// no pass in the ledger. Runs no test and writes nothing.
+pub fn unpassed(cx: &Context, d: &RunnerDecl, select: &str) -> Result<Vec<Target>, String> {
+    let (config, _, timeout) = settings(d)?;
+    let mut req = json!({"protocol":PROTOCOL,"request":"targets","config":config,"method":d.name,"checks":[],"select":select});
+    if let Some(pkg) = cx.model.packages.get(&d.name) {
+        req["uses"] = json!(pkg.uses);
+    }
+    let mut response = process::call(&process::exe(d, &cx.root), &cx.root, &req, timeout)?;
+    if !response["targets"].is_array() {
+        return Err(format!("`{}` cannot list its targets", d.name));
+    }
+    let mut targets = targets_of(&mut response)?;
+    let passed = ledger::targets::passed(cx.ledger()?, owner(d))?;
+    targets.retain(|t| !passed.get(&t.id).is_some_and(|held| held.contains(&t.fingerprint)));
+    Ok(targets)
+}
+
+/// The rows a runner answers, and the targets it ran or found passed.
 fn call<T: serde::de::DeserializeOwned>(
     cx: &Context,
     d: &RunnerDecl,
     checks: &[Check],
     task: Option<&Task>,
-) -> Result<Vec<T>, String> {
+) -> Result<(Vec<T>, Vec<Target>), String> {
     let (config, _, timeout) = settings(d)?;
     let mut req = json!({"protocol":PROTOCOL,"request":if task.is_some(){"run"}else{"resolve"},"config":config,"method":d.name,"checks":checks});
     let package=cx.model.packages.get(&d.name);
@@ -1066,6 +1099,10 @@ fn call<T: serde::de::DeserializeOwned>(
     if let Some(t) = task {
         req["task"] = json!(t);
         req["limits"] = json!({ "execution": timeout.as_secs() });
+        let passed = ledger::targets::passed(cx.ledger()?, owner(d))?;
+        if !passed.is_empty() {
+            req["passed"] = json!(passed);
+        }
         if let Some(dir) = cx.pass.lock().unwrap().as_ref() {
             req["pass"] = json!(dir.display().to_string());
         }
@@ -1081,6 +1118,7 @@ fn call<T: serde::de::DeserializeOwned>(
         &req,
         if task.is_some() { wait } else { timeout },
     )?;
+    let targets = targets_of(&mut response)?;
     if let (Some(pkg),Some(_))=(package,task) {
         req["request"]=json!("evidence");
         req["evidence"]=response.get_mut("evidence").ok_or("missing execution evidence")?.take();
@@ -1088,7 +1126,8 @@ fn call<T: serde::de::DeserializeOwned>(
         response=process::call(&executable,&cx.root,&req,timeout)?;
     }
     let key = if task.is_some() { "results" } else { "tasks" };
-    serde_json::from_value(response[key].take()).map_err(|e| format!("invalid {key}: {e}"))
+    let rows = serde_json::from_value(response[key].take()).map_err(|e| format!("invalid {key}: {e}"))?;
+    Ok((rows, targets))
 }
 
 /// How long the host waits for a run: the whole `timeout`, unless the extension measures the
@@ -1098,7 +1137,7 @@ pub fn wait_limit(package: Option<&package::Package>, l: &Limits) -> Duration {
 }
 
 fn plan(cx: &Context, d: &RunnerDecl, checks: &[Check]) -> Result<Vec<Task>, String> {
-    let tasks: Vec<Task> = call(cx, d, checks, None)?;
+    let (tasks, _): (Vec<Task>, _) = call(cx, d, checks, None)?;
     let mut ids = BTreeSet::new();
     let mut remaining: BTreeSet<_> = checks.iter().map(|c| &c.id).collect();
     for t in &tasks {
@@ -1205,7 +1244,7 @@ fn run(cx: &Context, d: &RunnerDecl, checks: &[Check], task: &Task, ws: &crate::
     ws.ensure_current()?;
     // Progress goes to stderr: stdout stays the command's answer, JSON included.
     eprintln!("▶ {} / {} ({} checks)", d.name, task.id, checks.len());
-    let reports: Vec<Report> = call(cx, d, checks, Some(task))?;
+    let (reports, targets): (Vec<Report>, _) = call(cx, d, checks, Some(task))?;
     let mut seen = BTreeSet::new();
     let mut results = vec![];
     for report in &reports {
@@ -1228,6 +1267,7 @@ fn run(cx: &Context, d: &RunnerDecl, checks: &[Check], task: &Task, ws: &crate::
             return Err(format!("inputs changed during verification of {}", c.id));
         }
     }
+    ledger::targets::record(cx.ledger()?, owner(d), &targets)?;
     for c in checks {
         let r = reports.iter().find(|r| r.id == c.id);
         let passed = r.is_some_and(|r| r.passed);
