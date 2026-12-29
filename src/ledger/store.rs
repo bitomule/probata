@@ -709,8 +709,8 @@ impl GitRef {
                             entry(x)
                         }
                     }),
-                    // The last line of a file of components went on one side: the other's join it.
-                    (Some(left), None) | (None, Some(left)) if super::lines::is_key(path) => {
+                    // The last line of a file of lines went on one side: the other's join it.
+                    (Some(left), None) | (None, Some(left)) if super::lines::is_key(path) || super::targets::is_key(path) => {
                         let text = super::lines::join(&was, "", &entry(left).text).unwrap_or_else(|_| entry(left).text);
                         (!text.is_empty()).then_some(Entry { oid: None, text })
                     }

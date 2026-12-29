@@ -331,6 +331,9 @@ composition shop/buy = 675249928b6584d9de0f223ee4bef856 [["child","","15eb0d7dbc
   `HEAD`, or its `main` or `master`, asked of the remote unless offline, else as the clone last fetched it; without a remote, the local
   `main` or `master`, or the only branch. A writer that cannot tell that state takes none out: it does not add the
   new one, and does not push a join that would have more than sixteen.
+* `_targets/<runner>/<xx>.txt` holds the targets of a runner whose name has a BLAKE3 that starts with the two digits
+  `xx`, in the same form: the target, then the fingerprints it passed at, 24 lowercase hexadecimal digits each, newest first,
+  sixteen at most. `<runner>` is `<name>` when what runs is below `extensions/<name>/`, else the name of the runner. Two versions join as those of the components, and the oldest goes when there is no room, whichever it is.
 * Below `<component>/` use `methods/<rule>/<judgment>.json` for a judgment,
   `composition/<rule>.json` for a parent rule, and `conventions/<rule>/<runner or judgment>/<component>/<rule>.json`
   for the check of a convention on a rule of a component; for an event, `<Machine>/<event>`
