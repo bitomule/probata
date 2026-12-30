@@ -17,9 +17,9 @@
 //! - Anywhere else it is the folder `.probata/ledger/` of the root.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -111,7 +111,7 @@ pub trait Backend: Send {
         Ok(vec![])
     }
     /// The files of the remote's ledger as this clone last read it, `None` without a remote.
-    fn remote(&mut self) -> Result<Option<BTreeMap<String, String>>, String> {
+    fn remote(&mut self) -> Result<Option<Remote>, String> {
         Ok(None)
     }
     /// The folder of what this clone knows and never shares.
@@ -222,7 +222,7 @@ impl Store {
     pub fn refresh(&self) -> Result<(), String> {
         self.changing(|b| b.refresh())
     }
-    pub fn remote(&self) -> Result<Option<BTreeMap<String, String>>, String> {
+    pub fn remote(&self) -> Result<Option<Remote>, String> {
         self.with(|b| b.remote())
     }
     /// Says where the specs of the project are read from.
@@ -364,11 +364,22 @@ impl Backend for Folder {
     }
 }
 
-/// One file of the ref's tree: its blob when git has it as it is, and its text.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Entry {
-    oid: Option<String>,
-    text: String,
+/// One file of the ref's tree.
+#[derive(Clone, Debug, PartialEq)]
+enum Entry {
+    /// As git has it: the id of its blob, read when the text is asked for.
+    Stored(String),
+    /// Written here and not saved yet.
+    Written(String),
+}
+
+impl Entry {
+    fn written(&self) -> Option<&str> {
+        match self {
+            Entry::Written(text) => Some(text),
+            Entry::Stored(_) => None,
+        }
+    }
 }
 
 /// The files of the ledger as this process sees them, and the commits they come from.
@@ -383,6 +394,7 @@ struct View {
 }
 
 /// git, run in the root.
+#[derive(Clone)]
 struct Git {
     dir: PathBuf,
     git_dir: PathBuf,
@@ -523,7 +535,8 @@ impl Git {
         let index = self.scratch("index");
         let mut info = vec![];
         for (path, e) in files {
-            info.extend_from_slice(format!("100644 {}\t{path}", e.oid.as_deref().unwrap()).as_bytes());
+            let Entry::Stored(oid) = e else { return Err(format!("{path} has no blob yet")) };
+            info.extend_from_slice(format!("100644 {oid}\t{path}").as_bytes());
             info.push(0);
         }
         let env = [("GIT_INDEX_FILE", index.as_path())];
@@ -612,6 +625,68 @@ pub struct GitRef {
     /// Where the specs are read from, when a command said.
     specs: Option<Vec<PathBuf>>,
     main: Main,
+    blobs: Arc<Blobs>,
+}
+
+/// The files of the remote's ledger, each read when it is asked for.
+pub struct Remote {
+    oids: BTreeMap<String, String>,
+    blobs: Arc<Blobs>,
+}
+
+impl Remote {
+    pub(crate) fn get(&self, key: &str) -> Option<String> {
+        self.blobs.get(self.oids.get(key)?).ok()
+    }
+}
+
+/// The blobs of the ledger, one `git cat-file --batch` for as long as the store is open.
+struct Blobs {
+    git: Git,
+    reader: Mutex<Option<(Child, BufReader<ChildStdout>)>>,
+}
+
+impl Blobs {
+    fn get(&self, oid: &str) -> Result<String, String> {
+        let mut held = self.reader.lock().unwrap_or_else(|e| e.into_inner());
+        let read = self.ask(&mut held, oid);
+        // What a failed answer left in the pipe would be read as the next one.
+        if read.is_err() {
+            stop(&mut held);
+        }
+        read
+    }
+
+    fn ask(&self, held: &mut Option<(Child, BufReader<ChildStdout>)>, oid: &str) -> Result<String, String> {
+        let said = |e: std::io::Error| format!("git cat-file: {e}");
+        if held.is_none() {
+            let mut child = self.git.command().args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("cannot run git: {e}"))?;
+            let out = BufReader::new(child.stdout.take().ok_or("git cat-file: no output")?);
+            *held = Some((child, out));
+        }
+        let (child, out) = held.as_mut().ok_or("git cat-file is not running")?;
+        child.stdin.as_mut().ok_or("git cat-file: no input")?.write_all(format!("{oid}\n").as_bytes()).map_err(said)?;
+        let mut header = String::new();
+        out.read_line(&mut header).map_err(said)?;
+        let size: usize = header.trim().rsplit(' ').next().and_then(|n| n.parse().ok()).ok_or_else(|| format!("git cat-file: {}", header.trim()))?;
+        let mut bytes = vec![0; size + 1];
+        out.read_exact(&mut bytes).map_err(said)?;
+        bytes.pop();
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+fn stop(held: &mut Option<(Child, BufReader<ChildStdout>)>) {
+    if let Some((mut child, _)) = held.take() {
+        drop(child.stdin.take());
+        let _ = child.wait();
+    }
+}
+
+impl Drop for Blobs {
+    fn drop(&mut self) {
+        stop(self.reader.get_mut().unwrap_or_else(|e| e.into_inner()));
+    }
 }
 
 /// The states worked out of the default branch at a commit, by the root's path in the work tree and
@@ -646,7 +721,8 @@ impl GitRef {
         let remotes = git.text(&["remote"])?;
         let remotes: Vec<&str> = remotes.lines().collect();
         let remote = if remotes.contains(&"origin") { Some("origin".to_string()) } else if remotes.len() == 1 { Some(remotes[0].to_string()) } else { None };
-        let mut g = GitRef { git, prefix, remote, local: None, tracking: None, view: View::default(), written: false, fetched: false, specs: None, main: Main::default() };
+        let blobs = Arc::new(Blobs { git: git.clone(), reader: Default::default() });
+        let mut g = GitRef { blobs, git, prefix, remote, local: None, tracking: None, view: View::default(), written: false, fetched: false, specs: None, main: Main::default() };
         g.reload()?;
         Ok(Some(g))
     }
@@ -686,8 +762,12 @@ impl GitRef {
         };
         let (a, b) = (self.git.tree(ours)?, self.git.tree(theirs)?);
         let bases = base.iter().filter(|(path, oid)| a.get(*path) != Some(*oid) && b.get(*path) != Some(*oid)).map(|(_, oid)| oid);
-        let texts = self.git.cat(&a.values().chain(b.values()).chain(bases).cloned().collect())?;
-        let entry = |oid: &String| Entry { oid: Some(oid.clone()), text: texts.get(oid).cloned().unwrap_or_default() };
+        let apart = |side: &BTreeMap<String, String>, other: &BTreeMap<String, String>| {
+            side.iter().filter(|(path, oid)| other.get(*path) != Some(*oid) && base.get(*path) != Some(*oid)).map(|(_, oid)| oid.clone()).collect::<Vec<_>>()
+        };
+        let texts = self.git.cat(&apart(&a, &b).into_iter().chain(apart(&b, &a)).chain(bases.cloned()).collect())?;
+        let text = |oid: &String| texts.get(oid).map(String::as_str).unwrap_or_default();
+        let entry = |oid: &String| Entry::Stored(oid.clone());
         let paths: BTreeSet<&String> = base.keys().chain(a.keys()).chain(b.keys()).collect();
         let mut files = BTreeMap::new();
         let mut unjoined = vec![];
@@ -698,12 +778,12 @@ impl GitRef {
             } else if x == o {
                 y.map(entry)
             } else {
-                let was = o.map(entry).unwrap_or_default().text;
+                let was = o.map(text).unwrap_or_default();
                 match (x, y) {
                     // Changed on both sides: joined entry by entry, unmet winning.
                     // One Probata cannot read stays as this clone has it; both stay in the history.
-                    (Some(x), Some(y)) => Some(match super::join_from(path, &was, &entry(x).text, &entry(y).text) {
-                        Ok(text) => Entry { oid: None, text },
+                    (Some(x), Some(y)) => Some(match super::join_from(path, was, text(x), text(y)) {
+                        Ok(text) => Entry::Written(text),
                         Err(_) => {
                             unjoined.push(format!("{path}: one side is not a ledger entry Probata can read, so this clone's version is kept (the other is in the ref's history, {theirs})"));
                             entry(x)
@@ -711,8 +791,8 @@ impl GitRef {
                     }),
                     // The last line of a file of lines went on one side: the other's join it.
                     (Some(left), None) | (None, Some(left)) if super::lines::is_key(path) || super::targets::is_key(path) => {
-                        let text = super::lines::join(&was, "", &entry(left).text).unwrap_or_else(|_| entry(left).text);
-                        (!text.is_empty()).then_some(Entry { oid: None, text })
+                        let text = super::lines::join(was, "", text(left)).unwrap_or_else(|_| text(left).to_string());
+                        (!text.is_empty()).then_some(Entry::Written(text))
                     }
                     // Removed on one side, changed on the other: the change is kept.
                     (Some(x), None) => Some(entry(x)),
@@ -747,8 +827,8 @@ impl GitRef {
 
     /// The files whose join left a line with more states than it keeps.
     fn over(&self) -> BTreeMap<String, Vec<String>> {
-        self.view.files.iter().filter(|(path, e)| e.oid.is_none() && super::lines::is_key(path))
-            .map(|(path, e)| (path.clone(), super::lines::over(&e.text))).filter(|(_, over)| !over.is_empty()).collect()
+        self.view.files.iter().filter(|(path, _)| super::lines::is_key(path))
+            .filter_map(|(path, e)| Some((path.clone(), super::lines::over(e.written()?)))).filter(|(_, over)| !over.is_empty()).collect()
     }
 
     /// Leaves in each line of the view the states it keeps. An error, with the view as it was, when the
@@ -773,8 +853,8 @@ impl GitRef {
             main.insert(prefix, states);
         }
         for path in over.into_keys() {
-            let text = super::lines::trimmed(&self.view.files[&path].text, &main[super::lines::prefix(&path)])?;
-            self.view.files.insert(path, Entry { oid: None, text });
+            let text = super::lines::trimmed(self.view.files[&path].written().unwrap_or_default(), &main[super::lines::prefix(&path)])?;
+            self.view.files.insert(path, Entry::Written(text));
         }
         Ok(())
     }
@@ -792,8 +872,8 @@ impl GitRef {
                 let Some(oid) = self.git.tree(commit)?.remove(&path) else { return Ok(Default::default()) };
                 super::lines::parse(&self.git.cat(&BTreeSet::from([oid.clone()]))?.remove(&oid).unwrap_or_default())
             };
-            let text = super::lines::without_theirs(&self.view.files[&path].text, &lines_at(&ours)?, &lines_at(&theirs)?)?;
-            self.view.files.insert(path, Entry { oid: None, text });
+            let text = super::lines::without_theirs(self.view.files[&path].written().unwrap_or_default(), &lines_at(&ours)?, &lines_at(&theirs)?)?;
+            self.view.files.insert(path, Entry::Written(text));
         }
         if !self.over().is_empty() {
             return Err(why);
@@ -803,12 +883,7 @@ impl GitRef {
     }
 
     fn load(&self, commit: &str) -> Result<View, String> {
-        let tree = self.git.tree(commit)?;
-        let texts = self.git.cat(&tree.values().cloned().collect())?;
-        let files = tree.into_iter().map(|(p, oid)| {
-            let text = texts.get(&oid).cloned().unwrap_or_default();
-            (p, Entry { oid: Some(oid), text })
-        }).collect();
+        let files = self.git.tree(commit)?.into_iter().map(|(p, oid)| (p, Entry::Stored(oid))).collect();
         Ok(View { files, parents: vec![commit.to_string()], unjoined: vec![] })
     }
 
@@ -816,11 +891,10 @@ impl GitRef {
     /// another process of this clone saved in between.
     fn commit_view(&mut self, message: &str) -> Result<(), String> {
         for _ in 0..8 {
-            let pending: Vec<String> = self.view.files.iter().filter(|(_, e)| e.oid.is_none()).map(|(p, _)| p.clone()).collect();
-            let texts: Vec<&str> = pending.iter().map(|p| self.view.files[p].text.as_str()).collect();
+            let (pending, texts): (Vec<String>, Vec<&str>) = self.view.files.iter().filter_map(|(p, e)| Some((p.clone(), e.written()?))).unzip();
             let oids = self.git.hash(&texts)?;
-            for (p, oid) in pending.iter().zip(oids) {
-                self.view.files.get_mut(p).unwrap().oid = Some(oid);
+            for (p, oid) in pending.into_iter().zip(oids) {
+                self.view.files.insert(p, Entry::Stored(oid));
             }
             let tree = self.git.mktree(&self.view.files)?;
             let commit = match self.view.parents.as_slice() {
@@ -910,15 +984,18 @@ impl GitRef {
 
 impl Backend for GitRef {
     fn read(&mut self, key: &str) -> Result<Option<String>, String> {
-        Ok(self.view.files.get(&format!("{}{key}", self.prefix)).map(|e| e.text.clone()))
+        self.view.files.get(&format!("{}{key}", self.prefix)).map(|e| match e {
+            Entry::Stored(oid) => self.blobs.get(oid),
+            Entry::Written(text) => Ok(text.clone()),
+        }).transpose()
     }
 
     fn write(&mut self, key: &str, text: Option<&str>) -> Result<(), String> {
         let full = format!("{}{key}", self.prefix);
         match text {
-            Some(t) if self.view.files.get(&full).is_some_and(|e| e.text == t) => return Ok(()),
+            Some(t) if self.read(key)?.as_deref() == Some(t) => return Ok(()),
             Some(t) => {
-                self.view.files.insert(full, Entry { oid: None, text: t.to_string() });
+                self.view.files.insert(full, Entry::Written(t.to_string()));
             }
             None => {
                 if self.view.files.remove(&full).is_none() {
@@ -1044,13 +1121,16 @@ impl Backend for GitRef {
         Ok(notes)
     }
 
-    fn remote(&mut self) -> Result<Option<BTreeMap<String, String>>, String> {
+    fn remote(&mut self) -> Result<Option<Remote>, String> {
         if self.remote.is_none() {
             return Ok(None);
         }
-        let Some(tracking) = &self.tracking else { return Ok(Some(BTreeMap::new())) };
-        let files = self.load(tracking)?.files;
-        Ok(Some(files.into_iter().filter_map(|(k, e)| Some((k.strip_prefix(&self.prefix)?.to_string(), e.text))).collect()))
+        let tree = match &self.tracking {
+            Some(tracking) => self.git.tree(tracking)?,
+            None => BTreeMap::new(),
+        };
+        let oids = tree.into_iter().filter_map(|(k, oid)| Some((k.strip_prefix(&self.prefix)?.to_string(), oid))).collect();
+        Ok(Some(Remote { oids, blobs: self.blobs.clone() }))
     }
 
     fn sharing(&mut self) -> Result<Vec<String>, String> {
@@ -1185,6 +1265,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // spec: ledger/the-ledger-lives-outside-the-branches/only-the-files-asked-for-are-read
+    #[test]
+    fn a_file_nobody_asks_for_is_never_read() {
+        let base = dir("lazy");
+        let (root, remote) = (base.join("clone"), base.join("remote.git"));
+        git(&base, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
+        git(&base, &["init", "-q", "-b", "main", "clone"]);
+        git(&root, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        let entry = |n: usize| format!("{{\n  \"format\": 1,\n  \"entries\": [],\n  \"n\": {n}\n}}\n");
+        let mut g = GitRef::open(&root).unwrap().unwrap();
+        for n in 0..3 {
+            g.write(&format!("c/composition/{n}.json"), Some(&entry(n))).unwrap();
+        }
+        g.save().unwrap();
+        g.share().unwrap();
+        drop(g);
+        // The blobs of the two files nobody asks for are gone: reading either of them fails.
+        for n in 1..3 {
+            let oid = git(&root, &["rev-parse", &format!("{REF}:c/composition/{n}.json")]);
+            std::fs::remove_file(root.join(".git/objects").join(&oid[..2]).join(&oid[2..])).unwrap();
+        }
+        let mut g = GitRef::open(&root).unwrap().unwrap();
+        assert_eq!(g.read("c/composition/0.json").unwrap(), Some(entry(0)));
+        let shared = g.remote().unwrap().unwrap();
+        assert_eq!(shared.get("c/composition/0.json"), Some(entry(0)));
+        assert!(g.read("c/composition/1.json").is_err());
+        assert_eq!(g.read("c/composition/0.json").unwrap(), Some(entry(0)), "a failed read spoils no later one");
+        assert_eq!(g.keys().unwrap().len(), 3);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     // spec: ledger/merging-branches-keeps-recent-passes-and-preserves-objections/refuse-unknown-ledger-fields
     #[test]
     fn a_file_that_cannot_be_joined_keeps_this_clones_version_and_says_so() {
@@ -1206,7 +1317,11 @@ mod tests {
         let ours = commit(&entry("ours"), Some(&base));
         let g = GitRef::open(&root).unwrap().unwrap();
         let view = g.combine(Some(&ours), Some(&theirs)).unwrap();
-        assert_eq!(view.files["c/methods/r/unit.json"].text, entry("ours"));
+        let kept = match &view.files["c/methods/r/unit.json"] {
+            Entry::Stored(oid) => g.blobs.get(oid).unwrap(),
+            Entry::Written(text) => text.clone(),
+        };
+        assert_eq!(kept, entry("ours"));
         assert_eq!(view.parents, [ours, theirs]);
         assert!(view.unjoined[0].starts_with("c/methods/r/unit.json: one side is not a ledger entry"), "{:?}", view.unjoined);
         let both = g.combine(Some(&commit(&entry("again"), Some(&base))), Some(&base)).unwrap();

@@ -470,7 +470,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
                 return Err(format!("{why}: add it before judging"));
             }
             evidence = j.evidence.iter().map(|(f, h)| format!("{f} {h}")).collect();
-            inputs = j.inputs;
+            inputs = j.inputs.to_vec();
             (Some(j.path), j.fingerprint, j.read)
         }
         "composition" => {
@@ -713,6 +713,14 @@ pub(crate) fn validate_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Resul
     Ok(listed.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
 }
 
+fn no_inputs(inputs: &Arc<Vec<ledger::Input>>) -> bool {
+    inputs.is_empty()
+}
+
+fn listed_inputs<S: serde::Serializer>(inputs: &Arc<Vec<ledger::Input>>, serializer: S) -> Result<S::Ok, S::Error> {
+    inputs.as_slice().serialize(serializer)
+}
+
 /// One check of the project, valid or not.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Check {
@@ -730,8 +738,8 @@ pub struct Check {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
     /// What the fingerprint rests on: the files read, the rule and how it is run or judged.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub inputs: Vec<ledger::Input>,
+    #[serde(skip_serializing_if = "no_inputs", serialize_with = "listed_inputs")]
+    pub inputs: Arc<Vec<ledger::Input>>,
     /// Whether the remote's ledger, as this clone last read it, holds a result at the fingerprint;
     /// none without a fingerprint or a remote.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -768,7 +776,7 @@ pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
                 state: if review.state == "met" { "valid" } else { review.state },
                 shared: remote.as_ref().map(|files| ledger::holds(files, &review.path, &review.fingerprint)),
                 fingerprint: Some(review.fingerprint),
-                inputs: review.inputs,
+                inputs: Arc::new(review.inputs),
                 by: None,
                 evidence: vec![],
                 read: review.read,

@@ -225,7 +225,7 @@ impl Evaluation {
 
     /// Every check of the unit, one per method in the order the unit lists them, as `remote`, the
     /// remote's ledger, holds them.
-    pub fn listed(&self, remote: Option<&BTreeMap<String, String>>) -> Vec<verify::Check> {
+    pub fn listed(&self, remote: Option<&ledger::store::Remote>) -> Vec<verify::Check> {
         let mut rows: Vec<(&String, Option<&String>)> = vec![];
         for method in &self.status.by {
             let on: Vec<_> = self.conventions.iter().filter(|(m, _)| m == method).collect();
@@ -239,8 +239,8 @@ impl Evaluation {
             let judgment = self.judgments.iter().find(|j| j.method == *method && j.on.as_ref() == on);
             let check = self.checks.iter().find(|(m, c, _)| m == method && c.on.as_ref() == on).map(|(_, check, _)| check);
             let recorded = match judgment {
-                Some(j) => j.missing.is_none().then_some((&j.path, &j.fingerprint, j.inputs.as_slice())),
-                None => check.map(|c| (&c.path, &c.fp, c.fingerprint_inputs.as_slice())),
+                Some(j) => j.missing.is_none().then_some((&j.path, &j.fingerprint, &j.inputs)),
+                None => check.map(|c| (&c.path, &c.fp, &c.fingerprint_inputs)),
             };
             let links = || check.iter().flat_map(|c| &c.links).map(|l| format!("{}:{}", l.file, l.line)).collect();
             verify::Check {
@@ -249,7 +249,7 @@ impl Evaluation {
                 kind: item.map_or(if judgment.is_some() { "judgment" } else { "test" }, |i| i.kind),
                 state: item.map_or("valid", |i| i.state),
                 fingerprint: recorded.map(|(_, fingerprint, _)| fingerprint.clone()),
-                inputs: recorded.map(|(_, _, inputs)| inputs.to_vec()).unwrap_or_default(),
+                inputs: recorded.map(|(_, _, inputs)| inputs.clone()).unwrap_or_default(),
                 shared: recorded.zip(remote).map(|((path, fingerprint, _), files)| match check.filter(|c| c.on.is_none()) {
                     Some(c) => component::shared(files, c),
                     None => ledger::holds(files, path, fingerprint),
@@ -678,7 +678,7 @@ fn convention_judgments(cx: &Context, c: &Component, m: &ConventionMethod, j: &c
             }
             None => state_of(cx, &path, &fp, &ji)?,
         };
-        judgments.push(Judgment { method: method.into(), by: j.by.clone(), path, fingerprint: fp, evidence: BTreeMap::new(), missing, read: read.clone(), inputs: ji.list(), on: Some(s.reference.clone()) });
+        judgments.push(Judgment { method: method.into(), by: j.by.clone(), path, fingerprint: fp, evidence: BTreeMap::new(), missing, read: read.clone(), inputs: Arc::new(ji.list()), on: Some(s.reference.clone()) });
         if state != "valid" {
             out.items.push(Item { method: Some(method.into()), kind: "judgment", subject: m.reference.into(), state, read, changed, on: Some(s.reference.clone()) });
         }
@@ -731,7 +731,7 @@ pub struct Judgment {
     /// file, or, for a code judgment, any code to read.
     pub missing: Option<String>,
     pub read: Vec<String>,
-    pub inputs: Vec<ledger::Input>,
+    pub inputs: Arc<Vec<ledger::Input>>,
     /// For a judgment of a convention, the rule it is on: one that rests on the decision the
     /// convention applies to.
     pub on: Option<String>,
@@ -897,7 +897,7 @@ fn evaluate_subject(cx: &Context, c: &Component, subject: Subject) -> Result<Eva
                     s
                 }
             };
-            judgments.push(Judgment { method: method.into(), by: j.by.clone(), path, fingerprint: fp, evidence: files, missing, read: item.read.clone(), inputs: ji.list(), on: None });
+            judgments.push(Judgment { method: method.into(), by: j.by.clone(), path, fingerprint: fp, evidence: files, missing, read: item.read.clone(), inputs: Arc::new(ji.list()), on: None });
             if item.state != "valid" {
                 gathered.items.push(item);
             }

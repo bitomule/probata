@@ -171,8 +171,8 @@ pub fn remove(store: &Store, component: &str, state: &str) -> Result<(), String>
 }
 
 /// Whether `files`, a ledger by key, says that every test of `component` passed at `state`.
-pub(crate) fn holds(files: &BTreeMap<String, String>, component: &str, state: &str) -> bool {
-    files.get(&key(component)).and_then(|text| parse(text).ok())
+pub(crate) fn holds(files: &super::store::Remote, component: &str, state: &str) -> bool {
+    files.get(&key(component)).and_then(|text| parse(&text).ok())
         .is_some_and(|lines| lines.get(component).is_some_and(|states| states.iter().any(|s| s == state)))
 }
 

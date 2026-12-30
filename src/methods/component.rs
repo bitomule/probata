@@ -287,7 +287,7 @@ pub(super) fn settle(cx: &Context, c: &Component, main: Option<&str>) -> Result<
 }
 
 /// Whether the remote's ledger holds the result of a test.
-pub(super) fn shared(files: &BTreeMap<String, String>, check: &Check) -> bool {
+pub(super) fn shared(files: &ledger::store::Remote, check: &Check) -> bool {
     let component = check.rule.split('/').next().unwrap_or_default();
     lines::holds(files, component, &check.fp) || check.carried.as_ref().is_some_and(|old| ledger::holds(files, &check.path, old))
 }
