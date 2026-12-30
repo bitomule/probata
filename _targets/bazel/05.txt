@@ -1,1 +1,1 @@
-//:runtime_contract_test 31368f7aae3d31511d39401b
+//:runtime_contract_test 3d636893b0b42cbc46f50630 31368f7aae3d31511d39401b

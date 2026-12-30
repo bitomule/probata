@@ -1,2 +1,2 @@
-//:fingerprints_test a97727de2a44729d86694806
-//:ledger_sync_test 650ff57c71996b916aee390e
+//:fingerprints_test 17a1cfcf6731e49f96f772bf a97727de2a44729d86694806
+//:ledger_sync_test c3414f508300f5dc99e62b0f 650ff57c71996b916aee390e
