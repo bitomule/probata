@@ -390,7 +390,7 @@ fn joining_two_clones_keeps_the_state_of_the_default_branch() {
         assert_eq!(store::open(root).unwrap().finish().unwrap(), Vec::<String>::new());
     }
     let shared = store::open(&theirs).unwrap().remote().unwrap().unwrap();
-    let line = lines::parse(&shared[&lines::key("shop")]).unwrap().remove("shop").unwrap();
+    let line = lines::parse(&shared.get(&lines::key("shop")).unwrap()).unwrap().remove("shop").unwrap();
     assert_eq!((line.len(), line.last()), (lines::KEEP_STATES, main.last()));
     assert_eq!(line[..2], [made('b', 1), made('a', 1)].concat());
     [ours, remote, theirs].iter().for_each(|root| drop(root));
@@ -410,7 +410,7 @@ fn two_clones_are_not_joined_when_a_state_would_go_and_the_default_branch_is_not
     assert!(said.len() == 1 && said[0].starts_with("could not share the ledger with origin (a line has no room"), "{said:?}");
     let key = lines::key("shop");
     let line = |text: &str| lines::parse(text).unwrap().remove("shop").unwrap();
-    assert_eq!(line(&store.remote().unwrap().unwrap()[&key]), of('a'), "the remote's line changed");
+    assert_eq!(line(&store.remote().unwrap().unwrap().get(&key).unwrap()), of('a'), "the remote's line changed");
     assert_eq!(states(&theirs, "shop").len(), 25, "this clone reads what both have");
 
     lines::add(&store, "bank", &made('c', 1)[0], None).unwrap();

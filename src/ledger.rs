@@ -187,9 +187,9 @@ fn locate(path: &Path) -> Result<(PathBuf, String), String> {
 }
 
 /// Whether `files`, a ledger by key, holds a result of the ledger file `path` at `fingerprint`.
-pub(crate) fn holds(files: &std::collections::BTreeMap<String, String>, path: &Path, fingerprint: &str) -> bool {
+pub(crate) fn holds(files: &store::Remote, path: &Path, fingerprint: &str) -> bool {
     locate(path).ok()
-        .and_then(|(_, key)| serde_json::from_str::<JudgedEntry>(files.get(&key)?).ok())
+        .and_then(|(_, key)| serde_json::from_str::<JudgedEntry>(&files.get(&key)?).ok())
         .is_some_and(|entry| entry.entries.iter().any(|j| j.fingerprint == fingerprint))
 }
 
@@ -438,7 +438,7 @@ mod tests {
         ];
         let entries = [
             ("component shop", bought.fingerprints().next().unwrap().1.to_string(), bought.inputs()[0].to_vec()),
-            ("judgment shop/buy/refund[agent]", refunded.judgments[0].fingerprint.clone(), refunded.judgments[0].inputs.clone()),
+            ("judgment shop/buy/refund[agent]", refunded.judgments[0].fingerprint.clone(), refunded.judgments[0].inputs.to_vec()),
             ("composition shop/buy", composed.fingerprint, composed.inputs),
         ];
         for (name, fingerprint, inputs) in entries {

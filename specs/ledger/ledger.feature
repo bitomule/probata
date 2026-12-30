@@ -39,6 +39,10 @@ Feature: Ledger
       When A command that records results runs with --no-share or PROBATA_NO_SHARE=1, as in a CI whose token can only read
       Then Fetch the remote's ledger first, so what a teammate passed does not run again, and commit what the command records to the local ref only, so later commands of the same clone read it. Never try to push, say so in one line on stderr, and do not let status count those files as waiting to be shared. The command does not fail for it.
 
+    Scenario: Only the files asked for are read
+      When A command looks at a few files of a ledger that holds thousands, its own or the remote's
+      Then Read those files and no other, and when two clones are joined, only the files that differ. A program that reads many projects holds what it asked for and not the whole ledger.
+
     Scenario: Reading needs no network
       When status, context, graph or validate --list read the ledger
       Then Join the local ref with the remote's copy that a plain git fetch brings once Probata has written in the clone, without the network. status says on stderr how many files are not shared yet, and that the remote's ledger has not been read in a clone that never wrote.
