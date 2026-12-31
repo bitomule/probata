@@ -678,8 +678,8 @@ Whether those tests really check the unit is an **adequate** review a validator 
 for a unit someone wants to check; it is printed and never recorded, and validation never waits
 for it (see "Reviewing adequacy on demand" below).
 
-A parent rule that has child rules also needs a **composition** judgement of it and its direct
-children.
+A parent rule that has child rules passes when they do. When it promises something itself, with a `When` and
+a `Then` of its own, it needs a test of its own too.
 
 ### One round of validation
 
@@ -697,10 +697,6 @@ manual   advice  checkout/buyer-completes-purchase [manual]
                  the transaction closes and the held payment reaches the seller within one day
 unrun    missing checkout/refund-window [bazel]
                  tests/refund_test.rs:3
-composition missing checkout/shipping-price
-                 checkout/shipping-price examples/shop/specs/checkout.feature:16
-                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.feature:24
-                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.feature:20
 untested missing checkout/shipping-price [bazel]
                  examples/shop/specs/checkout.feature:16
 unrun    missing checkout/shipping-price/heavy-parcels [bazel]
@@ -746,7 +742,6 @@ file, or of the test:
 - `manual`: a reminder for a person. It blocks nothing and is never recorded as passed.
 - `judgment`: a judgment waiting for its judge (see "Judging what tests
   cannot" below).
-- `composition`: a parent rule waiting for a validator to judge it against its direct children.
 
 The state is `missing` (never recorded), `stale` (recorded, but something it rested on changed),
 `unmet` (it did not hold) or `advice` (a `manual` reminder). `validate` exits `0` when nothing but
@@ -821,22 +816,6 @@ judged checkout/Order/pay adequate met at 53049d41a4b9902bc0dc328eae201e57 (on d
   tests and runner selection the verdict was about; `--json` prints the same as data. `validate`,
   `status`, `context` and `graph` never list adequacy as pending. A `validate` that runs removes
   the `adequate/` folders an earlier version of Probata recorded, and names each one.
-
-A parent rule gets one more judgement, `--kind composition`: does the parent, together with its
-direct children, say what it promises, with no gap between them? It is recorded:
-
-```sh
-probata judge checkout/shipping-price met --kind composition --root examples/shop \
-  --reasoning "the two child rules cover a heavy parcel and a basket over 50 €" \
-  --nearest-wrong "a light parcel in a basket of exactly 50 € has no rule: which price applies?"
-```
-
-```text
-judged checkout/shipping-price composition met: examples/shop/.probata/ledger/checkout/composition/shipping-price.json
-```
-
-It rests on the title and properties of the parent and of each direct child, and on the decisions
-they rest on, not on code or tests.
 
 ### Judging what tests cannot
 
@@ -917,7 +896,7 @@ probata status --root examples/shop
 · checkout/Order/cancel                           not verified (bazel) — bazel untested missing
 · checkout/Order/deliver                          not verified (bazel) — bazel untested missing
 · checkout/Order/ship                             not verified (bazel) — bazel untested missing
-· checkout/shipping-price                         not verified (bazel, composition met, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — bazel untested missing
+· checkout/shipping-price                         not verified (bazel, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — bazel untested missing
 ! checkout/buyer-completes-purchase               manual (manual) — manual manual advice
 ✓ checkout/Order/pay                              passed (bazel)
 ✓ checkout/refund-window                          passed (bazel)
@@ -937,8 +916,8 @@ Each rule and each event gets one state, with what verifies it in brackets and t
 the dash:
 
 - **passed** `✓`: every check passed at its current fingerprint and every judgment is `met`; a
-  parent also needs its composition judged `met` and its children passed.
-- **failed** `✗`: a check failed, or a judgment or its composition was judged `unmet`.
+  parent also needs its children passed.
+- **failed** `✗`: a check failed, or a judgment was judged `unmet`.
 - **stale** `⟳`: it passed once, but something it rested on has changed since.
 - **not verified** `·`: a check has never passed, a test is missing, or it waits for a judgement.
 - **manual** `!`: a person's reminder.
@@ -1058,15 +1037,13 @@ Validation is **incremental**. Each fingerprint covers only what its item rests 
 
 - the tests of a component, all together: its rules and events, the files that `implements:` it or one of
   its rules, its test files and its runners;
-- a composition judgement: the contracts of the parent and of its direct children, and the components
-  its own `depends` on, by name and not through another;
 - a judgment: what it cites, such as a file of evidence or a section of a document;
 - a convention's check on a rule: the convention, its ADR, the rule it is on, that rule's tests and
   code, and the runner.
 
 So a change re-opens only the items that rest on it. Above, the code changed but neither the rule
-nor the tests did: only the checks must run again. Changing one component re-opens its tests and the
-composition judgements of the components that depend on it; everything else stays valid. An ADR is part of the meaning of the rules that rest
+nor the tests did: only the checks must run again. Changing one component re-opens its tests, and
+everything else stays valid. An ADR is part of the meaning of the rules that rest
 on it, so a change to it re-opens their checks and judgements. Moving a rule or reordering a file
 changes nothing, because a rule's meaning is its model without positions. Nothing stays green by
 inertia.
@@ -1078,7 +1055,6 @@ and a file per judgement:
 
 ```text
 _components-2/fc.txt                       checkout <state> <state> …
-checkout/composition/shipping-price.json   {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 checkout/conventions/tests-of-a-held-payment-give-the-time/lint/checkout/refund-window.json
                                            {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 ```

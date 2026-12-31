@@ -34,7 +34,6 @@ pub mod rules;
 pub mod sidecar;
 pub mod links;
 pub mod verify;
-pub mod reviews;
 pub mod impact;
 pub mod sections;
 pub mod view;

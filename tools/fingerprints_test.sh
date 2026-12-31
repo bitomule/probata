@@ -109,8 +109,7 @@ class Fingerprints(unittest.TestCase):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
         (self.root / "runner").chmod(0o755)
-        self.cli(1, "validate")
-        self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
+        self.cli(0, "validate")
         self.cli(0, "validate", "--list")
 
     def cli(self, expected, *args):
@@ -143,7 +142,6 @@ class Fingerprints(unittest.TestCase):
                          ("contract", "docs/pay.json"), ("runner", "runner")} <= roles, roles)
         self.assertTrue(all(set(i) == {"role", "id", "digest"} for i in last["inputs"]))
         self.assertFalse((self.root / ".probata/ledger/shop/methods").exists(), "a test has no file of its own")
-        self.assertNotIn("inputs", (self.root / ".probata/ledger/shop/composition/checkout.json").read_text())
         self.assertFalse((self.root / ".probata/ledger/shop/adequate").exists(), "an adequate review is never recorded")
         self.write("src/shop/total.rs", "3", "4")
         self.cli(0, "validate")
@@ -160,9 +158,7 @@ class Fingerprints(unittest.TestCase):
     # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts
     def test_another_component_counts_through_its_contract(self):
         self.write("src/pay/charge.rs", "{}", "{ }")
-        self.assertEqual(self.pending(), [("composition", "shop/checkout")], "its code reopens no test, only the review of a component that depends on it")
-        self.assertIn("why: changed dependency pay", self.cli(1, "validate", "--list", "--why"))
-        self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
+        self.assertEqual(self.pending(), [], "its code reopens nothing of a component that depends on it")
         self.write("docs/pay.json", "{}", '{"amount": 1}')
         self.assertIn("why: changed contract docs/pay.json", self.cli(1, "validate", "--list", "--why"))
         self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
@@ -190,10 +186,10 @@ class Fingerprints(unittest.TestCase):
         # Production only: the checks of its component run again.
         self.write("src/shop/total.rs", "3", "4")
         self.assertEqual(self.reverified(), [])
-        # A child: the checks of its component and its parent's review.
+        # A child: the checks of its component, and nobody is asked to judge the group.
         self.write("specs/shop/shop.feature", "shipping costs 5", "shipping costs 6")
-        self.assertEqual(self.reverified(), [("composition", "shop/checkout")])
-        self.cli(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
+        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
+        self.assertEqual(self.reverified(), [])
         # A local explanation: nothing.
         self.write("specs/shop/shop.feature", "  Rule: Checkout", "  # Totals come first.\n  Rule: Checkout")
         self.write("README.md", "Shop", "Shop and totals")
@@ -247,8 +243,7 @@ class Fingerprints(unittest.TestCase):
             subprocess.run([PROBATA, *args], cwd=other, capture_output=True, text=True).returncode, expected, args)
         subprocess.run(["git", "init", "-q"], cwd=other, check=True)
         subprocess.run(["git", "add", "."], cwd=other, check=True)
-        run(1, "validate")
-        run(0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
+        run(0, "validate")
         self.assertEqual(self.cli(0, "validate", "--list"),
                          subprocess.run([PROBATA, "validate", "--list"], cwd=other, capture_output=True, text=True).stdout)
         folder = self.root / ".probata/ledger"

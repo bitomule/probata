@@ -89,9 +89,7 @@ class Project:
         self.git("init", "-q", "-b", "main")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "shop")
-        self.cli(1, "validate")
-        for component in ("shop", "pay"):
-            self.judge(component)
+        self.cli(0, "validate")
         self.cli(0, "validate", "--list")
 
     def write(self, name, text):
@@ -110,11 +108,6 @@ class Project:
             fail(f"probata {args} exited {p.returncode}, not {expected}:\n{p.stdout}\n{p.stderr}")
         return p
 
-    def judge(self, component):
-        parents = [i["subject"] for i in self.items("validate", "--list") if i["kind"] == "composition"]
-        if f"{component}/orders" in parents:
-            self.cli(0, "judge", f"{component}/orders", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
-
     def items(self, *args):
         p = subprocess.run([PROBATA, *args, "--json"], cwd=self.root, env=self.env, capture_output=True, text=True)
         return json.loads(p.stdout)["items"]
@@ -123,15 +116,13 @@ class Project:
         return sorted((i["kind"], i["subject"]) for i in self.items("validate", "--list", *args))
 
     def branch(self, name, files):
-        """A branch of main with every check passed and every review made."""
+        """A branch of main with every check passed."""
         self.git("checkout", "-q", "-b", name, "main")
         for file, text in files.items():
             self.write(file, text)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", name)
         subprocess.run([PROBATA, "validate"], cwd=self.root, env=self.env, capture_output=True)
-        for component in ("shop", "pay"):
-            self.judge(component)
         expect(f"what {name} leaves on its own", self.pending(), [])
 
     def runs(self):
@@ -173,10 +164,10 @@ def crossing(work, below):
     crossed = p.pending("--merge-with", "second")
     expect("what two branches of one component cross", [i for i in crossed if i[0] == "test"], [("test", "shop/orders/total")])
     expect("what branches of two components cross", p.pending("--merge-with", "other"), [])
-    # One changes a rule, the other a component it depends on: the review rests on both, no test does.
+    # One changes a rule, the other the code of a component it depends on: nothing rests on both.
     p.git("checkout", "-q", "rule")
-    expect("what a dependency crosses", p.pending("--merge-with", "other"), [("composition", "shop/orders")])
-    p.cli(1, "validate", "--merge-with", "other")
+    expect("what a dependency crosses", p.pending("--merge-with", "other"), [])
+    p.cli(0, "validate", "--merge-with", "other")
     p.git("checkout", "-q", "first")
     expect("what listing ran", p.runs(), [])
 
@@ -244,7 +235,7 @@ def apart(work):
     p.git("checkout", "-q", "main")
     p.write("specs/shop.toml", 'depends = []\n')
     p.git("commit", "-q", "-am", "apart")
-    p.cli(0, "validate") if not p.pending() else p.judge("shop")
+    p.cli(0, "validate")
     p.branch("first", {"src/shop_a.rs": source("shop", 2)})
     p.branch("second", {"src/pay_a.rs": source("pay", 2)})
     p.runs()

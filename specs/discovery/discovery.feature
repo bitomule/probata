@@ -7,7 +7,7 @@ Feature: Discovery
 
   Scenario: Inherit implementation inputs
     When A parent or component is linked from production code
-    Then Include its inputs for every descendant, expose them in the graph and keep the design review separate from the code of its own component. Reopen composition when a direct child contract changes.
+    Then Include its inputs for every descendant and expose them in the graph.
 
   Scenario: A file belongs to one component
     When A file says `implements:` two components, or a file says nothing

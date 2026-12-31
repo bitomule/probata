@@ -47,13 +47,13 @@ for graph, context and revision comparisons.
    the tests of the unit are valid: the command requires reasoning and a plausible
    nearest wrong implementation, prints the verdict, the review fingerprint and what it read, and
    writes nothing (exit 1 when the verdict is `unmet`). A client decides who asks for it and when.
-   A `judgment` or `composition` judgement is recorded, its discussion separately under .probata/runs.
+   A `judgment` is recorded, its discussion separately under .probata/runs.
    A judgment is recorded at the fingerprint computed when it is recorded, from the files on disk
    at that moment, not from what the judge read: if a code, test or evidence file changed in between, the
    judgment still counts for the new content. A recording whose specs changed since they were read is
    refused (`specs changed during verification`). A unit that is stale or has no entry is judged like any
    other: the entry is added at the front and the older ones stay (up to sixty-four), and only the new
-   fingerprint is met. A `composition` judgment does not ask for the state of the children.
+   fingerprint is met.
 4. `validate --json` returns an object with status clean or pending, the checks
    it ran and items, each carrying kind, subject, state, read and, when
    applicable, method: the name of the runner or the judgment. Return 0 for no blocking items, 1 for pending or a failed check
@@ -160,8 +160,7 @@ case of the corpus holds.
   parsed; the body of an ADR with a line break on each side. Before hashing, each `[[…]]` in a
   text is written `[[]]`: a reference is read by what it points to, so renaming the rule it names does
   not reopen the rule that cites it. This holds for the steps of the parents that a rule takes in its
-  meaning as for its own properties, and for the properties of a parent and of its children in a
-  composition review. The text of `[[…]]` is whatever lies between a `[[` and the next `]]`; a `[[` with
+  meaning as for its own properties. The text of `[[…]]` is whatever lies between a `[[` and the next `]]`; a `[[` with
   no `]]` after it stays. The rewriting is made on each string of the value that is hashed: a property
   text as written, and, in the steps of a parent, each step text and each table cell on its own.
 * The **steps** of a rule are its `given` list read in order. A text that is not a table makes a step
@@ -263,13 +262,6 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
   `selectors` (and a package's own files and selectors). A file that marks the unit counts as `test`, the
   digest of the file; a selected file that marks nothing is `selection-file`, its digest.
   So a change of production code or of a timeout reopens the tests and not the review.
-* A **composition** review (`composition/<rule>.json`) of a parent: `parent` `rule` and one `child`
-  `<component>/<rule>` per direct child. Each digest is the whole 64 digits of BLAKE3 over
-  J([meaning, adrs]): meaning is `{"props": {name: value}}`, without title or parent, and adrs is, for each ADR the
-  rule rests on, `{"ref", "digest"}`. And one `dependency` `<component>` for each component its own `depends on`: the
-  state of that component, computed without its `boundary` and `contract` inputs. So a change in a component reopens the
-  reviews of those that depend on it directly, and of no other. Versions before 0.10 left `dependency` out: their
-  entry counts until a command that writes records it again at the fingerprint with it.
 
 ### Worked example
 
@@ -304,9 +296,6 @@ component shop = f3a22cb45dfcc44e74a696c3 ["probata.component/1",[["check","","1
 judgment shop/buy/refund[agent]: method agent = acac82d068cfb51b3e6329a315acdc1d ["judgment/1","agent","agent"]
 judgment shop/buy/refund[agent]: criteria rule = 02c3e5ea08a6c4a3df23cc63943e81a1 ["Once"]
 judgment shop/buy/refund[agent] = 89caa45096c20ffcd4b9fd8d2debfff6 [["code","src/buy.rs","67fb4415ae0f187e3b522162a8d12f5c"],["criteria","rule","02c3e5ea08a6c4a3df23cc63943e81a1"],["meaning","rule","aafdb109881a39aca4a7a68af49bd9ce"],["method","agent","acac82d068cfb51b3e6329a315acdc1d"]]
-composition shop/buy: parent rule = f4b3d9da3ff85c73e870c93d547e53cd975669e6d830a340c0068848bc2e6351 [{"props":{"given":["A basket","| sku | quantity |\n| pen | 2 |"],"rests on":["trust"],"then":"Deliver","when":"Pay"}},[{"digest":"55c608ba0b370424fd09e9acc3326cf0","ref":"shop/trust"}]]
-composition shop/buy: child shop/buy/refund = 15eb0d7dbc0cd9ad8b1174b57f53d68d384b513bc5ff44a1b4065952713e94a8 [{"props":{"criteria":["Once"],"given":["A paid order"],"then":"Pay back","verify":["agent"],"when":"Return"}},[]]
-composition shop/buy = 675249928b6584d9de0f223ee4bef856 [["child","","15eb0d7dbc0cd9ad8b1174b57f53d68d384b513bc5ff44a1b4065952713e94a8"],["parent","rule","f4b3d9da3ff85c73e870c93d547e53cd975669e6d830a340c0068848bc2e6351"]]
 ```
 
 ### The ledger files
@@ -335,9 +324,10 @@ composition shop/buy = 675249928b6584d9de0f223ee4bef856 [["child","","15eb0d7dbc
   `xx`, in the same form: the target, then the fingerprints it passed at, 24 lowercase hexadecimal digits each, newest first,
   sixteen at most. `<runner>` is `<name>` when what runs is below `extensions/<name>/`, else the name of the runner. Two versions join as those of the components, and the oldest goes when there is no room, whichever it is.
 * Below `<component>/` use `methods/<rule>/<judgment>.json` for a judgment,
-  `composition/<rule>.json` for a parent rule, and `conventions/<rule>/<runner or judgment>/<component>/<rule>.json`
+  and `conventions/<rule>/<runner or judgment>/<component>/<rule>.json`
   for the check of a convention on a rule of a component; for an event, `<Machine>/<event>`
-  takes the place of `<rule>`. Each document is `{"format": 1, "entries": [...]}`: any other field,
+  takes the place of `<rule>`. Do not read `composition/<rule>.json`, the review of a parent rule that versions
+  before 0.13 recorded, and leave it as it is. Each document is `{"format": 1, "entries": [...]}`: any other field,
   another format or a document that is not JSON is not a ledger file, and the command that reads it fails.
   Each entry holds exactly these fields, and none other:
   * `fingerprint`: the string of the entry's fingerprint.
@@ -354,10 +344,8 @@ composition shop/buy = 675249928b6584d9de0f223ee4bef856 [["child","","15eb0d7dbc
   newest first from ours then theirs. Keep `inputs` on the first entry of the result only, and give it the `inputs` of the first entry of
   that fingerprint from ours, then from theirs, that has some; a reader reads the `inputs` of the first entry of a file
   only, whatever the other entries hold. Leave out an entry of the common base that either side removed. For equal
-  keys union evidence and prefer unmet over incomplete over met. A reader of a composition or
-  judgment file refuses `incomplete` as it refuses any other verdict that is not allowed there: `validate`,
-  `status` and `judge` stop with an error that names the file (exit 2 for the commands that read, exit 1
-  for `judge`), and the entry is never read as `unmet`, `stale` or `missing`; it is fixed by hand, by removing
+  keys union evidence and prefer unmet over incomplete over met. In a judgment file `incomplete` never
+  counts as `met`: `judge` stops with an error that names the file (exit 1), and it is fixed by hand, by removing
   the entry; a join,
   which does not know what kind of file it joins, accepts all three verdicts. Never resolve an unreadable side by erasing it:
   keep this clone's version and the other in the history of the ref.

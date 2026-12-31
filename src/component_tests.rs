@@ -71,23 +71,10 @@ fn run(root: &Path) -> Vec<(String, bool)> {
     ran
 }
 
-fn review(root: &Path, reference: &str) {
-    specs(root).judge(root, &JudgeArgs {
-        reference: reference.into(),
-        kind: "composition".into(),
-        verdict: "met".into(),
-        reasoning: "read every child".into(),
-        nearest_wrong: Some("a child nobody asked for".into()),
-        ..Default::default()
-    }).unwrap();
-}
-
-/// A project whose every test passed and every parent rule was reviewed.
+/// A project whose every test passed.
 fn verified(name: &str) -> PathBuf {
     let (root, _) = project(name, &[]);
     assert_eq!(run(&root).len(), 5);
-    review(&root, "shop/checkout");
-    review(&root, "pay/charge");
     assert!(pending(&root).is_empty(), "{:?}", pending(&root));
     root
 }
@@ -196,17 +183,62 @@ fn a_test_that_cites_another_rule_reopens_its_component() {
     drop(&root);
 }
 
-// spec: verification/results-say-what-they-rest-on/a-review-rests-on-the-components-its-own-depends-on
+// spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts
 #[test]
-fn a_change_reopens_the_reviews_of_the_components_that_depend_on_it_directly() {
+fn a_change_to_the_code_of_a_component_reopens_nothing_of_the_ones_that_depend_on_it() {
     let root = verified("component-depends");
     edit(&root, "src/bank.rs", "{}", "{ agree() }");
-    assert_eq!(pending(&root), stale(&["test bank/transfer", "composition pay/charge"]), "the shop depends on the bank only through the payments");
-    assert_eq!(why(&root, "pay/charge"), ["changed dependency bank"]);
+    assert_eq!(pending(&root), stale(&["test bank/transfer"]));
     run(&root);
-    assert_eq!(pending(&root), stale(&["composition pay/charge"]), "a review is made again, not run");
-    review(&root, "pay/charge");
     assert!(pending(&root).is_empty());
+    drop(&root);
+}
+
+fn row(root: &Path, reference: &str) -> crate::verify::RuleStatus {
+    specs(root).status(root).unwrap().into_iter().find(|r| r.reference == reference).unwrap()
+}
+
+// spec: verification/a-group-is-proved-by-the-tests-of-its-rules
+#[test]
+fn a_group_has_the_worst_state_of_its_own_tests_and_its_rules() {
+    use crate::verify::State;
+    let promises = SHOP.replace("  Rule: Checkout\n", "  @unit\n  Rule: Checkout\n    When: a basket is paid\n    Then: the buyer has an order\n\n");
+    let (root, _) = project("group-state", &[("specs/shop.feature", &promises)]);
+    let items: Vec<_> = pending(&root).into_iter().filter(|(item, _)| item.ends_with("shop/checkout")).collect();
+    assert_eq!(items, [("untested shop/checkout".to_string(), "missing")], "what a group promises itself has a test of its own");
+    std::fs::write(root.join("tests/checkout.rs"), concat!("// ", "spec: shop/checkout\nfn orders() {}\n")).unwrap();
+    assert_eq!(row(&root, "shop/checkout").state, State::NotVerified);
+    run(&root);
+    assert!(pending(&root).is_empty(), "{:?}", pending(&root));
+    assert_eq!((row(&root, "shop/checkout").state, row(&root, "pay/charge").state), (State::Passed, State::Passed));
+    assert_eq!(row(&root, "pay/charge").by, ["pay/charge/once"]);
+
+    std::fs::write(root.join("failing.txt"), "shop/checkout/receipt[unit]\n").unwrap();
+    specs(&root).validate(&root, Validation::Run { all: true, component: None, report: None }).unwrap();
+    let group = row(&root, "shop/checkout");
+    assert_eq!(group.state, State::Failed);
+    assert!(group.why.unwrap().starts_with("shop/checkout/receipt: "));
+    drop(&root);
+}
+
+// spec: verification/a-group-is-proved-by-the-tests-of-its-rules
+#[test]
+fn a_change_to_a_rule_of_a_group_asks_only_for_tests() {
+    let root = verified("group-change");
+    edit(&root, "specs/shop.feature", "Then a receipt is sent", "Then a receipt is sent at once");
+    assert_eq!(pending(&root), stale(&SHOP_TESTS));
+    run(&root);
+    assert!(pending(&root).is_empty());
+    let judged = specs(&root).judge(&root, &JudgeArgs {
+        reference: "shop/checkout".into(),
+        kind: "composition".into(),
+        verdict: "met".into(),
+        reasoning: "read every child".into(),
+        nearest_wrong: Some("a child nobody asked for".into()),
+        ..Default::default()
+    });
+    assert!(judged.err().unwrap().contains("`composition` is not a kind of judgement"));
+    assert!(!store::open(&root).unwrap().exists("shop/composition").unwrap());
     drop(&root);
 }
 
@@ -431,11 +463,9 @@ const EVERY_TEST: [&str; 5] = ["test bank/transfer", "test pay/charge/once", "te
 
 // spec: verification/results-say-what-they-rest-on/a-global-file-reopens-every-test
 #[test]
-fn a_global_file_reopens_every_test_and_no_review() {
+fn a_global_file_reopens_every_test() {
     let (root, _) = project("global", &GLOBAL);
     run(&root);
-    review(&root, "shop/checkout");
-    review(&root, "pay/charge");
     assert!(pending(&root).is_empty(), "{:?}", pending(&root));
     commit(&root);
     items(&root);
@@ -483,21 +513,24 @@ fn a_global_pattern_that_matches_nothing_stops_the_validation() {
     drop(&root);
 }
 
+/// The reviews of groups that versions before 0.13 recorded: one met, one unmet and one nobody can read.
+const GROUP_REVIEWS: [(&str, &str); 3] = [
+    ("shop/composition/checkout.json", r#"{"format":1,"entries":[{"fingerprint":"a1","verdict":"met","evidence":[]}]}"#),
+    ("pay/composition/charge.json", r#"{"format":1,"entries":[{"fingerprint":"b2","verdict":"unmet","evidence":[]}]}"#),
+    ("bank/composition/gone.json", "not json"),
+];
+
 /// Records every test of `components` as versions before 0.10 did: an entry per test, at the
-/// fingerprint of the test alone, and the reviews at the one without dependencies.
+/// fingerprint of the test alone. The reviews of groups are there too.
 fn recorded_before(root: &Path, components: &[&str]) {
     let ws = specs(root);
     let cx = crate::verify::context(&ws.model, root).unwrap();
     for (file, fingerprint) in crate::methods::component::before(&cx, components) {
         ledger::write_entry(&file, &entry_at(&fingerprint)).unwrap();
     }
-    for reference in ["shop/checkout", "pay/charge"] {
-        let (c, _) = reference.split_once('/').unwrap();
-        let rule = crate::verify::find_rule(&ws.model, reference).unwrap();
-        let review = crate::reviews::composition(&cx, &ws.model.components[c], rule).unwrap();
-        let mut inputs = ledger::Inputs::default();
-        review.inputs.iter().filter(|i| i.role != "dependency").for_each(|i| inputs.add(&i.role, i.id.clone(), i.digest.clone()));
-        ledger::write_entry(&review.path, &entry_at(&inputs.fingerprint())).unwrap();
+    let ledger = cx.ledger().unwrap();
+    for (key, text) in GROUP_REVIEWS {
+        ledger.write(key, text).unwrap();
     }
     cx.ledger().unwrap().save().unwrap();
 }
@@ -516,7 +549,12 @@ fn a_ledger_of_an_earlier_version_reopens_nothing_and_then_follows_the_rule_of_c
     assert_eq!((states(&root, "shop").len(), states(&root, "pay").len(), states(&root, "bank").len()), (1, 1, 1));
     edit(&root, "src/hold.rs", "{}", "{ wait() }");
     edit(&root, "src/bank.rs", "{}", "{ agree() }");
-    let mut expected = stale(&["test bank/transfer", "composition pay/charge"]);
+    let kept = store::open(&root).unwrap();
+    for (key, text) in GROUP_REVIEWS {
+        assert_eq!(kept.read(key).unwrap().as_deref(), Some(text), "{key} stays as it was");
+    }
+    assert!(specs(&root).status(&root).unwrap().iter().all(|r| r.state != crate::verify::State::Failed), "an unmet review of a group counts for nothing");
+    let mut expected = stale(&["test bank/transfer"]);
     expected.extend(stale(&SHOP_TESTS));
     assert_eq!(pending(&root), expected, "what the earlier version recorded of the refund does not hold it back");
     drop(&root);
@@ -574,14 +612,14 @@ fn each_change_to_the_files_gives_at_once_what_the_whole_project_gives() {
     assert!(items_at_once(&root, "nothing changed").is_empty());
     let steps: [(&str, Box<dyn Fn()>, Vec<&str>); 11] = [
         ("a file nothing names", Box::new(|| put("src/loose.rs", "fn other() {}\n")), vec![]),
-        ("the code of a rule", Box::new(|| edit(&root, "src/bank.rs", "{}", "{ agree() }")), vec!["bank/transfer", "pay/charge"]),
-        ("the index", Box::new(|| commit(&root)), vec!["bank/transfer", "pay/charge"]),
+        ("the code of a rule", Box::new(|| edit(&root, "src/bank.rs", "{}", "{ agree() }")), vec!["bank/transfer"]),
+        ("the index", Box::new(|| commit(&root)), vec!["bank/transfer"]),
         ("the code back as it was", Box::new(|| edit(&root, "src/bank.rs", "{ agree() }", "{}")), vec![]),
-        ("a new file that marks a rule", Box::new(|| put("src/new/more.rs", &marks("implements", "bank"))), vec!["bank/transfer", "pay/charge"]),
+        ("a new file that marks a rule", Box::new(|| put("src/new/more.rs", &marks("implements", "bank"))), vec!["bank/transfer"]),
         ("that file marking another component", Box::new(|| put("src/new/more.rs", &marks("implements", "shop/hold"))), vec!["shop/hold", "shop/refund", "shop/checkout/receipt"]),
         ("that file removed", Box::new(|| std::fs::remove_file(root.join("src/new/more.rs")).unwrap()), vec![]),
-        ("a test removed", Box::new(|| std::fs::remove_file(root.join("tests/bank.rs")).unwrap()), vec!["bank/transfer", "pay/charge"]),
-        ("a test that cites no rule", Box::new(|| put("tests/bank.rs", &marks("spec", "bank/nothing"))), vec!["bank/transfer", "pay/charge"]),
+        ("a test removed", Box::new(|| std::fs::remove_file(root.join("tests/bank.rs")).unwrap()), vec!["bank/transfer"]),
+        ("a test that cites no rule", Box::new(|| put("tests/bank.rs", &marks("spec", "bank/nothing"))), vec!["bank/transfer"]),
         ("the test staged as it was", Box::new(|| stage(&root, &["checkout", "HEAD", "--", "tests/bank.rs"])), vec![]),
         ("a file moved", Box::new(|| stage(&root, &["mv", "src/hold.rs", "src/held.rs"])), vec![]),
     ];
@@ -606,11 +644,11 @@ fn changes_pile_up_on_the_same_snapshot() {
     edit(&root, "src/hold.rs", "{}", "{ wait() }");
     assert_eq!(quick("one file"), 3);
     edit(&root, "src/bank.rs", "{}", "{ agree() }");
-    assert_eq!(quick("two files"), 5);
+    assert_eq!(quick("two files"), 4);
     commit(&root);
-    assert_eq!(quick("a commit"), 5);
+    assert_eq!(quick("a commit"), 4);
     edit(&root, "src/hold.rs", "{ wait() }", "{}");
-    assert_eq!(quick("one file back"), 2);
+    assert_eq!(quick("one file back"), 1);
     edit(&root, "src/bank.rs", "{ agree() }", "{}");
     assert_eq!(quick("both back"), 0);
     drop(&root);
@@ -641,9 +679,9 @@ fn a_file_git_does_not_show_is_followed_too() {
     let bank = concat!("// ", "implements: bank\nfn more() {}\n");
     for file in ["src/local.rs", "vendor/part.rs"] {
         std::fs::write(root.join(file), bank).unwrap();
-        assert_eq!(subjects(&items_at_once(&root, file)), ["bank/transfer", "pay/charge"], "{file}");
+        assert_eq!(subjects(&items_at_once(&root, file)), ["bank/transfer"], "{file}");
         edit(&root, file, "{}", "{ again() }");
-        assert_eq!(subjects(&items_at_once(&root, file)), ["bank/transfer", "pay/charge"], "{file}");
+        assert_eq!(subjects(&items_at_once(&root, file)), ["bank/transfer"], "{file}");
         std::fs::remove_file(root.join(file)).unwrap();
         assert!(items_at_once(&root, file).is_empty(), "{file}");
     }
@@ -699,11 +737,11 @@ fn a_snapshot_that_is_not_whole_is_not_believed() {
     let folder = std::fs::read_dir(root.join(".git/probata/cache/snapshots")).unwrap().next().unwrap().unwrap().path();
     let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
     let whole = std::fs::read_to_string(&file).unwrap();
-    // It reads as well as before, and would leave out the review of the payments.
+    // It reads as well as before, and is not what was written.
     let forgetful = whole.replacen(r#""depends":["bank"]"#, r#""depends":[]"#, 1);
     assert_ne!(forgetful, whole);
     edit(&root, "src/bank.rs", "{}", "{ agree() }");
-    let left = stale(&["test bank/transfer", "composition pay/charge"]);
+    let left = stale(&["test bank/transfer"]);
     for damaged in [forgetful, whole[..whole.len() / 2].to_string(), String::new()] {
         std::fs::write(&file, damaged).unwrap();
         assert!(from_the_last(&root).is_none());

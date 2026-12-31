@@ -8,7 +8,7 @@
 //!   checks and writes a pass per check at its fingerprint. Nobody types "pass".
 //! - Whether passing checks really check a unit is an **adequate** review, made on demand for one
 //!   unit with `probata judge --kind adequate`: it prints its verdict and records nothing.
-//! - A parent rule is proven by its children only if they cover it: a **composition** judgement.
+//! - A parent rule is proven by its children, and by its own tests when it promises something itself.
 //!
 //! `probata validate` lists every item that is not valid; a validator (an agent that did not write
 //! the work, per the validation skill) runs `validate` and records judgements with `probata judge`.
@@ -389,7 +389,7 @@ pub struct FileRun {
 #[derive(Default)]
 pub struct JudgeArgs {
     pub reference: String,
-    /// adequate, composition or judgment.
+    /// adequate or judgment.
     pub kind: String,
     pub verdict: String,
     pub reasoning: String,
@@ -443,10 +443,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
         return Err("a judgement says what was read and why it holds or not: --reasoning \"…\"".into());
     }
     if a.kind != "judgment" && a.nearest_wrong.as_deref().is_none_or(|w| w.trim().is_empty()) {
-        return Err(match a.kind.as_str() {
-            "composition" => "describe a possible gap with --nearest-wrong".into(),
-            _ => "name the nearest wrong behaviour with --nearest-wrong".into(),
-        });
+        return Err("name the nearest wrong behaviour with --nearest-wrong".into());
     }
     if a.on.is_some() && a.kind != "judgment" {
         return Err("--on names the rule a convention is judged on: it goes with --method".into());
@@ -454,7 +451,6 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
     let comp = reference.split_once('/').unwrap().0;
     let mut evidence = vec![];
     let mut inputs = vec![];
-    let mut carried = None;
     let (path, fingerprint, read): (Option<PathBuf>, String, Vec<String>) = match a.kind.as_str() {
         "judgment" => {
             let method = a.method.as_deref().ok_or("name the judgment method with --method")?;
@@ -473,17 +469,10 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
             inputs = j.inputs.to_vec();
             (Some(j.path), j.fingerprint, j.read)
         }
-        "composition" => {
-            let parent = rule.filter(|r| r.has_children).ok_or("composition requires a parent rule")?;
-            let review = crate::reviews::composition(cx, &cx.model.components[comp], parent)?;
-            inputs = review.inputs;
-            carried = review.carried;
-            (Some(review.path), review.fingerprint, review.read)
-        }
         "adequate" => {
             let evaluation = match (rule, event) {
                 (Some(r), _) if r.methods().is_some() => crate::methods::evaluate(cx, &cx.model.components[comp], r)?,
-                (Some(_), _) => return Err(format!("`{reference}` lists no methods: its children prove it, judge its --kind composition")),
+                (Some(_), _) => return Err(format!("`{reference}` lists no methods: its children prove it, judge one of them")),
                 (None, Some((c, m, e))) => crate::methods::evaluate_event(cx, c, m, e)?,
                 (None, None) => unreachable!(),
             };
@@ -493,13 +482,11 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
             let review = evaluation.review.ok_or("every test must pass before an adequate review")?;
             (None, review.0, review.1)
         }
-        k => return Err(format!("`{k}` is not a kind of judgement: adequate, composition, or judgment with --method")),
+        k => return Err(format!("`{k}` is not a kind of judgement: adequate, or judgment with --method")),
     };
     let judged = Judged { reference: reference.into(), kind: a.kind.clone(), verdict: a.verdict.clone(), fingerprint: fingerprint.clone(), read: read.clone(), on: a.on.clone(), recorded: path.as_deref().map(ledger::shown), address: path.clone() };
     let Some(path) = path else { return Ok(judged) };
-    let sources=crate::reviews::sources(cx,reference,&a.kind)?;
     let mut entry = ledger::read_judged(&path)?;
-    entry.entries.retain(|j| Some(&j.fingerprint) != carried.as_ref());
     ledger::add_judgement(&mut entry, Judgement { fingerprint: fingerprint.clone(), verdict: a.verdict.clone(), evidence, inputs: vec![], model: a.model.clone() });
     ledger::write_entry(&path, &entry)?;
     ledger::remember(cx.ledger()?, &path, &fingerprint, &inputs)?;
@@ -511,7 +498,7 @@ pub fn judge(cx: &Context, a: &JudgeArgs) -> Result<Judged, String> {
     }
     let record = serde_json::json!({
         "kind": a.kind, "rule": reference, "method": a.method, "by": a.by, "on": a.on, "model": a.model, "fingerprint": fingerprint, "verdict": a.verdict,
-        "sources": sources, "reasoning": a.reasoning, "nearest_wrong": a.nearest_wrong, "read": read,
+        "reasoning": a.reasoning, "nearest_wrong": a.nearest_wrong, "read": read,
         "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
     });
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(runs.join("judgements.jsonl")).map_err(|e| e.to_string())?;
@@ -560,7 +547,7 @@ pub struct RuleStatus {
     #[serde(rename = "ref")]
     pub reference: String,
     pub state: State,
-    /// What verifies it: its methods, and for a parent its children and composition.
+    /// What verifies it: its methods, and for a parent its children.
     pub by: Vec<String>,
     pub why: Option<String>,
     /// For a convention: each check of an automated method on a rule it applies to, with its state.
@@ -609,9 +596,39 @@ pub fn status_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<Rul
             None => out.push(RuleStatus { reference, state: State::Passed, by: vec![], why: None, checks: vec![] }),
         }
     }
-    crate::reviews::aggregate(cx,&mut out)?;
+    add_children(cx, &mut out);
     if nested {out.retain(|row| keep(&row.reference));}
     Ok(out)
+}
+
+/// Gives each parent rule the worst state of its own checks and its children.
+fn add_children(cx: &Context, rows: &mut [RuleStatus]) {
+    let index: BTreeMap<_, _> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (x.reference.clone(), i))
+        .collect();
+    for c in cx.model.components.values() {
+        for r in c.rules.iter().rev().filter(|x| x.has_children) {
+            let id = format!("{}/{}", c.id, r.id);
+            let Some(&i) = index.get(&id) else { continue };
+            for x in c.rules.iter().filter(|x| x.parent.as_ref() == Some(&id)) {
+                let child = format!("{}/{}", c.id, x.id);
+                let Some(&j) = index.get(&child) else {
+                    continue;
+                };
+                rows[i].by.push(child.clone());
+                if rows[j].state < rows[i].state {
+                    rows[i].state = rows[j].state;
+                    rows[i].why = Some(format!(
+                        "{}: {}",
+                        child,
+                        rows[j].why.as_deref().unwrap_or("pending")
+                    ));
+                }
+            }
+        }
+    }
 }
 
 /// A state as `status` prints it.
@@ -666,7 +683,7 @@ pub fn print_status(rows: &[RuleStatus]) {
 pub struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
-    /// untested, unrun, test, manual, judgment or composition.
+    /// untested, unrun, test, manual or judgment.
     pub kind: &'static str,
     /// A unit: `component/rule` or `component/Machine/event`.
     pub subject: String,
@@ -689,7 +706,7 @@ pub struct Item {
 /// - `unrun`: a cited method with no runner installed.
 /// - `test`: a check with no pass at its current fingerprint: `probata validate`.
 /// - `manual`: a reminder for a person; it never blocks.
-/// - `judgment`, `composition`: a judgement to make: `probata judge`.
+/// - `judgment`: a judgement to make: `probata judge`.
 pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
     validate_where(cx, |_| true)
 }
@@ -698,17 +715,7 @@ pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
 pub(crate) fn validate_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<Item>, String> {
     let units: Vec<_> = units(cx.model).into_iter().filter(|(c, _)| keep(&c.id)).collect();
     let listed = crate::parallel::map(&units, |(c, reference)| -> Result<Vec<Item>, String> {
-        let mut out = vec![];
-        if let Some(parent) = find_rule(cx.model, reference).filter(|r| r.has_children) {
-            let review = crate::reviews::composition(cx,c,parent)?;
-            if review.state != "met" {
-                out.push(Item { method: None, kind: "composition", subject: reference.clone(), state: review.state, read: review.read, changed: review.changed, on: None });
-            }
-        }
-        if let Some(e) = evaluation(cx, c, reference)? {
-            out.extend(e.items);
-        }
-        Ok(out)
+        Ok(evaluation(cx, c, reference)?.map(|e| e.items).unwrap_or_default())
     });
     Ok(listed.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
 }
@@ -726,7 +733,7 @@ fn listed_inputs<S: serde::Serializer>(inputs: &Arc<Vec<ledger::Input>>, seriali
 pub struct Check {
     /// A unit: `component/rule` or `component/Machine/event`.
     pub subject: String,
-    /// The method that proves the unit; none for the composition of a parent rule.
+    /// The method that proves the unit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
     /// A kind of [`Item`].
@@ -766,28 +773,7 @@ pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
     let remote = cx.ledger()?.remote()?;
     let units = units(cx.model);
     let listed = crate::parallel::map(&units, |(c, subject)| -> Result<Vec<Check>, String> {
-        let mut out = vec![];
-        if let Some(parent) = find_rule(cx.model, subject).filter(|r| r.has_children) {
-            let review = crate::reviews::composition(cx, c, parent)?;
-            out.push(Check {
-                subject: subject.clone(),
-                method: None,
-                kind: "composition",
-                state: if review.state == "met" { "valid" } else { review.state },
-                shared: remote.as_ref().map(|files| ledger::holds(files, &review.path, &review.fingerprint)),
-                fingerprint: Some(review.fingerprint),
-                inputs: Arc::new(review.inputs),
-                by: None,
-                evidence: vec![],
-                read: review.read,
-                changed: review.changed,
-                on: None,
-            });
-        }
-        if let Some(e) = evaluation(cx, c, subject)? {
-            out.extend(e.listed(remote.as_ref()));
-        }
-        Ok(out)
+        Ok(evaluation(cx, c, subject)?.map(|e| e.listed(remote.as_ref())).unwrap_or_default())
     });
     Ok(listed.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
 }
@@ -903,27 +889,24 @@ pub mod tests {
         let cx = context(&ws.model, &root).unwrap();
         let args = |reference: &str, kind: &str| JudgeArgs { reference: reference.into(), kind: kind.into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None, model: None };
         assert!(judge(&cx, &args("shop/nothing", "adequate")).unwrap_err().contains("is not a rule or an event"));
-        assert!(judge(&cx, &args("shop/hold", "judged")).unwrap_err().contains("adequate, composition, or judgment"));
+        assert!(judge(&cx, &args("shop/hold", "judged")).unwrap_err().contains("adequate, or judgment"));
         assert!(judge(&cx, &args("shop/Order/pay", "adequate")).unwrap_err().contains("every test must pass"));
-        assert!(judge(&cx, &args("shop/hold", "composition")).unwrap_err().contains("requires a parent rule"));
+        assert!(judge(&cx, &args("shop/hold", "composition")).unwrap_err().contains("is not a kind of judgement"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: ledger/every-program-that-links-probata-reads-the-same-ledger
     #[test]
-    fn an_incomplete_verdict_in_a_judged_file_stops_the_command_that_reads_it() {
-        let spec = "Feature: X\n\n  Rule: Parent\n\n    @unit\n    Scenario: Child\n      When a\n      Then b\n";
-        let root = repo("incomplete-judged", &[("specs/probata.toml", "[runner.unit]\n"), ("specs/x.feature", spec)]);
+    fn an_incomplete_verdict_in_a_judged_file_is_never_met_and_stops_judge() {
+        let spec = "Feature: X\n\n  @agent\n  Scenario: Wording\n    Criteria: it is clear\n    When a\n    Then b\n";
+        let code = concat!("// ", "implements: x/wording\n");
+        let root = repo("incomplete-judged", &[("specs/probata.toml", ""), ("specs/x.feature", spec), ("src/x.rs", code)]);
+        crate::ledger::store::open(&root).unwrap().write("x/methods/wording/agent.json", r#"{"format":1,"entries":[{"fingerprint":"f","verdict":"incomplete","evidence":[]}]}"#).unwrap();
         let ws = crate::load(&[root.join("specs")], &root);
         let cx = context(&ws.model, &root).unwrap();
-        let parent = find_rule(&ws.model, "x/parent").unwrap();
-        let path = crate::reviews::composition(&cx, &ws.model.components["x"], parent).unwrap().path;
-        crate::ledger::store::open(&root).unwrap().write("x/composition/parent.json", r#"{"format":1,"entries":[{"fingerprint":"f","verdict":"incomplete","evidence":[]}]}"#).unwrap();
-        assert_eq!(path, ledger::address(&root, "x/composition/parent.json"));
-        let refused = "`incomplete` is a verdict of a method check only";
-        assert!(crate::reviews::composition(&cx, &ws.model.components["x"], parent).err().unwrap().ends_with(refused));
-        let args = JudgeArgs { reference: "x/parent".into(), kind: "composition".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: Some("w".into()), method: None, by: None, on: None, model: None };
-        assert!(judge(&cx, &args).unwrap_err().ends_with(refused));
+        let args = JudgeArgs { reference: "x/wording".into(), kind: "judgment".into(), verdict: "met".into(), reasoning: "r".into(), nearest_wrong: None, method: Some("agent".into()), by: Some("agent".into()), on: None, model: None };
+        assert!(judge(&cx, &args).unwrap_err().ends_with("`incomplete` is a verdict of a method check only"));
+        assert!(validate(&cx).unwrap().iter().any(|i| i.subject == "x/wording"), "it is never taken for a pass");
         let _ = std::fs::remove_dir_all(&root);
     }
 

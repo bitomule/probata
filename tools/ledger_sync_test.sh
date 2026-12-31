@@ -32,6 +32,7 @@ ENV = dict(os.environ, HOME=str(work), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME=
 ENV.pop("PROBATA_OFFLINE", None)
 ENV.pop("PROBATA_NO_SHARE", None)
 REF = "refs/probata/ledger"
+RECEIPT = "shop/receipt/reads-well"
 
 SHOP = '''Feature: Shop
 
@@ -46,6 +47,15 @@ SHOP = '''Feature: Shop
     Scenario: Shipping
       When a basket ships
       Then shipping costs 5
+
+  Rule: Receipt
+
+    @capture
+    Scenario: Reads well
+      Criteria: the total is easy to find
+      Evidence: shots/receipt.txt
+      When an order is paid
+      Then its receipt says the total
 '''
 PROJECT = '''[runner.unit]
 path = "runner"
@@ -66,6 +76,7 @@ print(json.dumps(reply))
 FILES = {
     "specs/shop.feature": SHOP, "specs/probata.toml": PROJECT, "runner": RUNNER,
     "src/total.rs": "// " + "implements: shop\npub fn total() -> u32 { 3 }\n",
+    "shots/receipt.txt": "Total: 3\n",
     "tests/shop_test.rs": "// spe" + "c: shop/checkout/total\n// spe" + "c: shop/checkout/shipping\n",
 }
 
@@ -110,7 +121,7 @@ def pending(cwd):
 
 
 def judge(cwd, verdict, env=None):
-    return cli(cwd, 0, "judge", "shop/checkout", verdict, "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w", env=env)
+    return cli(cwd, 0, "judge", RECEIPT, verdict, "--method", "capture", "--by", "agent", "--reasoning", "r", env=env)
 
 
 remote = work / "remote.git"
@@ -148,12 +159,12 @@ if git(remote, "for-each-ref", "refs/heads/") != git(remote, "for-each-ref", "re
 cli(b, 1, "validate")
 if len(runs()) != 2:
     fail(f"B ran checks A had passed: {runs()}")
-if pending(b) != [("composition", "shop/checkout", "missing")]:
+if pending(b) != [("judgment", RECEIPT, "missing")]:
     fail(f"B does not see A's passes: {pending(b)}")
 if f"+{REF}:refs/probata/remotes/origin/ledger" not in git(b, "config", "--get-all", "remote.origin.fetch"):
     fail("the fetch refspec was not added")
 
-# Each judges the same parent at the same fingerprint, offline: one met, one unmet.
+# Each judges the same rule at the same fingerprint, offline: one met, one unmet.
 offline = dict(ENV, PROBATA_OFFLINE="1")
 judge(a, "met", env=offline)
 judge(b, "unmet", env=offline)
@@ -204,12 +215,12 @@ if len(git(a, "rev-list", "--parents", "-n", "1", local_a).split()) != 3:
 git(b, "fetch", "-q")
 for clone in (a, b):
     ref = REF if clone == a else "refs/probata/remotes/origin/ledger"
-    verdicts = [e["verdict"] for e in entry(clone, ref, "shop/composition/checkout.json")]
+    verdicts = [e["verdict"] for e in entry(clone, ref, "shop/methods/receipt/reads-well/capture.json")]
     if verdicts != ["unmet"]:
         fail(f"unmet did not win in {clone.name}: {verdicts}")
 if len(states(a, REF, "shop")) != 1:
     fail(f"the pass of the component was lost: {states(a, REF, 'shop')}")
-if ("composition", "shop/checkout", "unmet") not in pending(b):
+if ("judgment", RECEIPT, "unmet") not in pending(b):
     fail(f"B does not read the joined objection: {pending(b)}")
 
 # A branch: its checks pass and its diff holds the code only.
@@ -232,7 +243,7 @@ git(b, "checkout", "-q", "feature")
 (work / "remote.git").rename(work / "away.git")
 listed = pending(b)
 (work / "away.git").rename(work / "remote.git")
-if listed != [("composition", "shop/checkout", "unmet")]:
+if listed != [("judgment", RECEIPT, "unmet")]:
     fail(f"B does not see the branch's passes after git fetch: {listed}")
 git(b, "checkout", "-q", "main")
 
@@ -250,7 +261,7 @@ git(a, "clean", "-q", "-fdx")
 cli(a, 1, "validate")
 if len(runs()) != ran:
     fail(f"checks ran again after squash, rebase and clean: {runs()[ran:]}")
-if pending(a) != [("composition", "shop/checkout", "unmet")]:
+if pending(a) != [("judgment", RECEIPT, "unmet")]:
     fail(f"results were lost: {pending(a)}")
 
 # Without the remote a write warns and keeps the result; the next write shares it.
@@ -259,7 +270,7 @@ gone = judge(a, "met")
 (work / "away.git").rename(work / "remote.git")
 if "could not share the ledger with origin" not in gone.stderr:
     fail(f"no warning without the remote: {gone.stderr}")
-cli(a, 0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w")
+judge(a, "met")
 if git(a, "rev-parse", REF) != git(remote, "rev-parse", REF):
     fail("the kept result was not shared by the next write")
 
@@ -299,7 +310,7 @@ if pending(ci) != []:
 status = cli(ci, 0, "status", env=no_share)
 if "not shared with origin yet" in status.stderr or "never pushed to origin" not in status.stderr:
     fail(f"status of a read-only clone counts its files as waiting to be shared: {status.stderr}")
-cli(ci, 0, "judge", "shop/checkout", "met", "--kind", "composition", "--reasoning", "r", "--nearest-wrong", "w", "--no-share")
+judge(ci, "met", env=no_share)
 if pushes.exists():
     fail(f"the read-only clone tried to push: {pushes.read_text()}")
 if git(remote, "rev-parse", REF) != shared:

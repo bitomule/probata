@@ -9,9 +9,6 @@ use crate::ledger::local::Record;
 pub(crate) struct ComponentState {
     /// Where the results of its tests are recorded.
     pub fp: String,
-    /// The same without the contracts of the components it depends on and the global files: what the review of a parent
-    /// rule in a component that depends on this one rests on.
-    pub own: String,
     pub inputs: Arc<Vec<ledger::Input>>,
     pub files: Arc<BTreeSet<String>>,
     /// Why its tests cannot run.
@@ -117,7 +114,7 @@ impl ComponentState {
                 hash(&mut inputs, &mut problem, Some(method), "contract", &path);
             }
         }
-        ComponentState { fp: inputs.state(true), own: inputs.state(false), inputs: Arc::new(inputs.list()), files: Arc::new(files), problem, checks }
+        ComponentState { fp: inputs.state(), inputs: Arc::new(inputs.list()), files: Arc::new(files), problem, checks }
     }
 
     /// Whether an earlier version recorded a pass of every test as it is now.

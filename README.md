@@ -23,14 +23,14 @@ for a judgment instead of a test. The rule stays readable before any code exists
 Read the [design principles](docs/principles.md), [boundaries](docs/boundaries.md)
 and [reconstruction procedure](docs/contracts/rebuild.md).
 
-## Try 0.12.1 in a project
+## Try 0.13.0 in a project
 
-Download the [release](https://github.com/bitomule/probata/releases/tag/v0.12.1)
+Download the [release](https://github.com/bitomule/probata/releases/tag/v0.13.0)
 for Apple Silicon, or build from source with `cargo build --release --locked`:
 
 ```sh
-curl -fLO https://github.com/bitomule/probata/releases/download/v0.12.1/probata-darwin-arm64
-curl -fLO https://github.com/bitomule/probata/releases/download/v0.12.1/probata-darwin-arm64.sha256
+curl -fLO https://github.com/bitomule/probata/releases/download/v0.13.0/probata-darwin-arm64
+curl -fLO https://github.com/bitomule/probata/releases/download/v0.13.0/probata-darwin-arm64.sha256
 shasum -a 256 -c probata-darwin-arm64.sha256 && install -m 755 probata-darwin-arm64 ~/.local/bin/probata
 ```
 
@@ -89,10 +89,6 @@ manual   advice  checkout/buyer-completes-purchase [manual]
                  the transaction closes and the held payment reaches the seller within one day
 unrun    missing checkout/refund-window [bazel]
                  tests/refund_test.rs:3
-composition missing checkout/shipping-price
-                 checkout/shipping-price examples/shop/specs/checkout.feature:16
-                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.feature:24
-                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.feature:20
 untested missing checkout/shipping-price [bazel]
                  examples/shop/specs/checkout.feature:16
 unrun    missing checkout/shipping-price/heavy-parcels [bazel]
@@ -147,8 +143,8 @@ cites them.
 There is no list of tests in the spec: `tests/shipping_test.rs` cites `checkout/shipping-price/heavy-parcels`,
 and the tag of the rule says what runs it. With the extension
 installed, `validate` runs the tests, writes a pass for each check that passes, and `judge` and
-`status` take it from there: a unit passes once its checks pass, a parent rule also gets a recorded
-`composition` judgement, and a validator can ask on demand whether a passing test really checks its
+`status` take it from there: a unit passes once its checks pass, a parent rule once its
+children pass too, and a validator can ask on demand whether a passing test really checks its
 rule (`probata judge --kind adequate`, which records nothing). The [guide](docs/guide.md) walks
 through a whole round on this example, with the real output of each command.
 
@@ -198,7 +194,7 @@ the usual diagnostics and what never to do to get a pass.
 | **The specs** | Gherkin `.feature` files: scenarios are rules (`When`, `Then`, nested `Rule:` children, a tag where tests are not what proves them), with `probata.toml` for the settings of runners and judgments, a `<name>.toml` per component for state machines whose events are checks, terms, boundaries, `depends` and `exempt`, and `adr/<id>.md` decisions that rules rest on (`Rests on:`, `@decision:`). A convention, a rule that `Applies to:` a decision, is written once and checked on every rule that rests on it, with the files the marks give and no path in the spec. `[[references]]` in prose. Every construct earns its place: a test cites it, a check analyses it or a reviewer reads it; terms nothing uses are warnings. |
 | **`check`** | Errors and warnings with stable codes and positions, across files and components. |
 | **`coverage`** | Links from `spec:` marks in any comment and `implements:` links in production code, which also say which component a file belongs to; the deletion test over the files that count; `exempt` for files that cannot carry a comment. |
-| **`validate` / `judge` / `status`** | One round of validation over rules and machine events: `validate` runs the pending checks through the installed extensions (Bazel, a contract, a mav flow, any executable that speaks the method protocol), writes the state of each component whose tests all pass, and lists what is still not valid (tests nobody wrote, checks that failed, parents to judge against their children); `judge` records that a parent and its children say what it promises (`composition`), or, on demand and without recording anything, says whether a unit's tests really check it (`adequate`). A ledger of fingerprints, a line per component and a file per judgement, so a change re-opens only what rests on it; in a git project it lives in the ref `refs/probata/ledger`, outside every branch, and each write fetches, joins and pushes it, so it never shows in a pull request; a CI with read-only access runs `PROBATA_NO_SHARE=1 probata validate`, which reads it and pushes nothing. Passed ✓, failed ✗, stale ⟳, not verified ·, manual reminder !. |
+| **`validate` / `judge` / `status`** | One round of validation over rules and machine events: `validate` runs the pending checks through the installed extensions (Bazel, a contract, a mav flow, any executable that speaks the method protocol), writes the state of each component whose tests all pass, and lists what is still not valid (tests nobody wrote, checks that failed, judgments to make); `judge` records the judgment of an agent or a person, or, on demand and without recording anything, says whether a unit's tests really check it (`adequate`). A ledger of fingerprints, a line per component and a file per judgement, so a change re-opens only what rests on it; in a git project it lives in the ref `refs/probata/ledger`, outside every branch, and each write fetches, joins and pushes it, so it never shows in a pull request; a CI with read-only access runs `PROBATA_NO_SHARE=1 probata validate`, which reads it and pushes nothing. Passed ✓, failed ✗, stale ⟳, not verified ·, manual reminder !. |
 | **What proves a rule** | The installed extension runs the tests of every rule, with settings in `[runner.bazel]` when it needs any; a project's own executable is a `[runner.e2e]` with `path = "tools/e2e.sh"`; `@agent`, `@person`, `@capture` and `@video` are judgments and `@manual` a reminder: see `extensions/` and the [method protocol](docs/method-protocol.md). |
 | **`migrate`** | Writes a project of the form before 0.11 (declared methods, `[unit]` in the marks) in this one, all at once, and keeps what had passed. |
 | **`view`** | The model's views as JSON (`probata.views/0`); a demo web renderer in `renderers/web/`. |

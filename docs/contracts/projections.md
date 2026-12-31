@@ -114,7 +114,7 @@ rule and runner (`method`), sort by their names and collect the one-based lines 
 that pair. The runner is its project-relative executable path or null.
 States are `valid`, `missing`, `stale`, `unmet` or `incomplete`. A missing
 runner gives `missing`. These states describe execution alone. The rule's
-own state also depends on its judgments and, for a parent, its composition.
+own state also depends on its judgments and, for a parent, its children.
 
 ```json
 {
@@ -133,8 +133,7 @@ check's actual hashed inputs, even when an input lies outside all
 owners. Report each match as a `run` with subject `component/rule[runner]`
 and the matching files under `because`. Adequacy is reviewed on demand and
 never recorded, so nothing about it reopens. A change to a rule's meaning in
-`--against` lists the linked files with configured runners once each, and the
-composition of its parent, or its own when it has children, under `judgements`.
+`--against` lists the linked files with configured runners once each.
 Manual reminders introduce no automated run.
 
 Changes to runner settings alone reopen the tests that runner

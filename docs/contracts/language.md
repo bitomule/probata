@@ -128,8 +128,7 @@ slug of its own title (or its `@id:`), and it records its parent. A feature tagg
 whose scenarios are its children and whose `Rule`s are parents one level below it. Two rules with one
 id are P070, across files; children with one title under different parents have different ids. A
 parent's `Background` is its `given` (a `Background` elsewhere is G004, and one with `When` or
-`Then` steps is G008). A parent with no contract of its own only groups its children; a composition
-review covers it and its direct children. Code is tied to a rule only by an
+`Then` steps is G008). A parent with no contract of its own only groups its children, and they prove it. Code is tied to a rule only by an
 `implements: <component>[/<rule>]` comment in the file. The comment binds the whole file, except in a
 Markdown file under a heading, where it binds that section only (headings are the one structure read; no
 programming language is).

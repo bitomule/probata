@@ -12,13 +12,11 @@ pub(crate) struct Kept {
     tests: BTreeMap<Place, (BTreeSet<(String, u32)>, Vec<String>)>,
     /// The judgments of a unit, by kind.
     judgments: BTreeMap<(Place, String), Judgement>,
-    /// The review of each parent rule.
-    reviews: BTreeMap<String, Judgement>,
 }
 
 impl Kept {
     pub fn len(&self) -> usize {
-        self.tests.len() + self.judgments.len() + self.reviews.len()
+        self.tests.len() + self.judgments.len()
     }
 }
 
@@ -51,18 +49,7 @@ pub(crate) fn collect(cx: &Context) -> Result<Kept, String> {
             }
         }
     }
-    for (c, r) in parents(cx) {
-        let review = crate::reviews::composition(cx, c, r)?;
-        let at = review.carried.as_ref().unwrap_or(&review.fingerprint);
-        if let Some(judged) = ledger::read_judged_in(cx.ledger()?, &review.path)?.entries.into_iter().find(|j| j.fingerprint == *at) {
-            kept.reviews.insert(format!("{}/{}", c.id, r.id), judged);
-        }
-    }
     Ok(kept)
-}
-
-fn parents<'a>(cx: &Context<'a>) -> impl Iterator<Item = (&'a Component, &'a Rule)> {
-    cx.model.components.values().flat_map(|c| c.rules.iter().filter(|r| r.has_children).map(move |r| (c, r)))
 }
 
 fn put(cx: &Context, path: &Path, fingerprint: &str, inputs: &[ledger::Input], judged: Judgement) -> Result<(), String> {
@@ -90,12 +77,6 @@ pub(crate) fn restore(cx: &Context, mut kept: Kept) -> Result<usize, String> {
             if let Some(judged) = kept.judgments.remove(&((unit.clone(), j.on.clone()), j.method.clone())) {
                 put(cx, &j.path, &j.fingerprint, &j.inputs, judged)?;
             }
-        }
-    }
-    for (c, r) in parents(cx) {
-        if let Some(judged) = kept.reviews.remove(&format!("{}/{}", c.id, r.id)) {
-            let review = crate::reviews::composition(cx, c, r)?;
-            put(cx, &review.path, &review.fingerprint, &review.inputs, judged)?;
         }
     }
     settle(cx, None)?;

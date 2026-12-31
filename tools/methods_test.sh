@@ -53,8 +53,7 @@ def run(code, *args):
 def items():
     result = json.loads(run(1, "validate", "--list", "--json"))
     assert result["status"] == "pending"
-    assert len([i for i in result["items"] if i["kind"]=="composition"])==1
-    return {(i["subject"], i["method"]): i for i in result["items"] if i["kind"]!="composition"}
+    return {(i["subject"], i["method"]): i for i in result["items"]}
 
 Path("demo.feature").write_text("not gherkin\n")
 run(0, "check")

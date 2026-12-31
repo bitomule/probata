@@ -41,7 +41,7 @@ Feature: Reviewers can explore behavior and see what changed
 
     Scenario: Compare runner configuration
       When A runner setting changes without editing any rule
-      Then List affected tests under reopens, for a test selection change and for a timeout change alone, and the composition reviews of the components that depend on theirs.
+      Then List affected tests under reopens, for a test selection change and for a timeout change alone.
 
     Scenario: Explain specs and scenarios in prose
       When A feature, a rule or a scenario has description lines that are not `Key: value`

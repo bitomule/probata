@@ -255,8 +255,8 @@ global = ["MODULE.bazel", ".bazelversion", "**/*.bzl"]
 `global` lists the files every test of the project rests on whatever component it is in, such as the
 version of the compiler or the build rules, as paths or globs relative to the root (`G011` otherwise).
 A change to one of them, a file added or removed that a pattern matches, or a change to the list reopens
-every check a runner runs, and `validate --why` says `global` and the file. Judgments and
-composition reviews do not reopen: they rest on what they cite. A pattern that matches no file that
+every check a runner runs, and `validate --why` says `global` and the file. Judgments
+do not reopen: they rest on what they cite. A pattern that matches no file that
 counts stops `validate` (exit 2) and names it.
 
 Keep the list short, since each change to it runs everything again. What the tests of one runner rest on
@@ -454,9 +454,8 @@ Scenario Outline: Heavy parcels
   ancestor's first (`background` in views and the graph), and are part of what each child means:
   changing them reopens the children.
 - **A parent that only groups.** A rule with child rules and no property but `given` is a heading:
-  it needs no `when` or `then`, and its children prove it. Any parent also gets a
-  composition judgement of its own contract and the contracts of its direct children (§10,
-  `judge`).
+  it needs no `when` or `then`, and its children prove it. Nothing asks whether the children of a
+  parent cover it: a parent that promises something of its own proves it with a test of its own.
 
 ### Conventions
 
@@ -608,7 +607,7 @@ probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <component/rule> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
 probata validate [specs…] [--root dir] [--json] [--why] [--list [--targets expression [--runner name]] | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
-probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [--offline | --no-share] [specs…]
+probata judge <component/unit> <met|unmet> --kind adequate --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [specs…]
 probata judge <component/rule> <met|unmet> --method NAME --by agent|person [--on <component/rule>] --reasoning TEXT [--model NAME] [--json] [--root dir] [--offline | --no-share] [specs…]
 probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [--offline | --no-share] [specs…]
 probata migrate [specs…] [--root dir] [--dry-run] [--offline | --no-share]
@@ -778,7 +777,7 @@ With `--json` it prints `{ "status", "ran", "items" }`: `ran` holds each check r
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
 (`component/Machine/event`). Its tests are one **check** of it and each judgment another, named
-after what proves it: `component/rule[bazel]`, `component/rule[agent]`. There are seven kinds of item:
+after what proves it: `component/rule[bazel]`, `component/rule[agent]`. There are five kinds of item:
 
 | Kind | Subject | Valid when | What to read |
 |---|---|---|---|
@@ -787,7 +786,6 @@ after what proves it: `component/rule[bazel]`, `component/rule[agent]`. There ar
 | `test` | A check that a test cites and a runner runs. | The ledger holds the current state of its component, or this clone recorded a pass of the check at it. | The test locations. |
 | `manual` | A rule tagged `@manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
 | `judgment` | A judgment of a rule (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; the documents or sections that cite the rule; for an agent or a person, the code it reads, or that there is no code to read; or a file it reads that cannot be read. |
-| `composition` | A parent rule: one with child rules. | Its latest composition judgement at the current fingerprint is `met`. | The parent and each direct child (`file:line`). |
 
 Each item is in one state: `missing` (nothing recorded yet), `stale` (recorded, but not at the
 current fingerprint), `unmet` (judged or run `unmet` at the current fingerprint), `incomplete`
@@ -802,10 +800,6 @@ manual   advice  checkout/buyer-completes-purchase [manual]
                  the transaction closes and the held payment reaches the seller within one day
 untested missing checkout/refund-window [bazel]
                  examples/shop/specs/checkout.feature:10
-composition missing checkout/shipping-price
-                 checkout/shipping-price examples/shop/specs/checkout.feature:16
-                 checkout/shipping-price/free-over-50 examples/shop/specs/checkout.feature:24
-                 checkout/shipping-price/heavy-parcels examples/shop/specs/checkout.feature:20
 untested missing checkout/shipping-price [bazel]
                  examples/shop/specs/checkout.feature:16
 unrun    missing checkout/shipping-price/heavy-parcels [bazel]
@@ -820,12 +814,11 @@ untested missing checkout/Order/deliver [bazel]
                  examples/shop/specs/checkout.toml:9
 untested missing checkout/Order/cancel [bazel]
                  examples/shop/specs/checkout.toml:10
-1 parent rules to review against their children
 
 pending: 6 untested (its author writes the test), 2 linked without a runner, 0 checks to run (probata validate), 0 judgments to make (probata judge --method)
 ```
 
-A parent is offered as `composition` always: the author writes the missing tests first.
+A parent with nothing of its own to prove is never an item: its children are.
 Adequacy is never an item: it is reviewed on demand with `judge --kind adequate`. A `validate`
 that runs (without `--list`) removes the `adequate/` folders an earlier version recorded in the
 ledger and names each one on stderr. When nothing is pending:
@@ -835,8 +828,7 @@ clean: no automated checks or judgements pending
 ```
 
 With `--json`, prints `{ "status": "clean" | "pending", "items": [{ "kind", "subject", "state",
-"read": [..], "method", "changed": [..], "on" }] }` on one line; `method` is absent for
-`composition`. Only `manual` items never make the status `pending`.
+"read": [..], "method", "changed": [..], "on" }] }` on one line. Only `manual` items never make the status `pending`.
 
 A check of a convention (§5, *Conventions*) is an item of its convention, `subject`, with `on`, the
 rule it is checked on, which the text prints after the method:
@@ -941,7 +933,7 @@ It fetches the ledger, never the branch: run `git fetch` first. The guide says
 ### `judge`
 
 ```text
-probata judge <component/unit> <met|unmet> --kind adequate|composition --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [specs…]
+probata judge <component/unit> <met|unmet> --kind adequate --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [specs…]
 probata judge <component/rule> <met|unmet> --method NAME --by agent|person [--on <component/rule>] --reasoning TEXT [--model NAME] [--json] [--root dir] [specs…]
 ```
 
@@ -956,9 +948,6 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
   read (`--json`: `{"ref", "kind", "verdict", "fingerprint", "read", "recorded": null}`), exits `1`
   when the verdict is `unmet`, and writes nothing: no ledger entry and no local record. No other
   command lists or waits for it.
-- `--kind composition` judges that a parent rule and its direct children together say what the
-  parent promises. It rests on the contract of the parent and of each direct child. `--nearest-wrong`
-  names a possible gap between them.
 - `--model NAME` stores the model that judged in the ledger entry. It is not part of the fingerprint: judging again with another model reopens nothing.
 - `--method NAME --by agent|person` records the judgment the rule asks for (§4, *Judgments*): NAME is `agent`,
   `person`, `capture` or `video`. `--by` must be its judge. It rests on the rule's meaning (with its
@@ -980,21 +969,20 @@ arguments after the verdict are spec paths (default `specs/` if present, otherwi
   rule (`test`) and its code (`code`): the lines `validate` lists for the item. A change to them
   reopens that judgment only. `--json` then also gives `on`, and the text says `on <rule>`.
 - `--reasoning` says what was read and why it holds or not. It is required, and so is
-  `--nearest-wrong` for `adequate` and `composition`.
+  `--nearest-wrong` for `adequate`.
 
-For a composition or a judgment, the fingerprint and verdict go to the ledger (§14). The reasoning, the nearest wrong behaviour, the
-sources read and the time go, as one JSON line, to `<root>/.probata/runs/judgements.jsonl`, which
+For a judgment, the fingerprint and verdict go to the ledger (§14). The reasoning, what was
+read and the time go, as one JSON line, to `<root>/.probata/runs/judgements.jsonl`, which
 is never committed. Probata does not check who judged: the validation skill
 (`skills/probata-validation/SKILL.md`) asks for someone who did not write the work.
 
 A judgement is refused when:
 
 - the reference is neither a rule nor an event, the verdict is neither `met` nor `unmet`, the kind
-  is neither `adequate` nor `composition`, or `--reasoning` or `--nearest-wrong` is missing or empty;
-- `adequate`: no test proves the unit because its children do (judge its composition
+  is not `adequate` and there is no `--method`, `--reasoning` is missing or empty, or so is `--nearest-wrong` for `adequate`;
+- `adequate`: no test proves the unit because its children do (judge one of them
   instead), or a test of it has not passed (`every test must pass before an
   adequate review`);
-- `composition`: the rule has no child rules;
 - a judgment: the rule asks for no judgment of that kind, `--by` is not its judge,
   an `evidence` pattern matches no file, or, for an agent or a person, there is no code to read, or an evidence or code file cannot be read;
 - a judgment of a convention: `--on` is missing, or names a rule the convention does not apply to
@@ -1006,7 +994,6 @@ A judgement is refused when:
 A new judgement at the same fingerprint replaces the previous one.
 
 ```text
-judged checkout/shipping-price composition met: examples/shop/.probata/ledger/checkout/composition/shipping-price.json
 judged checkout/Order/pay adequate met at <fingerprint> (on demand: nothing recorded)
   read …
 ```
@@ -1028,7 +1015,7 @@ Computes the state of every unit, rules and machine events, from the ledger agai
 · checkout/Order/pay                     not verified (bazel) — bazel unrun missing
 · checkout/Order/ship                    not verified (bazel) — bazel untested missing
 · checkout/refund-window                 not verified (bazel) — bazel untested missing
-· checkout/shipping-price                not verified (bazel, composition missing, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — bazel untested missing
+· checkout/shipping-price                not verified (bazel, checkout/shipping-price/heavy-parcels, checkout/shipping-price/free-over-50) — bazel untested missing
 · checkout/shipping-price/free-over-50   not verified (bazel) — bazel untested missing
 · checkout/shipping-price/heavy-parcels  not verified (bazel) — bazel unrun missing
 ! checkout/buyer-completes-purchase      manual (manual) — manual manual advice
@@ -1038,7 +1025,7 @@ Computes the state of every unit, rules and machine events, from the ledger agai
 ```
 
 In brackets, what verifies the unit: what proves it, and for a parent
-`composition <state>` and its child rules. After the dash, the reason it has
+its child rules too. After the dash, the reason it has
 not passed. Under a convention, one line per check, with the rule it is on and its state:
 
 ```text
@@ -1092,7 +1079,7 @@ probata migrate [specs…] [--root dir] [--dry-run] [--offline | --no-share]
 
 Writes a project of the form before 0.11 in the present one, all at once: its `probata.toml`, the tags of
 its features, its machines and every mark of its files (except in `exempt` files). Then it records again,
-at their new fingerprints, the tests, judgments, conventions and composition reviews that held; what was
+at their new fingerprints, the tests, judgments and conventions that held; what was
 pending stays pending.
 
 - `[method.x]` with `uses = "bazel/test"` and its `[runner.x]` become `[runner.bazel]`, or nothing when it
@@ -1397,7 +1384,6 @@ the whole of `.probata/` out of git.
 _components-2/<xx>.txt
 _targets/<runner>/<xx>.txt
 <component>/methods/<rule>/<judgment>.json
-<component>/composition/<rule>.json
 <component>/conventions/<rule>/<runner or judgment>/<subject component>/<subject rule>.json
 ```
 
@@ -1464,12 +1450,15 @@ one another program can rely on. Outside git there is none.
 
 **Ledgers of earlier versions.** Versions before 0.10 wrote one `methods/…` file for each test. Nothing
 reopens on upgrading: such a pass counts for its test until the component has a line. The next command that
-records results writes the line of each component whose tests all hold, moves each composition review to its new
-fingerprint, and removes the files of the tests once the line holds sixteen states. An earlier version
-does not read the lines, so upgrade every clone and CI job that shares the ledger together.
+records results writes the line of each component whose tests all hold and removes the files of the tests
+once the line holds sixteen states. A version before 0.10 does not read the lines, so upgrade every clone
+and CI job that shares the ledger together.
 
-**Judgements: one file each.** `methods/` holds the judgments of a rule by an agent or a person,
-`composition/` the reviews of parent rules and `conventions/` the checks and judgments of conventions.
+Versions before 0.13 also recorded a review of each parent rule against its children, in
+`<component>/composition/<rule>.json`. Those files stay where they are and count for nothing, met or unmet.
+
+**Judgements: one file each.** `methods/` holds the judgments of a rule by an agent or a person
+and `conventions/` the checks and judgments of conventions.
 
 A convention's check or judgment on a subject (§5, *Conventions*) is kept under the convention's
 component and names the subject by its reference: `rename` moves it with the convention or with the
@@ -1537,8 +1526,7 @@ and validate that folder.
 ### Fingerprints
 
 Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs of the entry,
-sorted by role and id (24 digits for the state of a component); a child counts in its parent's composition by its meaning, not its
-reference, so renaming it keeps the parent's. A rule's meaning is hashed over its
+sorted by role and id (24 digits for the state of a component). A rule's meaning is hashed over its
 model without source locations, so moving a rule, reformatting the file or editing a comment
 keeps it, and so does changing its id, its title or its parent; changing any property or the ADRs
 it rests on changes it, and so does gaining its first child or losing its last one. The `given`
@@ -1569,11 +1557,6 @@ read the same ledger.
   covers the unit's meaning, the meaning of every ADR it rests on (its status, texts and
   replacement), the selection of runners and every test that cites it. A test counts as the whole
   file that marks it (`test`).
-- A **composition judgement's fingerprint** covers the contract of the parent rule and of each of
-  its direct children (their properties and the ADRs they rest on, never their titles) and the state
-  of each component its own `depends on` (`dependency`), without the contracts that one rests on in
-  turn nor the global files. So a change in a component reopens the reviews of the components that depend on it directly, not
-  of those that reach it through another.
 - A **convention check's fingerprint**, for one convention, what runs it and one subject (§5,
   *Conventions*), covers the meaning of the convention (`meaning`), the ADR it applies to
   (`decision`, its status, texts and replacement), the meaning of the subject with its parents'
@@ -1592,10 +1575,9 @@ read the same ledger.
   that cites the rule (`document`), so editing another section of the document reopens nothing.
 
 Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
-A change to one component's code, tests or rules re-opens all the tests of that component and the
-composition judgements of the components that depend on it; every other check stays valid. A change to an ADR, part of the
-meaning of the rules that rest on it, re-opens the tests of their components and their judgements; a
-change to a child rule re-opens the composition judgement of its parent. A judgment reopens only by
+A change to one component's code, tests or rules re-opens all the tests of that component, and
+every other check stays valid. A change to an ADR, part of the
+meaning of the rules that rest on it, re-opens the tests of their components and their judgements. A judgment reopens only by
 what it cites.
 
 ### States
@@ -1608,8 +1590,7 @@ what it cites.
   when no test cites the check (`untested`) or no runner runs it (`unrun`).
 - A unit tagged `@manual` shows the reminder as **manual**: it blocks nothing, is not a
   pass and is never written to the ledger.
-- A parent rule takes the worst state of its own checks, its composition judgement and its child
-  rules; a parent with no properties of its own has no checks.
+- A parent rule takes the worst state of its own checks and its child rules; a parent with no properties of its own has no checks.
 
 | State | Mark | JSON |
 |---|---|---|
@@ -1622,7 +1603,7 @@ what it cites.
 A unit takes the worst state of its parts, in the order of the table. A unit that no test cites is
 not verified. So a rule passes when everything that proves it passed, or was judged `met`, at its
 current fingerprint; an event, the same. Adequacy does not count: it is reviewed on demand. A
-parent passes when its composition was judged `met` and every child passed. `probata validate`
+parent passes when its own checks and every child passed. `probata validate`
 lists the same parts as items (§10).
 
 ### The ledger in git
@@ -1882,7 +1863,6 @@ events, the tests that cite them and the runners that run those tests, with ever
 | `rules[].rests_on` | The ADRs the rule rests on, `component/adr`; their status is in `decisions`. |
 | `rules[].applies_to` | For a convention only (§5): the ADR it applies to, `component/adr`. Absent on any other rule. |
 | `rules[].implementation_files` | The files whose `implements:` link names the rule, its parents or its component. |
-| `rules[].composition` | For a rule with child rules: `missing`, `stale`, `met` or `unmet`. |
 | `rules[].tests`, `events[].tests` | The test files that cite the unit. Production code that carries a mark is not listed. |
 | `rules[].documents` | The documents, or their sections, that cite the rule (§11). Absent when none does. |
 | `machines`, `events` | Every machine with its states (`initial`, `final`) and what runs their tests (`verify`), for drawing it; each event once, with its transitions. |
@@ -1959,7 +1939,6 @@ now. Both outputs gain a top-level
   "reopens": {
     "tests": ["tests/shipping_test.rs"],
     "judgements": [
-      { "ref": "checkout/shipping-price", "kind": "composition" },
       { "ref": "checkout/shipping-price/heavy-parcels", "kind": "judgment", "method": "agent", "by": "agent" }
     ]
   }
@@ -1969,11 +1948,9 @@ now. Both outputs gain a top-level
 `reopens` says what the change opens again in validation, in the working tree (§14). A component
 reopens when a rule or an event of it is new, changed or removed, a rule moves into or out of it, an ADR one of its
 rules rests on changes or moves, or the settings of a runner of its tests change: `tests` then has every test file of it that
-a runner runs, and `judgements` the composition of each parent rule of the components that depend on
-it. A rule that is new, changed, renamed or moved also reopens the composition of its parent, of the parent it left, or its own when it has
-children.
+a runner runs.
 
-`judgements` also has one entry of `"kind": "judgment"` for each judgment (§4) that the
+`judgements` has one entry of `"kind": "judgment"` for each judgment (§4) that the
 change to the specs leaves pending: the rule (`ref`), the judgment (`method`) and who judges it (`by`, `agent`
 or `person`). That is a new, renamed or moved rule, or one whose meaning, parent's `given`, ADRs,
 judgment, judge or instructions path changed. A convention judged on each rule that follows it

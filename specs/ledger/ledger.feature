@@ -19,7 +19,7 @@ Feature: Ledger
 
   Scenario: A ledger of an earlier version carries over
     When A ledger that holds one file for each check a test proves is read by this version
-    Then Nothing that had passed reopens. The next command that records results writes the line of each component whose checks all hold, moves its composition reviews to their present fingerprint and removes the files of its checks once its line holds sixteen states.
+    Then Nothing that had passed reopens. The next command that records results writes the line of each component whose checks all hold and removes the files of its checks once its line holds sixteen states. The reviews of groups that versions before 0.13 recorded stay as they are and count for nothing, met or unmet.
 
   Rule: The ledger lives outside the branches
 

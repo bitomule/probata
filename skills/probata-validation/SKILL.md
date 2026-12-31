@@ -21,7 +21,6 @@ Read each item's subject, its `method` (the extension or runner of a test, or th
 | `unrun` | A test cites the rule but no installed extension or runner can run it. Report the test location to the author. |
 | `test` | Run pending work as described below. |
 | `judgment` | A check that a person or an agent makes instead of a test. Judge it as described below once its `read` list names no missing file. |
-| `composition` | Read the parent and all direct child contracts. Identify any missing promise. A green child test alone cannot establish composition. |
 | `manual` | Relay the reminder and its acceptance condition to the person. No verdict or ledger entry is required. Report it even when validation is clean. |
 
 ## Size-limit errors
@@ -64,17 +63,13 @@ probata judge <convention> <met|unmet> --method <kind> --by <agent|person> --on 
 
 A verdict on one rule says nothing about the others: an `unmet` one fails the convention on that rule only, and a change to that rule's tests or code reopens its judgment alone.
 
-## Review composition
+## Look for files nothing claims
 
 Inspect `probata graph` and the implementation links in `probata coverage --json`.
 Check whether build configuration, runtime dependencies and files several rules
 rely on are claimed by an `implements:` mark or a runner pattern: a file nothing
 claims changes no check. Return missing associations to the author. A production link
-never counts as a test. Review each parent against its direct children.
-
-```sh
-probata judge <reference> <met|unmet> --kind composition --reasoning "<which child covers each promise>" --nearest-wrong "<plausible omission>"
-```
+never counts as a test.
 
 ## Review adequacy on demand
 

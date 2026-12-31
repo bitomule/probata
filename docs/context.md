@@ -41,8 +41,7 @@ prints the time of each phase on stderr.
 ## What reopens
 
 A pass or a judgement holds at a fingerprint (reference §14). A fingerprint hashes some files: the
-passes of a component share one, which hashes its test files, the files that `implements:` it or one of its rules, its runners and their inputs, and the boundary and contract of the components it `depends on`; a composition judgement hashes the contracts of a parent
-and its direct children, and the components its own depends on, which `context` does not report. `context` computes each fingerprint once while noting the
+passes of a component share one, which hashes its test files, the files that `implements:` it or one of its rules, its runners and their inputs, and the boundary and contract of the components it `depends on`. `context` computes each fingerprint once while noting the
 files it hashes, and reports every item whose fingerprint hashes one of the given files: a change
 to that file would make that item stale. Nothing is modified to find out.
 
@@ -155,7 +154,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
 | `rests_on` | [string] | As written. |
 | `proof.evidence` | [string] | The files that count and cite the rule, sorted. |
 | `documents` | [string] | The Markdown documents, or their sections (`docs/design.md#States > Closing`), whose `spec:` marks name the rule, sorted. They prove nothing; the judgments of the rule rest on them. |
-| `proof.by` | [string] \| null | What `status` weighed: test file names, `composition`, child rules. |
+| `proof.by` | [string] \| null | What `status` weighed: test file names, child rules. |
 | `state` | `"passed"` \| `"failed"` \| `"stale"` \| `"not-verified"` \| null | As `probata status` computes it. |
 | `why` | string \| null | Why it is not passed. |
 | `source` | {file, line} | |

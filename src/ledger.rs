@@ -6,7 +6,6 @@
 //!   _targets/<runner>/<xx>.txt                a line per target of a runner: the fingerprints it passed at (`targets`)
 //!   <component>/methods/<unit>/<method>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
 //!                                             a judgment of a unit
-//!   <component>/composition/<rule>.json       the review of a parent by its children
 //!   <component>/conventions/<rule>/<method>/<component>/<rule>.json
 //!                                             a convention's check on a rule that follows it
 //!
@@ -16,7 +15,8 @@
 //! goes through the store of its root.
 //!
 //! An adequate review is made on demand and never recorded: `retire_adequate` removes the
-//! `adequate/` folders that earlier versions wrote.
+//! `adequate/` folders that earlier versions wrote. Versions before 0.13 recorded a review of each parent rule in
+//! `composition/`: those files stay and nothing reads them.
 //!
 //! A unit is a rule's id, or `Machine/event`.
 //!
@@ -82,7 +82,7 @@ pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 /// Every role an input of a recorded fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
     "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "selector", "boundary", "contract",
-    "criteria", "instructions", "evidence", "code", "parent", "child", "decision", "subject", "check", "dependency", "global", "document",
+    "criteria", "instructions", "evidence", "code", "decision", "subject", "check", "global", "document",
 ];
 
 /// What starts the text a component's state is the digest of.
@@ -101,22 +101,21 @@ impl Inputs {
         self.0.iter().map(|((role, id), digest)| Input { role: role.clone(), id: id.clone(), digest: digest.clone() }).collect()
     }
 
-    /// The digest of the list. A rule's children, and the rule a convention is checked on, count by
-    /// their meaning, not their references, so renaming one keeps the fingerprint.
+    /// The digest of the list. The rule a convention is checked on counts by its meaning, not its
+    /// reference, so renaming it keeps the fingerprint.
     pub fn fingerprint(&self) -> String {
         let mut canonical: Vec<(&str, &str, &str)> = self.0.iter()
-            .map(|((role, id), digest)| (role.as_str(), if role == "child" || role == "subject" { "" } else { id.as_str() }, digest.as_str()))
+            .map(|((role, id), digest)| (role.as_str(), if role == "subject" { "" } else { id.as_str() }, digest.as_str()))
             .collect();
         canonical.sort();
         // The text `canonical::json` writes of a list of lists of strings.
         crate::methods::digest_of(&serde_json::to_string(&canonical).unwrap())
     }
 
-    /// The state of a component whose inputs these are, with what is not its own (the contracts it depends
-    /// on and the global files) or without it. Its rules, tests and code count by their content, not by their names or paths.
-    pub fn state(&self, all: bool) -> String {
+    /// The state of a component whose inputs these are. Its rules, tests and code count by their
+    /// content, not by their names or paths.
+    pub fn state(&self) -> String {
         let mut canonical: Vec<(&str, &str, &str)> = self.0.iter()
-            .filter(|((role, _), _)| all || !matches!(role.as_str(), "boundary" | "contract" | "global"))
             .map(|((role, id), digest)| (role.as_str(), if counts_by_content(role) { "" } else { id.as_str() }, digest.as_str()))
             .collect();
         canonical.sort();
@@ -291,7 +290,7 @@ pub fn check(entry: &JudgedEntry) -> Result<(), String> {
     }
 }
 
-/// A judged entry (composition or judgment), refused when its format or a verdict is not
+/// A judged entry, refused when its format or a verdict is not
 /// one Probata knows, or when it is `incomplete`, which only a method check can be.
 pub fn read_judged(path: &Path) -> Result<JudgedEntry, String> {
     read_judged_in(&*store::open(&locate(path)?.0)?, path)
@@ -427,7 +426,6 @@ mod tests {
         let evaluate = |r| crate::methods::evaluate(&cx, shop, r).unwrap();
         evaluate(buy).pass(&cx);
         let (bought, refunded) = (evaluate(buy), evaluate(refund));
-        let composed = crate::reviews::composition(&cx, shop, buy).unwrap();
         let mut computed = vec![
             ("rule shop/buy".to_string(), crate::verify::rule_hash(buy)),
             ("rule shop/buy/refund".into(), crate::verify::rule_hash(refund)),
@@ -439,10 +437,9 @@ mod tests {
         let entries = [
             ("component shop", bought.fingerprints().next().unwrap().1.to_string(), bought.inputs()[0].to_vec()),
             ("judgment shop/buy/refund[agent]", refunded.judgments[0].fingerprint.clone(), refunded.judgments[0].inputs.to_vec()),
-            ("composition shop/buy", composed.fingerprint, composed.inputs),
         ];
         for (name, fingerprint, inputs) in entries {
-            let values = inputs.into_iter().filter(|i| matches!(i.role.as_str(), "method" | "selection" | "criteria" | "parent" | "child" | "check"));
+            let values = inputs.into_iter().filter(|i| matches!(i.role.as_str(), "method" | "selection" | "criteria" | "check"));
             computed.extend(values.map(|i| (format!("{name}: {} {}", i.role, i.id), i.digest)));
             computed.push((name.into(), fingerprint));
         }
@@ -466,11 +463,11 @@ mod tests {
     fn inputs_explain_the_fingerprint_and_only_the_newest_entry_of_an_earlier_version_keeps_them() {
         let mut a = Inputs::default();
         a.add("meaning", "rule", "m1");
-        a.add("child", "shop/a", "c1");
+        a.add("subject", "shop/a", "c1");
         a.add("test", "tests/a.rs", "t1");
         let mut renamed = Inputs::default();
         renamed.add("meaning", "rule", "m1");
-        renamed.add("child", "shop/b", "c1");
+        renamed.add("subject", "shop/b", "c1");
         renamed.add("test", "tests/a.rs", "t1");
         assert_eq!(a.fingerprint(), renamed.fingerprint());
         let mut b = a.clone();
@@ -478,9 +475,9 @@ mod tests {
         b.add("implementation", "src/a.rs", "o1");
         assert_ne!(a.fingerprint(), b.fingerprint());
         let mut gone = a.list();
-        gone.retain(|i| i.role != "child");
+        gone.retain(|i| i.role != "subject");
         assert_eq!(changes(&a.list(), &b.list()), ["added implementation src/a.rs", "changed test tests/a.rs"]);
-        assert_eq!(changes(&a.list(), &gone), ["removed child shop/a"]);
+        assert_eq!(changes(&a.list(), &gone), ["removed subject shop/a"]);
         let mut entry = JudgedEntry::default();
         for (fp, inputs) in [("f1", a.list()), ("f2", b.list())] {
             add_judgement(&mut entry, Judgement { fingerprint: fp.into(), verdict: "met".into(), evidence: vec![], inputs, model: None });
@@ -494,9 +491,9 @@ mod tests {
     #[test]
     fn what_either_side_took_out_of_the_common_base_stays_out() {
         let text = |p: &[&str]| serde_json::to_string(&s(p)).unwrap();
-        let joined = join_from("x/composition/r.json", &text(&["old", "older"]), &text(&["new", "older"]), &text(&["other", "old", "older"])).unwrap();
+        let joined = join_from("x/methods/r/agent.json", &text(&["old", "older"]), &text(&["new", "older"]), &text(&["other", "old", "older"])).unwrap();
         assert_eq!(fps(&parse_text(&joined).unwrap()), ["new", "other", "older"]);
-        let without_base = join_from("x/composition/r.json", "", &text(&["new"]), &text(&["other", "old"])).unwrap();
+        let without_base = join_from("x/methods/r/agent.json", "", &text(&["new"]), &text(&["other", "old"])).unwrap();
         assert_eq!(fps(&parse_text(&without_base).unwrap()), ["new", "other", "old"]);
     }
 
@@ -511,13 +508,12 @@ mod tests {
         let rows = [("meaning", "shop/pay", "m"), ("test", "tests/a.rs", "t"), ("implementation", "src/a.rs", "i"), ("runner", "run.sh", "r"), ("contract", "docs/c.md", "c")];
         let mut moved = rows;
         (moved[0].1, moved[1].1, moved[2].1) = ("shop/charge", "tests/b.rs", "src/b.rs");
-        assert_eq!(state(&rows).state(true), state(&moved).state(true));
+        assert_eq!(state(&rows).state(), state(&moved).state());
         assert!(component_changes(&state(&rows).list(), &state(&moved).list()).is_empty(), "a move is no change");
         for at in 0..rows.len() {
             let mut changed = rows;
             changed[at].2 = "other";
-            assert_ne!(state(&rows).state(true), state(&changed).state(true), "{:?}", rows[at]);
-            assert_eq!(state(&rows).state(false) == state(&changed).state(false), rows[at].0 == "contract", "{:?}", rows[at]);
+            assert_ne!(state(&rows).state(), state(&changed).state(), "{:?}", rows[at]);
             assert_eq!(component_changes(&state(&rows).list(), &state(&changed).list()), [format!("changed {} {}", rows[at].0, rows[at].1)]);
         }
     }

@@ -3,11 +3,15 @@ Feature: Verification
 
   Scenario: Adequacy is judged on demand
     When A validator runs `probata judge <ref> met|unmet --kind adequate` on a rule or event whose tests all pass
-    Then Print the verdict, the fingerprint of the tests and runner selection it rests on and what was read, exit 1 when it is unmet, and write nothing: no ledger entry and no local record. Validate, status, context and graph never list adequacy and never wait for it: a unit is passed when its methods, its judgments and, for a parent, its composition are. Before every test passes the review is refused. A validation that runs removes the `adequate/` folders an earlier version recorded and names each one.
+    Then Print the verdict, the fingerprint of the tests and runner selection it rests on and what was read, exit 1 when it is unmet, and write nothing: no ledger entry and no local record. Validate, status, context and graph never list adequacy and never wait for it: a unit is passed when its tests and its judgments are. Before every test passes the review is refused. A validation that runs removes the `adequate/` folders an earlier version recorded and names each one.
 
   Scenario: A rule is proved by tests, judgments or both
     When A rule is proved by the tests an extension runs, by judgments, or by both
     Then Require all of them, and list each one in validate, before any extension is installed too. A test names no judgment and a judgment needs no mark. None ranks above another: the reviewer judges whether the combined evidence demonstrates the rule.
+
+  Scenario: A group is proved by the tests of its rules
+    When A rule has child rules, or a rule of a group is added, changed, renamed or moved
+    Then Nothing asks whether the children cover the group: validate, status, context, graph and what `--against` says a change reopens list no review of it, and `probata judge --kind composition` is refused and records nothing. The group has the worst state of its own checks and its children, so it is passed when all of them are. What it promises itself, with a `When` and a `Then` of its own, needs a test of its own.
 
   Rule: Reviewers can distinguish current results from work still to do
 
@@ -60,40 +64,36 @@ Feature: Verification
   Rule: Results say what they rest on
 
     Scenario: Entries keep their inputs
-      When Probata records a pass, a judgment or a composition review
-      Then Its fingerprint is the digest of a list of inputs, each a role (meaning, method, test, implementation, contract, evidence, document…), an id (a path, a name or `rule`) and a digest, never content. This clone keeps that list outside the ledger, so the ledger that every clone shares holds only fingerprints. A child counts in its parent's review by its meaning, so renaming it keeps the review.
+      When Probata records a pass or a judgment
+      Then Its fingerprint is the digest of a list of inputs, each a role (meaning, method, test, implementation, contract, evidence, document…), an id (a path, a name or `rule`) and a digest, never content. This clone keeps that list outside the ledger, so the ledger that every clone shares holds only fingerprints.
 
     Scenario: A change reopens every test of its component
       When A rule, a file that implements the component or one of its rules, or a file of its tests changes
       Then Every check that tests prove in that component reopens, and none of another component does. The only link between code and a component is an `implements:` mark: moving or renaming a marked file reopens nothing, and a file without one is in no component.
 
-    Scenario: A review rests on the components its own depends on
-      When A component that another one names in `depends` changes its rules, its implementation or its tests
-      Then The composition reviews of the component that names it reopen. Those of a component that only reaches it through another one do not, and neither do its tests.
-
     Scenario: A global file reopens every test
       When A file that `global` in `probata.toml` names or matches (the toolchain, `MODULE.bazel`, a `.bzl`) changes, is added or is removed, or the list does
-      Then Every check a runner runs reopens, of every component, and says `global` and the file as the reason. No judgment and no composition review does: those reopen by what they cite. A pattern that matches no file stops validate and names it. A project that declares none keeps every result it had.
+      Then Every check a runner runs reopens, of every component, and says `global` and the file as the reason. No judgment does: those reopen by what they cite. A pattern that matches no file stops validate and names it. A project that declares none keeps every result it had.
 
     Scenario: Validate says why
-      When A check, a judgment or a composition review is stale and validate runs with `--why`
+      When A check or a judgment is stale and validate runs with `--why`
       Then Each stale item lists what was added, removed or changed since its newest entry, as `added|removed|changed <role> <id>`; with `--json` every item carries the same list as `changed`. For a check that a test proves the list is that of its component. The list comes from what this clone recorded: a result another clone or an earlier version recorded says so.
 
     Scenario: Other components count through their contracts
       When A rule's component depends on another component
-      Then A change to the other component's boundaries or the contract files they name reopens the checks of the rule's component; a change to its code does not, and reopens only the composition reviews. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For a rule an extension runs, the package's own files and the files its selectors match count as well, except with Bazel.
+      Then A change to the other component's boundaries or the contract files they name reopens the checks of the rule's component; a change to its code, its tests or its other rules reopens nothing there. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For a rule an extension runs, the package's own files and the files its selectors match count as well, except with Bazel.
 
     Scenario: A file nobody claims changes no check
       When A file marks no rule, no `implements:` mark names it, and no global pattern, runner pattern, package or package selector matches it
-      Then It is in no component's state, for a direct runner and for an extension method alike: adding, editing or removing it reopens no check, judgment or composition review. A check rests only on what is declared to matter to it.
+      Then It is in no component's state, for a direct runner and for an extension method alike: adding, editing or removing it reopens no check and no judgment. A check rests only on what is declared to matter to it.
 
     Scenario: A rule checked with Bazel rests on its own
       When The Bazel extension runs the tests of a rule, and a build file its selectors match, or a file of the extension, changes
       Then It reopens no check: the state of the component holds the files that mark it or its rules, the files of its tests and the runner, and Bazel decides what a change reaches. A rule any other package runs still rests on its selected files and its own files.
 
     Scenario: A controlled change reopens only what it touches
-      When One thing changes after every check, composition review and judgment was recorded
-      Then Changed production code, a changed test file, a changed rule or a changed asset reopens the checks of the components it belongs to; a changed child reopens its parent's review too; a comment in a spec or a file nothing rests on reopens nothing; a lost mark leaves its check untested; and validating again right after recording reopens nothing.
+      When One thing changes after every check and judgment was recorded
+      Then Changed production code, a changed test file, a changed rule or a changed asset reopens the checks of the components it belongs to; a comment in a spec or a file nothing rests on reopens nothing; a lost mark leaves its check untested; and validating again right after recording reopens nothing.
 
   Rule: A convention is checked on every rule that follows it
 

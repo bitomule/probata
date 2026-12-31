@@ -591,25 +591,9 @@ pub(crate) fn summarize(base: &Baseline, after: &Model, cx: Option<&Context>) ->
         add_one(by_component.entry(reference.split('/').next().unwrap_or_default().to_string()).or_insert_with(no_counts), kind, change);
     };
     let mut tests: BTreeSet<String> = BTreeSet::new();
-    let mut judgements: BTreeSet<(String, &'static str)> = BTreeSet::new();
-    // The components whose state changes: every test of them runs again, and so does the review of
-    // each parent rule of a component that depends on one.
+    // The components whose state changes: every test of them runs again.
     let mut reopened: BTreeSet<String> = BTreeSet::new();
     let component_of = |r: &str| r.split('/').next().unwrap_or_default().to_string();
-    // A parent's composition covers its own contract and its direct children's: a change to
-    // either reopens it.
-    let compose = |r: &str, judgements: &mut BTreeSet<(String, &'static str)>| {
-        for model in [after, before] {
-            if let Some((_, rule)) = find_rule(model, r) {
-                if rule.has_children && find_rule(after, r).is_some() {
-                    judgements.insert((r.to_string(), "composition"));
-                }
-                if let Some(parent) = rule.parent.as_ref().filter(|p| find_rule(after, p).is_some_and(|x| x.1.has_children)) {
-                    judgements.insert((parent.clone(), "composition"));
-                }
-            }
-        }
-    };
     let pairs = rule_pairs(before, after);
     let decisions_changed: BTreeSet<String> =
         union(decision_refs(after), decision_refs(before)).into_iter().filter(|d| decision_mark(before, after, &pairs, d).0 != "unchanged").collect();
@@ -622,12 +606,6 @@ pub(crate) fn summarize(base: &Baseline, after: &Model, cx: Option<&Context>) ->
     for r in union(rule_refs(after), rule_refs(before)).into_iter().filter(|r| !pairs.old.contains(r)) {
         let (change, _) = rule_mark(before, after, &pairs, &r);
         count("rules", &r, change);
-        if cx.is_some() && change != "unchanged" {
-            compose(&r, &mut judgements);
-            if let Some((old, _)) = pairs.of_new.get(&r) {
-                compose(old, &mut judgements);
-            }
-        }
         // The decisions a rule rests on are part of its meaning.
         let rests_on_changed = find_rule(after, &r).is_some_and(|(_, ar)| ar.rests_on.iter().any(|l| decisions_changed.contains(&l.path)));
         if matches!(change, "new" | "changed" | "removed") || rests_on_changed {
@@ -672,20 +650,13 @@ pub(crate) fn summarize(base: &Baseline, after: &Model, cx: Option<&Context>) ->
                 tests.extend(units.iter().flat_map(runs).flat_map(|(_, locations)| locations).map(|l| l.rsplit_once(':').expect("file:line").0.to_owned()));
             }
         }
-        let depends = |c: &Component| c.depends.iter().map(|d| d.component.clone()).collect::<BTreeSet<_>>();
-        for c in after.components.values() {
-            let other = before.components.get(&c.id).is_some_and(|b| depends(b) != depends(c));
-            if other || depends(c).iter().any(|d| reopened.contains(d)) {
-                judgements.extend(c.rules.iter().filter(|r| r.has_children).map(|r| (format!("{}/{}", c.id, r.id), "composition")));
-            }
-        }
+
     }
-    let mut reopened_judgements: Vec<Value> = judgements.iter().map(|(r, k)| json!({ "ref": r, "kind": k })).chain(asked).collect();
-    reopened_judgements.sort_by_cached_key(|j| ["ref", "kind", "method", "on"].map(|k| j[k].as_str().unwrap_or_default().to_string()));
+    asked.sort_by_cached_key(|j| ["ref", "kind", "method", "on"].map(|k| j[k].as_str().unwrap_or_default().to_string()));
     let summary = json!({
         "rev": base.rev,
         "counts": counts,
-        "reopens": { "tests": tests, "judgements": reopened_judgements },
+        "reopens": { "tests": tests, "judgements": asked },
     });
     (summary, by_component.into_iter().map(|(id, counts)| (id, Value::Object(counts))).collect())
 }
@@ -897,21 +868,6 @@ mod tests {
         assert_eq!(decision_mark(&alone, &superseded, &rule_pairs(&alone, &superseded), "y/keep").0, "new", "it is now superseded");
     }
 
-    // spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/tell-a-moved-decision-from-a-new-one
-    #[test]
-    fn a_move_reopens_the_composition_of_the_parent_it_left_and_of_the_one_it_joined() {
-        let parent = |name: &str, scenarios: &str| format!("  Rule: {name}\n    Scenario: Leaf\n      When l\n      Then m\n\n{scenarios}");
-        let nested = |decision: &str| pay(decision).lines().map(|l| format!("  {l}\n")).collect::<String>();
-        let before = two(&parent("Old", &nested("keep")), &parent("New", ""), &[("x", "keep", KEEP)]);
-        let after = two(&parent("Old", ""), &parent("New", &nested("keep")), &[("y", "keep", KEEP)]);
-        assert_eq!(rule_mark(&before, &after, &rule_pairs(&before, &after), "y/new/pay").0, "moved");
-        let root = crate::verify::tests::repo("summary-moved-decision", &[("specs/probata.toml", PROJECT)]);
-        let cx = crate::verify::context(&after, &root).unwrap();
-        let judgements = summary(&Baseline { rev: "HEAD".into(), model: before, errors: 0 }, &after, Some(&cx))["reopens"]["judgements"].clone();
-        assert_eq!(judgements, json!([{ "ref": "x/old", "kind": "composition" }, { "ref": "y/new", "kind": "composition" }]));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
     #[test]
     fn the_summary_counts_and_says_what_reopens() {
         let base = Baseline { rev: "HEAD".into(), model: model(BASE), errors: 0 };
@@ -923,19 +879,16 @@ mod tests {
         assert_eq!(s["reopens"], json!({ "tests": [], "judgements": [] }));
     }
 
-    // spec: discovery/inherit-implementation-inputs
+    // spec: verification/a-group-is-proved-by-the-tests-of-its-rules
     #[test]
-    fn a_changed_child_or_parent_reopens_the_composition_and_nothing_else_is_judged_again() {
-        let root = crate::verify::tests::repo("summary-composition", &[("specs/probata.toml", PROJECT), ("specs/x.feature", NESTED)]);
+    fn a_changed_child_or_parent_asks_nobody_to_judge_the_group() {
+        let root = crate::verify::tests::repo("summary-group", &[("specs/probata.toml", PROJECT), ("specs/x.feature", NESTED)]);
         let base = Baseline { rev: "HEAD".into(), model: model(NESTED), errors: 0 };
-        let reopened = |text: &str| {
-            let head = model(text);
+        for text in [NESTED.replace("Then output", "Then other"), NESTED.replace("Then hold the payment", "Then hold it")] {
+            let head = model(&text);
             let cx = crate::verify::context(&head, &root).unwrap();
-            summary(&base, &head, Some(&cx))["reopens"]["judgements"].clone()
-        };
-        assert_eq!(reopened(&NESTED.replace("Then output", "Then other")), json!([{ "ref": "x/parent", "kind": "composition" }]));
-        assert_eq!(reopened(&NESTED.replace("Then hold the payment", "Then hold it")), json!([]), "a rule with no parent and no children");
-        assert_eq!(reopened(NESTED), json!([]));
+            assert_eq!(summary(&base, &head, Some(&cx))["reopens"]["judgements"], json!([]));
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

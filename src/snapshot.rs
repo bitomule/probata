@@ -94,7 +94,7 @@ struct Left {
     on: Option<String>,
 }
 
-const KINDS: [&str; 6] = ["untested", "unrun", "test", "manual", "judgment", "composition"];
+const KINDS: [&str; 5] = ["untested", "unrun", "test", "manual", "judgment"];
 const STATES: [&str; 5] = ["missing", "stale", "unmet", "incomplete", "advice"];
 
 impl Left {

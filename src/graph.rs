@@ -100,7 +100,6 @@ fn is_test(cx: &Context, file: &str) -> bool {
 /// states are `null` and no test is known. With a baseline, every item carries its change mark.
 pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Result<Value, String> {
     let rested = rested_on_by(model);
-    let records=cx.map(crate::reviews::history).unwrap_or_default();
     let mut states = BTreeMap::new();
     let mut artifact_cache = BTreeMap::new();
     let mut method_tests: BTreeMap<String, Vec<Value>> = BTreeMap::new();
@@ -164,14 +163,6 @@ pub fn graph(model: &Model, cx: Option<&Context>, base: Option<&Baseline>) -> Re
             v["state"] = s;
             v["why"] = why;
             if let Some(parent) = &r.parent { v["parent"] = json!(parent); }
-            if r.has_children {
-                v["composition"]=json!("unreviewed");
-                if let Some(cx)=cx {
-                    let review=crate::reviews::composition(cx,c,r)?;
-                    v["composition"]=json!(review.state);
-                    crate::reviews::attach(&mut v,&records,"composition",Some(&review.fingerprint),Some(review.state));
-                }
-            }
             if let Some(o) = old {
                 changes::put_rule(&mut v, o, model, pairs.as_ref().expect("a baseline is paired"), &reference);
             }
@@ -375,7 +366,6 @@ mod nested_tests {
         assert_eq!(rules[2]["parent"], "x/parent/middle");
         assert_eq!(rules[1]["ref"], "x/parent/middle");
         assert_eq!(rules[1]["parent"], "x/parent");
-        assert_eq!(rules[0]["composition"], "unreviewed");
         assert!(rules[0]["tests"].as_array().unwrap().is_empty());
     }
 }

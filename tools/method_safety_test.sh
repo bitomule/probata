@@ -134,19 +134,14 @@ class Methods(unittest.TestCase):
         checks.write_text(checks.read_text().replace('shop/','shop/parent/'))
         nested=tuple(r.replace('shop/','shop/parent/') for r in RULES)
         subprocess.run(['git','add','.'],cwd=self.root,check=True)
-        self.cli(1,'validate')
-        self.assertEqual(self.pending()['shop/parent'],'composition')
-        self.cli(0,'judge','shop/parent','met','--kind','composition','--reasoning','Both actions are present','--nearest-wrong','Missing refund')
+        self.cli(0,'validate')
+        self.clean()
         rows=json.loads(self.cli(0,'graph'))['rules']
-        self.assertTrue(rows[0]['reviews']['composition']['current'])
         for r in rows:
-            self.assertEqual(r['implementation_files'],['p.py'])
+            self.assertEqual((r['implementation_files'],r['state']),(['p.py'],'passed'))
+            self.assertFalse({'composition','reviews'} & r.keys())
         (self.root/'p.py').write_text('# implements: shop/parent\nv=2\n')
         self.assertEqual(self.pending(),dict.fromkeys(nested,'test'))
-        self.spec.write_text(self.spec.read_text().replace('Payment clears','Payment fails'))
-        rows=json.loads(self.cli(0,'graph'))['rules']
-        self.assertFalse(rows[0]['reviews']['composition']['current'])
-        self.assertEqual(rows[0]['composition'],'stale')
 
     def clean(self):
         report = json.loads(self.cli(0, "validate", "--list", "--json"))
