@@ -104,7 +104,7 @@ line: after sixteen newer states an older one is gone, and whoever needs it runs
 again; no result is wrong for it. The state of the default branch never goes for a newer one
 ([reference §14](reference.md), *The state of the default branch*).
 
-Judgments, composition reviews and the checks of conventions keep 64 fingerprints each, as before.
+Judgments and the checks of conventions keep 64 fingerprints each, as before.
 
 ## What it means
 

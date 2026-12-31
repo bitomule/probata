@@ -55,22 +55,6 @@
         "ledger": "_components-2/84.txt"
       },
       {
-        "fingerprint": "675249928b6584d9de0f223ee4bef856",
-        "inputs": [
-          {
-            "digest": "15eb0d7dbc0cd9ad8b1174b57f53d68d384b513bc5ff44a1b4065952713e94a8",
-            "id": "shop/buy/refund",
-            "role": "child"
-          },
-          {
-            "digest": "f4b3d9da3ff85c73e870c93d547e53cd975669e6d830a340c0068848bc2e6351",
-            "id": "rule",
-            "role": "parent"
-          }
-        ],
-        "ledger": "shop/composition/buy.json"
-      },
-      {
         "fingerprint": "89caa45096c20ffcd4b9fd8d2debfff6",
         "inputs": [
           {
@@ -157,38 +141,6 @@
           }
         ],
         "ledger": "_components-2/74.txt"
-      },
-      {
-        "fingerprint": "eb6c546cc04a05d199e5e84a8acdb774",
-        "inputs": [
-          {
-            "digest": "3464620389608109a2f4f9d717ce953d03fea820af272ac8ee5bb666e4b18562",
-            "id": "steps/grand/parent",
-            "role": "child"
-          },
-          {
-            "digest": "ecffe3ff4c05f010e17bc1671fd68516d4b476d336edb5fd04923b59968a444f",
-            "id": "rule",
-            "role": "parent"
-          }
-        ],
-        "ledger": "steps/composition/grand.json"
-      },
-      {
-        "fingerprint": "4a799992041553bfe5b62b047a866ede",
-        "inputs": [
-          {
-            "digest": "8ccb719140e409b962ca9727b1d4add741aaeda8aa7d0d9ffe109c11308c10c0",
-            "id": "steps/grand/parent/child",
-            "role": "child"
-          },
-          {
-            "digest": "3464620389608109a2f4f9d717ce953d03fea820af272ac8ee5bb666e4b18562",
-            "id": "rule",
-            "role": "parent"
-          }
-        ],
-        "ledger": "steps/composition/grand/parent.json"
       }
     ],
     "name": "steps",
@@ -692,22 +644,6 @@
           }
         ],
         "ledger": "_components-2/ca.txt"
-      },
-      {
-        "fingerprint": "6e94f7686aeb486dfcb09aeb7d257a30",
-        "inputs": [
-          {
-            "digest": "a351149524c960db35b83c7de0d1abf23a3e6fbe68ba411df87c25cfa05c731d",
-            "id": "refs/parent/child",
-            "role": "child"
-          },
-          {
-            "digest": "98894496f5efa4f704d38dcd6c18c20be2320a246a4bb6aa63ddd28f656ce0f7",
-            "id": "rule",
-            "role": "parent"
-          }
-        ],
-        "ledger": "refs/composition/parent.json"
       }
     ],
     "name": "given-references",
@@ -1310,27 +1246,6 @@
           }
         ],
         "ledger": "_components-2/84.txt"
-      },
-      {
-        "fingerprint": "f2fcef1395227f675de5b8711a982477",
-        "inputs": [
-          {
-            "digest": "de4e39243c495becee62d9c379cc8c0868edffd5a3eaa363871373b23c6846fa",
-            "id": "shop/checkout/receipt",
-            "role": "child"
-          },
-          {
-            "digest": "005decd0b585fbe1671c0875",
-            "id": "pay",
-            "role": "dependency"
-          },
-          {
-            "digest": "e96ef87427b956afef8d207dd60fa95d52940a5097cce3512859dc697d5ba8da",
-            "id": "rule",
-            "role": "parent"
-          }
-        ],
-        "ledger": "shop/composition/checkout.json"
       }
     ],
     "name": "review-dependencies",
@@ -1442,27 +1357,6 @@
           }
         ],
         "ledger": "_components-2/84.txt"
-      },
-      {
-        "fingerprint": "f2fcef1395227f675de5b8711a982477",
-        "inputs": [
-          {
-            "digest": "de4e39243c495becee62d9c379cc8c0868edffd5a3eaa363871373b23c6846fa",
-            "id": "shop/checkout/receipt",
-            "role": "child"
-          },
-          {
-            "digest": "005decd0b585fbe1671c0875",
-            "id": "pay",
-            "role": "dependency"
-          },
-          {
-            "digest": "e96ef87427b956afef8d207dd60fa95d52940a5097cce3512859dc697d5ba8da",
-            "id": "rule",
-            "role": "parent"
-          }
-        ],
-        "ledger": "shop/composition/checkout.json"
       }
     ],
     "name": "global-files",

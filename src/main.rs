@@ -52,7 +52,6 @@ usage:
                                 write a project of the form before 0.11 in the form of this version: its specs,
                                 probata.toml and the marks of its files, all of them or none, and record again
                                 what had passed; --dry-run prints each change and writes nothing
-  probata judge <c/rule> <met|unmet> --kind composition --reasoning TEXT --nearest-wrong TEXT [--json] [--offline | --no-share]
   probata judge <c/rule> <met|unmet> --method agent|person|capture|video --by agent|person [--on c/rule] --reasoning TEXT [--json] [--offline | --no-share]
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata judge <c/rule> <met|unmet> --kind adequate --reasoning TEXT --nearest-wrong TEXT [--json]
@@ -328,7 +327,7 @@ fn cmd_judge(args: &[String]) -> ExitCode {
     offline(&on);
     let get = |k: &str| opts.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let [reference, verdict, specs @ ..] = pos.as_slice() else {
-        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate|composition --nearest-wrong \"…\" | --method agent|person|capture|video --by agent|person [--on <component/rule>]) --reasoning \"…\" [--json] [--root dir] [specs…]");
+        eprintln!("usage: probata judge <component/rule> <met|unmet> (--kind adequate --nearest-wrong \"…\" | --method agent|person|capture|video --by agent|person [--on <component/rule>]) --reasoning \"…\" [--json] [--root dir] [specs…]");
         return ExitCode::from(2);
     };
     let (root, specs) = root_and_specs(&opts, specs);
@@ -541,7 +540,6 @@ fn left(ran: &[verify::FileRun], items: &[verify::Item], json: bool, why: bool, 
             println!("clean: no automated checks or judgements pending");
         } else {
             let n = |k: &str| items.iter().filter(|i| i.kind == k).count();
-            if n("composition") > 0 { println!("{} parent rules to review against their children", n("composition")); }
             let linked = match n("unrun") {
                 0 => String::new(),
                 k => format!("{k} linked without a runner, "),

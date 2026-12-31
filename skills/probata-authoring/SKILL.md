@@ -21,7 +21,7 @@ Repeat until the three commands agree with what you meant.
 2. **`probata check`** parses and lints every spec file. Exit 0 means no errors, 1 at least one error, 2 no spec file found. Fix every error; read each warning, since a typo in a tag or a key is a warning (`W115`, `W116`) and would otherwise be silent. Use `--against <git-rev>` before a pull request: it reports an ADR that was removed or edited (`P125`).
 3. **Write or update the test** and mark it with a comment line that has `spec:` after a comment opener, then the rule's reference and nothing else (reference §11). A method in brackets after it is an error (`C015`). A mark on a parent rule does not cite its children.
 4. **`probata coverage`** shows which tests cite which rules and which code answers to no spec. A rule shown as `— no test cites it` needs a mark. Production code links itself with `// implements: component` or `component/rule` on its own comment line; it is never a test. A file has one owner: `implements:` of two components is an error of `check` (`C002`). In a Markdown document use `spec:`: it cites the rule from that section without owning it, and the judgments of the rule reopen when the section changes.
-5. **`probata validate --list`** runs nothing and lists what is still not valid: `untested` (write the test or mark), `unrun` (no extension or runner can run the test), `judgment`, `composition` and `manual`. `untested` and `unrun` are yours to fix; judgments are for the validator.
+5. **`probata validate --list`** runs nothing and lists what is still not valid: `untested` (write the test or mark), `unrun` (no extension or runner can run the test), `judgment` and `manual`. `untested` and `unrun` are yours to fix; judgments are for the validator.
 
 Commands take `[paths…] --root <dir>`; pass the same ones to each when the specs are not under `specs/`.
 
@@ -54,7 +54,7 @@ Commands take `[paths…] --root <dir>`; pass the same ones to each when the spe
 
 ## Size rules: keep a component small
 
-A component is the unit that reopens: any change to its rules, its tests or a file that says `implements:` it or one of its rules reopens all its tests, and the composition reviews of the components that name it in `depends`. A judgment reopens only by what it cites. An oversized component, or one that reads files shared with many others, makes unrelated changes reopen the same results and slows every review. Eight rules keep it small.
+A component is the unit that reopens: any change to its rules, its tests or a file that says `implements:` it or one of its rules reopens all its tests. A judgment reopens only by what it cites. An oversized component, or one that reads files shared with many others, makes unrelated changes reopen the same results and slows every review. Eight rules keep it small.
 
 1. **A component is a piece that changes on its own: at most 30 rules and 40 files that say `implements:` it** (`W119` warns past either; `P150` fails past 100 files). Aim for 10 to 30 rules, and split a larger one. *Why*: a catch-all component reopens on almost every change.
 2. **A file is an input of at most 3 components** (`P151`). What every test rests on (the toolchain, `MODULE.bazel`, a `.bzl`) goes once in `global` in `probata.toml`, and what one runner rests on in its `inputs`; neither counts. Keep `global` short: a change to one of its files reopens every test of the project. *Why*: each shared input reopens every component that reads it.

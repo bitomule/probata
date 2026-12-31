@@ -20,8 +20,8 @@ Feature: Library
       Then Only that component's checks run and reach the ledger, with the fingerprints the whole project gives them; the other components' checks do not run, keep what their ledger held, and are still listed as left. A component the specs do not declare is refused before anything runs.
 
     Scenario: List every check with its fingerprint
-      When A program asks for the checks of a project whose rules, machine events and parent rules are proven, pending, stale, judged and reminders
-      Then It gets one entry for the tests and one for each judgment of each rule and event, and one for the composition of each parent rule, with its subject, method, kind, state, evidence files and who judges it. Each one a result can be recorded for carries the fingerprint the ledger records it at and the files and settings it rests on; one with no test, no runner, no evidence or only a reminder carries none. Those not valid are exactly the items validate lists, in the same order. Nothing runs and no file changes.
+      When A program asks for the checks of a project whose rules and machine events are proven, pending, stale, judged and reminders
+      Then It gets one entry for the tests and one for each judgment of each rule and event, with its subject, method, kind, state, evidence files and who judges it. Each one a result can be recorded for carries the fingerprint the ledger records it at and the files and settings it rests on; one with no test, no runner, no evidence or only a reminder carries none. Those not valid are exactly the items validate lists, in the same order. Nothing runs and no file changes.
 
     Scenario: Say which results the remote holds
       When A program asks for the checks of a project before and after its ledger reaches the remote

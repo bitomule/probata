@@ -44,8 +44,8 @@ impl Project {
         migrate(&self.0, &self.specs(), false).unwrap_or_else(|why| panic!("{why:?}"))
     }
 
-    /// Records a pass of every check but those of `pending`, and a `met` verdict of every judgment
-    /// and review, in the form before 0.11.
+    /// Records a pass of every check but those of `pending`, and a `met` verdict of every judgment,
+    /// in the form before 0.11.
     fn passed_before(&self, pending: &[&str]) {
         let ws = crate::load_before(&self.specs(), &self.0);
         assert!(ws.errors().next().is_none(), "{:?}", ws.diags);
@@ -59,10 +59,6 @@ impl Project {
             if let Some(e) = verify::evaluation(&cx, c, &reference).unwrap().filter(|_| !pending.contains(&reference.as_str())) {
                 e.pass(&cx);
                 e.judgments.iter().filter(|j| j.missing.is_none()).for_each(|j| met(&j.path, &j.fingerprint));
-            }
-            if let Some(parent) = verify::find_rule(&ws.model, &reference).filter(|r| r.has_children) {
-                let review = crate::reviews::composition(&cx, c, parent).unwrap();
-                met(&review.path, &review.fingerprint);
             }
         }
         crate::methods::settle(&cx, None).unwrap();
@@ -242,7 +238,7 @@ fn what_a_version_before_components_recorded_is_kept_too() {
         let done = project.migrate();
         assert_eq!(done.kept, Some(done.passed), "{name}");
         if !case["format1"].as_array().unwrap().is_empty() {
-            let left: Vec<String> = project.left().into_iter().filter(|l| l.starts_with("test ") && !l.contains("tests-give-the-time") || l.starts_with("composition ")).collect();
+            let left: Vec<String> = project.left().into_iter().filter(|l| l.starts_with("test ") && !l.contains("tests-give-the-time")).collect();
             assert!(left.is_empty(), "{name}: {left:?}");
         }
     }

@@ -53,7 +53,7 @@ probata validate
 Validation lists missing links, tests that nothing can run and outstanding checks.
 Run `validate` without `--list` only in a trusted checkout. It executes project tools. Passing tests
 make a rule pass; whether they really check it is an adequate review a validator makes on demand,
-which records nothing. A parent has a separate composition review of its direct children. Reviewers should read the validation skill.
+which records nothing. A parent passes when its children do. Reviewers should read the validation skill.
 
 ## Marks by section in Markdown
 

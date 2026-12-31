@@ -66,8 +66,6 @@ Legal
 '''
 PAY = "shop/take-payment"
 REFUND = "shop/refund"
-# The bank depends on the shop, so the review of its parent rule reopens with the shop.
-FEES = {"ref": "bank/fees", "kind": "composition"}
 PROPS = {"when": "Ready", "then": "Pay", "verify": ["cli"]}
 WAS = {"when": "Ready", "then": "Pay"}
 MARK = "# " + "spec: "
@@ -389,7 +387,7 @@ print(json.dumps(reply))
             spec.write_text(old.replace('inputs = ["settings"]', 'inputs = ["settings"]\n' + setting))
             for command in ("graph", "view"):
                 changes = self.cli(command, "--against", "HEAD")["against"]
-                self.assertEqual(changes["reopens"], {"tests":["test.py"], "judgements": [FEES]})
+                self.assertEqual(changes["reopens"], {"tests":["test.py"], "judgements": []})
 
     # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/inspect-shared-evidence
     def test_graph_evidence(self):
@@ -406,7 +404,7 @@ print(json.dumps(reply))
         spec.write_text(spec.read_text().replace("Then Pay", "Then Wait"))
         for command in ("graph", "view"):
             changes = self.cli(command, "--against", "HEAD")["against"]
-            self.assertEqual(changes["reopens"], {"tests": ["test.py"], "judgements": [FEES]})
+            self.assertEqual(changes["reopens"], {"tests": ["test.py"], "judgements": []})
 
     # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/explain-what-invalidates-a-result
     def test_reopens(self):

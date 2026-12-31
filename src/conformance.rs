@@ -75,10 +75,6 @@ fn entries(case: &Value) -> Vec<Value> {
                 put(&j.path, &j.fingerprint, &j.inputs);
             }
         }
-        if let Some(parent) = verify::find_rule(&ws.model, reference).filter(|r| r.has_children) {
-            let review = crate::reviews::composition(&cx, c, parent).unwrap();
-            put(&review.path, &review.fingerprint, &review.inputs);
-        }
     }
     out.extend(components);
     let _ = std::fs::remove_dir_all(&root);

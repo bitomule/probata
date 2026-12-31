@@ -1232,11 +1232,6 @@ pub fn settle(cx: &Context, only: Option<&str>) -> Result<(), String> {
             }
         }
     }
-    for c in cx.model.components.values().filter(|c| only.is_none_or(|id| c.id == id)) {
-        for r in c.rules.iter().filter(|r| r.has_children) {
-            crate::reviews::convert(cx, c, r)?;
-        }
-    }
     Ok(())
 }
 

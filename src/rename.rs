@@ -232,7 +232,7 @@ fn ledger_moves(model: &Model, root: &Path, from: &str, to: &str) -> Result<Vec<
     let (from_comp, old) = from.split_once('/').expect("component/rule");
     let (to_comp, new) = to.split_once('/').ok_or_else(|| format!("`{to}` is not a rule reference"))?;
     let mut moves = vec![];
-    for kind in ["methods", "composition", "conventions"] {
+    for kind in ["methods", "conventions"] {
         for (a, b) in [(old.to_string(), new.to_string()), (format!("{old}.json"), format!("{new}.json"))] {
             let (src, dst) = (format!("{from_comp}/{kind}/{a}"), format!("{to_comp}/{kind}/{b}"));
             if store.exists(&src)? {
@@ -320,13 +320,6 @@ pub mod tests {
         e.fingerprints().map(|(_, fp)| fp.to_string()).collect()
     }
 
-    fn composition(root: &Path, specs: &[PathBuf], reference: &str) -> String {
-        let ws = crate::load(specs, root);
-        let cx = crate::verify::context(&ws.model, root).unwrap();
-        let c = &ws.model.components["shop"];
-        crate::reviews::composition(&cx, c, crate::verify::find_rule(&ws.model, reference).unwrap()).unwrap().fingerprint
-    }
-
     // spec: language/authors-can-name-rules-and-find-naming-mistakes/renaming-keeps-marks-and-results
     #[test]
     fn a_rename_keeps_fingerprints_and_moves_the_ledger() {
@@ -340,7 +333,6 @@ pub mod tests {
         ]);
         let specs = vec![root.join("specs")];
         let before = fingerprints(&root, &specs, "shop/price/heavy");
-        let composed = composition(&root, &specs, "shop/price");
         let ws = crate::load(&specs, &root);
         let files = crate::folder::files(&root).unwrap();
         let report = rename(&ws.model, &ws.files, &root, &files, "shop/price", Target::Title("Shipping cost".into())).unwrap();
@@ -352,11 +344,9 @@ pub mod tests {
         assert!(ledger.read("shop/methods/shipping-cost/heavy/unit.json").unwrap().is_some());
         assert!(!ledger.exists("shop/methods/price").unwrap());
         assert_eq!(fingerprints(&root, &specs, "shop/shipping-cost/heavy"), before);
-        assert_eq!(composition(&root, &specs, "shop/shipping-cost"), composed, "the parent was renamed");
         let ws = crate::load(&specs, &root);
         rename(&ws.model, &ws.files, &root, &files, "shop/shipping-cost/heavy", Target::Title("Bulky".into())).unwrap();
         assert_eq!(fingerprints(&root, &specs, "shop/shipping-cost/bulky"), before);
-        assert_eq!(composition(&root, &specs, "shop/shipping-cost"), composed, "the child was renamed");
         std::fs::remove_dir_all(root).unwrap();
     }
 

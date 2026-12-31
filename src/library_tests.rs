@@ -267,22 +267,20 @@ fn shop(name: &str) -> (PathBuf, Workspace) {
     let ws = with_runner(&root);
     let ran = ws.validate(&root, crate::Validation::Run { all: false, component: None, report: None }).unwrap().runs;
     assert!(ran.iter().all(|r| r.passed), "{ran:?}");
-    ws.judge(&root, &by_hand("shop/badge", "judgment")).unwrap();
-    ws.judge(&root, &by_hand("shop/parcels-arrive", "composition")).unwrap();
+    ws.judge(&root, &by_hand("shop/badge")).unwrap();
     std::fs::write(root.join("src/receipt_test.rs"), concat!("// ", "spec: shop/receipt\n// edited\n")).unwrap();
     (root, ws)
 }
 
-fn by_hand(reference: &str, kind: &str) -> crate::verify::JudgeArgs {
-    let look = kind == "judgment";
+fn by_hand(reference: &str) -> crate::verify::JudgeArgs {
     crate::verify::JudgeArgs {
         reference: reference.into(),
-        kind: kind.into(),
+        kind: "judgment".into(),
         verdict: "met".into(),
         reasoning: "read it".into(),
-        nearest_wrong: Some("a parcel without an address".into()),
-        method: look.then(|| "capture".into()),
-        by: look.then(|| "person".into()),
+        nearest_wrong: None,
+        method: Some("capture".into()),
+        by: Some("person".into()),
         on: None,
         model: None,
     }
@@ -291,10 +289,7 @@ fn by_hand(reference: &str, kind: &str) -> crate::verify::JudgeArgs {
 /// The ledger file of a check, as the ledger lays them out.
 fn ledger_key(check: &crate::verify::Check) -> String {
     let (component, unit) = check.subject.split_once('/').unwrap();
-    match &check.method {
-        Some(method) => format!("{component}/methods/{unit}/{method}.json"),
-        None => format!("{component}/composition/{unit}.json"),
-    }
+    format!("{component}/methods/{unit}/{}.json", check.method.as_deref().unwrap())
 }
 
 // spec: library/programs-can-use-probata-as-a-library/list-every-check-with-its-fingerprint
@@ -315,7 +310,6 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
         ("shop/packing", Some("manual"), "manual", "advice", false),
         ("shop/badge", Some("capture"), "judgment", "valid", true),
         ("shop/banner", Some("capture"), "judgment", "missing", false),
-        ("shop/parcels-arrive", None, "composition", "valid", true),
         ("shop/parcels-arrive/label", Some("unit"), "test", "stale", true),
         ("shop/Order/pay", Some("unit"), "test", "stale", true),
     ]);

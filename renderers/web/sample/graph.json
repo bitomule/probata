@@ -29,12 +29,7 @@
       }
     },
     "reopens": {
-      "judgements": [
-        {
-          "kind": "composition",
-          "ref": "checkout/shipping-price"
-        }
-      ],
+      "judgements": [],
       "tests": [
         "tests/shipping_test.rs"
       ]
@@ -261,7 +256,6 @@
     {
       "change": "unchanged",
       "component": "checkout",
-      "composition": "missing",
       "documents": [],
       "implementation_files": [
         "src/checkout/order.rs",
