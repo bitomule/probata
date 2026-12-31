@@ -1,1 +1,1 @@
-//:rename_cli_test 0106f5ae06a5c9ee4469505f
+//:rename_cli_test 2217723ee54963b9fb8e6512 0106f5ae06a5c9ee4469505f

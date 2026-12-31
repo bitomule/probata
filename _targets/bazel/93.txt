@@ -1,1 +1,1 @@
-//:language_contract_test 303b34e53c4323b55b737ef6
+//:language_contract_test 8ece6d695556397efb8b5541 303b34e53c4323b55b737ef6
