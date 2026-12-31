@@ -67,30 +67,22 @@ next heading of the same level or a higher one, with its subsections.
 ```
 
 The section is named by the titles of its headings, as `docs/design.md#States > Closing`, in
-`context`, `coverage` and the reasons a check reopens. A `spec:` mark cites the rule: the section is no test, the rule does not own the document, and only the
-judgments of that rule reopen when the section changes. An `implements:` mark makes the document part of the component, so it reopens its tests
-too. Only `#` headings count, and a line inside a
+`context`, `coverage` and the reasons a judgment reopens. A `spec:` mark cites the rule: the section is no test, the rule does not own the document, and only the
+judgments of that rule reopen when the section changes. An `implements:` mark makes the document part of the component: an agent or a person that judges a rule of it reads that section. Only `#` headings count, and a line inside a
 fenced code block is never a heading. A mark before the first heading binds the whole file. Editing
 another section of the document reopens nothing. A document of more than 500 lines whose `implements:` marks all
 bind it whole is warned (`W118`).
 
 ## What changes a result
 
-- A changed implementation input invalidates the affected execution results.
-  The parent design
-  review depends on the children's contracts. Descendant failures still affect
+- Any change of content asks for one complete run of the tests, whatever the marks say.
+  No change expires a rule with a test.
+- A changed implementation file reopens the judgments that read it. Descendant failures affect
   the overall parent status.
-- A direct runner includes test sources, files that `implements:` the rule, its parent or its component, the runner and its configured inputs, and the boundary and contract of the components it `depends on`. A package also
-  adds its own files and the files its selectors match. A file that nothing
-  claims is no input: a check without `implements:` marks rests only on its
-  tests, its runner and what its patterns match.
-- Marks and explicit runner inputs remain additive. An annotation cannot
-  narrow a directory already declared as a common input.
-- The author must include indirect or runtime dependencies. A file with an
-  incorrect but valid association may give incomplete selection. Inspect
-  `probata coverage` for files without a spec. Compare with full runs before
-  relying on incremental checks. Bazel target resolution does not infer a
-  complete production dependency graph in this release.
+- The tests of a runner that declares `inputs` are a run apart: they rest on those files, their test sources, the runner and the `global` files.
+  A package also adds its own files and the files its selectors match. Nothing else reopens them.
+- For a run apart the author must include indirect or runtime dependencies: a missing one leaves it passed when it should run. Compare with
+  `--all` before relying on it.
 
 ## Client data
 

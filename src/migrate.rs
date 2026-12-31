@@ -107,7 +107,6 @@ pub fn migrate(root: &Path, specs: &[PathBuf], dry_run: bool) -> Result<Migratio
     if let Some(ws) = &before {
         let store = ledger::store::open(root).map_err(one)?;
         if !dry_run {
-            store.read_specs(specs);
             crate::api::tell(store.fetch().map_err(one)?);
         }
         let cx = verify::context(&ws.model, root).map_err(one)?;

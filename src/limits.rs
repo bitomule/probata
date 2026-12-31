@@ -1,7 +1,7 @@
 // implements: library
 //! What `check` says of components that are too large to validate on their own: errors P150, P151 and
 //! P152, and warning W119, which says how to split one. A component whose code or inputs span the
-//! repository reopens its checks, and every other branch's, on each change.
+//! repository is changed by every branch, so every merge asks for a complete run.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,7 +68,7 @@ fn components_to_split(model: &Model, cx: &Context) -> Vec<Diagnostic> {
             return None;
         }
         let how = split::suggestion(&cx.root, c, &marked, history.get_or_init(|| History::read(&cx.root)));
-        let mut d = error(c.loc.as_ref(), "W119", format!("component `{}` has {}, and a change to any part of it reopens all its tests; {how}", c.id, over.join(" and ")));
+        let mut d = error(c.loc.as_ref(), "W119", format!("component `{}` has {}, and each merge that changes it on both sides needs a complete run; {how}", c.id, over.join(" and ")));
         d.severity = Severity::Warning;
         Some(d)
     }).collect()

@@ -15,24 +15,36 @@ import tempfile
 import unittest
 
 PROBATA = sys.argv.pop()
-PROJECT = '''[runner.unit]
+PROJECT = '''global = ["toolchain"]
+
+[runner.unit]
+path = "runner"
+
+[runner.load]
 path = "runner"
 inputs = ["project.cfg"]
 '''
-SHOP = '''@unit
-Feature: Shop
+SHOP = '''Feature: Shop
 
   Rule: Checkout
 
+    @unit @agent
     Scenario: Total
       Crosses: pay/charging/charge
       Assets: design/total.png
+      Criteria: the total is easy to find
       When a basket is checked out
       Then the total includes every item
 
+    @unit
     Scenario: Shipping
       When a basket ships
       Then shipping costs 5
+
+    @load
+    Scenario: Many baskets
+      When a thousand baskets are checked out
+      Then each has its total
 '''
 SHOP_TOML = '''depends = ["pay"]
 '''
@@ -47,14 +59,10 @@ compatibility = "Fields are only added"
 '''
 TEST = '''use shop;
 
-fn assert_total(t: u32) {
-    assert_eq!(t, 3);
-}
-
 // spe''' + '''c: shop/checkout/total
 #[test]
 fn total() {
-    assert_total(shop::total());
+    assert_eq!(shop::total(), 3);
 }
 
 // spe''' + '''c: shop/checkout/shipping
@@ -63,6 +71,7 @@ fn shipping() {
     assert_eq!(shop::shipping(), 5);
 }
 '''
+LOAD = "// spe" + "c: shop/checkout/many-baskets\nfn many() {}\n"
 RUNNER = '''#!/usr/bin/env python3
 import json
 import sys
@@ -71,25 +80,31 @@ req = json.load(sys.stdin)
 reply = {"protocol": "probata.methods/1"}
 ids = sorted(c["id"] for c in req["checks"])
 if req["request"] == "resolve":
-    reply["tasks"] = [{"id": "batch", "satisfies": ids, "inputs": ["project.cfg"], "payload": {}}]
+    reply["tasks"] = [{"id": "batch", "satisfies": ids, "payload": {}}]
 else:
     reply["results"] = [{"id": key, "passed": True, "detail": "fixture"} for key in ids]
 print(json.dumps(reply))
 '''
 MARKED = "// " + "implements: shop\npub fn x() {}\n"
 TOTAL = "shop/checkout/total"
-SHIPPING = "shop/checkout/shipping"
+COMPLETE, LOADED = ("run", "complete"), ("run", "load")
+JUDGED = ("judgment", TOTAL)
 
 
-def states(root, component):
-    """The states a component passed at, newest first, as its line in the ledger says."""
-    lines = [l.split() for f in (root / ".probata/ledger/_components-2").glob("*.txt") for l in f.read_text().splitlines()]
-    return next((line[1:] for line in lines if line[0] == component), [])
+def run(root, *args):
+    return subprocess.run([PROBATA, *args], cwd=root, capture_output=True, text=True)
 
 
-def rested(root, key):
-    """What the last result of a component or a ledger file rested on, as this clone keeps it."""
-    return json.loads((root / f".probata/runs/local/inputs/{key}.json").read_text())
+def ledger(root):
+    """Every file of the ledger of a project outside git, by its path in it."""
+    folder = root / ".probata/ledger"
+    return {str(p.relative_to(folder)): p.read_text() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def rested(root):
+    """What the last results rested on, as this clone keeps it: the inputs by the subject or file they belong to."""
+    folder = root / ".probata/runs/local/inputs"
+    return {str(p.relative_to(folder)): json.loads(p.read_text())["inputs"] for p in folder.rglob("*.json")}
 
 
 class Fingerprints(unittest.TestCase):
@@ -99,21 +114,26 @@ class Fingerprints(unittest.TestCase):
         self.root = Path(tmp.name)
         files = {
             "specs/probata.toml": PROJECT, "specs/shop/shop.feature": SHOP, "specs/shop/shop.toml": SHOP_TOML,
-            "specs/pay/pay.feature": PAY, "specs/pay/pay.toml": PAY_TOML, "runner": RUNNER, "project.cfg": "fixture",
+            "specs/pay/pay.feature": PAY, "specs/pay/pay.toml": PAY_TOML, "runner": RUNNER, "project.cfg": "fixture", "toolchain": "v1",
             "docs/pay.json": '{"charge": {}}\n', "design/total.png": "v1", "README.md": "Shop\n",
             "src/shop/total.rs": "// " + "implements: shop\npub fn total() -> u32 { 3 }\n", "src/pay/charge.rs": "// " + "implements: pay\npub fn charge() {}\n",
-            "tests/shop_test.rs": TEST,
+            "tests/shop_test.rs": TEST, "tests/load_test.rs": LOAD,
         }
         for path, text in files.items():
             p = self.root / path
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
         (self.root / "runner").chmod(0o755)
-        self.cli(0, "validate")
+        self.cli(1, "validate")
+        self.record(self.root)
         self.cli(0, "validate", "--list")
 
+    def record(self, root):
+        done = run(root, "judge", TOTAL, "met", "--method", "agent", "--by", "agent", "--reasoning", "r")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def cli(self, expected, *args):
-        p = subprocess.run([PROBATA, *args], cwd=self.root, capture_output=True, text=True)
+        p = run(self.root, *args)
         self.assertEqual(p.returncode, expected, (args, p.stdout, p.stderr))
         return p.stdout + p.stderr
 
@@ -123,85 +143,97 @@ class Fingerprints(unittest.TestCase):
         self.assertIn(old, text)
         p.write_text(text.replace(old, new))
 
-    def pending(self):
-        p = subprocess.run([PROBATA, "validate", "--list", "--json"], cwd=self.root, capture_output=True, text=True)
+    def items(self):
+        p = run(self.root, "validate", "--list", "--json")
         self.assertIn(p.returncode, (0, 1), p.stderr)
-        return sorted((i["kind"], i["subject"]) for i in json.loads(p.stdout)["items"])
+        return json.loads(p.stdout)["items"]
 
-    def reverified(self):
-        p = subprocess.run([PROBATA, "validate"], cwd=self.root, capture_output=True, text=True)
-        self.assertIn(p.returncode, (0, 1), p.stderr)
+    def pending(self):
+        return sorted((i["kind"], i["subject"]) for i in self.items())
+
+    def after_run(self):
+        """What a run of the tests leaves to judge."""
+        self.assertIn(run(self.root, "validate").returncode, (0, 1))
         return self.pending()
 
     # spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs
-    def test_this_clone_keeps_what_the_last_state_rests_on_and_the_ledger_only_the_states(self):
-        last = rested(self.root, "shop")
-        self.assertEqual(states(self.root, "shop"), [last["fingerprint"]])
-        roles = {(i["role"], i["id"]) for i in last["inputs"]}
-        self.assertTrue({("meaning", TOTAL), ("test", "tests/shop_test.rs"), ("implementation", "src/shop/total.rs"),
-                         ("contract", "docs/pay.json"), ("runner", "runner")} <= roles, roles)
-        self.assertTrue(all(set(i) == {"role", "id", "digest"} for i in last["inputs"]))
-        self.assertFalse((self.root / ".probata/ledger/shop/methods").exists(), "a test has no file of its own")
-        self.assertFalse((self.root / ".probata/ledger/shop/adequate").exists(), "an adequate review is never recorded")
-        self.write("src/shop/total.rs", "3", "4")
-        self.cli(0, "validate")
-        self.assertEqual(states(self.root, "shop"), [rested(self.root, "shop")["fingerprint"], last["fingerprint"]])
+    def test_this_clone_keeps_what_a_result_rests_on_and_the_ledger_only_fingerprints(self):
+        kept = [{(i["role"], i["id"]) for i in inputs} for inputs in rested(self.root).values()]
+        self.assertTrue(all(set(i) == {"role", "id", "digest"} for inputs in rested(self.root).values() for i in inputs))
+        for wanted in [{("test", "tests/load_test.rs"), ("runner", "runner"), ("global", "toolchain")},
+                       {("code", "src/shop/total.rs"), ("meaning", "rule"), ("criteria", "rule")}]:
+            self.assertTrue(any(wanted <= roles for roles in kept), (wanted, kept))
+        for file, text in ledger(self.root).items():
+            for never in ("inputs", "tests/", "src/", "project.cfg"):
+                self.assertNotIn(never, text, file)
 
     # spec: verification/results-say-what-they-rest-on/validate-says-why
     def test_validate_says_what_changed(self):
         self.write("src/shop/total.rs", "3", "4")
+        self.write("project.cfg", "fixture", "other")
         out = self.cli(1, "validate", "--list", "--why")
-        self.assertIn("why: changed implementation src/shop/total.rs", out)
-        items = json.loads(self.cli(1, "validate", "--list", "--json"))["items"]
-        self.assertEqual({tuple(i["changed"]) for i in items}, {("changed implementation src/shop/total.rs",)})
+        self.assertIn("why: changed code src/shop/total.rs", out)
+        changed = {(i["kind"], i["subject"]): i.get("changed") for i in self.items()}
+        self.assertEqual(changed[JUDGED], ["changed code src/shop/total.rs"])
+        self.assertEqual(len(changed[LOADED]), 1)
+        self.assertRegex(changed[LOADED][0], "^changed .*project.cfg$")
+        self.assertIsNone(changed[COMPLETE])
 
-    # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts
-    def test_another_component_counts_through_its_contract(self):
-        self.write("src/pay/charge.rs", "{}", "{ }")
-        self.assertEqual(self.pending(), [], "its code reopens nothing of a component that depends on it")
-        self.write("docs/pay.json", "{}", '{"amount": 1}')
-        self.assertIn("why: changed contract docs/pay.json", self.cli(1, "validate", "--list", "--why"))
-        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
+    # spec: verification/results-say-what-they-rest-on/validate-says-why
+    def test_a_result_another_clone_recorded_says_so(self):
+        # What a clone keeps to itself is not in one that only received the ledger.
+        shutil.rmtree(self.root / ".probata/runs/local")
+        self.write("src/shop/total.rs", "3", "4")
+        changed = {(i["kind"], i["subject"]): i.get("changed") for i in self.items()}
+        self.assertIn("another clone", " ".join(changed[JUDGED] or []))
 
-    # spec: verification/results-say-what-they-rest-on/other-components-count-through-their-contracts
+    # spec: verification/results-say-what-they-rest-on/a-contract-that-cannot-be-read-stops-validation
     def test_a_contract_that_cannot_be_read_stops_validate(self):
-        before = states(self.root, "shop")
+        before = ledger(self.root)
         self.write("specs/pay/pay.toml", "docs/pay.json", "docs/protocol.md")
         self.assertIn("contract `docs/protocol.md` of boundary `pay/charging` is not a file that counts", self.cli(2, "validate"))
-        self.assertEqual(states(self.root, "shop"), before)
         self.write("specs/pay/pay.toml", "docs/protocol.md", "docs/pay.json")
         (self.root / "docs/pay.json").unlink()
         self.assertIn("contract `docs/pay.json` of boundary `pay/charging` is not a file that counts", self.cli(2, "validate"))
-        self.assertEqual(states(self.root, "shop"), before)
+        self.assertEqual(ledger(self.root), before)
+        (self.root / "docs/pay.json").write_text('{"charge": {"amount": 1}}\n')
+        self.assertEqual([i for i in self.pending() if i[0] in ("run", "test", "untested")], [COMPLETE])
 
-    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
-    def test_an_edit_to_a_test_file_reopens_every_check_that_rests_on_it(self):
-        self.write("tests/shop_test.rs", "assert_eq!(t, 3);", "assert!(t > 0);")
-        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
-        self.assertIn("why: changed test tests/shop_test.rs", self.cli(1, "validate", "--list", "--why"))
-        self.assertEqual(self.reverified(), [])
+    # spec: verification/results-say-what-they-rest-on/no-change-expires-a-rule-with-a-test
+    def test_code_a_test_or_the_text_of_a_rule_leave_one_run_and_no_rule(self):
+        for path, old, new in [("src/shop/total.rs", "3", "4"), ("tests/shop_test.rs", "assert_eq!(shop::shipping(), 5)", "assert!(true)"),
+                               ("specs/shop/shop.feature", "shipping costs 5", "shipping costs 6")]:
+            self.write(path, old, new)
+            self.assertEqual([i for i in self.pending() if i[0] != "judgment"], [COMPLETE], path)
+            states = {row["ref"]: row["state"] for row in json.loads(run(self.root, "status", "--json").stdout)}
+            self.assertEqual(states["shop/checkout/shipping"], "not-verified", path)
+            self.assertNotIn(COMPLETE, self.after_run(), path)
+        self.record(self.root)
+        self.cli(0, "validate", "--list")
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
     def test_a_controlled_change_reopens_only_what_it_touches(self):
-        # Production only: the checks of its component run again.
+        # Production only: the judgment that read it.
         self.write("src/shop/total.rs", "3", "4")
-        self.assertEqual(self.reverified(), [])
-        # A child: the checks of its component, and nobody is asked to judge the group.
+        self.assertEqual(self.after_run(), [JUDGED])
+        self.record(self.root)
+        self.cli(0, "validate", "--list")
+        # A rule of a group: nobody is asked to judge the group.
         self.write("specs/shop/shop.feature", "shipping costs 5", "shipping costs 6")
-        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
-        self.assertEqual(self.reverified(), [])
+        self.assertEqual(self.after_run(), [])
         # A local explanation: nothing.
         self.write("specs/shop/shop.feature", "  Rule: Checkout", "  # Totals come first.\n  Rule: Checkout")
         self.write("README.md", "Shop", "Shop and totals")
-        self.cli(0, "validate", "--list")
-        self.cli(0, "validate", "--list")
-        # A normative image: the component of the rule that names it.
+        self.assertEqual(self.after_run(), [])
+        # A normative image: what judges the rule that names it.
         (self.root / "design/total.png").write_text("v2")
-        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
-        self.assertEqual(self.reverified(), [])
+        self.assertIn(JUDGED, self.after_run())
+        self.record(self.root)
+        self.cli(0, "validate", "--list")
+        self.cli(0, "validate", "--list")
         # A lost mark: a gap, never a reuse.
         self.write("tests/shop_test.rs", "spe" + "c: shop/checkout/shipping", "shipping")
-        self.assertIn(("untested", SHIPPING), self.pending())
+        self.assertIn(("untested", "shop/checkout/shipping"), self.pending())
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
     def test_line_endings_of_text_files_do_not_reopen_anything(self):
@@ -213,142 +245,53 @@ class Fingerprints(unittest.TestCase):
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
     def test_a_binary_file_is_read_as_it_is(self):
         png = self.root / "design/total.png"
-        png.write_bytes(b"\0a\r\nb")
-        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
-        self.assertEqual(self.reverified(), [])
-        self.cli(0, "validate", "--list")
-        png.write_bytes(b"\0a\nb")
-        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
+        for content in (b"\0a\r\nb", b"\0a\nb"):
+            png.write_bytes(content)
+            self.assertTrue({COMPLETE, JUDGED} <= set(self.pending()))
+            self.assertNotIn(COMPLETE, self.after_run())
+            self.record(self.root)
+            self.cli(0, "validate", "--list")
 
     # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
     def test_what_gitignore_and_probataignore_ignore_does_not_count(self):
         (self.root / ".gitignore").write_text("src/shop/generated.rs\n")
         (self.root / ".probataignore").write_text("src/shop/scratch.rs\n")
-        self.cli(0, "validate", "--list")
+        self.assertEqual(self.after_run(), [])
         for ignored in ["generated.rs", "scratch.rs"]:
             (self.root / "src/shop" / ignored).write_text(MARKED)
-            self.cli(0, "validate", "--list")
+            self.assertEqual(self.after_run(), [], ignored)
         (self.root / "src/shop/counted.rs").write_text(MARKED)
-        self.assertEqual(self.pending(), [("test", SHIPPING), ("test", TOTAL)])
+        self.assertEqual(self.after_run(), [JUDGED])
 
-    # spec: verification/results-say-what-they-rest-on/a-controlled-change-reopens-only-what-it-touches
-    def test_a_repository_makes_no_difference(self):
-        # The same project in a git repository records the same entries, byte for byte, in its
-        # ref refs/probata/ledger that this one records in .probata/ledger.
+    # spec: verification/results-say-what-they-rest-on/a-file-nobody-claims-reopens-no-judgment
+    def test_a_file_nobody_claims_reopens_no_judgment_and_no_run_apart(self):
+        free = self.root / "src/free.rs"
+        for change in (lambda: free.write_text("pub fn free() {}\n"), lambda: free.write_text("pub fn free() -> u8 { 1 }\n"), free.unlink):
+            change()
+            self.assertLessEqual(set(self.pending()), {COMPLETE})
+            self.assertEqual(self.after_run(), [])
+        self.assertFalse([f for f, inputs in rested(self.root).items() for i in inputs if i["id"] in ("README.md", "src/free.rs")])
+
+    # spec: verification/results-say-what-they-rest-on/entries-keep-their-inputs
+    def test_a_repository_makes_no_difference_to_what_is_judged(self):
+        # The same project in a git repository records the same judgments, byte for byte, in its ref
+        # refs/probata/ledger that this one records in .probata/ledger, and one line for each run.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         other = Path(tmp.name) / "repo"
         shutil.copytree(self.root, other, ignore=shutil.ignore_patterns(".probata"))
-        run = lambda expected, *args: self.assertEqual(
-            subprocess.run([PROBATA, *args], cwd=other, capture_output=True, text=True).returncode, expected, args)
         subprocess.run(["git", "init", "-q"], cwd=other, check=True)
         subprocess.run(["git", "add", "."], cwd=other, check=True)
-        run(0, "validate")
-        self.assertEqual(self.cli(0, "validate", "--list"),
-                         subprocess.run([PROBATA, "validate", "--list"], cwd=other, capture_output=True, text=True).stdout)
-        folder = self.root / ".probata/ledger"
-        here = {str(p.relative_to(folder)): p.read_text() for p in sorted(folder.rglob("*")) if p.is_file()}
-        keys = subprocess.run(["git", "ls-tree", "-r", "--name-only", "refs/probata/ledger"], cwd=other,
-                              capture_output=True, text=True, check=True).stdout.split()
-        there = {k: subprocess.run(["git", "show", f"refs/probata/ledger:{k}"], cwd=other, capture_output=True,
-                                   text=True, check=True).stdout for k in keys}
-        self.assertEqual(here, there)
+        self.assertEqual(run(other, "validate").returncode, 1)
+        self.record(other)
+        self.assertEqual(self.cli(0, "validate", "--list"), run(other, "validate", "--list").stdout)
+        git = lambda *args: subprocess.run(["git", *args], cwd=other, capture_output=True, text=True, check=True).stdout
+        there = {k: git("show", f"refs/probata/ledger:{k}") for k in git("ls-tree", "-r", "--name-only", "refs/probata/ledger").split()}
+        here = ledger(self.root)
+        judged = lambda files: {k: v for k, v in files.items() if not k.startswith("_runs/")}
+        self.assertEqual(judged(here), judged(there))
+        self.assertEqual([sum(v.count("\n") for k, v in files.items() if k.startswith("_runs/")) for files in (here, there)], [2, 2])
         self.assertFalse((other / ".probata/ledger").exists())
-
-
-PACKAGED_PROJECT = ""
-PACKAGED = '''Feature: Shop
-
-  Scenario: Total
-    When a basket is checked out
-    Then the total includes every item
-'''
-DESCRIPTOR = {"name": "pk", "version": "1.0.0", "description": "A package", "protocol": "probata.methods/1",
-              "capabilities": {"test": {"description": "Runs tests", "resolve": "resolve", "run": "run",
-                                        "evidence": "evidence", "selectors": ["build/"]}}}
-OPERATION = '''#!/usr/bin/env python3
-import json, sys
-q = json.load(sys.stdin)
-ids = sorted(c["id"] for c in q["checks"])
-reply = {"protocol": q["protocol"]}
-if q["request"] == "resolve":
-    reply["tasks"] = [{"id": "job", "satisfies": ids, "payload": {}}]
-elif q["request"] == "run":
-    reply["evidence"] = {}
-else:
-    reply["results"] = [{"id": i, "passed": True, "detail": "fixture"} for i in ids]
-print(json.dumps(reply))
-'''
-
-
-class Unclaimed(unittest.TestCase):
-    """An extension in a project where most files belong to nobody."""
-
-    package = "pk"
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        files = {
-            "specs/probata.toml": PACKAGED_PROJECT, "specs/shop/shop.feature": PACKAGED,
-            f"extensions/{self.package}/extension.json": json.dumps({**DESCRIPTOR, "name": self.package}),
-            "build/BUILD": "targets\n", "tests/shop_test.rs": "// spe" + "c: shop/total\nfn total() {}\n",
-            "src/total.rs": "// " + "implements: shop/total\npub fn total() {}\n",
-            "README.md": "Shop\n", "src/free.rs": "pub fn free() {}\n",
-        }
-        files.update({f"vendor/lib{n}.rs": f"pub fn f{n}() {{}}\n" for n in range(50)})
-        for op in ("resolve", "run", "evidence"):
-            files[f"extensions/{self.package}/{op}"] = OPERATION
-        for path, text in files.items():
-            p = self.root / path
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
-            if path.startswith(f"extensions/{self.package}/") and not path.endswith(".json"):
-                p.chmod(0o755)
-        Fingerprints.cli(self, 0, "validate")
-        Fingerprints.cli(self, 0, "validate", "--list")
-
-    def pending(self):
-        return Fingerprints.pending(self)
-
-    # spec: verification/results-say-what-they-rest-on/a-file-nobody-claims-changes-no-check
-    def test_a_file_nobody_claims_is_in_no_state(self):
-        for f in (self.root / ".probata/runs/local/inputs").rglob("*.json"):
-            ids = {i["id"] for i in json.loads(f.read_text())["inputs"]}
-            self.assertFalse({"README.md", "src/free.rs", "vendor/lib0.rs"} & ids, (f, ids))
-        check = rested(self.root, "shop")["inputs"]
-        self.assertEqual({(i["role"], i["id"]) for i in check if i["role"] in ("test", "implementation", "selector")},
-                         {("test", "tests/shop_test.rs"), ("implementation", "src/total.rs"), ("selector", "build/BUILD")})
-
-    # spec: verification/results-say-what-they-rest-on/a-file-nobody-claims-changes-no-check
-    def test_editing_adding_or_removing_a_file_nobody_claims_reopens_nothing(self):
-        (self.root / "src/free.rs").write_text("pub fn free() -> u8 { 1 }\n")
-        (self.root / "vendor/new.rs").write_text("pub fn new() {}\n")
-        (self.root / "vendor/lib1.rs").unlink()
-        self.assertEqual(self.pending(), [])
-        (self.root / "build/BUILD").write_text("targets and more\n")
-        self.assertEqual(self.pending(), [("test", "shop/total")])
-
-
-class BazelChecked(Unclaimed):
-    """A rule checked with Bazel rests on its own files, test and command, not on the build files."""
-
-    package = "bazel"
-
-    # spec: verification/results-say-what-they-rest-on/a-rule-checked-with-bazel-rests-on-its-own
-    def test_a_file_nobody_claims_is_in_no_state(self):
-        check = rested(self.root, "shop")["inputs"]
-        self.assertEqual({(i["role"], i["id"]) for i in check if i["role"] in ("test", "implementation", "selector", "package")},
-                         {("test", "tests/shop_test.rs"), ("implementation", "src/total.rs")})
-
-    # spec: verification/results-say-what-they-rest-on/a-rule-checked-with-bazel-rests-on-its-own
-    def test_editing_adding_or_removing_a_file_nobody_claims_reopens_nothing(self):
-        (self.root / "build/BUILD").write_text("targets and more\n")
-        (self.root / "extensions/bazel/resolve").write_text(OPERATION + "# changed\n")
-        self.assertEqual(self.pending(), [])
-        (self.root / "src/total.rs").write_text("// " + "implements: shop/total\npub fn total() -> u8 { 1 }\n")
-        self.assertEqual(self.pending(), [("test", "shop/total")])
 
 
 unittest.main(argv=["fingerprints"], verbosity=2)

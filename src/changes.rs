@@ -590,6 +590,7 @@ pub(crate) fn summarize(base: &Baseline, after: &Model, cx: Option<&Context>) ->
         add_one(&mut counts, kind, change);
         add_one(by_component.entry(reference.split('/').next().unwrap_or_default().to_string()).or_insert_with(no_counts), kind, change);
     };
+    let mut runs: BTreeSet<String> = BTreeSet::new();
     let mut tests: BTreeSet<String> = BTreeSet::new();
     // The components whose state changes: every test of them runs again.
     let mut reopened: BTreeSet<String> = BTreeSet::new();
@@ -640,14 +641,10 @@ pub(crate) fn summarize(base: &Baseline, after: &Model, cx: Option<&Context>) ->
             }
             asked.push(entry);
         }
-        let runs = |r: &String| cx.method_links.get(r).into_iter().flatten().filter(move |(method, _)| after.runners.contains_key(*method));
-        for c in after.components.values() {
-            let units = crate::verify::units_of(c);
-            if units.iter().flat_map(runs).any(|(method, _)| settings(before, method) != settings(after, method)) {
-                reopened.insert(c.id.clone());
-            }
-            if reopened.contains(&c.id) || before.global != after.global {
-                tests.extend(units.iter().flat_map(runs).flat_map(|(_, locations)| locations).map(|l| l.rsplit_once(':').expect("file:line").0.to_owned()));
+        for (runner, files) in crate::methods::runs::tests_of(cx, |_| true) {
+            if crate::methods::runs::is_apart(&after.runners[&runner]) && (settings(before, &runner) != settings(after, &runner) || before.global != after.global) {
+                runs.insert(runner);
+                tests.extend(files);
             }
         }
 
@@ -656,9 +653,28 @@ pub(crate) fn summarize(base: &Baseline, after: &Model, cx: Option<&Context>) ->
     let summary = json!({
         "rev": base.rev,
         "counts": counts,
-        "reopens": { "tests": tests, "judgements": asked },
+        "reopens": { "runs": runs, "tests": tests, "judgements": asked },
+        "untouched_tests": cx.and_then(|cx| untouched_tests(base, after, &pairs, cx)),
     });
     (summary, by_component.into_iter().map(|(id, counts)| (id, Value::Object(counts))).collect())
+}
+
+/// Each rule and event whose meaning changed since the baseline while no file that cites it did, with those
+/// files. None when git cannot say which files changed since that revision.
+fn untouched_tests(base: &Baseline, after: &Model, pairs: &RulePairs, cx: &Context) -> Option<Vec<Value>> {
+    let listed = |args: &[&str]| -> Option<BTreeSet<String>> {
+        let out = git(&cx.root, args, None).ok()?;
+        Some(String::from_utf8_lossy(&out).split_terminator('\0').map(str::to_string).collect())
+    };
+    let mut touched = listed(&["diff", "--name-only", "-z", "--relative", "--no-renames", "--end-of-options", &base.rev, "--"])?;
+    touched.extend(listed(&["ls-files", "-z", "--others", "--exclude-standard"])?);
+    let rules = rule_refs(after).into_iter().filter(|r| rule_mark(&base.model, after, pairs, r).0 == "changed");
+    let events = event_refs(after).into_iter().filter(|(c, m, e)| event_mark(&base.model, after, c, m, e).0 == "changed").map(|(c, m, e)| format!("{c}/{m}/{e}"));
+    let untouched = rules.chain(events).filter_map(|unit| {
+        let files: Vec<&String> = cx.cites.iter().filter(|(_, units)| units.contains(&unit)).map(|(file, _)| file).collect();
+        (!files.is_empty() && !files.iter().any(|f| touched.contains(*f))).then(|| json!({ "ref": unit, "files": files }))
+    });
+    Some(untouched.collect())
 }
 
 #[cfg(test)]
@@ -876,7 +892,7 @@ mod tests {
         assert_eq!(s["rev"], json!("HEAD"));
         assert_eq!(s["counts"]["rules"], json!({ "new": 0, "changed": 1, "moved": 0, "renamed": 0, "removed": 1, "unchanged": 1 }));
         assert_eq!(s["counts"]["components"], json!({ "new": 0, "changed": 0, "removed": 0, "unchanged": 1 }));
-        assert_eq!(s["reopens"], json!({ "tests": [], "judgements": [] }));
+        assert_eq!(s["reopens"], json!({ "runs": [], "tests": [], "judgements": [] }));
     }
 
     // spec: verification/a-group-is-proved-by-the-tests-of-its-rules

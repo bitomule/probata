@@ -108,11 +108,10 @@ def entry(cwd, ref, key):
     return json.loads(git(cwd, "show", f"{ref}:{key}"))["entries"]
 
 
-def states(cwd, ref, component):
-    """The states a component passed at, newest first, as its line in the ledger says."""
-    files = git(cwd, "ls-tree", "-r", "--name-only", ref, "_components-2/").split()
-    lines = [line.split() for f in files for line in git(cwd, "show", f"{ref}:{f}").splitlines()]
-    return next((line[1:] for line in lines if line[0] == component), [])
+def lines(cwd, ref):
+    """The lines of the runs in a ledger, one for each content a complete run passed at."""
+    files = git(cwd, "ls-tree", "-r", "--name-only", ref, "_runs/").split()
+    return [line for f in files for line in git(cwd, "show", f"{ref}:{f}").splitlines()]
 
 
 def pending(cwd):
@@ -218,8 +217,8 @@ for clone in (a, b):
     verdicts = [e["verdict"] for e in entry(clone, ref, "shop/methods/receipt/reads-well/capture.json")]
     if verdicts != ["unmet"]:
         fail(f"unmet did not win in {clone.name}: {verdicts}")
-if len(states(a, REF, "shop")) != 1:
-    fail(f"the pass of the component was lost: {states(a, REF, 'shop')}")
+if len(lines(a, REF)) != 1:
+    fail(f"the line of the run was lost: {lines(a, REF)}")
 if ("judgment", RECEIPT, "unmet") not in pending(b):
     fail(f"B does not read the joined objection: {pending(b)}")
 
@@ -230,8 +229,8 @@ git(a, "commit", "-q", "-am", "four")
 cli(a, 1, "validate")
 if sorted(runs()[-2:]) != ["shop/checkout/shipping[unit]", "shop/checkout/total[unit]"]:
     fail("the changed code did not reopen its checks")
-if len(states(a, REF, "shop")) != 2:
-    fail(f"the branch's pass took the place of the main branch's: {states(a, REF, 'shop')}")
+if len(lines(a, REF)) != 2:
+    fail(f"the branch's run took the place of the main branch's: {lines(a, REF)}")
 git(a, "push", "-q", "origin", "feature")
 changed = git(a, "diff", "--name-only", "main...feature").split()
 if changed != ["src/total.rs"]:
@@ -247,20 +246,25 @@ if listed != [("judgment", RECEIPT, "unmet")]:
     fail(f"B does not see the branch's passes after git fetch: {listed}")
 git(b, "checkout", "-q", "main")
 
-# Squash, rebase and git clean -fdx: nothing runs again, nothing is lost.
+# Squash and git clean -fdx: the content is the branch's, so nothing runs again and nothing is lost.
 ran = len(runs())
 git(a, "checkout", "-q", "main")
 git(a, "merge", "-q", "--squash", "feature")
 git(a, "commit", "-q", "-m", "four, squashed")
+git(a, "clean", "-q", "-fdx")
+cli(a, 1, "validate")
+if len(runs()) != ran:
+    fail(f"checks ran again after squash and clean: {runs()[ran:]}")
+# A branch rebased on it is a new content: its tests run once, and no judgment reopens.
 git(a, "checkout", "-q", "-b", "later", "HEAD~1")
 (a / "README.md").write_text("Shop\n")
 git(a, "add", "README.md")
 git(a, "commit", "-q", "-m", "readme")
 git(a, "rebase", "-q", "main")
-git(a, "clean", "-q", "-fdx")
 cli(a, 1, "validate")
-if len(runs()) != ran:
-    fail(f"checks ran again after squash, rebase and clean: {runs()[ran:]}")
+cli(a, 1, "validate")
+if len(runs()) != ran + 2:
+    fail(f"the complete run of the rebased branch did not run once: {runs()[ran:]}")
 if pending(a) != [("judgment", RECEIPT, "unmet")]:
     fail(f"results were lost: {pending(a)}")
 

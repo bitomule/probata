@@ -13,13 +13,14 @@ Use this skill as an independent reviewer. If you wrote the change, disclose it 
 
 Run `probata validate` at the project root. Add `--json` for structured items. The default scope is `specs/` when present, otherwise the project itself. For another scope, pass the same explicit spec paths and `--root <dir>` to each command. Validation first runs the pending checks a runner can do, then lists what is left; `probata validate --list` runs nothing. Exit 0 means no automated work or judgements pending, 1 means pending, and 2 means validation could not read or check the project. In the last case, report the error and stop.
 
-Read each item's subject, its `method` (the extension or runner of a test, or the judgment), state and `read` list. A missing result has no current evidence, a stale one needs another run or review, and an unmet judgement requires investigation.
+Read each item's subject, its `method` (the extension or runner of a test, or the judgment), state and `read` list. A missing result has no evidence at the present content or fingerprint, and an unmet judgement requires investigation.
 
 | Kind | Action |
 | --- | --- |
 | `untested` | Return the missing citation to the author with its spec location. The rule needs a `spec:` mark in a test file that counts; a citation in a Markdown document is no test. |
 | `unrun` | A test cites the rule but no installed extension or runner can run it. Report the test location to the author. |
-| `test` | Run pending work as described below. |
+| `run` | The tests have not passed with the present content: `complete` is every test of the project, and a runner's name is a run apart. Run it as described below. |
+| `test` | A test that failed in the last run. Report it to the author. |
 | `judgment` | A check that a person or an agent makes instead of a test. Judge it as described below once its `read` list names no missing file. |
 | `manual` | Relay the reminder and its acceptance condition to the person. No verdict or ledger entry is required. Report it even when validation is clean. |
 
@@ -37,11 +38,11 @@ Read each item's subject, its `method` (the extension or runner of a test, or th
 
 What the lint cannot see, you can: a judgment whose `read` list is much larger than its rule (hundreds of files for one sentence) will clash with every other pull request. Report it, with the count, even when the lint is silent. And when the rule is checked by a script, say it should be a test.
 
-A component checked with Bazel (`bazel/test`) is fingerprinted by its rules, the files that mark it or one of them, the files of its tests and the command. A change to any of them lists all its tests again, and the extension records the result per test target. After a rebase, run `probata validate` once: only the targets whose code changed run again. A result that expired without a change to those files is a finding: report the file that reopened it.
+A rule with a test is valid when a test cites it and the complete run is green at the present content. Any change of content asks for that run again, a rebase included, and Bazel repeats only the targets whose inputs changed. No change expires the rule itself.
 
 ## Run pending tests
 
-`probata validate` runs the pending checks itself; when some are left, run it once more for the selected scope and wait for completion. Runners may batch checks. Use `probata validate --all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
+`probata validate` runs the pending runs itself, each whole: run it once for the selected scope and wait for completion. One failure, also of a test no rule cites, leaves every rule with a test not verified until it is fixed. Use `probata validate --all` for an intentional rerun. Read the results and any logs under `.probata/runs/`. Run `probata validate` again. Report failing tests, unreadable evidence and runner errors to the author. Never approve a rule on the strength of a failed or missing check.
 
 ## Record judgments
 
@@ -68,7 +69,7 @@ A verdict on one rule says nothing about the others: an `unmet` one fails the co
 Inspect `probata graph` and the implementation links in `probata coverage --json`.
 Check whether build configuration, runtime dependencies and files several rules
 rely on are claimed by an `implements:` mark or a runner pattern: a file nothing
-claims changes no check. Return missing associations to the author. A production link
+claims reopens no judgment and no run apart. Return missing associations to the author. A production link
 never counts as a test.
 
 ## Review adequacy on demand

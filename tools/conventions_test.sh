@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "error[P096]" in run(1, "check")
     feature.write_text(original)
 
-    # spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-passes-with-the-tests-that-follow-it-and-fails-with-one-that-breaks-it
+    # spec: conventions/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-passes-with-the-tests-that-follow-it-and-fails-with-one-that-breaks-it
     out = json.loads(run(1, "validate", "--json", "--offline"))
     ran = {r["check"]: r["passed"] for r in out["ran"]}
     assert ran == {CONVENTION + "[lint]@checkout/buyer-completes-purchase": True, CONVENTION + "[lint]@checkout/refund-window": True}, ran
@@ -57,17 +57,18 @@ with tempfile.TemporaryDirectory() as tmp:
     tests = test.read_text()
     test.write_text(tests + "\n// " + "spec: checkout/refund-window\n#[test]\nfn granted_today() {\n    assert!(std::time::SystemTime::now().elapsed().is_ok());\n}\n")
     out = json.loads(run(1, "validate", "--json", "--offline"))
-    assert [(r["check"], r["passed"]) for r in out["ran"]] == [(CONVENTION + "[lint]@checkout/refund-window", False)], out["ran"]
-    assert "reads the system clock" in out["ran"][0]["detail"], out["ran"]
+    assert [(r["check"], r["passed"]) for r in out["ran"]] == [
+        (CONVENTION + "[lint]@checkout/buyer-completes-purchase", True), (CONVENTION + "[lint]@checkout/refund-window", False)], out["ran"]
+    assert "reads the system clock" in out["ran"][1]["detail"], out["ran"]
     assert mine(out["items"]) == [("lint", "test", "unmet", "checkout/refund-window")], out["items"]
     text = run(1, "validate", "--list")
     assert "test     unmet   " + CONVENTION + " [lint] on checkout/refund-window" in text, text
 
-    # spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/validate-status-and-coverage-show-each-convention-check
+    # spec: conventions/a-convention-is-checked-on-every-rule-that-follows-it/validate-status-and-coverage-show-each-convention-check
     rows = {r["ref"]: r for r in json.loads(run(1, "status", "--json"))}
     assert rows[CONVENTION]["state"] == "failed", rows[CONVENTION]
     assert rows[CONVENTION]["checks"] == [
-        {"method": "lint", "on": "checkout/buyer-completes-purchase", "state": "passed"},
+        {"method": "lint", "on": "checkout/buyer-completes-purchase", "state": "not-verified"},
         {"method": "lint", "on": "checkout/refund-window", "state": "failed"},
     ], rows[CONVENTION]
     assert "checks" not in rows["checkout/refund-window"]
@@ -78,7 +79,7 @@ with tempfile.TemporaryDirectory() as tmp:
     [convention] = report["conventions"]
     assert convention["ref"] == CONVENTION and convention["applies_to"] == "checkout/hold-payments", convention
     assert [(c["on"], c["tests"], c["state"]) for c in convention["checks"]] == [
-        ("checkout/buyer-completes-purchase", [], "passed"),
+        ("checkout/buyer-completes-purchase", [], "not-verified"),
         ("checkout/refund-window", ["tests/refund_test.rs:3", "tests/refund_test.rs:10"], "failed"),
     ], convention
     text = run(1, "coverage")
@@ -94,14 +95,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert follows(v, "checkout/refund-window") == [(CONVENTION, True, ["lint"], "failed")], (scope, v)
     v = json.loads(run(0, "context", "--json", "--component", "checkout"))
     [owned] = v["components"][0]["conventions"]
-    assert [(s["ref"], s["state"]) for s in owned["subjects"]] == [("checkout/buyer-completes-purchase", "passed"), ("checkout/refund-window", "failed")], owned
+    assert [(s["ref"], s["state"]) for s in owned["subjects"]] == [("checkout/buyer-completes-purchase", "not-verified"), ("checkout/refund-window", "failed")], owned
     assert follows(v, "checkout/shipping-price/heavy-parcels") == []
     text = run(0, "context", "--rule", "checkout/refund-window")
     assert 'follows "Tests of a held payment give the time"' in text, text
     test.write_text(tests)
     assert mine(json.loads(run(1, "validate", "--json", "--offline"))["items"]) == []
 
-    # spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-without-subjects-cannot-pass
+    # spec: conventions/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-without-subjects-cannot-pass
     feature.write_text(original.replace("    Rests on: hold-payments\n", ""))
     report = run(0, "check")
     assert "warning[W117]" in report and "checkout/hold-payments" in report, report
@@ -115,7 +116,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert rows[CONVENTION]["checks"] == [{"method": "lint", "on": None, "state": "not-verified"}], rows[CONVENTION]
     feature.write_text(original)
 
-    # spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/an-agent-judges-a-convention-on-each-rule-that-follows-it
+    # spec: conventions/a-convention-is-checked-on-every-rule-that-follows-it/an-agent-judges-a-convention-on-each-rule-that-follows-it
     convention_tags = "  @lint\n  Rule: Tests of a held payment give the time\n    Applies to: hold-payments\n"
     assert convention_tags in original
     feature.write_text(original.replace(convention_tags, convention_tags.replace("@lint", "@lint @agent") + "    Criteria: every test gives the time as a value\n"))
@@ -133,7 +134,7 @@ with tempfile.TemporaryDirectory() as tmp:
     text = run(1, "validate", "--list")
     assert "judgment missing " + CONVENTION + " [agent] on checkout/refund-window" in text, text
 
-    # spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/judge-a-convention-on-one-rule
+    # spec: conventions/a-convention-is-checked-on-every-rule-that-follows-it/judge-a-convention-on-one-rule
     def judge(code, verdict, *more):
         r = subprocess.run([probata, "judge", CONVENTION, verdict, "--method", "agent", "--by", "agent", "--reasoning", "read every test and its code", "--offline", *more], text=True, capture_output=True)
         assert r.returncode == code, (more, r.returncode, r.stdout, r.stderr)

@@ -1,15 +1,10 @@
 // implements: protocol
-//! Portable results contain no blobs or judgements. Trust is established by the caller.
+//! Portable results contain no blobs or judgements. Trust is established by the caller. They are the results
+//! of the runs, green or red, at the content each ran at.
 use super::*;
+use crate::ledger::local::Artifact;
 
 const VERSION: &str = "probata.results/1";
-
-#[derive(Serialize, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-struct Artifact {
-    path: String,
-    digest: String,
-}
 
 fn path_ok(path: &str) -> bool {
     relative(path) && !path.contains(['\\', ':']) && !path.chars().any(char::is_control)
@@ -34,71 +29,10 @@ fn artifact(root: &Path, path: &str) -> Result<Artifact, String> {
     })
 }
 
-/// Where the paths of the artifacts of a check at its fingerprint are. The tests of a component
-/// share its state, so each has its own name.
-fn index(root: &Path, c: &Check) -> PathBuf {
-    let name = if c.on.is_some() { c.fp.clone() } else { digest(json!([c.id, c.fp])) };
-    indexed(root, &name)
-}
-
-fn indexed(root: &Path, name: &str) -> PathBuf {
-    root.join(".probata/runs/artifacts").join(format!("{name}.json"))
-}
-
-fn save(cx: &Context, c: &Check, passed: bool, files: &[Artifact]) -> Result<(), String> {
-    let path = index(&cx.root, c);
-    if !files.is_empty() || path.exists() {
-        let ignore = cx.root.join(".probata/.gitignore");
-        std::fs::create_dir_all(ignore.parent().unwrap()).map_err(|e| e.to_string())?;
-        if !ignore.exists() {
-            std::fs::write(ignore, "*\n").map_err(|e| e.to_string())?;
-        }
-        let local = cx.root.join(".probata/runs/.gitignore");
-        std::fs::create_dir_all(local.parent().unwrap()).map_err(|e| e.to_string())?;
-        if !local.exists() {
-            std::fs::write(local, "*\n").map_err(|e| e.to_string())?;
-        }
-        ledger::write_file(&path, &files)?;
-    }
-    record(
-        cx,
-        c,
-        if passed { "met" } else { "unmet" },
-        files.iter().map(|a| a.digest.clone()).collect(),
-    )
-}
-
-pub(super) fn prepare<'a>(
-    cx: &'a Context,
-    reports: &[Report],
-) -> Result<impl Fn(&Check, &Report) -> Result<(), String> + use<'a>, String> {
-    let mut cache = BTreeMap::new();
-    for r in reports {
-        for p in &r.artifacts {
-            if !cache.contains_key(p) {
-                cache.insert(p.clone(), artifact(&cx.root, p)?);
-            }
-        }
-    }
-    Ok(move |c: &Check, r: &Report| {
-        let files: Vec<_> = r.artifacts.iter().map(|p| cache[p].clone()).collect();
-        save(cx, c, r.passed, &files)
-    })
-}
-
-fn lookup(root: &Path, c: &Check, j: &Judgement) -> Vec<Artifact> {
-    let mut path = index(root, c);
-    if let Some(old) = c.carried.as_ref().filter(|_| !path.exists()) {
-        path = indexed(root, old);
-    }
-    let files: Vec<Artifact> = ledger::read_file(&path).unwrap_or_default();
-    if files.iter().all(|a| path_ok(&a.path))
-        && files.iter().map(|a| &a.digest).eq(j.evidence.iter())
-    {
-        files
-    } else {
-        vec![]
-    }
+/// Each file the tests of a task say they left.
+pub(super) fn artifacts(cx: &Context, reports: &[Report]) -> Result<BTreeMap<String, Artifact>, String> {
+    let named: BTreeSet<&String> = reports.iter().flat_map(|r| &r.artifacts).collect();
+    named.into_iter().map(|p| Ok((p.clone(), artifact(&cx.root, p)?))).collect()
 }
 
 impl Evaluation {
@@ -108,28 +42,12 @@ impl Evaluation {
         method: &str,
         cache: &mut BTreeMap<String, Option<String>>,
     ) -> Result<Vec<Value>, String> {
-        let Some((_, c, _)) = self.checks.iter().find(|(m, _, _)| m == method) else {
-            return Ok(vec![]);
-        };
-        let Some(j) = recorded(cx, c)? else {
-            return Ok(vec![]);
-        };
-        let files = lookup(&cx.root, c, &j);
-        Ok(j.evidence
-            .iter()
-            .enumerate()
-            .map(|(i, d)| {
-                let path = files.get(i).map(|a| &a.path);
-                let available = path.is_some_and(|p| {
-                    cache
-                        .entry(p.clone())
-                        .or_insert_with(|| artifact(&cx.root, p).ok().map(|a| a.digest))
-                        .as_ref()
-                        == Some(d)
-                });
-                json!({"path":path,"digest":d,"available":available})
-            })
-            .collect())
+        let Some(check) = self.checks.iter().find(|c| c.method == method) else { return Ok(vec![]) };
+        let tested = cx.runs()?.of_method(method).and_then(|run| run.outcome.as_ref()).and_then(|o| o.checks.get(&check.id));
+        Ok(tested.into_iter().flat_map(|t| &t.artifacts).map(|a| {
+            let now = cache.entry(a.path.clone()).or_insert_with(|| artifact(&cx.root, &a.path).ok().map(|a| a.digest));
+            json!({"path": a.path, "digest": a.digest, "available": now.as_ref() == Some(&a.digest)})
+        }).collect())
     }
 }
 
@@ -137,29 +55,34 @@ impl Evaluation {
 #[serde(deny_unknown_fields)]
 struct Bundle {
     protocol: String,
-    results: Vec<Outcome>,
+    results: Vec<Row>,
+    /// The tests no check cites that failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    failed: Vec<Uncited>,
 }
 
+/// What a check gave, at the content of its run.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Outcome {
+struct Row {
     id: String,
     fingerprint: String,
     passed: bool,
     artifacts: Vec<Artifact>,
 }
 
-fn current(cx: &Context) -> Result<BTreeMap<String, Check>, String> {
+/// Every check by its id, with its method.
+fn current(cx: &Context) -> Result<BTreeMap<String, String>, String> {
     cx.memoize_hashes();
-    let checks: BTreeMap<_, _> = evaluations(cx, None)?
-        .into_iter()
-        .flat_map(|e| e.checks)
-        .map(|(_, c, _)| (c.id.clone(), c))
-        .collect();
+    let checks: BTreeMap<_, _> = evaluations(cx, None)?.into_iter().flat_map(|e| e.checks).map(|c| (c.id, c.method)).collect();
     if checks.is_empty() {
         return Err("no configured method checks".into());
     }
     Ok(checks)
+}
+
+fn run_of<'a>(cx: &'a Context, method: &str) -> Result<&'a runs::Run, String> {
+    cx.runs()?.of_method(method).ok_or_else(|| format!("no run has the tests of {method}"))
 }
 
 pub fn publish(cx: &Context, export: Option<&Path>) -> Result<(), String> {
@@ -170,28 +93,20 @@ pub fn publish(cx: &Context, export: Option<&Path>) -> Result<(), String> {
         Err(e) => return Err(e),
     };
     let mut results = vec![];
-    for (id, c) in checks {
-        let Some(j) = recorded(cx, &c)?.filter(|j| j.verdict != "incomplete") else {
-            if export.is_some() {
-                return Err(format!("no completed result for {id}"));
-            }
-            return Ok(());
+    for (id, method) in checks {
+        let run = run_of(cx, &method)?;
+        let tested = run.outcome.as_ref().filter(|o| o.whole).and_then(|o| o.checks.get(&id));
+        // What passed in another clone left its artifacts there.
+        let (passed, artifacts) = match tested {
+            Some(t) => (t.passed, t.artifacts.clone()),
+            None if run.state == "valid" => (true, vec![]),
+            None if export.is_some() => return Err(format!("no completed result for {id}")),
+            None => return Ok(()),
         };
-        let artifacts = lookup(&cx.root, &c, &j);
-        if artifacts.len() != j.evidence.len() && export.is_some() {
-            return Err(format!("missing artifact index for {id}"));
-        }
-        results.push(Outcome {
-            id,
-            fingerprint: c.fp,
-            passed: j.verdict == "met",
-            artifacts,
-        });
+        results.push(Row { id, fingerprint: run.content.clone(), passed, artifacts });
     }
-    let report = Bundle {
-        protocol: VERSION.into(),
-        results,
-    };
+    let failed = cx.runs()?.0.iter().filter_map(|r| r.outcome.as_ref()).flat_map(|o| o.failed.clone()).collect();
+    let report = Bundle { protocol: VERSION.into(), results, failed };
     let bytes = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
     if bytes.len() > 16 << 20 {
         return Err("report exceeds 16 MiB".into());
@@ -224,12 +139,12 @@ pub fn import(
         return Err("expected probata.results/1".into());
     }
     let mut checks = current(cx)?;
-    let mut validated = vec![];
+    let mut outcomes: BTreeMap<Option<String>, Outcome> = BTreeMap::new();
+    let mut rows = vec![];
     for r in bundle.results {
-        let c = checks
-            .remove(&r.id)
-            .ok_or_else(|| format!("unknown or duplicate check {}", r.id))?;
-        if r.fingerprint != c.fp {
+        let method = checks.remove(&r.id).ok_or_else(|| format!("unknown or duplicate check {}", r.id))?;
+        let run = run_of(cx, &method)?;
+        if r.fingerprint != run.content {
             return Err(format!("stale result for {}", r.id));
         }
         for a in &r.artifacts {
@@ -239,28 +154,35 @@ pub fn import(
                 return Err(format!("invalid artifact for {}", r.id));
             }
         }
-        validated.push((c, r));
+        let outcome = outcomes.entry(run.runner.clone()).or_insert_with(|| Outcome { whole: true, ..Default::default() });
+        rows.push(FileRun { file: r.id.clone(), passed: r.passed, detail: "imported".into() });
+        let detail = if r.passed { "" } else { "failed in the imported run" };
+        outcome.checks.insert(r.id, Tested { passed: r.passed, detail: detail.into(), artifacts: r.artifacts });
     }
     if !checks.is_empty() {
         return Err("incomplete report".into());
     }
+    for failed in bundle.failed {
+        let runner = cx.runs()?.of_method(&failed.runner).filter(|_| runs::is_run(cx.model, &failed.runner)).map(|r| r.runner.clone());
+        let outcome = runner.and_then(|runner| outcomes.get_mut(&runner)).ok_or_else(|| format!("unknown runner {} of the failed test {}", failed.runner, failed.id))?;
+        rows.push(FileRun { file: failed.id.clone(), passed: false, detail: "imported".into() });
+        outcome.failed.push(failed);
+    }
     ws.ensure_current()?;
-    let fresh = current(&verify::context(cx.model, &cx.root)?)?;
-    if fresh.len() != validated.len()
-        || validated
-            .iter()
-            .any(|(c, _)| fresh.get(&c.id).is_none_or(|now| now.fp != c.fp))
-    {
+    let fresh = verify::context(cx.model, &cx.root)?;
+    fresh.memoize_hashes();
+    let at = |cx: &Context| -> Result<Vec<_>, String> { Ok(cx.runs()?.0.iter().map(|r| (r.runner.clone(), r.content.clone())).collect()) };
+    if at(cx)? != at(&fresh)? {
         return Err("inputs changed during import".into());
     }
-    let mut rows = vec![];
-    for (c, r) in validated {
-        save(cx, &c, r.passed, &r.artifacts)?;
-        rows.push(FileRun {
-            file: r.id,
-            passed: r.passed,
-            detail: "imported".into(),
-        });
+    let local = cx.ledger()?.local()?;
+    for run in &cx.runs()?.0 {
+        let Some(outcome) = outcomes.get(&run.runner) else { continue };
+        run.forget(cx)?;
+        local.keep(run.runner.as_deref(), &run.content, outcome)?;
+        if outcome.green() {
+            run.pass(cx)?;
+        }
     }
     Ok(rows)
 }

@@ -1,17 +1,16 @@
 // implements: ledger
-//! What this clone knows and never shares: the result of each test of a component at a state,
-//! until the component passes whole and its line says so, and what the last results rested on,
-//! which `validate --why` compares with what they rest on now.
+//! What this clone knows and never shares: what the last runs at each content gave, test by test, and what
+//! the last results rested on, which `validate --why` compares with what they rest on now.
 //!
-//!   progress/<component>/<state>.jsonl   {check, verdict, evidence}, one per result, the last counts
-//!   inputs/<component>.json              {fingerprint, inputs} of the component's last result
-//!   inputs/<key>                         {fingerprint, inputs} of the last result of a ledger file
+//!   runs/<runner>/<content>.json         what a run gave (`Outcome`); `_complete` for the complete run
+//!   inputs/<key>                         {fingerprint, inputs} of the last result of a ledger file, or of
+//!                                        the last pass of the run apart of a runner
 //!   changes                              an id of the file, then the component of each write of the
-//!                                        others, in order: what a snapshot of a validation reads to
+//!                                        judgments, in order: what a snapshot of a validation reads to
 //!                                        know which components to look at again
 //!
 //! It lives in the git folder every worktree of a clone shares, or in `.probata/runs/` outside git.
-//! Losing it loses no pass: at most what a component had passed so far runs again.
+//! Losing it loses no pass.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -21,22 +20,58 @@ use serde::{Deserialize, Serialize};
 
 use super::Input;
 
-/// How many states of a component keep their results.
-const KEEP_LOGS: usize = 16;
-/// The verdict of the record that says the ledger holds the state: from there on the results
-/// before it only tell their evidence, and whether the state holds is the ledger's to say.
-const SHARED: &str = "shared";
+/// How many contents keep what a run gave there.
+const KEEP_RUNS: usize = 16;
 /// The size from which the file of changes starts again, with another id.
 const LONGEST: u64 = 4 << 20;
 
+/// A file a test left, by path and digest.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Artifact {
+    pub path: String,
+    pub digest: String,
+}
+
+/// What a check gave in a run.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct Record {
-    pub check: String,
-    pub verdict: String,
+pub(crate) struct Tested {
+    pub passed: bool,
+    #[serde(default)]
+    pub detail: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub evidence: Vec<String>,
-    #[serde(skip)]
-    pub shared: bool,
+    pub artifacts: Vec<Artifact>,
+}
+
+/// A test no check cites that failed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Uncited {
+    pub runner: String,
+    pub id: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// What a run gave.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Outcome {
+    /// Whether every test of the run ran, not only those of one component.
+    pub whole: bool,
+    pub checks: BTreeMap<String, Tested>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<Uncited>,
+}
+
+impl Outcome {
+    /// Whether a test failed.
+    pub fn red(&self) -> bool {
+        !self.failed.is_empty() || self.checks.values().any(|c| !c.passed)
+    }
+
+    pub fn green(&self) -> bool {
+        self.whole && !self.red()
+    }
 }
 
 /// What a result rested on.
@@ -58,7 +93,7 @@ pub(crate) struct Local {
 }
 
 impl Local {
-    /// Says that something of `key`, a component or a ledger file of one, was written. A snapshot
+    /// Says that something of the ledger file `key` was written. A snapshot
     /// that cannot learn of a write must not be believed, so failing to say it is an error.
     fn changed(&self, key: &str) -> Result<(), String> {
         let path = self.dir.join("changes");
@@ -107,57 +142,36 @@ impl Local {
         Some(text.get(position.at..)?.lines().map(str::to_string).collect())
     }
 
-    fn log_file(&self, component: &str, state: &str) -> PathBuf {
-        self.dir.join("progress").join(component).join(format!("{state}.jsonl"))
+    fn outcome_file(&self, runner: Option<&str>, content: &str) -> PathBuf {
+        self.dir.join("runs").join(runner.unwrap_or("_complete")).join(format!("{content}.json"))
     }
 
-    /// The last result of each check of `component` at `state`.
-    pub fn log(&self, component: &str, state: &str) -> Result<BTreeMap<String, Record>, String> {
-        let path = self.log_file(component, state);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
-        let mut log: BTreeMap<String, Record> = BTreeMap::new();
-        // A line cut short by a crash says nothing: its check runs again.
-        for record in text.lines().filter_map(|l| serde_json::from_str::<Record>(l).ok()) {
-            if record.verdict == SHARED {
-                log.values_mut().for_each(|r| r.shared = true);
-            } else {
-                log.insert(record.check.clone(), record);
-            }
-        }
-        Ok(log)
+    /// What the last run at `content` gave in this clone.
+    pub fn outcome(&self, runner: Option<&str>, content: &str) -> Option<Outcome> {
+        serde_json::from_str(&std::fs::read_to_string(self.outcome_file(runner, content)).ok()?).ok()
     }
 
-    /// Adds results in one write, so what several processes add at once is kept whole.
-    pub fn append(&self, component: &str, state: &str, records: &[Record]) -> Result<(), String> {
-        let path = self.log_file(component, state);
-        let failed = |e: std::io::Error| format!("{}: {e}", path.display());
-        let dir = path.parent().unwrap();
-        std::fs::create_dir_all(dir).map_err(failed)?;
+    pub fn keep(&self, runner: Option<&str>, content: &str, outcome: &Outcome) -> Result<(), String> {
+        let path = self.outcome_file(runner, content);
         if !path.exists() {
-            prune(dir, KEEP_LOGS);
+            prune(path.parent().unwrap(), KEEP_RUNS);
         }
-        let text: String = records.iter().map(|r| serde_json::to_string(r).unwrap() + "\n").collect();
-        std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| f.write_all(text.as_bytes())).map_err(failed)?;
-        self.changed(component)
+        super::write_file(&path, outcome)
     }
 
-    /// Says that the ledger holds `state`.
-    pub fn share(&self, component: &str, state: &str) -> Result<(), String> {
-        if self.log(component, state)?.values().all(|r| r.shared) {
-            return Ok(());
+    pub fn forget(&self, runner: Option<&str>, content: &str) -> Result<(), String> {
+        let path = self.outcome_file(runner, content);
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", path.display())),
+            _ => Ok(()),
         }
-        self.append(component, state, &[Record { verdict: SHARED.into(), ..Default::default() }])
     }
 
     fn rested_file(&self, key: &str) -> PathBuf {
         self.dir.join("inputs").join(if key.ends_with(".json") { key.to_string() } else { format!("{key}.json") })
     }
 
-    /// What the last result this clone recorded of `key`, a component or a ledger file, rested on.
+    /// What the last result this clone recorded of the ledger file `key` rested on.
     pub fn rested(&self, key: &str) -> Option<Rested> {
         serde_json::from_str(&std::fs::read_to_string(self.rested_file(key)).ok()?).ok()
     }
@@ -203,48 +217,36 @@ mod tests {
         }
     }
 
-    fn result(check: &str, verdict: &str) -> Record {
-        Record { check: check.into(), verdict: verdict.into(), ..Default::default() }
-    }
-
-    // spec: ledger/a-component-keeps-the-last-states-its-tests-passed-at
-    #[test]
-    fn the_last_result_of_each_check_counts_until_the_ledger_holds_the_state() {
-        let scratch = Scratch::new("log");
-        let local = &scratch.0;
-        local.append("shop", "s1", &[result("a", "unmet"), result("b", "met")]).unwrap();
-        local.append("shop", "s1", &[result("a", "met")]).unwrap();
-        let read = |state: &str| local.log("shop", state).unwrap().into_values().map(|r| (r.check, r.verdict, r.shared)).collect::<Vec<_>>();
-        assert_eq!(read("s1"), [("a".to_string(), "met".to_string(), false), ("b".to_string(), "met".to_string(), false)]);
-        assert!(read("s2").is_empty());
-        local.share("shop", "s1").unwrap();
-        local.append("shop", "s1", &[result("a", "unmet")]).unwrap();
-        assert_eq!(read("s1"), [("a".to_string(), "unmet".to_string(), false), ("b".to_string(), "met".to_string(), true)]);
-    }
-
     #[test]
     fn what_was_written_since_a_place_is_known_until_the_file_is_another() {
         let scratch = Scratch::new("changes");
         let local = &scratch.0;
-        local.append("shop", "s1", &[result("a", "met")]).unwrap();
+        local.rest("shop/methods/hold/look.json", "f", &[]).unwrap();
         let here = local.position().unwrap();
         assert_eq!(local.since(&here), Some(BTreeSet::new()));
-        local.append("pay", "s1", &[result("a", "met")]).unwrap();
+        local.rest("pay/methods/charge/look.json", "f", &[]).unwrap();
         local.rest("bank/methods/transfer/look.json", "f", &[]).unwrap();
         assert_eq!(local.since(&here), Some(BTreeSet::from(["bank".to_string(), "pay".to_string()])));
         std::fs::remove_file(local.dir.join("changes")).unwrap();
         assert_eq!(local.since(&here), None);
-        local.append("shop", "s2", &[result("a", "met")]).unwrap();
+        local.rest("shop/methods/hold/look.json", "g", &[]).unwrap();
         assert_eq!(local.since(&here), None);
     }
 
+    // spec: verification/results-say-what-they-rest-on/a-red-test-validates-no-rule
     #[test]
-    fn a_component_keeps_a_bounded_number_of_logs() {
-        let scratch = Scratch::new("prune");
-        for i in 0..KEEP_LOGS + 5 {
-            scratch.0.append("shop", &format!("s{i}"), &[result("a", "met")]).unwrap();
+    fn what_a_run_gave_is_kept_by_content_for_the_last_ones() {
+        let scratch = Scratch::new("runs");
+        let local = &scratch.0;
+        let red = Outcome { whole: true, checks: BTreeMap::from([("shop/hold[unit]".into(), Tested { detail: "broke".into(), ..Default::default() })]), failed: vec![] };
+        for i in 0..KEEP_RUNS + 5 {
+            local.keep(None, &format!("c{i}"), &red).unwrap();
         }
-        assert_eq!(std::fs::read_dir(scratch.0.dir.join("progress/shop")).unwrap().count(), KEEP_LOGS);
-        assert_eq!(scratch.0.log("shop", &format!("s{}", KEEP_LOGS + 4)).unwrap().len(), 1);
+        assert_eq!(std::fs::read_dir(local.dir.join("runs/_complete")).unwrap().count(), KEEP_RUNS);
+        let last = format!("c{}", KEEP_RUNS + 4);
+        assert_eq!(local.outcome(None, &last).unwrap().checks["shop/hold[unit]"].detail, "broke");
+        assert!(local.outcome(Some("look"), &last).is_none(), "the run of a runner is another");
+        local.forget(None, &last).unwrap();
+        assert!(local.outcome(None, &last).is_none());
     }
 }

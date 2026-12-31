@@ -19,7 +19,7 @@ never draws.
   terms, kinds, dependencies between components, cases as named conditions and decision tables,
   examples, state machines, judgement, `spec:` marks, extensions, ownership and the deletion
   test, verifying rules and machine events (test runners, one round of validation, untested
-  parts, judgments and on-demand adequate reviews, incremental staleness), the ledger, the editor, and the
+  parts, judgments and on-demand adequate reviews, what a change asks for), the ledger, the editor, and the
   everyday workflow.
 - [Reference](reference.md): the complete reference: the Gherkin, TOML and Markdown files, `[[references]]`
   in texts, every declaration (including `depends`, runners and judgments), rules,

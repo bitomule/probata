@@ -101,8 +101,9 @@ For changed entries put only prior values of differing model fields in
 field: an earlier `description` goes in `was` without changing the mark. Compare parts
 and decisions independently of their containing rule or component. Apply
 the same marks to both outputs. Count domain objects once even when they
-produce multiple views. Report affected tests and reviews in
-`against.reopens` separately from the semantic counts.
+produce multiple views. Report affected runs, tests and judgments in
+`against.reopens` separately from the semantic counts, and the rules whose meaning changed while no file
+that cites them did in `against.untouched_tests` (`ref`, `files`), with a warning for each on stderr and the same exit code.
 
 ## Evidence of each test
 
@@ -112,7 +113,7 @@ marked `implements:`. A file can serve several rules. Preserve the existing
 links, attach a `methods` array to the graph test file. Group by
 rule and runner (`method`), sort by their names and collect the one-based lines for
 that pair. The runner is its project-relative executable path or null.
-States are `valid`, `missing`, `stale`, `unmet` or `incomplete`. A missing
+States are `valid`, `waiting` (its run has not passed), `missing` or `unmet`. A missing
 runner gives `missing`. These states describe execution alone. The rule's
 own state also depends on its judgments and, for a parent, its children.
 
@@ -128,18 +129,16 @@ own state also depends on its judgments and, for a parent, its children.
 }
 ```
 
-For context, intersect the selected paths with each configured
-check's actual hashed inputs, even when an input lies outside all
-owners. Report each match as a `run` with subject `component/rule[runner]`
-and the matching files under `because`. Adequacy is reviewed on demand and
+For context, intersect the selected paths with what each run apart and
+judgment rests on, even when an input lies outside all
+owners. Report each match as a `run` with the runner as subject, or a `judgment` with subject `component/rule[judgment]`,
+and the matching files under `because`. The complete run is pending after any change and is never reported. Adequacy is reviewed on demand and
 never recorded, so nothing about it reopens. A change to a rule's meaning in
-`--against` lists the linked files with configured runners once each.
+`--against` lists its judgments under `judgements`, and no test.
 Manual reminders introduce no automated run.
 
-Changes to runner settings alone reopen the tests that runner
-runs, even when the rule's wording is unchanged. Timeout and
-input settings alone preserve review. Selection changes reopen the joint
-review. Changes to a linked ADR reopen both execution and review.
+Changes to the settings of a runner that declares `inputs`, or to `global`, leave its run pending: `reopens.runs` names the runner and `reopens.tests` its test
+files, even when no rule's wording changed. The settings of any other runner list nothing. Changes to a linked ADR reopen the judgments of the rules that rest on it.
 
 When evidence exists, each entry in `tests[].methods[]` can include
 `artifacts` with objects containing path, digest and available. Paths come

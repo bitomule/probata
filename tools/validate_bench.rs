@@ -5,14 +5,13 @@
 //!
 //! Everything it writes is in a new folder of its own in `--dir`, removed when it ends.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-use probata::ledger::lines;
-use probata::{Source, verify};
+use probata::Source;
+use probata::ledger::{runs, store};
 
 const CHECKS_PER_COMPONENT: usize = 20;
 /// The checks each of a component's test files cites.
@@ -33,9 +32,9 @@ struct Target {
 }
 
 const TARGETS: [Target; 3] = [
-    Target { checks: 1_000, first: 1.0, worktree: 0.3, hot: 0.1, ledger: 21e3 },
-    Target { checks: 100_000, first: 30.0, worktree: 2.0, hot: 0.3, ledger: 2.1e6 },
-    Target { checks: 1_000_000, first: 300.0, worktree: 10.0, hot: 1.0, ledger: 21e6 },
+    Target { checks: 1_000, first: 1.0, worktree: 0.3, hot: 0.1, ledger: 1e3 },
+    Target { checks: 100_000, first: 30.0, worktree: 2.0, hot: 0.3, ledger: 1e3 },
+    Target { checks: 1_000_000, first: 300.0, worktree: 10.0, hot: 1.0, ledger: 1e3 },
 ];
 
 struct Options {
@@ -185,7 +184,7 @@ fn generate(root: &Path, components: usize) -> Result<usize, String> {
     Ok(files + 2)
 }
 
-/// Records that every component passed at its present state, with a full line of earlier ones.
+/// Records that the complete run passed at the commit.
 fn seed(root: &Path, components: usize) -> Result<(), String> {
     let ws = probata::read(&Source::Folder, &[root.join("specs")], root)?;
     if let Some(error) = ws.errors().next() {
@@ -194,24 +193,9 @@ fn seed(root: &Path, components: usize) -> Result<(), String> {
     if ws.model.components.len() != components {
         return Err(format!("{} components instead of {components}", ws.model.components.len()));
     }
-    let cx = verify::context(&ws.model, root)?;
-    cx.memoize_hashes();
-    let states = spread(components, |i| {
-        let id = component(i);
-        let c = ws.model.components.get(&id).ok_or_else(|| format!("no component {id}"))?;
-        let evaluated = verify::evaluation(&cx, c, &format!("{id}/case-0"))?.ok_or_else(|| format!("{id} has no check"))?;
-        evaluated.listed(None).into_iter().find_map(|check| check.fingerprint).ok_or_else(|| format!("{id} has no state"))
-    })?;
-    let mut files: BTreeMap<String, lines::Lines> = BTreeMap::new();
-    for (i, state) in states.into_iter().enumerate() {
-        let earlier = (1..lines::KEEP_STATES).map(|n| format!("{:0width$x}", (i as u128 + 1) * 0x9E37_79B9_7F4A_7C15 + n as u128, width = lines::STATE));
-        let id = component(i);
-        files.entry(lines::key(&id)).or_default().insert(id, std::iter::once(state).chain(earlier).collect());
-    }
-    let store = cx.ledger()?;
-    for (key, of_file) in &files {
-        store.write(key, &lines::text(of_file))?;
-    }
+    let content = git(root, &["rev-parse", "HEAD^{tree}"])?;
+    let store = store::open(root)?;
+    runs::add(&store, None, content.trim())?;
     store.save()?;
     Ok(())
 }
@@ -272,8 +256,9 @@ fn measure(o: &Options, work: &Path) -> Result<Measured, String> {
     seed(&root, components)?;
     println!("made {components} components in {files} files, in {:.1} s", start.elapsed().as_secs_f64());
 
-    let cache = root.join(".git/probata/cache");
-    std::fs::remove_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+    if root.join(".git/probata/cache").exists() {
+        return Err("the clone already holds what a validation read".into());
+    }
     let first = list(o, &root, "first time", 0, "clean")?.as_secs_f64();
 
     let other = work.join("worktree");
@@ -291,11 +276,11 @@ fn measure(o: &Options, work: &Path) -> Result<Measured, String> {
         let file = root.join(code_file(i));
         let before = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
         append(&file, "pub fn changed() {}\n")?;
-        hot.push(list(o, &root, "one change", 1, &format!("{}/case-19", component(i)))?);
+        hot.push(list(o, &root, "one change", 1, "missing complete")?);
         write(&file, &before)?;
     }
     append(&root.join("specs").join(folder(0)).join(format!("{}.feature", component(0))), "    And it is written down\n")?;
-    let of_spec = list(o, &root, "a change to a spec", 1, &format!("{}/case-19", component(0)))?;
+    let of_spec = list(o, &root, "a change to a spec", 1, "missing complete")?;
 
     let ledger: f64 = git(&root, &["ls-tree", "-r", "-l", "refs/probata/ledger"])?.lines().filter_map(|l| l.split_whitespace().nth(3)?.parse::<f64>().ok()).sum();
     println!("nothing changed: {:.3} s; a change to a spec, which validates the whole project: {:.3} s", median(unchanged), of_spec.as_secs_f64());

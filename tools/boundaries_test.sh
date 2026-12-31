@@ -153,11 +153,8 @@ class Boundaries(unittest.TestCase):
         owners = {f["file"]: f["component"] for f in report["files"]}
         self.assertEqual(owners["tools/report.py"], "runners")
         self.assertEqual(owners["src/host/plan.rs"], "host")
-        self.cli(0, "validate")
-        self.cli(0, "validate", "--list")
-        (self.root / "tools/report.py").write_text("# " + "implements: runners\nprint('changed')\n")
-        stale = {i["subject"] for i in json.loads(self.cli(1, "validate", "--list", "--json"))["items"]}
-        self.assertEqual(stale, {"runners/keep-the-ledger"})
+        found = json.loads(self.cli(0, "context", "--json", "tools/report.py"))
+        self.assertEqual([c["id"] for c in found["components"]], ["runners"])
 
 
 unittest.main(argv=["boundaries"], verbosity=2)

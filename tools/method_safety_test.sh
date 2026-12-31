@@ -16,9 +16,9 @@ import unittest
 PROBATA = sys.argv.pop()
 PROJECT = '''[runner.unit]
 path = "runner"
-inputs = ["project.cfg"]
 targets = ["targets-a"]
 '''
+APART = PROJECT + 'inputs = ["project.cfg"]\n'
 SPEC = '''@unit
 Feature: Shop
 
@@ -58,6 +58,7 @@ else:
 print(json.dumps(reply))
 '''
 RULES = ("shop/charge", "shop/refund")
+COMPLETE = {"complete": "run"}
 
 
 class Methods(unittest.TestCase):
@@ -77,6 +78,7 @@ class Methods(unittest.TestCase):
         (self.root / "project.cfg").write_text("fixture")
         marks = ["# " + f"spec: {rule}" for rule in RULES]
         (self.root / "checks.py").write_text("\n".join(marks) + "\n")
+        (self.root / ".gitignore").write_text("mode\nlast-target\n")
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         subprocess.run(["git", "add", "shop.feature", "probata.toml", "runner", "project.cfg", "checks.py"],
                        cwd=self.root, check=True)
@@ -108,11 +110,11 @@ class Methods(unittest.TestCase):
         self.assertEqual(files(),want)
         self.passed_baseline()
         prod.write_text('# implements: shop/charge\nprice = 2\n')
-        self.assertEqual(self.pending(),dict.fromkeys(RULES,'test'))
+        self.assertEqual(self.pending(),COMPLETE)
         view=json.loads(self.cli(0,'context','--json','order.py'))
         self.assertEqual(view['files'][0]['implemented_by'],[RULES[0]])
         prod.write_text('# implements: shop/charge shop/refund\n')
-        self.assertEqual(self.pending(),dict.fromkeys(RULES,'test'))
+        self.assertEqual(self.pending(),COMPLETE)
         self.assertEqual(files(),dict.fromkeys(RULES,['order.py']))
         prod.write_text('# implements: shop/missing\n')
         self.assertIn('C011',self.cli(1,'coverage','--json'))
@@ -122,9 +124,9 @@ class Methods(unittest.TestCase):
         self.assertEqual(files(),dict.fromkeys(RULES,['moved.py']))
         (self.root/'moved.py').unlink()
         self.assertEqual(files(),dict.fromkeys(RULES,[]))
-        self.assertIn(RULES[0],self.pending())
+        self.assertEqual(self.pending(),COMPLETE)
         (self.root/'checks.py').write_text('# implements: shop/charge\n')
-        self.assertEqual(self.pending(),dict.fromkeys(RULES,'untested'))
+        self.assertLessEqual(dict.fromkeys(RULES,'untested').items(),self.pending().items())
 
     # spec: discovery/inherit-implementation-inputs
     def test_inheritance(self):
@@ -132,7 +134,6 @@ class Methods(unittest.TestCase):
         (self.root/'p.py').write_text('# implements: shop/parent\n')
         checks=self.root/'checks.py'
         checks.write_text(checks.read_text().replace('shop/','shop/parent/'))
-        nested=tuple(r.replace('shop/','shop/parent/') for r in RULES)
         subprocess.run(['git','add','.'],cwd=self.root,check=True)
         self.cli(0,'validate')
         self.clean()
@@ -141,7 +142,7 @@ class Methods(unittest.TestCase):
             self.assertEqual((r['implementation_files'],r['state']),(['p.py'],'passed'))
             self.assertFalse({'composition','reviews'} & r.keys())
         (self.root/'p.py').write_text('# implements: shop/parent\nv=2\n')
-        self.assertEqual(self.pending(),dict.fromkeys(nested,'test'))
+        self.assertEqual(self.pending(),COMPLETE)
 
     def clean(self):
         report = json.loads(self.cli(0, "validate", "--list", "--json"))
@@ -158,14 +159,14 @@ class Methods(unittest.TestCase):
                 self.mode.write_text(mode)
                 self.cli(1, "validate")
                 self.assertEqual((self.root / "last-target").read_text(), "targets-a")
-                self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
+                self.assertEqual(self.pending(), COMPLETE)
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/only-requested-results-count
     def test_omitted_result_cannot_reuse_previous_pass(self):
         self.passed_baseline()
         self.mode.write_text("omit")
         self.cli(1, "validate", "--all")
-        self.assertEqual(self.pending().get("shop/refund"), "test")
+        self.assertIn("complete", self.pending())
         self.cli(1, "status", "--strict")
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/verify-current-inputs
@@ -174,13 +175,14 @@ class Methods(unittest.TestCase):
         self.mode.write_text("rewrite")
         self.cli(1, "validate", "--all")
         self.assertIn("Cancel the order", self.spec.read_text())
-        self.assertEqual(self.pending().get("shop/charge"), "test")
+        self.assertEqual(self.pending(), COMPLETE)
         # Reverting the edit must not revive the interrupted rerun either.
         self.spec.write_text(SPEC)
-        self.assertEqual(self.pending().get("shop/charge"), "test")
+        self.assertEqual(self.pending(), COMPLETE)
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/verify-current-inputs
     def test_unstaged_input_deletion_blocks_validation(self):
+        self.project.write_text(APART)
         self.cli(1, "validate", "--list")
         (self.root / "project.cfg").unlink()
         self.cli(2, "validate", "--list")
@@ -189,19 +191,22 @@ class Methods(unittest.TestCase):
     def test_target_change_runs_the_checks_again(self):
         self.passed_baseline()
         self.project.write_text(PROJECT.replace("targets-a", "targets-b"))
-        self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
+        self.assertEqual(self.pending(), COMPLETE)
         self.cli(0, "validate")
         self.assertEqual((self.root / "last-target").read_text(), "targets-b")
         self.clean()
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/run-the-selected-tests-again
     def test_build_file_selects_a_different_test(self):
-        self.project.write_text(PROJECT.replace('inputs = ["project.cfg"]', 'selectors = ["project.cfg"]'))
-        self.passed_baseline()
-        (self.root / "project.cfg").write_text("different targets")
-        self.assertEqual(self.pending(), dict.fromkeys(RULES, "test"))
-        self.cli(0, "validate")
-        self.clean()
+        for project, listed in ((PROJECT, COMPLETE), (APART, {"unit": "run"})):
+            with self.subTest(project=project):
+                self.project.write_text(project)
+                (self.root / "project.cfg").write_text("fixture")
+                self.passed_baseline()
+                (self.root / "project.cfg").write_text("different targets")
+                self.assertEqual(self.pending(), listed)
+                self.cli(0, "validate")
+                self.clean()
 
     # spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/manual-checks-are-reminders
     def test_manual_only_needs_no_ledger(self):

@@ -124,59 +124,44 @@ fn state_word(s: State) -> &'static str {
     }
 }
 
-/// What a change to `given` reopens: every method run whose fingerprint hashes one of them, so
-/// every test of a component one of them is part of. Only the components in `scope` are asked about
-/// (`None`: every one, the reference computation), and those whose runner or its inputs changed.
-fn reopens(cx: &Context, given: &BTreeSet<String>, scope: Option<&BTreeSet<String>>) -> Result<Vec<Reopen>, String> {
+/// What a change to `given` reopens: the run apart of each runner that rests on one of them, in each component
+/// it runs tests of, and the judgments that rest on one. The complete run is asked for by any change, so it is not here.
+fn reopens(cx: &Context, given: &BTreeSet<String>) -> Result<Vec<Reopen>, String> {
+    use crate::methods::judged_files;
     let hit = |seen: &BTreeSet<String>| -> Vec<String> { seen.iter().filter(|s| given.contains(crate::sections::split(s).0)).cloned().collect() };
-    let asked = |c: &Component| scope.is_none_or(|s| s.contains(&c.id));
+    let word = |state: &str| match state {
+        "valid" | "met" => "passed",
+        "unmet" => "failed",
+        "stale" => "stale",
+        _ => "not-verified",
+    };
     let mut out = vec![];
-    let affected = crate::methods::affected_runners(cx.model, given)?;
-    let run_by_affected = |c: &Component| verify::units_of(c).iter().filter_map(|r| cx.method_links.get(r)).any(|links| links.keys().any(|method| affected.contains(method)));
-    let rests: BTreeSet<&str> = cx.model.components.values().filter(|c| asked(c) || run_by_affected(c)).map(|c| c.id.as_str()).collect();
-    for (c, reference) in verify::units(cx.model) {
-        if !rests.contains(c.id.as_str()) || !cx.method_links.contains_key(&reference) {
+    for run in &cx.runs()?.0 {
+        let Some(runner) = &run.runner else { continue };
+        let mut because: BTreeSet<String> = hit(&run.files).into_iter().collect();
+        because.extend(given.iter().filter(|f| run.patterns.iter().any(|p| crate::coverage::path_matches(p, f))).cloned());
+        if because.is_empty() {
             continue;
         }
-        let evaluation = match (verify::find_rule(cx.model, &reference), verify::find_event(cx.model, &reference)) {
-            (Some(rule), _) if rule.methods().is_some() => crate::methods::evaluate(cx, c, rule)?,
-            (None, Some((c, m, e))) => crate::methods::evaluate_event(cx, c, m, e)?,
-            _ => continue,
-        };
-        for (method, id, _, inputs) in evaluation.runs() {
-            let because = hit(inputs);
-            if !because.is_empty() {
-                let state = match evaluation.method_state(method) {
-                    "valid" => "passed",
-                    "unmet" => "failed",
-                    "stale" => "stale",
-                    _ => "not-verified",
-                };
-                out.push(Reopen { component: c.id.clone(), kind: "run", subject: id.into(), rules: vec![reference.clone()], state, because });
+        for c in cx.model.components.values() {
+            let rules: Vec<String> = verify::units_of(c).into_iter().filter(|unit| {
+                verify::find_rule(cx.model, unit).is_some_and(|r| crate::conventions::is_convention(r) && r.methods().into_iter().flatten().any(|m| m == runner))
+                    || cx.method_links.get(unit).is_some_and(|links| links.contains_key(runner))
+            }).collect();
+            if !rules.is_empty() {
+                out.push(Reopen { component: c.id.clone(), kind: "run", subject: runner.clone(), rules, state: word(run.state), because: because.iter().cloned().collect() });
             }
         }
     }
-    // A convention's checks run on the tests and code of the rules that follow it: a change to
-    // them reopens the check of the convention on that rule, in the convention's component.
-    for (c, r) in crate::conventions::all(cx.model) {
-        let subjects = crate::conventions::subjects(cx.model, c, r);
-        let methods: Vec<&str> = r.methods().into_iter().flatten().collect();
-        if !asked(c) && !subjects.iter().any(|(sc, _)| asked(sc)) && !methods.iter().any(|m| affected.contains(*m)) {
-            continue;
-        }
-        let evaluation = crate::methods::evaluate(cx, c, r)?;
-        let states = evaluation.convention_states();
-        for (method, id, _, inputs) in evaluation.runs() {
-            let because = hit(inputs);
-            let Some(on) = id.split_once("]@").map(|(_, on)| on.to_string()) else { continue };
-            if because.is_empty() {
-                continue;
-            }
-            let state = states.iter().find(|s| s.method == method && s.on.as_deref() == Some(on.as_str())).map_or("not-verified", |s| state_word(s.state));
-            out.push(Reopen { component: c.id.clone(), kind: "run", subject: id.into(), rules: vec![format!("{}/{}", c.id, r.id), on], state, because });
+    for j in judged_files(cx)? {
+        let because = hit(&j.files);
+        if !because.is_empty() {
+            let on = j.on.iter().map(|on| format!("@{on}")).collect::<String>();
+            let subject = format!("{}[{}]{on}", j.subject, j.method);
+            out.push(Reopen { component: j.component, kind: "judgment", subject, rules: std::iter::once(j.subject).chain(j.on).collect(), state: word(j.state), because });
         }
     }
-    out.sort_by(|a, b| (&a.component, &a.subject).cmp(&(&b.component, &b.subject)));
+    out.sort_by(|a, b| (&a.component, a.kind, &a.subject).cmp(&(&b.component, b.kind, &b.subject)));
     Ok(out)
 }
 
@@ -228,11 +213,7 @@ fn proof_type(r: &Rule) -> String {
 /// The context of `scope`, as `probata.context/0` JSON. Only the fingerprints of the
 /// components in scope are computed, so only the files they hash are read.
 pub fn context(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope: &Scope) -> Result<Value, String> {
-    build(model, root, spec_files, cx, scope, true)
-}
 
-/// `scoped`: what reopens is asked only of the components in scope; otherwise of every one.
-fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope: &Scope, scoped: bool) -> Result<Value, String> {
     let known: &[String] = &cx.files;
     // The files asked about, and how each relates to the specs.
     let given: Vec<String> = match scope {
@@ -306,10 +287,8 @@ fn build(model: &Model, root: &Path, spec_files: &[PathBuf], cx: &Context, scope
     }
     why.retain(|c, _| model.components.contains_key(c));
     let given_set: BTreeSet<String> = given.iter().cloned().collect();
-    // Every answer below is about these components.
-    let in_scope: BTreeSet<String> = why.keys().cloned().collect();
     let reopened = match scope {
-        Scope::Paths(_) | Scope::Changed { .. } => Some(reopens(cx, &given_set, scoped.then_some(&in_scope))?),
+        Scope::Paths(_) | Scope::Changed { .. } => Some(reopens(cx, &given_set)?),
         Scope::Component(_) | Scope::Rule(_) => None,
     };
     crate::timing::mark("reopens");
@@ -550,11 +529,15 @@ pub fn text(v: &Value) -> String {
                 by_cause.entry(list(&r["because"]).join(", ")).or_default().push(r);
             }
             if rs.is_empty() {
-                out.push_str("  if you change these files: nothing it has proven reopens\n");
+                out.push_str("  if you change these files: only the complete run, as after any change\n");
             }
             for (cause, items) in by_cause {
                 out.push_str(&format!("  if you change {cause}:\n"));
                 for r in items {
+                    if r["kind"] == "run" {
+                        out.push_str(&format!("    the run of {} would run again ({})\n", s(&r["subject"]), today(&r["state"])));
+                        continue;
+                    }
                     let rule = list(&r["rules"]).first().map(|u| name(u)).unwrap_or_else(|| s(&r["subject"]));
                     let subject = s(&r["subject"]);
                     let (subject, on) = match subject.split_once("]@") {
@@ -562,7 +545,7 @@ pub fn text(v: &Value) -> String {
                         None => (subject, String::new()),
                     };
                     let method = subject.rsplit_once('[').map(|(_, m)| format!(" [{}]", m.trim_end_matches(']'))).unwrap_or_default();
-                    let what = format!("{rule}{method}{on} would run again");
+                    let what = format!("{rule}{method}{on} would be judged again");
                     out.push_str(&format!("    {what} ({})\n", today(&r["state"])));
                 }
             }
@@ -582,7 +565,7 @@ pub fn text(v: &Value) -> String {
 mod tests {
     use super::*;
 
-    const TESTING: &str = "[runner.unit]\npath = \"tools/unit\"\n";
+    const TESTING: &str = "[runner.unit]\npath = \"tools/unit\"\ninputs = [\"src/\", \"app/\"]\n";
 
     const PAY: &str = "Feature: Pay\n\n  @unit\n  Scenario: Charge the card once\n    When an order is paid\n    Then the card is charged once\n";
 
@@ -654,11 +637,8 @@ mod tests {
         c["rules"].as_array().unwrap().iter().map(|r| r["ref"].as_str().unwrap().to_string()).collect()
     }
 
-    /// Records a pass of every check of `reference`.
-    fn pass(model: &Model, root: &Path, reference: &str) {
-        let cx = verify::context(model, root).unwrap();
-        let (c, _) = reference.split_once('/').unwrap();
-        verify::evaluation(&cx, &model.components[c], reference).unwrap().unwrap().pass(&cx);
+    fn pass(model: &Model, root: &Path) {
+        crate::methods::runs::pass_all(&verify::context(model, root).unwrap());
     }
 
     #[test]
@@ -678,10 +658,10 @@ mod tests {
         assert_eq!(shop["decisions"], json!([{ "ref": "shop/hold-payments", "status": "accepted", "title": "Hold the payment until the buyer confirms" }]));
         // The components it depends on, by their rule titles only.
         assert_eq!(shop["depends_on"], json!([{ "component": "pay", "rules": [{ "ref": "pay/charge-the-card-once", "title": "Charge the card once" }] }]));
-        // The run of `hold` hashes the component's code: it reopens.
+        // `unit` rests on `src/`: its run would be pending.
         assert_eq!(
             shop["reopens"],
-            json!([{ "kind": "run", "subject": "shop/hold[unit]", "rules": ["shop/hold"], "state": "not-verified", "because": ["src/hold.rs"] }])
+            json!([{ "kind": "run", "subject": "unit", "rules": ["shop/hold"], "state": "not-verified", "because": ["src/hold.rs"] }])
         );
         assert_eq!(v["uncovered"], json!([]));
         let _ = std::fs::remove_dir_all(&root);
@@ -704,11 +684,10 @@ mod tests {
         assert_eq!(shop["complete"], json!(false));
         assert_eq!(rule_refs(shop), ["shop/hold", "shop/refund"]);
         let kinds: Vec<(String, Value)> = shop["reopens"].as_array().unwrap().iter().map(|r| (r["kind"].as_str().unwrap().to_string(), r["because"].clone())).collect();
-        assert_eq!(kinds, [("run".to_string(), json!(["app/routes.rs", "tests/hold_test.rs"]))]);
-        // A file implementing one rule is part of its component: the test of another rule runs again.
+        assert_eq!(kinds, [("run".to_string(), json!(["app/routes.rs", "src/gen/api.rs", "tests/hold_test.rs"]))]);
         let v = run(&root, paths(&["app/routes.rs"]));
         assert_eq!(rule_refs(comp(&v, "shop")), ["shop/hold", "shop/refund"]);
-        assert_eq!(comp(&v, "shop")["reopens"][0]["subject"], json!("shop/hold[unit]"));
+        assert_eq!(comp(&v, "shop")["reopens"][0]["subject"], json!("unit"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -716,11 +695,11 @@ mod tests {
     fn a_folder_a_spec_file_and_a_passed_run_going_stale() {
         let root = repo("folder");
         let (model, _) = specs(&root);
-        pass(&model, &root, "shop/hold");
+        pass(&model, &root);
         let v = run(&root, paths(&[&relative_to_root(&root, "src")]));
         assert_eq!(v["scope"]["files"], json!(["src/gen/api.rs", "src/hold.rs"]));
         assert_eq!(comp(&v, "shop")["reopens"][0]["state"], json!("passed"));
-        assert_eq!(comp(&v, "shop")["reopens"][0]["because"], json!(["src/hold.rs"]));
+        assert_eq!(comp(&v, "shop")["reopens"][0]["because"], json!(["src/gen/api.rs", "src/hold.rs"]));
         assert_eq!(comp(&v, "shop")["rules"][0]["state"], json!("passed"), "a passed run is all it takes: adequacy is judged on demand");
         // A spec file brings the components it declares.
         let v = run(&root, paths(&["specs/pay/pay.feature"]));
@@ -788,7 +767,7 @@ mod tests {
     fn conventions_repo(name: &str) -> PathBuf {
         let root = repo(name);
         let files = [
-            ("specs/probata.toml", "[runner.unit]\npath = \"tools/unit\"\n\n[runner.lint]\npath = \"tools/unit\"\n"),
+            ("specs/probata.toml", "[runner.unit]\npath = \"tools/unit\"\n\n[runner.lint]\npath = \"tools/unit\"\ninputs = [\"tools/\"]\n"),
             ("specs/style/style.feature", "Feature: Style\n\n  @lint\n  Scenario: Tests of a held payment give the time\n    Applies to: shop/hold-payments\n    When a test proves a rule that rests on holding payments\n    Then it never reads the system clock\n"),
             ("specs/style/style.toml", "depends = [\"shop\"]\n"),
         ];
@@ -837,11 +816,11 @@ mod tests {
         let mut owned = convention.clone();
         owned["subjects"] = json!([{ "ref": "shop/hold", "title": "Hold", "state": "not-verified" }]);
         assert_eq!(lines(comp(&v, "style")["conventions"].clone()), json!([owned]));
-        // A change to a test of the rule reopens the convention's check on it.
+        // A change to a test of the rule reopens the run of the convention that reads it.
         let v = run(&root, paths(&["tests/hold_test.rs"]));
         let reopens: Vec<Value> = comp(&v, "style")["reopens"].as_array().unwrap().iter().map(|r| json!([r["subject"], r["rules"]])).collect();
-        assert_eq!(reopens, [json!(["style/tests-of-a-held-payment-give-the-time[lint]@shop/hold", ["style/tests-of-a-held-payment-give-the-time", "shop/hold"]])]);
-        assert!(text(&v).contains("\"Tests of a held payment give the time\" [lint] on shop/hold would run again (not verified today)"), "{}", text(&v));
+        assert_eq!(reopens, [json!(["lint", ["style/tests-of-a-held-payment-give-the-time"]])]);
+        assert!(text(&v).contains("the run of lint would run again (not verified today)"), "{}", text(&v));
         // An unknown rule is an error.
         let (model, names) = specs(&root);
         let cx = verify::context(&model, &root).unwrap();
@@ -849,20 +828,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The context asks only the components in scope what
-    /// reopens; the reference reads every file and asks every component. Same JSON, for every file,
-    /// folder, component and a branch's changes, with runs passed, stale and never run.
+    /// Same JSON whichever way the files were read, for every file, folder, component and a branch's
+    /// changes, with a run apart that is stale.
     #[test]
     fn the_scoped_context_is_the_full_one() {
         let root = verify::tests::monorepo("context-full-mono");
-        std::fs::write(root.join("specs/probata.toml"), "[runner.unit]\npath = \"tools/unit\"\n").unwrap();
+        std::fs::write(root.join("specs/probata.toml"), "[runner.unit]\npath = \"tools/unit\"\ninputs = [\"tools/\"]\n").unwrap();
         std::fs::create_dir_all(root.join("tools")).unwrap();
         std::fs::write(root.join("tools/unit"), "#!/bin/sh\n").unwrap();
         verify::tests::stage(&root, &["add", "-A"]);
         let ws = verify::tests::monorepo_model(&root);
-        pass(&ws.model, &root, "pay/charge");
+        pass(&ws.model, &root);
         std::fs::write(root.join("tests/tight_test.rs"), concat!("//", "spec:pay/charge\nfn changed() {}\n")).unwrap();
-        pass(&ws.model, &root, "shop/hold");
         let (scoped, full) = (verify::context(&ws.model, &root).unwrap(), verify::context_from_report(&ws.model, &root).unwrap());
         scoped.memoize_hashes();
         full.memoize_hashes();
@@ -873,17 +850,15 @@ mod tests {
         scopes.push(Scope::Changed { base: "main".into(), files: changed.map(String::from).to_vec() });
         for s in &scopes {
             let a = context(&ws.model, &root, &ws.files, &scoped, s).unwrap();
-            let b = build(&ws.model, &root, &ws.files, &full, s, false).unwrap();
+            let b = context(&ws.model, &root, &ws.files, &full, s).unwrap();
             assert_eq!(a, b, "{s:?}");
         }
-        // The comparison covers something: runs of rules and events, passed and stale.
+        // The comparison covers something.
         let v = context(&ws.model, &root, &ws.files, &scoped, &Scope::Changed { base: "main".into(), files: changed.map(String::from).to_vec() }).unwrap();
         let runs: BTreeSet<(String, String)> = v["components"].as_array().unwrap().iter()
             .flat_map(|c| c["reopens"].as_array().unwrap().iter().map(|r| (r["subject"].as_str().unwrap().to_string(), r["state"].as_str().unwrap().to_string())))
             .collect();
-        assert!(runs.contains(&("shop/hold[unit]".into(), "passed".into())), "{runs:?}");
-        assert!(runs.contains(&("pay/charge[unit]".into(), "stale".into())), "{runs:?}");
-        assert!(runs.contains(&("shop/Order/pay[unit]".into(), "not-verified".into())), "{runs:?}");
+        assert!(runs.contains(&("unit".into(), "stale".into())), "{runs:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -894,7 +869,7 @@ mod tests {
         let expected = "\
 shop
   Hold
-    unit · hold_test.rs · not verified — unit test missing
+    unit · hold_test.rs · not verified — waits for the run of unit
     when: a buyer pays
     then: the payment is held until the buyer confirms
     rests on: \"hold-payments\"
@@ -905,7 +880,7 @@ shop
   depends on pay: Charge the card once
   rests on shop/hold-payments (accepted): Hold the payment until the buyer confirms
   if you change src/hold.rs:
-    \"Hold\" [unit] would run again (not verified today)
+    the run of unit would run again (not verified today)
 
 docs/notes.txt: no spec covers this file
 ";

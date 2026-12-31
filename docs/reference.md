@@ -213,8 +213,9 @@ while each rule keeps its own.
 
 A name is kebab-case, not one of `agent`, `person`, `capture`, `video` and `manual`, and is set once
 (`P119`). The `path` is relative to the root, without `.` or `..` (`P117`). Every other key is a
-setting. The host reads `inputs` (a list of relative paths or globs whose changes
-re-open the check), `selectors` (more such paths), `timeout` (`"90s"`, `"10min"` or `"2h"`, more
+setting. The host reads `inputs` (a list of relative paths or globs: it takes the tests of this
+runner out of the complete run and makes them a run apart, pending only when one of those files or what
+the tests rest on changes, §14), `selectors` (more such paths), `timeout` (`"90s"`, `"10min"` or `"2h"`, more
 than zero, one hour by default) and `hang` (the same form, four hours by default: the bound of the
 whole call when the extension applies `timeout` to execution alone, [method
 protocol](method-protocol.md)); every other setting is sent to the runner as JSON. A setting is a
@@ -252,10 +253,12 @@ checks by hand: it blocks nothing and records no pass.
 global = ["MODULE.bazel", ".bazelversion", "**/*.bzl"]
 ```
 
-`global` lists the files every test of the project rests on whatever component it is in, such as the
+`global` lists the files every test of the project rests on, such as the
 version of the compiler or the build rules, as paths or globs relative to the root (`G011` otherwise).
-A change to one of them, a file added or removed that a pattern matches, or a change to the list reopens
-every check a runner runs, and `validate --why` says `global` and the file. Judgments
+The complete run is pending after any change, so the list is for the runs apart (§14): a change to one of
+these files, a file added or removed that a pattern matches, or a change to the list makes every run apart
+pending, and `validate --why` says `global` and the file. It also makes a merge ask for a complete run
+(§10, `--merge-with`). Judgments
 do not reopen: they rest on what they cite. A pattern that matches no file that
 counts stops `validate` (exit 2) and names it.
 
@@ -430,7 +433,7 @@ The properties of a rule, with what each means:
 | `applies to` | one `Applies to: <adr>` line | Optional. Makes the rule a **convention** of that ADR (see [Conventions](#conventions)). It names one ADR (`P096` for none, an unknown one or two lines), of its component or of one it `depends` on (`P091`); a superseded one is `W110`, and one no rule rests on is `W117`. |
 | `criteria` | `Criteria: <text>` lines | What a judge checks. Required when a judgment proves the rule, and only then (`P123`). |
 | `crosses` | `Crosses: <boundary>/<name>` or `<component>/<boundary>/<name>` lines | Optional. The operations, events or data of a boundary (§4) the rule promises. One that names nothing is `P142`; another component's needs `depends` (`P091`). |
-| `assets` | `Assets: <path or glob>` lines, relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every file they match is part of the rule's meaning: a new version reopens its tests and judgments, and a capture or video judge reads them beside the evidence. A pattern that matches no file stops `validate` (exit 2). A file it matches that cannot be read leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
+| `assets` | `Assets: <path or glob>` lines, relative to the root, without `..` | Optional. The approved design resources the rule must match (`P126`). The content of every file they match is part of the rule's meaning: a new version reopens its judgments, and a capture or video judge reads them beside the evidence. A pattern that matches no file stops `validate` (exit 2). A file it matches that cannot be read leaves every check of the rule missing, naming the file, and `judge` refuses until it is back. |
 | `evidence` | `Evidence: <path or glob>` lines, relative to the root, without `..` | The files a capture or a video judge looks at. Required when one of them proves the rule, and only then (`P124`). |
 
 The order of properties in the model is fixed: `given`, `when`, `then`, `verify`, `examples`, then
@@ -482,20 +485,19 @@ title and contract, and one `Applies to:` line that names the ADR.
   line, and the subject's code, the files whose `implements:` marks name it, a parent or its
   component. Nothing else tells Probata which files a convention looks at.
 - **One check per subject.** A convention that tests prove is a check on each subject, named
-  `<convention>[<runner>]@<subject>`, sent to its runner with the subject and its files ([method protocol](method-protocol.md)) and
-  recorded in the ledger of the convention's component (§14). A subject with neither a test nor
+  `<convention>[<runner>]@<subject>`, sent to its runner with the subject and its files ([method protocol](method-protocol.md)). It runs in the
+  complete run, or in the run apart of a runner that declares `inputs`, and the ledger keeps no result of its own (§14). A subject with neither a test nor
   code leaves its check `untested`.
 - **One judgment per judge and subject.** `@agent` or `@person` (§4) is
   a judgment on each subject, of the subject's tests and code against the convention's `criteria`:
   the judge reads the convention, its criteria, the subject, each mark of a test that cites it and
   its code, and records one verdict per subject with `judge --method agent|person --on <subject>`. It is
-  kept beside the checks, in the ledger of the convention's component (§14). A subject with neither
+  kept in the ledger of the convention's component (§14). A subject with neither
   a test nor code cannot be judged until one exists. A `capture` or `video` judgment, or `manual`,
   on a convention is a judgment or a reminder of the convention itself, as for any rule.
-- **What a check rests on** is the convention's meaning, its ADR, the subject's meaning, the
-  subject's tests and code and the runner (§14): a change to one subject's tests reopens only the
-  checks on that subject. A judgment rests on the same, with the convention's criteria and the
-  judge instead of the runner.
+- **What a judgment rests on** is the convention's meaning, its criteria and its ADR, the subject's meaning, the
+  subject's tests and code and the judge (§14): a change to one subject's tests reopens only the
+  judgment on that subject.
 - **A convention passes** when every check and judgment of it passes on every subject. Its subjects keep their
   own state: a test that breaks the convention fails the convention's check on that subject, not
   the subject.
@@ -606,7 +608,7 @@ probata view [paths…] [--ref reference] [--against git-rev] [--root dir]
 probata graph [specs…] [--root dir] [--against git-rev]
 probata context [specs…] [--root dir] (<path>… | --component <id> | --rule <component/rule> | --changed [<base-rev>]) [--json]
 probata coverage [specs…] [--root dir] [--json]
-probata validate [specs…] [--root dir] [--json] [--why] [--list [--targets expression [--runner name]] | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
 probata judge <component/unit> <met|unmet> --kind adequate --reasoning TEXT --nearest-wrong TEXT [--json] [--root dir] [specs…]
 probata judge <component/rule> <met|unmet> --method NAME --by agent|person [--on <component/rule>] --reasoning TEXT [--model NAME] [--json] [--root dir] [--offline | --no-share] [specs…]
 probata rename <component/rule> (--title TEXT | --to <component/rule>) [--root dir] [--offline | --no-share] [specs…]
@@ -719,8 +721,8 @@ else `main`). For each: its rules with their key properties, how each is proven 
 ADRs they rest on, the conventions that apply to each rule (title, contract, what checks them and the state
 of their checks on it) and, for the component that owns a convention, the rules it is checked on,
 the rule titles of the components it depends on, and, for paths, what a
-change to those files reopens (passes whose fingerprints
-hash them, computed without changing anything). Files no spec covers are listed. Specs are the
+change to those files reopens (the runs apart and judgments that
+rest on them, computed without changing anything; the complete run is pending after any change, so it is not listed). Files no spec covers are listed. Specs are the
 spec files given, or `--specs dir` (default `specs/` if present, otherwise the root). `--json` prints
 `probata.context/0`, normative in [context.md](context.md). No hooks: integration is the
 integrator's.
@@ -748,28 +750,28 @@ relative to `--root`.
 ### `validate`
 
 ```text
-probata validate [specs…] [--root dir] [--json] [--why] [--list [--targets expression [--runner name]] | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
+probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
 ```
 
-Unless `--list` is given, first reads the remote's ledger (§14, *The ledger in git*), so a check a
-teammate already passed is not pending; at the end it shares what it recorded. `--offline` (or
+Unless `--list` is given, first reads the remote's ledger (§14, *The ledger in git*), so a run a
+teammate already passed at this content is not pending; at the end it shares what it recorded. `--offline` (or
 `PROBATA_OFFLINE=1`) skips both. `--no-share` (or `PROBATA_NO_SHARE=1`), for a CI whose token can
 only read, reads the remote's ledger but never pushes: what the command records stays in the local
 ref, where later commands of the same clone read it, and one line on stderr says nothing was
 pushed. `judge` and `rename` share what they record the same way and take `--offline` and
 `--no-share` too.
 
-Runs the pending `test` checks through their runners (see [Running checks](#running-checks)), then
-lists every item that is still not valid at the current fingerprints (§14), as one round of work:
+Runs the pending runs of the tests (see [Running checks](#running-checks)), then
+lists every item that is still not valid (§14), as one round of work:
 what is left needs a test that does not exist yet, a judge or a person. With `--list` it runs
 nothing and only lists, which is what a gate that may not start tests uses (the library's
 `validate` with `Validation::List`).
 
-`--list --targets <expression>` lists something else: the targets of a runner that have no pass in the ledger at their
-present fingerprint (§14, *Targets*), one per line, cited by a rule or not. The runner reads the expression:
-for the Bazel extension it is a query, such as `//...`. With `--json` it prints a list of `{ "target", "fingerprint" }`. `--runner` names
-the runner when the project has several. It runs no test, writes nothing and reads the ledger without the network. Exit 0 when none
-is left, 1 when some are, 2 when they cannot be told (the library's `unpassed_targets`).
+**The complete run** is every test of the project, once, for its present content: with the Bazel extension every
+test target, cited by a rule or not; with any other runner every check it runs. When it is green, every rule and
+event a test cites with `spec:` is valid at once. Any change of content, whatever it is, leaves it pending as one item, and no rule is
+listed. When one test fails, or a cited test did not run, it is red and proves no rule. **A run apart** is the tests of a runner
+that declares `inputs` (§4): it has an item of its own, pending only when something it rests on changes (§14).
 
 With `--json` it prints `{ "status", "ran", "items" }`: `ran` holds each check run, with
 `check`, `passed` and `detail` (empty with `--list`). Reads the specs (default `specs/` if present, otherwise the root) and measures the files that count under
@@ -777,19 +779,19 @@ With `--json` it prints `{ "status", "ran", "items" }`: `ran` holds each check r
 
 What a test proves on its own is a **unit**: a rule (`component/rule`), or a machine event
 (`component/Machine/event`). Its tests are one **check** of it and each judgment another, named
-after what proves it: `component/rule[bazel]`, `component/rule[agent]`. There are five kinds of item:
+after what proves it: `component/rule[bazel]`, `component/rule[agent]`. There are seven kinds of item:
 
 | Kind | Subject | Valid when | What to read |
 |---|---|---|---|
 | `untested` | A check no test cites: no test has a `spec:` mark of it; a document that cites it is no test. | A test cites it. Its author writes that test: no validator can. | The rule or machine event (`file:line`). |
 | `unrun` | A check that a test cites and nothing runs. | The project installs the extension or gives the runner a `path` (§4). | The test locations. |
-| `test` | A check that a test cites and a runner runs. | The ledger holds the current state of its component, or this clone recorded a pass of the check at it. | The test locations. |
+| `run` | `complete`, or the name of a runner that declares `inputs`. | The ledger holds a line of that run at what it rests on now (§14). | The tests that failed, when it is red. |
+| `test` | A check that failed in its run. | Its run is green. While the run has not passed and the check did not fail, only the run is listed. | The test locations and how it failed. |
 | `manual` | A rule tagged `@manual`. | Never: it is a reminder. It blocks nothing and records no pass. | The rule (`file:line`) and what it asks a person to check. |
 | `judgment` | A judgment of a rule (§4). | Its latest judgment at the current fingerprint is `met` (`probata judge --method`). | The rule, its criteria and each evidence file, or the evidence pattern that matches no file; the documents or sections that cite the rule; for an agent or a person, the code it reads, or that there is no code to read; or a file it reads that cannot be read. |
 
-Each item is in one state: `missing` (nothing recorded yet), `stale` (recorded, but not at the
-current fingerprint), `unmet` (judged or run `unmet` at the current fingerprint), `incomplete`
-(a run that started it over was interrupted or has not finished), or `advice` (a `manual` item).
+Each item is in one state: `missing` (nothing recorded yet; for the complete run, not at this content), `stale` (a judgment or a run apart
+recorded, but not at the current fingerprint; no rule with a test is ever stale), `unmet` (judged or run `unmet` at the current fingerprint), or `advice` (a `manual` item).
 The output lists one item per line, kind, state, subject and `[method]`, with what to read below it,
 then a count. On the shop, before anything ran (no extension is installed, so the checks that tests
 cite are `unrun`):
@@ -815,7 +817,7 @@ untested missing checkout/Order/deliver [bazel]
 untested missing checkout/Order/cancel [bazel]
                  examples/shop/specs/checkout.toml:10
 
-pending: 6 untested (its author writes the test), 2 linked without a runner, 0 checks to run (probata validate), 0 judgments to make (probata judge --method)
+pending: 6 untested (its author writes the test), 2 linked without a runner, 0 runs of the tests to pass (probata validate), 0 judgments to make (probata judge --method)
 ```
 
 A parent with nothing of its own to prove is never an item: its children are.
@@ -834,7 +836,7 @@ A check of a convention (§5, *Conventions*) is an item of its convention, `subj
 rule it is checked on, which the text prints after the method:
 
 ```text
-test     missing checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/refund-window
+test     unmet   checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/refund-window
                  examples/shop/specs/checkout.feature:29
                  [lint] on checkout/refund-window examples/shop/specs/checkout.feature:10
                  [lint] test tests/refund_test.rs:3
@@ -842,7 +844,7 @@ test     missing checkout/tests-of-a-held-payment-give-the-time [lint] on checko
 ```
 
 It reads the convention, the rule it is on, each mark of a test that cites that rule and its code.
-Its kind is `test` once a runner runs it, `unrun` without a runner, and `untested` when the rule has
+Its kind is `test` when it failed in its run, `unrun` without a runner, and `untested` when the rule has
 neither a test nor code to read. A convention no rule rests on gives one `untested` item,
 with no `on`, that says so: it cannot pass.
 
@@ -862,26 +864,27 @@ judgment missing checkout/tests-of-a-held-payment-give-the-time [agent] on check
 ```
 
 A `stale` item carries `changed`: what was added, removed or changed since the last result this
-clone recorded (§14; for a `test` item, of its component), each `added|removed|changed <role> <id>`, such as `changed implementation src/shop/total.rs` or
-`changed test tests/shop_test.rs`. `--why` prints the same lines under each item as
+clone recorded (§14), each `added|removed|changed <role> <id>`, such as `changed code src/shop/total.rs` for a judgment or
+`changed runner-input load.cfg` for a run apart. The complete run gives none: any change of content asks for it. `--why` prints the same lines under each item as
 `why: …`. An item this clone never recorded says `recorded without what it rested on: another clone,
 or an earlier version, recorded it`.
 
 #### Running checks
 
-For each runner with pending `test` checks, `validate` asks it to resolve them into tasks,
-runs each task ([method protocol](method-protocol.md)) and keeps each result in this clone. Once
-every `test` check of a component has passed at its present state, it writes that state to the ledger (§14). Nothing runs when no `test` item is pending. A runner is trusted code and
+For each pending run, `validate` asks each of its runners to resolve all its checks into tasks,
+runs each task ([method protocol](method-protocol.md)) and keeps the results in this clone. Once every test
+passed, it adds the line of the run to the ledger (§14); a red run adds none and takes out the one a run at the same content had written.
+A file that a test writes in the project changes its content while it runs, so the run is not recorded: it belongs in `.gitignore`. Nothing runs when no `run` item is pending. A runner is trusted code and
 runs with the caller's permissions.
 
 | Option | Meaning |
 |---|---|
 | `--list` | Run nothing, only list. Takes neither `--all`, `--report` nor `--import`. |
-| `--all` | Run every check, even one that already passed at its current fingerprint. Without it, a check that another run passes while this one works, and that this one has not started, keeps its result and does not run. |
+| `--all` | Run every run again, also those that passed. Without it, a run that another `validate` passes before this one starts it does not run. |
 | `--root <dir>` | The repository root to measure, run from and write under (default `.`). |
 | `--merge-with <git-rev>` | Validate what merging that revision into `HEAD` would give (below). Takes neither `--report` nor `--import`. |
 | `--report <file>` | Also write the complete results to a new file for a CI job to exchange; never overwrites one. |
-| `--import <file>` | Restore the passes and failures a trusted CI job reported for identical inputs, without running anything or importing a judgement. Takes neither `--all` nor `--report`. |
+| `--import <file>` | Restore the runs, green or red, a trusted CI job reported at the same content, without running anything or importing a judgement. Takes neither `--all` nor `--report`. |
 
 Before each task it prints `▶ <runner> / <task> (<n> checks)` on stderr; then one line per check,
 before the items still not valid:
@@ -893,28 +896,34 @@ before the items still not valid:
 ```
 
 The line ends with what the runner reported, `✗` instead of `✓` for a check that failed. A check
-fails, and no pass is written, when its runner omits it, when a command cannot start, exits with
-a status other than 0 or runs out of time, or when its fingerprint changed while it ran. A
+fails, and its run with it, when its runner omits it, when a command cannot start, exits with
+a status other than 0 or runs out of time. A test no check cites that failed gets a line too. A run whose content changed
+while it ran is not recorded. A
 response that repeats a check, names one that was not requested or breaks the protocol is
-rejected whole and the checks stay pending; `validate` says why on stderr (`not run: …`) and still
+rejected whole and the run stays pending; `validate` says why on stderr (`not run: …`) and still
 lists what is left. Each run writes the complete results to `<root>/.probata/runs/results.json`,
 which is never committed, and creates `<root>/.probata/.gitignore` with `*` when it does not
 exist.
 
 #### Before a merge
 
-Two branches can each hold every pass and their merge none: both changed one component, and nobody
-ran its tests with the two changes together. `probata validate --merge-with <git-rev>` validates that
+Two branches can each hold a green run and their merge none: both changed one component, and nobody
+ran the tests with the two changes together. `probata validate --merge-with <git-rev>` validates that
 merge before it happens. Git gives its tree (`git merge-tree --write-tree`, git 2.38 or later), and:
 
 - What is not valid is read from that tree, with nothing checked out. `--list` ends there.
+- The complete run of the merged content is asked for only when the two sides cross: both changed one component (its
+  rules, the files that implement it, the files of its tests, or a contract of a component it depends on), either one changed a global
+  file or how tests run, or `HEAD` has no green run. When they do not cross nothing runs, whether or not the other side
+  passed; the merge commit itself is verified once a complete run passes at it.
+- A run apart is asked for when a file it rests on changed and the merge holds no pass for it.
 - What a runner can do runs in a checkout of it, a temporary folder removed at the end. The folder
   is the same each time for a work tree, so a tool that keeps its cache by path finds it, and two
   runs of one work tree take turns. It holds what git tracks and nothing else: no installed
   dependencies, no ignored settings and no submodules. What the run left in `.probata/runs` is
   copied to `<root>/.probata/runs/merge`, in place of what the previous one left. An interrupted run
   leaves the folder, and the next one removes it.
-- The passes go to the ledger as those of any other run. A pass rests on content, so once the merge
+- The passes go to the ledger as those of any other run. A pass rests on content, so once that merge
   is made nothing runs again.
 - No branch, index or file of the work tree changes. Changes not committed are not in the merge, and
   a line on stderr says so. It can run from a git hook: the repository and index git names to one are not used.
@@ -1030,7 +1039,7 @@ not passed. Under a convention, one line per check, with the rule it is on and i
 
 ```text
 ✗ checkout/tests-of-a-held-payment-give-the-time  failed (lint) — lint test unmet on checkout/refund-window
-                                                  lint on checkout/buyer-completes-purchase: passed
+                                                  lint on checkout/buyer-completes-purchase: not verified
                                                   lint on checkout/refund-window: failed
 ```
 
@@ -1366,8 +1375,8 @@ spec are `null` (single values) or `[]` (lists).
 
 ## 14. Ledger
 
-`probata validate`, `probata judge` and `probata rename` (§10) write what verified each component and
-each judgement in the ledger of the root: one line per component and one small JSON file per
+`probata validate`, `probata judge` and `probata rename` (§10) write each run that passed and
+each judgement in the ledger of the root: one line per run and one small JSON file per
 judgement. There is no database.
 
 - In a git work tree the ledger is the ref `refs/probata/ledger`: a history of commits whose tree
@@ -1381,62 +1390,28 @@ run logs and the reasoning of judgements (`judgements.jsonl`); `<root>/.probata/
 the whole of `.probata/` out of git.
 
 ```text
-_components-2/<xx>.txt
-_targets/<runner>/<xx>.txt
+_runs/<xx>.txt
 <component>/methods/<rule>/<judgment>.json
-<component>/conventions/<rule>/<runner or judgment>/<subject component>/<subject rule>.json
+<component>/conventions/<rule>/<judgment>/<subject component>/<subject rule>.json
 ```
 
-**Tests: one line per component.** `<xx>` are the first two hexadecimal digits of the BLAKE3 of the
-component's id, so there are 256 files at most and components verified in parallel rarely share one.
-A line is the component and the last sixteen states at which every one of its tests passed, newest first:
+**Tests: one line per run.** `<xx>` are the first two digits of what the run passed at, so branches rarely write the
+same file. The line of a complete run is its content alone; that of a run apart, the name of its runner and the digest of what it rests on:
 
 ```text
-_components-2/fc.txt    checkout 0c1f6d1e8a3b4f6a9e2d7c5b 4b8e2a6c0d9f1e3a5c7b9d1f
+_runs/8f.txt    8f14e45fceea167a5a36dedd4bea2543f0c1a9d2
+_runs/3c.txt    load 3c59dc048e8850243be8079a5c74d079
 ```
 
-- There is a line only for a state every test passed at. While one fails or has not run, the results
-  of the others stay in the clone that ran them, and that clone does not run them again.
-- A test that fails, or starts again, at a state in the line takes that state out.
-- Going back to a state in the line (a revert, another branch) runs nothing.
-- When there is no room the oldest goes, but never the default branch's.
+- **The content** is the Git tree of the project's folder: the files Git tracks and the untracked ones it does not
+  ignore, as they are on disk. The commit made of them, on any branch and with any message, has the same, so a squash, a
+  revert or another branch at that content finds the line and runs nothing. Outside Git it is the digest of the files that count.
+- No line names a test, a rule or a component, and every line is kept.
+- A run that fails, or starts again, at a content in the ledger takes its line out.
+- A run apart rests on the files its `inputs` and `selectors` match, the global files, the files of its tests, its program (or the
+  files of its package) and its settings, and on nothing else.
 
-**Targets: one line per target of a runner.** A runner can say which of its targets passed, each at a
-fingerprint of everything it depends on, as the Bazel extension does. `<runner>` is the extension, which every
-runner whose `path` is in its folder shares, or the name of a runner of the project's own. `<xx>` are the first two digits of the BLAKE3 of
-the target, and a line is the target and the last sixteen fingerprints it passed at, newest first:
-
-```text
-_targets/bazel/4e.txt    //shop:pay_test 0c1f6d1e8a3b4f6a9e2d7c5b 4b8e2a6c0d9f1e3a5c7b9d1f
-```
-
-- A target another clone passed at its present fingerprint does not run again, even when its component is
-  pending: a changed rule whose test did not change runs nothing.
-- A target that fails writes no pass, and takes its fingerprint out of the line.
-- When there is no room the oldest goes, the default branch's too: that target runs again there.
-- `probata validate --list --targets <expression>` lists the targets with no pass at their present fingerprint,
-  cited by a rule or not (§10).
-
-**The state of the default branch.** Only when a state has to go out of a line, Probata works out which one the
-component has on the default branch: what its files, specs and extensions give at that branch's last commit, whoever
-recorded it and on whatever branch. It reads that commit from git and from what the clone keeps to go faster, and
-checks nothing out. The branch is the remote's `HEAD`, or its `main` or `master`, asked of the remote, and its last commit is
-fetched if the clone lacks it, with no branch or ref moved. Offline, or when the remote does not answer, it is the one the
-clone last fetched. Without a remote it is `main`, `master` or the only branch.
-
-- **What it guarantees.** The state of the default branch at that commit does not go out of the line for a
-  newer one.
-- **When it cannot be told** (no copy of the branch, specs with errors there, another repository inside at another
-  commit), no state goes. A new state of a component whose line is full stays in the clone that ran the
-  tests, and a join that would take one out is not pushed; the command says so, and the next write that can tell records
-  and shares it.
-- **What it does not.** The state a pull request will leave is not the default branch's until it is merged: if
-  more than fifteen newer ones are recorded before that, it can go, and the tests run again on the default branch. Two pull requests that
-  change one component and are merged leave a state nobody has verified yet. A clone that works
-  offline knows the branch as it last fetched it, so it can take out the state of a later commit. A test that fails takes its state
-  out, the default branch's too. Outside git there are no branches, and the oldest goes.
-
-**What a clone keeps to itself.** The results of a component that has not passed whole, and the
+**What a clone keeps to itself.** The results of a red or partial run, and the
 inputs of each last result, which `--why` reads, are in `probata/` in the git folder that every
 worktree shares, or in `<root>/.probata/runs/local/` outside git. They are never pushed, and
 deleting them loses no pass of the ledger.
@@ -1448,19 +1423,19 @@ as a whole, carries a digest: what is damaged is not used. A change to a spec, t
 run validates the whole project. The cache can be deleted at any moment, and its format is not
 one another program can rely on. Outside git there is none.
 
-**Ledgers of earlier versions.** Versions before 0.10 wrote one `methods/…` file for each test. Nothing
-reopens on upgrading: such a pass counts for its test until the component has a line. The next command that
-records results writes the line of each component whose tests all hold and removes the files of the tests
-once the line holds sixteen states. A version before 0.10 does not read the lines, so upgrade every clone
-and CI job that shares the ledger together.
+**Ledgers of earlier versions.** Every judgment and judgment of a convention that held still holds,
+with its verdict, model and evidence, before and after the Bazel extension is replaced. What versions before 0.14 kept of tests,
+components and targets (`_components*/`, `_targets/` and the files of each test) counts for nothing: the complete run proves the tests
+again, once, all together, and the next command that records results removes those files. An earlier version
+does not read the lines of runs, so upgrade every clone and CI job that shares the ledger together.
 
 Versions before 0.13 also recorded a review of each parent rule against its children, in
 `<component>/composition/<rule>.json`. Those files stay where they are and count for nothing, met or unmet.
 
 **Judgements: one file each.** `methods/` holds the judgments of a rule by an agent or a person
-and `conventions/` the checks and judgments of conventions.
+and `conventions/` the judgments of conventions.
 
-A convention's check or judgment on a subject (§5, *Conventions*) is kept under the convention's
+A convention's judgment on a subject (§5, *Conventions*) is kept under the convention's
 component and names the subject by its reference: `rename` moves it with the convention or with the
 subject.
 
@@ -1479,9 +1454,7 @@ subject.
 
 - `format` is `1`. A file with any other field, or that is not JSON, is not a ledger file: the
   commands that read it fail.
-- `entries` holds the verdicts, newest first, each with its fingerprint, `met`, `unmet` or (for a
-  convention's check) `incomplete`, and its `evidence`: for a convention's check, `blake3:<hash>` of every
-  artifact the runner reported; for a capture or video judgment, `<path> <digest>` of each
+- `entries` holds the verdicts, newest first, each with its fingerprint, `met` or `unmet`, and its `evidence`: for a capture or video judgment, `<path> <digest>` of each
   evidence file it judged; empty for any other judgement.
 - Only fingerprints: no dates, no names, no free text.
 - Each file keeps the last 64 fingerprints, since every branch writes the same ledger. A new verdict
@@ -1526,7 +1499,7 @@ and validate that folder.
 ### Fingerprints
 
 Fingerprints are the first 32 hex digits of a BLAKE3 hash of the list of inputs of the entry,
-sorted by role and id (24 digits for the state of a component). A rule's meaning is hashed over its
+sorted by role and id. A rule's meaning is hashed over its
 model without source locations, so moving a rule, reformatting the file or editing a comment
 keeps it, and so does changing its id, its title or its parent; changing any property or the ADRs
 it rests on changes it, and so does gaining its first child or losing its last one. The `given`
@@ -1538,55 +1511,39 @@ depth and arrays in their order, whatever serde_json features the program that l
 on, so the command line and any program that links the library compute the same fingerprints and
 read the same ledger.
 
-- A **component's state** is the fingerprint of every check its tests prove. It covers the meaning of every
-  rule and event of the component (`meaning`), which tests prove which rule (`check`), the test
-  files (`test`), every file that says it implements the component or one of its rules
-  (`implementation`) and, for each extension or runner that runs its tests, its name, program and settings
-  (`method`, `runner`) and its `inputs` and `selectors` (`runner-input`).
-  For an extension, also the package's own files (`package`) and the files its selectors
-  match (`selector`). When a runner runs any of its tests, also the global files of the project
-  (`global`, §4). So one change to any of them reopens every test of the component, and of no
-  other. The only link between code and a component is an `implements:` mark: rules, tests and code
-  count by content, so moving a file or renaming a rule reopens nothing, and a file that no mark claims and no
-  pattern matches is in no component. Another component
-  counts only through its contract: for each component this one `depends on`, each of its
-  boundaries (`boundary`) and the contract file each names (`contract`), never its code. A
-  contract that is not a file that counts
+- A **run apart** covers the name, program and settings of its runner (`method`, `runner`), the files of its tests (`test`), the files its
+  `inputs` and `selectors` match (`runner-input`) and the global files (`global`, §4). For an extension, also the package's own
+  files (`package`) and the files its selectors match (`selector`).
+- The **complete run** has no list: it rests on the content of the project (above).
+- The only link between code and a component is an `implements:` mark: a file that no mark claims is in no component.
+  Two sides of a merge both change a component when its rules, its tests, that code or its boundaries differ on both (§10, `--merge-with`).
+  A contract of a component this one `depends on` that is not a file that counts
   stops `validate` (exit 2) and names it.
 - An **adequate review's fingerprint**, printed by `judge --kind adequate` and never recorded,
   covers the unit's meaning, the meaning of every ADR it rests on (its status, texts and
   replacement), the selection of runners and every test that cites it. A test counts as the whole
   file that marks it (`test`).
-- A **convention check's fingerprint**, for one convention, what runs it and one subject (§5,
-  *Conventions*), covers the meaning of the convention (`meaning`), the ADR it applies to
+- A **convention judgment's fingerprint**, for one convention, one judgment of an `agent`
+  or a `person` and one subject, covers the meaning of the convention (`meaning`), the ADR it applies to
   (`decision`, its status, texts and replacement), the meaning of the subject with its parents'
   `given` and its own ADRs (`subject`, counted by its meaning, not its reference, so renaming the
-  subject keeps it), the files of the tests that cite the subject or a rule under it (`test`), the
-  files that say they implement the subject, a parent or its component (`implementation`), and the
-  runner, package and global files as for a component. A change to one subject's tests or code reopens
-  only the checks on that subject; a change to the convention or its ADR reopens all of them.
-- A **convention judgment's fingerprint**, for one convention, one judgment of an `agent`
-  or a `person` and one subject, covers the same `meaning`, `decision` and `subject`, the
-  convention's `criteria`, the kind of judgment and its judge (`method`), the files of the tests
+  subject keeps it), the convention's `criteria`, the kind of judgment and its judge (`method`), the files of the tests
   that cite the subject (`test`), the subject's code (`code`) and the documents or sections that cite
   the subject (`document`).
 - A **judgment's fingerprint** covers the meaning of its rule and its `criteria`, the kind of judgment, its judge and their
   instructions, the evidence files, the code an agent or a person reads (`code`) and each document or section
   that cites the rule (`document`), so editing another section of the document reopens nothing.
 
-Validation is therefore incremental: a change re-opens only the items whose fingerprint covers it.
-A change to one component's code, tests or rules re-opens all the tests of that component, and
-every other check stays valid. A change to an ADR, part of the
-meaning of the rules that rest on it, re-opens the tests of their components and their judgements. A judgment reopens only by
-what it cites.
+So a change of any file asks for one complete run, and reopens only the judgments and runs apart whose fingerprint covers it.
+A change to an ADR, part of the meaning of the rules that rest on it, reopens their judgments. No change expires a rule with a test.
 
 ### States
 
 `probata status` gives every unit (rule or machine event) one state from its parts:
 
 - Each check the unit requires (for a convention, each check and each judgment of an agent or a person on each subject, §5): **passed** when it has a `met` verdict at
-  its current fingerprint, or the ledger holds the state of its component; **failed** when the verdict there is `unmet`; **stale** when there
-  is history (for a test, of its component) but nothing at the current fingerprint; **not verified** when there is none, or
+  its current fingerprint, or its run is green; **failed** when the verdict there is `unmet`, or it failed in its run; **stale** when a judgment
+  has history but nothing at the current fingerprint; **not verified** when there is none, when its run has not passed, or
   when no test cites the check (`untested`) or no runner runs it (`unrun`).
 - A unit tagged `@manual` shows the reminder as **manual**: it blocks nothing, is not a
   pass and is never written to the ledger.
@@ -1608,9 +1565,9 @@ lists the same parts as items (§10).
 
 ### The ledger in git
 
-A pass rests on the content of the files (§14, *Fingerprints*), not on a commit: it holds in every
-commit whose content gives the same fingerprint, so the ledger does not travel with a branch, and a
-squash, a rebase or `git clean -fdx` loses nothing.
+A pass rests on the content of the files, not on a commit: it holds in every
+commit with that content, so the ledger does not travel with a branch, and a
+squash or `git clean -fdx` loses nothing.
 
 - **Reading** (`status`, `context`, `graph`, `validate --list`, `view`) never uses the network. It
   joins the local ref with the remote's copy, `refs/probata/remotes/<remote>/ledger`, reading
@@ -1627,7 +1584,7 @@ squash, a rebase or `git clean -fdx` loses nothing.
   50 ms and doubles, up to 1 s), then fetch, join and push again, up to 8 times: under 5 s of
   waiting in all. It never forces. A write that still did not get through keeps its result for the
   next write ([ledger contention](ledger-contention.md) measures it with 40 clones at once).
-  `validate`, before it runs checks, also fetches, so what a teammate passed does not run again.
+  `validate`, before it runs tests, also fetches, so a content a teammate passed does not run again.
 - **Without the network or permission** (offline, a fork, a read-only token) a write says so on
   stderr, keeps its commit in this clone and shares it with the next write; the command does not
   fail for it. `--offline` or `PROBATA_OFFLINE=1` keeps every write in the clone.
@@ -1654,15 +1611,13 @@ squash, a rebase or `git clean -fdx` loses nothing.
 Two versions of the ledger, the local ref and the remote's, are joined file by file against their
 common base: a file changed on one side only takes that side, a file removed on one side and
 unchanged on the other is removed (so what `rename` moved stays moved), and a file removed on one
-side and changed on the other keeps the change. A file changed on both sides is joined, a file of components
-line by line:
+side and changed on the other keeps the change. A file changed on both sides is joined:
 
-- The result takes the newest fingerprint of each side in turn, ours first, then the next of each,
-  and so on; each fingerprint once; at most 64, or 16 states in the line of a component, and among them the default
-  branch's (*The state of the default branch*).
-- What either side took out since the common base stays out, so a state a test failed at on one side
-  does not come back from the other.
-- When the same fingerprint was recorded on both sides, `unmet` wins over `incomplete`, which wins
+- A file of runs keeps every line of both sides, without those either side took out since the common base, so a content a test
+  failed at on one side does not come back from the other.
+- A file of judgements takes the newest fingerprint of each side in turn, ours first, then the next of each,
+  and so on; each fingerprint once; at most 64.
+- When the same fingerprint was recorded on both sides, `unmet` wins
   over `met`, and the evidence of both is kept.
 - Joining a file with itself changes nothing.
 - When either side is not a ledger file Probata can read, nothing is joined: this clone's version
@@ -1760,8 +1715,8 @@ A diagnostic is printed with the file and line it is found at (§9).
 ### Size limits (`W119`, `P150`–`P152`)
 
 `check` reads the files of the root and warns about a component that has grown past what one component
-should hold, or fails on one too large to validate on its own, because a change to anything it
-rests on reopens its results.
+should hold, or fails on one too large to validate on its own, because
+two branches that both change it need a complete run of their merge (§10, `--merge-with`).
 
 | Code | Message (abridged) | Meaning |
 |---|---|---|
@@ -1868,7 +1823,7 @@ events, the tests that cite them and the runners that run those tests, with ever
 | `machines`, `events` | Every machine with its states (`initial`, `final`) and what runs their tests (`verify`), for drawing it; each event once, with its transitions. |
 | `decisions` | Every ADR: its status, title, body, the ADR it replaces and its successor, and the rules that rest on it. |
 | `state`, `why` | As `probata status --json` gives them (§10, §14). |
-| `tests[]` | Every test file and the units it cites; `methods` lists, for each rule or event it serves, what runs it (`method`), the lines of its marks, the program (`runner`) (or `null`), its `state` as `validate` sees it (`valid`, `missing`, `stale`, `unmet`, `incomplete`) and, when the runner reported them, its `artifacts`. |
+| `tests[]` | Every test file and the units it cites; `methods` lists, for each rule or event it serves, what runs it (`method`), the lines of its marks, the program (`runner`) (or `null`), its `state` (`valid`, `waiting` while its run has not passed, `missing`, `unmet`) and, when the runner reported them, its `artifacts`. |
 
 When the files of the root cannot be read, every `state` and `why` is `null` and `tests` lists
 nothing. Every rule and event appears once, in model order; absent lists are `[]`.
@@ -1937,18 +1892,25 @@ now. Both outputs gain a top-level
     "decisions":  { "new": 0, "changed": 0, "moved": 0, "removed": 0, "unchanged": 1 }
   },
   "reopens": {
-    "tests": ["tests/shipping_test.rs"],
+    "runs": [],
+    "tests": [],
     "judgements": [
       { "ref": "checkout/shipping-price/heavy-parcels", "kind": "judgment", "method": "agent", "by": "agent" }
     ]
-  }
+  },
+  "untouched_tests": [
+    { "ref": "checkout/shipping-price/heavy-parcels", "files": ["tests/shipping_test.rs"] }
+  ]
 }
 ```
 
-`reopens` says what the change opens again in validation, in the working tree (§14). A component
-reopens when a rule or an event of it is new, changed or removed, a rule moves into or out of it, an ADR one of its
-rules rests on changes or moves, or the settings of a runner of its tests change: `tests` then has every test file of it that
-a runner runs.
+`reopens` says what the change opens again in validation, in the working tree (§14). `runs` names each run apart that
+the change to the specs leaves pending (the settings of its runner or `global` differ), and `tests` the test files of those runs. The complete run is pending after
+any change, so it is not listed, and no rule with a test reopens. 
+`untouched_tests` names each rule or machine event whose meaning changed since the revision while no file that cites it with
+`spec:` did, with those files, and the command says so on stderr as a warning. It compares files and reads no language: whether the test still
+proves the new text is for who reviews it. It reopens nothing and changes no exit code. A rule with no test, a new one, and one that only moved or was renamed
+are not listed; it is `null` when git cannot say which files changed.
 
 `judgements` has one entry of `"kind": "judgment"` for each judgment (§4) that the
 change to the specs leaves pending: the rule (`ref`), the judgment (`method`) and who judges it (`by`, `agent`

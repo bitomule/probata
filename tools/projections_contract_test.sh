@@ -237,6 +237,7 @@ class Projections(unittest.TestCase):
     # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/find-the-proof-from-a-test
     def test_proof(self):
         [shop] = self.cli("context", "test.py", "--json")["components"]
+        self.assertEqual(shop["id"], "shop")
         self.assertFalse(shop["complete"])
         [rule] = shop["rules"]
         self.assertEqual(rule["ref"], PAY)
@@ -264,8 +265,7 @@ class Projections(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         report = json.loads(done.stdout)
         self.assertNotIn("git", report)
-        [shop] = report["components"]
-        [rule] = shop["rules"]
+        [rule] = index(report["components"], "id")["shop"]["rules"]
         self.assertEqual(rule["proof"], {"by": ["cli"], "evidence": ["test.py"]})
         self.assertIsNotNone(rule["state"])
         refused = run("context", "--changed", "--json")
@@ -387,7 +387,10 @@ print(json.dumps(reply))
             spec.write_text(old.replace('inputs = ["settings"]', 'inputs = ["settings"]\n' + setting))
             for command in ("graph", "view"):
                 changes = self.cli(command, "--against", "HEAD")["against"]
-                self.assertEqual(changes["reopens"], {"tests":["test.py"], "judgements": []})
+                self.assertEqual(changes["reopens"], {"runs": ["unit"], "tests": ["test.py"], "judgements": []})
+            spec.write_text(old + setting + "\n")
+            self.assertEqual(self.cli("graph", "--against", "HEAD")["against"]["reopens"], {"runs": [], "tests": [], "judgements": []}, "a runner without inputs")
+            spec.write_text(old)
 
     # spec: projections/developers-can-trace-a-file-to-its-rules-and-tests/inspect-shared-evidence
     def test_graph_evidence(self):
@@ -404,20 +407,50 @@ print(json.dumps(reply))
         spec.write_text(spec.read_text().replace("Then Pay", "Then Wait"))
         for command in ("graph", "view"):
             changes = self.cli(command, "--against", "HEAD")["against"]
-            self.assertEqual(changes["reopens"], {"tests": ["test.py"], "judgements": []})
+            self.assertEqual(changes["reopens"], {"runs": [], "tests": [], "judgements": []})
 
     # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/explain-what-invalidates-a-result
     def test_reopens(self):
         self.configure()
         self.cli("validate", exit=1, output=False)
-        expected = [("run", REFUND + "[unit]"), ("run", PAY + "[cli]")]
-        for file in ("settings", "runner", "test.py"):
+        for file, shop in [("settings", [("run", "unit")]), ("runner", [("run", "unit")]), ("other-runner", None),
+                           ("test.py", [("run", "unit")])]:
             with self.subTest(file=file):
-                [shop] = self.cli("context", file, "--json")["components"]
-                self.assertEqual(shop["id"], "shop")
-                self.assertCountEqual([(r["kind"], r["subject"]) for r in shop["reopens"]], expected)
-                for row in shop["reopens"]:
-                    self.assertEqual((row["rules"], row["state"], row["because"]), ([row["subject"].split("[")[0]], "passed", [file]))
+                found = {c["id"]: c["reopens"] for c in self.cli("context", file, "--json")["components"] if c["reopens"]}
+                self.assertEqual({c: [(r["kind"], r["subject"]) for r in rows] for c, rows in found.items()},
+                                 {"shop": shop} if shop else {})
+                for row in found.get("shop", []):
+                    self.assertEqual((row["rules"], row["state"], row["because"]), ([REFUND], "passed", [file]))
+
+    # spec: projections/reviewers-can-explore-behavior-and-see-what-changed/reviewers-can-see-which-changes-invalidate-earlier-results/name-the-rules-whose-text-changed-without-their-tests
+    def test_untouched_tests(self):
+        def named():
+            found = []
+            for command in ("graph", "view"):
+                p = subprocess.run([PROBATA, command, "--against", "HEAD"], cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                rows = json.loads(p.stdout)["against"]["untouched_tests"]
+                self.assertEqual(p.stderr.count("warning"), len(rows), p.stderr)
+                self.assertTrue(all(row["ref"] in p.stderr and all(f in p.stderr for f in row["files"]) for row in rows), p.stderr)
+                found.append([(row["ref"], row["files"]) for row in rows])
+            self.assertEqual(found[0], found[1])
+            return found[0]
+        self.write("bill.py", MARK + "bank/Bill/pay\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "the bill has a test")
+        self.assertEqual(named(), [])
+        # A rule and an event with a test, and rules with none: only the first two are named.
+        self.write("specs/shop/shop.feature", SHOP.replace("Then Pay", "Then Wait").replace("Then Refund", "Then Keep it"))
+        self.write("specs/bank/bank.toml", BANK_TOML.replace('from = "open"', 'from = "open", guard = "it is due"'))
+        self.assertEqual(sorted(named()), [("bank/Bill/pay", ["bill.py"]), (PAY, ["test.py"])])
+        # Any change to a file that cites it is enough: nothing reads what the change says.
+        self.write("test.py", TEST + "\n")
+        self.assertEqual(named(), [("bank/Bill/pay", ["bill.py"])])
+        # A rule that is only renamed says the same.
+        self.write("specs/bank/bank.toml", BANK_TOML)
+        self.write("specs/shop/shop.feature", SHOP.replace("Take payment", "Take the payment"))
+        self.write("test.py", TEST.replace("take-payment", "take-the-payment"))
+        self.assertEqual(named(), [])
 
 
 unittest.main()

@@ -15,9 +15,13 @@ Feature: Protocol
       When A project has several runners
       Then Resolve each one with its own configuration and linked file locations. Send only the checks assigned to the task. Reserve inputs and timeout for the host.
 
+    Scenario: Ask a runner for every test it has
+      When The complete run calls a runner
+      Then The request says `complete`, with every check of that runner. A runner that has tests no check cites runs them too and answers which failed in `failed`; one failure there makes the run red. A runner that does not know the field answers for its checks as before.
+
     Scenario: Combine the evidence
       When A rule is proved by tests in several files, or by tests and a judgment
-      Then Keep the rule failed while one of them fails and refuse an adequate review of it. Retry only what failed; once all pass the rule is valid, and an adequate review on demand judges their combined evidence and records nothing.
+      Then Keep the rule failed while one of them fails and refuse an adequate review of it. Once the run is green and the judgment is met the rule is valid, and an adequate review on demand judges their combined evidence and records nothing.
 
     Scenario: A convention check carries the files of the rule it is on
       When The host sends a runner a check of a convention
@@ -42,8 +46,8 @@ Feature: Protocol
   Rule: Teams can reuse CI results and combine verification history
 
     Scenario: Reuse a trusted CI run
-      When A developer imports a complete report from a trusted CI job on identical inputs
-      Then Restore each passing and failing result without running the tests or importing a review. Keep the report independent of access to the original artifacts.
+      When A developer imports a complete report from a trusted CI job at the same content
+      Then Restore the result of the run, green or red, without running the tests or importing a review. Keep the report independent of access to the original artifacts.
 
     Scenario: Reject incompatible reports
       When An imported report is stale, incomplete, duplicated, foreign or has an invalid artifact path

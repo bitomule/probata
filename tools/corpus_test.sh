@@ -62,15 +62,13 @@ class Corpus(unittest.TestCase):
         log.unlink(missing_ok=True)
         return sorted(runs)
 
-    def checks_of(self, subject):
-        return [(m, s) for k, sub, m, s in self.items() if k == "test" and sub == subject]
-
     def unit_checks(self):
         return [(sub, s) for k, sub, m, s in self.items() if k == "test" and m == "bazel" and sub.startswith("billing/")]
 
     def test_titles_that_collide_across_files_are_two_rules(self):
-        self.assertEqual(self.checks_of("billing/refunds-are-recorded"), [("bazel", "missing")])
-        self.assertEqual(self.checks_of("shipping/refunds-are-recorded"), [("bazel", "missing")])
+        rows = {r["ref"]: (r["state"], r["by"]) for r in json.loads(self.cli(0, "status", "--json"))}
+        for rule in ("billing/refunds-are-recorded", "shipping/refunds-are-recorded"):
+            self.assertEqual(rows[rule], ("not-verified", ["bazel"]))
 
     def test_a_rule_on_a_superseded_adr_is_a_warning_naming_its_successor(self):
         out = self.cli(0, "check")
@@ -84,7 +82,18 @@ class Corpus(unittest.TestCase):
         self.cli(0, "validate")
         self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test",
                                        "//tests:shipping_test"])
-        self.assertEqual([i for i in self.items() if i[0] == "test"], [])
+        self.assertEqual(self.items(), [])
+
+    def test_a_root_given_as_a_relative_path_keeps_nothing_of_an_earlier_run(self):
+        def validate(expected, env=None):
+            p = subprocess.run([PROBATA, "validate", "--root", self.root.name], cwd=self.root.parent, capture_output=True, text=True,
+                               timeout=120, env={**os.environ, **(env or {})})
+            self.assertEqual(p.returncode, expected, (p.stdout, p.stderr))
+            return p.stdout
+        self.assertNotIn("inputs changed", validate(0))
+        self.assertEqual(self.status(), "")
+        (self.root / "README.md").write_text("Another content\n")
+        self.assertIn("//tests:billing_test (FAILED)", validate(1, {"FAIL": "//tests:billing_test"}))
 
     def tree(self):
         return {str(p): p.read_bytes() for p in sorted((self.root / ".probata").rglob("*")) if p.is_file()}
@@ -99,7 +108,7 @@ class Corpus(unittest.TestCase):
         self.assertEqual(self.items(), [])
         refunds = self.root / "tests" / "refunds_test.py"
         refunds.write_text(refunds.read_text().replace('"order-1", 20', '"order-2", 20'))
-        self.assertEqual(sorted(k for k, *_ in self.items()), ["test"] * 4, "the shared test reopens the checks of its two components, nothing else")
+        self.assertEqual(self.items(), [("run", "complete", None, "missing")], "the tests run once more, all together")
         self.cli(0, "validate")
         self.assertEqual(self.items(), [])
 
@@ -110,7 +119,8 @@ class Corpus(unittest.TestCase):
         self.assertEqual(changes["billing/refund-what-is-left"], "changed")
         self.assertEqual(changes["billing/refunds-name-their-reason"], "new")
         self.assertEqual(changes["shipping/refunds-are-recorded"], "unchanged")
-        self.assertIn("tests/billing_test.py", graph["against"]["reopens"]["tests"])
+        self.assertEqual(graph["against"]["reopens"], {"runs": [], "tests": [], "judgements": []})
+        self.assertEqual(graph["against"]["untouched_tests"], [{"ref": "billing/refund-what-is-left", "files": ["tests/billing_test.py"]}])
 
     # spec: library/a-synthetic-corpus-holds-the-hard-cases-of-a-migration/walk-a-change-end-to-end
     def test_a_change_walks_from_proposal_to_delivery(self):
@@ -136,10 +146,10 @@ class Corpus(unittest.TestCase):
         # Approval: the proposal is committed as the approved specs.
         self.git("add", "specs")
         self.commit("approve the proposal")
-        # Delivery is blocked: the new rule has no test and the changed one is open again.
+        # Delivery is blocked: the new rule has no test, and the tests have not run at this content.
         listed = sorted((s, k, st) for k, s, _, st in self.items())
         self.assertIn(("billing/refunds-name-their-reason", "untested", "missing"), listed)
-        self.assertIn(("billing/refund-what-is-left", "test", "stale"), listed)
+        self.assertIn(("complete", "run", "missing"), listed)
         self.cli(1, "validate", "--list")
         # The work on the new rule: code and a marked test, then a run.
         with refunds.open("a") as f:
@@ -184,7 +194,8 @@ class Corpus(unittest.TestCase):
         self.cli(0, "validate")
         self.assertEqual(self.runs(), [])
         self.cli(0, "validate", "--all")
-        self.assertEqual(self.runs(), [])
+        self.assertEqual(self.runs(), ["//tests:billing_test", "//tests:refunds_test", "//tests:shipping_test"])
+        self.assertEqual(self.items(), [])
         # Delivery is allowed: validate finds nothing left, and the work is committed without any
         # ledger file: the results stay valid in the commit.
         self.cli(0, "validate", "--list")

@@ -54,13 +54,13 @@ with tempfile.TemporaryDirectory() as tmp:
     git('add','.')
     git('-c','user.name=Ana','-c','user.email=ana@example.com','commit','-qm','shop')
     before=listed(root,True)
-    assert [(i['subject'],i['kind']) for i in before]==[('pay/once','untested'),('shop/hold','test')],before
+    assert [(i['subject'],i['kind']) for i in before]==[('complete','run'),('pay/once','untested')],before
     other=P(tmp)/'other'
     git('worktree','add','-q','--detach',str(other))
     assert listed(other,False)==before
     (other/'tests/once.rs').write_text(f"// {'spec'}: pay/once\n")
     at_once=listed(other,False)
-    assert [(i['subject'],i['kind']) for i in at_once]==[('pay/once','test'),('shop/hold','test')],at_once
+    assert [(i['subject'],i['kind']) for i in at_once]==[('complete','run')],at_once
     assert listed(root,False)==before
     shutil.rmtree(root/'.git/probata/cache')
     assert listed(other,True)==at_once

@@ -1,5 +1,5 @@
 // implements: ledger
-//! What passed in a project, kept while `probata migrate` writes it in another form: read before the
+//! What was judged in a project, kept while `probata migrate` writes it in another form: read before the
 //! files change, and recorded after at the fingerprints they have then.
 use super::*;
 
@@ -8,39 +8,23 @@ type Place = (String, Option<String>);
 
 #[derive(Default)]
 pub(crate) struct Kept {
-    /// The tests of a unit, when every one passed: the marks they were found by, and their evidence.
-    tests: BTreeMap<Place, (BTreeSet<(String, u32)>, Vec<String>)>,
     /// The judgments of a unit, by kind.
     judgments: BTreeMap<(Place, String), Judgement>,
+    /// The ledger files of the tests, by the names their runners had.
+    tests: Vec<String>,
 }
 
 impl Kept {
     pub fn len(&self) -> usize {
-        self.tests.len() + self.judgments.len()
+        self.judgments.len()
     }
 }
 
-fn found(links: &[Link]) -> impl Iterator<Item = (String, u32)> {
-    links.iter().map(|l| (l.file.clone(), l.line))
-}
-
-/// The results that hold now. A unit that several methods tested passed only if it did with all of them.
+/// The judgments that hold now.
 pub(crate) fn collect(cx: &Context) -> Result<Kept, String> {
-    let mut kept = Kept::default();
+    let mut kept = Kept { tests: retired(cx)?, ..Default::default() };
     for e in evaluations(cx, None)? {
         let unit = &e.status.reference;
-        let places: BTreeSet<Option<String>> = e.checks.iter().map(|(_, c, _)| c.on.clone()).collect();
-        for on in places {
-            if e.items.iter().any(|i| i.on == on && matches!(i.kind, "test" | "untested" | "unrun")) {
-                continue;
-            }
-            let (mut marks, mut evidence) = (BTreeSet::new(), vec![]);
-            for (_, check, _) in e.checks.iter().filter(|(_, c, _)| c.on == on) {
-                marks.extend(found(&check.links));
-                evidence.extend(recorded(cx, check)?.into_iter().flat_map(|j| j.evidence));
-            }
-            kept.tests.insert((unit.clone(), on), (marks, evidence));
-        }
         for j in e.judgments.iter().filter(|j| j.missing.is_none()) {
             let Some(judged) = read_entry(cx, &j.path)?.entries.into_iter().find(|r| r.fingerprint == j.fingerprint) else { continue };
             let at = ((unit.clone(), j.on.clone()), cx.model.judged[&j.method].kind.clone());
@@ -61,25 +45,21 @@ fn put(cx: &Context, path: &Path, fingerprint: &str, inputs: &[ledger::Input], j
 }
 
 /// Records `kept` at the fingerprints of the project as it is now, and returns how many results have
-/// a place in it. A test found by a mark that was not read before has not passed.
+/// a place in it.
 pub(crate) fn restore(cx: &Context, mut kept: Kept) -> Result<usize, String> {
     let all = kept.len();
     for e in evaluations(cx, None)? {
         let unit = &e.status.reference;
-        for (_, check, _) in &e.checks {
-            let at = (unit.clone(), check.on.clone());
-            if kept.tests.get(&at).is_some_and(|(marks, _)| found(&check.links).all(|l| marks.contains(&l))) {
-                let (_, evidence) = kept.tests.remove(&at).unwrap_or_default();
-                record(cx, check, "met", evidence)?;
-            }
-        }
         for j in e.judgments.iter().filter(|j| j.missing.is_none()) {
             if let Some(judged) = kept.judgments.remove(&((unit.clone(), j.on.clone()), j.method.clone())) {
                 put(cx, &j.path, &j.fingerprint, &j.inputs, judged)?;
             }
         }
     }
-    settle(cx, None)?;
+    for key in &kept.tests {
+        cx.ledger()?.remove(key)?;
+    }
+    retire(cx)?;
     save(cx)?;
     Ok(all - kept.len())
 }

@@ -40,10 +40,11 @@ prints the time of each phase on stderr.
 
 ## What reopens
 
-A pass or a judgement holds at a fingerprint (reference §14). A fingerprint hashes some files: the
-passes of a component share one, which hashes its test files, the files that `implements:` it or one of its rules, its runners and their inputs, and the boundary and contract of the components it `depends on`. `context` computes each fingerprint once while noting the
+A run apart (the tests of a runner that declares `inputs`) and a judgment hold at a fingerprint (reference §14), which
+hashes some files. `context` computes each fingerprint once while noting the
 files it hashes, and reports every item whose fingerprint hashes one of the given files: a change
-to that file would make that item stale. Nothing is modified to find out.
+to that file would make that item stale. The complete
+run is pending after any change of content, so it is never listed, and no rule with a test reopens. Nothing is modified to find out.
 
 ## JSON
 
@@ -86,7 +87,7 @@ always present (`null` where stated); integrators MUST ignore fields they do not
       "decisions": [],
       "depends_on": [],
       "reopens": [
-        { "kind": "run", "subject": "checkout/shipping-price/heavy-parcels[bazel]", "rules": ["checkout/shipping-price/heavy-parcels"],
+        { "kind": "judgment", "subject": "checkout/shipping-price/heavy-parcels[agent]", "rules": ["checkout/shipping-price/heavy-parcels"],
           "state": "not-verified", "because": ["src/checkout/shipping.rs"] }
       ],
       "conventions": [
@@ -180,9 +181,9 @@ from the rule it is about to implement, never from a file.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `kind` | `"run"` | A test's pass. Earlier versions also gave `"adequate"`, for an adequate judgement, which is now made on demand and never recorded; integrators MUST ignore a kind they do not know. |
-| `subject` | string | The check (`component/rule[runner]`, or `component/rule[runner]@component/rule` for a convention's check on a rule). |
-| `rules` | [string] | The rules it proves: for a convention's check, the convention and the rule it is on. A change to that rule's tests or code reopens the check in the convention's component. |
+| `kind` | `"run"` \| `"judgment"` | The run apart of a runner that declares `inputs`, or a judgment. Integrators MUST ignore a kind they do not know. |
+| `subject` | string | The runner of a run apart; or `component/rule[judgment]`, or `component/rule[judgment]@component/rule` for a convention's judgment on a rule. |
+| `rules` | [string] | The rules of this component it proves: for a convention's judgment, the convention and the rule it is on. |
 | `state` | same values as `Rule.state` | Its state now, before the change. |
 | `because` | [string] | Which given files its fingerprint hashes, sorted. |
 
@@ -203,7 +204,7 @@ checkout
     when: the parcel weighs more than 30 kg
     then: shipping costs 12 €
   if you change src/checkout/shipping.rs:
-    "Heavy parcels" [bazel] would run again (not verified today)
+    "Heavy parcels" [agent] would be judged again (not verified today)
 ```
 
 Per component: the rule titles first, each with `type · evidence · state` on one line and its key
@@ -211,7 +212,7 @@ properties below, a `cited in <documents>` line when some document cites it, and
 convention that applies to it; then one `convention "<title>" applies to <adr>: <subject> (<state>), …`
 line per convention it owns; then `depends on <component>: <rule titles>`, `rests on <decision> (<status>):
 <title>`, and one `if you change <files>:` block per set of causes. In it, one line per reopen:
-`<rule> [<runner>] would run again`, each with where the
+`the run of <runner> would run again`, `<rule> [<judgment>] would be judged again` or `<rule> would be reviewed again`, each with where the
 item stands before the change: `passes today`, `fails today`, `stale already` or `not verified today`
 (the reopen's `state`; the JSON is unchanged). Then one line per uncovered file.
 The text is for reading; its layout is not part of the protocol. Parse the JSON.

@@ -29,7 +29,7 @@ Feature: Projections
 
     Scenario: Inspect shared evidence
       When Two rules with different runners share a test file
-      Then Expose each rule with its own runner, lines and execution state in graph. Changing the rule reopens that file once in both comparison outputs.
+      Then Expose each rule with its own runner, lines and execution state in graph. Changing one of the rules reopens neither in the comparison outputs.
 
     Scenario: See the conventions that apply
       When An agent asks the context of a rule, of its component or of the files that implement it

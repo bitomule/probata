@@ -49,7 +49,7 @@ Feature: Language
 
     Scenario: Check the shape of a rule
       When A project declares its scenarios and the settings of its runners
-      Then Require a nonblank when and then of every scenario. Reject repeated declarations, invalid runner settings, a `[judge.<kind>]` of an unknown kind and, with G011, the `[method.<name>]` tables of the form before 0.11, naming the command that rewrites them.
+      Then Give every error and warning about a declaration at its file and line, also when a component is split across files. Require a nonblank when and then of every scenario. Reject repeated declarations, invalid runner settings, a `[judge.<kind>]` of an unknown kind and, with G011, the `[method.<name>]` tables of the form before 0.11, naming the command that rewrites them.
 
     Scenario: Steps and examples
       When A scenario gives `Given` steps with tables, or an `Examples:` table
@@ -57,7 +57,7 @@ Feature: Language
 
     Scenario: Rules rest on approved assets
       When A rule gives `assets`, the approved design resources it must match
-      Then Read `assets` as a non-empty list of paths or globs relative to the root, without `..` (P126). The content of every file that counts they match is part of what the rule means: a new version of an asset reopens the rule's tests and judgments, and a capture or a video judge reads the assets beside the evidence. A pattern that matches no file that counts stops validate and names the rule and the pattern. A file it matches that cannot be read leaves every check of the rule missing, naming the file, and recording a judgment is refused until it is back.
+      Then Read `assets` as a non-empty list of paths or globs relative to the root, without `..` (P126). The content of every file that counts they match is part of what the rule means: a new version of an asset reopens the rule's judgments, and a capture or a video judge reads the assets beside the evidence. A pattern that matches no file that counts stops validate and names the rule and the pattern. A file it matches that cannot be read leaves every check of the rule missing, naming the file, and recording a judgment is refused until it is back.
 
   Rule: Authors can describe state changes
 

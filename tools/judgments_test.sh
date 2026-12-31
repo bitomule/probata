@@ -166,7 +166,7 @@ class Judgments(unittest.TestCase):
         self.assertEqual(items, [])
         design.write_bytes(b"\x89PNG approved again")
         kinds = sorted((i["kind"], i["state"]) for i in json.loads(self.cli(1, "validate", "--list", "--json"))["items"])
-        self.assertEqual(kinds, [("judgment", "stale"), ("test", "stale")])
+        self.assertEqual(kinds, [("judgment", "stale")])
         self.edit("design/*.png", "design/*.svg")
         self.assertIn("asset `design/*.svg` of cart/total-includes-shipping matches no file", self.cli(2, "validate", "--list"))
         self.edit("design/*.svg", "../design.png")

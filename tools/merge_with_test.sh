@@ -2,6 +2,7 @@
 # spec: runtime/a-merge-is-validated-before-it-happens/what-two-branches-cross-is-pending-in-their-merge
 # spec: runtime/a-merge-is-validated-before-it-happens/what-is-pending-runs-on-the-merge
 # spec: runtime/a-merge-is-validated-before-it-happens/a-conflict-is-an-error
+# spec: runtime/a-merge-is-validated-before-it-happens/two-branches-that-do-not-cross-need-no-run-of-their-merge
 # Branches that passed on their own, merged by `validate --merge-with`: what they cross is listed
 # and run on the merge, and no branch, index or work tree changes.
 set -euo pipefail
@@ -64,6 +65,14 @@ FILES = {
     "src/shop_a.rs": source("shop", 1), "src/shop_b.rs": source("shop", 1),
     "src/pay_a.rs": source("pay", 1), "src/pay_b.rs": source("pay", 1),
     "tests/shop.rs": f"// {'spec'}: shop/orders/total\n", "tests/pay.rs": f"// {'spec'}: pay/orders/total\n",
+}
+
+PROJECT_APART = 'global = ["lock.toml"]\n\n[runner.load]\npath = "runner"\ninputs = ["load.cfg", "load/*"]\n\n[runner.unit]\npath = "runner"\n'
+APART = {
+    "specs/probata.toml": PROJECT_APART, "lock.toml": "v1\n", "load.cfg": "v1\n", "load/more.cfg": "v1\n", "docs/pay.json": "{}\n",
+    "specs/pay.toml": '[boundary.paying]\ntitle = "Paying"\nconsumers = ["shop"]\noperations = ["total"]\ncontract = "docs/pay.json"\ncompatibility = "Fields are only added"\n',
+    "specs/load.feature": "Feature: Load\n\n  @load\n  Scenario: Many orders\n    When many orders arrive\n    Then all are kept\n",
+    "tests/load.rs": f"// {'spec'}: load/many-orders\n",
 }
 
 
@@ -159,12 +168,12 @@ def crossing(work, below):
 
     # The same component on both sides: both passed, and their merge never ran.
     listed = p.cli(1, "validate", "--list", "--merge-with", "second")
-    if "shop/orders/total [unit]" not in listed.stdout or "specs/shop.feature" in listed.stderr:
-        fail(f"the check of both branches is not listed: {listed.stdout}{listed.stderr}")
+    if "run      missing complete" not in listed.stdout or "shop/orders/total" in listed.stdout:
+        fail(f"the run of the merge is not the one item listed: {listed.stdout}{listed.stderr}")
     crossed = p.pending("--merge-with", "second")
-    expect("what two branches of one component cross", [i for i in crossed if i[0] == "test"], [("test", "shop/orders/total")])
+    expect("what two branches of one component cross", crossed, [("run", "complete")])
     expect("what branches of two components cross", p.pending("--merge-with", "other"), [])
-    # One changes a rule, the other the code of a component it depends on: nothing rests on both.
+    # One changes a rule, the other the code of a component it depends on: no component changed twice.
     p.git("checkout", "-q", "rule")
     expect("what a dependency crosses", p.pending("--merge-with", "other"), [])
     p.cli(0, "validate", "--merge-with", "other")
@@ -189,7 +198,7 @@ def crossing(work, below):
     expect("the edit", (p.root / "src/shop_a.rs").read_text(), source("shop", 9))
     p.write("src/shop_a.rs", source("shop", 2))
     ran = p.runs()
-    expect("what ran on the merge", [check for check, _ in ran], ["shop/orders/total[unit]"])
+    expect("what ran on the merge", [check for check, _ in ran], ["pay/orders/total[unit]", "shop/orders/total[unit]"])
     if str(p.top) in ran[0][1] or not ran[0][1].startswith(str(p.temp.resolve())):
         fail(f"the check ran in {ran[0][1]}, not in a temporary checkout")
     expect("what is left in the temporary folder", list(p.temp.iterdir()), [])
@@ -223,7 +232,7 @@ def crossing(work, below):
     # Each passes alone and their merge does not: it is not zero, now nor when asked again.
     p.git("checkout", "-q", "first")
     broken = p.cli(1, "validate", "--merge-with", "breaks", "--json")
-    expect("the check of a merge that breaks", [(r["check"], r["passed"]) for r in json.loads(broken.stdout)["ran"]], [("shop/orders/total[unit]", False)])
+    expect("the check of a merge that breaks", [(r["check"], r["passed"]) for r in json.loads(broken.stdout)["ran"]], [("pay/orders/total[unit]", True), ("shop/orders/total[unit]", False)])
     expect("what is left after a failure", list(p.temp.iterdir()), [])
     unmet = [i["state"] for i in p.items("validate", "--list", "--merge-with", "breaks") if i["kind"] == "test"]
     expect("the state of the failed check", unmet, ["unmet"])
@@ -233,8 +242,10 @@ def apart(work):
     """Two components with nothing in common: their merge has nothing pending."""
     p = Project(work)
     p.git("checkout", "-q", "main")
-    p.write("specs/shop.toml", 'depends = []\n')
-    p.git("commit", "-q", "-am", "apart")
+    for name, text in APART.items():
+        p.write(name, text)
+    p.git("add", "-A")
+    p.git("commit", "-q", "-m", "apart")
     p.cli(0, "validate")
     p.branch("first", {"src/shop_a.rs": source("shop", 2)})
     p.branch("second", {"src/pay_a.rs": source("pay", 2)})
@@ -244,6 +255,34 @@ def apart(work):
         fail(f"branches that do not cross are not clean: {clean.stdout}")
     p.cli(0, "validate", "--list", "--merge-with", "first")
     expect("what ran for branches that do not cross", p.runs(), [])
+
+    # What crosses without one component changed on both sides.
+    run = [("run", "complete")]
+    p.branch("global", {"lock.toml": "v2\n"})
+    p.branch("runner", {"runner": RUNNER + "# again\n"})
+    p.branch("settings", {"specs/probata.toml": PROJECT_APART + 'timeout = "9min"\n'})
+    p.branch("contract", {"docs/pay.json": '{"total": 1}\n'})
+    p.branch("slow", {"load.cfg": "v2\n"})
+    p.git("checkout", "-q", "-b", "never-ran", "main")
+    p.write("src/pay_b.rs", source("pay", 2))
+    p.git("commit", "-q", "-am", "never ran")
+    p.git("checkout", "-q", "first")
+    for other, wanted in [("global", run), ("runner", run), ("settings", run), ("contract", run), ("never-ran", []), ("slow", [])]:
+        found = [i for i in p.pending("--merge-with", other) if i[0] == "run"]
+        expect(f"the runs of a merge with {other}", found, wanted)
+    p.git("checkout", "-q", "never-ran")
+    expect("a branch with no green run", p.pending("--merge-with", "first"), run)
+
+    # A run apart is listed when the merge holds another set of its files than either side passed with.
+    p.branch("slow-too", {"load/more.cfg": "v2\n"})
+    expect("a run apart both sides changed", p.pending("--merge-with", "slow"), [("run", "load")])
+
+    # Once merged, the content is not verified until a run passes at it.
+    p.git("checkout", "-q", "second")
+    p.git("merge", "-q", "--no-edit", "first")
+    expect("what is left once merged", p.pending(), run)
+    p.cli(0, "validate")
+    expect("what is left after its run", p.pending(), [])
 
 
 with tempfile.TemporaryDirectory() as folder:

@@ -5,21 +5,17 @@ Feature: Ledger
     When Two programs record and read the same ledger, and another dependency of one of them turns on serde_json's `preserve_order` feature
     Then Both compute the same fingerprints and write the same ledger bytes, so what one records as valid the other reads as valid: every fingerprint digests JSON with the keys of each object sorted at every depth and arrays in their order
 
-  Scenario: A component keeps the last states its tests passed at
-    When Every check that tests prove in a component has passed at the component's present state
-    Then The component has one line in the ledger, its name and the last sixteen states it passed at, newest first, in one of 256 files chosen by its name. A check has no record of its own there and no list of what it rests on. While a check of the component has not passed there is no line for that state, and a failure at a state takes that state out of the line. Going back to a state the line keeps runs nothing.
+  Scenario: A complete run keeps one line
+    When Every test of the complete run has passed
+    Then The ledger gains one line: the content the run passed at, which is the Git tree of the project's folder, or outside Git the digest of the files that count. No line names a test, a rule or a component. A red run writes no line, and takes out the one a run at the same content had written. A commit with the same content, whatever its branch or its message, finds the line and runs nothing.
 
-  Scenario: A target keeps the last fingerprints it passed at
-    When A runner says which of its targets passed or failed, each at a fingerprint of everything it depends on
-    Then The ledger keeps one line per target of that runner, with the last sixteen fingerprints it passed at, newest first, whichever clone or operating system ran it. Runners that run the same installed extension share the lines. A failure writes no pass and takes its fingerprint out of the line. When a line has no room the oldest goes. Two clones are joined as the lines of components are.
+  Scenario: A run apart keeps one line of its own
+    When Every test of a runner that declares `inputs` has passed
+    Then The ledger gains one line with the name of the runner and the digest of what it rests on: the files its `inputs` match, the global files, the files of its tests, its program and its settings.
 
-  Scenario: The state of the default branch is never pushed out
-    When A line has no room, because a component passed at a new state or two clones are joined
-    Then Take out the oldest state other than the one the component has on the default branch, worked out from that branch's last commit without touching the work tree, the index or a ref. The branch is the one the remote answers, else the one this clone last fetched, and without a remote main, master or the only branch. When it cannot be told, take no state out: say so, keep the new state in this clone and do not push the join. While every line has room, none of this is worked out.
-
-  Scenario: A ledger of an earlier version carries over
-    When A ledger that holds one file for each check a test proves is read by this version
-    Then Nothing that had passed reopens. The next command that records results writes the line of each component whose checks all hold and removes the files of its checks once its line holds sixteen states. The reviews of groups that versions before 0.13 recorded stay as they are and count for nothing, met or unmet.
+  Scenario: Judgments of an earlier version stay valid
+    When A ledger written by 0.13 or earlier is read by this version, before or after its Bazel extension is replaced
+    Then Every judgment and judgment of a convention that held still holds, with its verdict, model and evidence. The results of tests, components and targets it kept count for nothing: the tests run once, all together, and the next command that records results removes those files. The reviews of groups that versions before 0.13 recorded stay as they are and count for nothing, met or unmet.
 
   Rule: The ledger lives outside the branches
 
@@ -59,7 +55,7 @@ Feature: Ledger
 
     Scenario: Keep recent passes from both branches
       When Two clones recorded passes in the same ledger file since their common base
-      Then Alternate entries from the two histories, starting with ours and reading each newest first. A judgment, a review or a check of a convention keeps the first sixty-four distinct fingerprints at most, and the line of a component the first sixteen states, the default branch's always among them. Lines of different components never affect each other, and a state one clone took out since the common base stays out.
+      Then Alternate entries from the two histories, starting with ours and reading each newest first. A judgment keeps the first sixty-four distinct fingerprints at most. The lines of runs are all kept, whichever clone wrote them, and one that a clone took out since the common base stays out.
 
     Scenario: A rejection survives a conflicting approval
       When One clone accepts the evidence and another rejects it for the same fingerprint

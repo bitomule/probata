@@ -1,4 +1,4 @@
-// implements: verification
+// implements: conventions
 //! Conventions. A rule that says `Applies to: <adr>` is a convention: a rule like any other of the
 //! component that owns the decision, which holds for every rule that rests on that decision
 //! (`Rests on:` or `@decision:`, inherited by the scenarios below a tag). Those rules are its
@@ -132,7 +132,7 @@ mod tests {
         assert!(analyze(&files).1.is_empty());
     }
 
-    // spec: verification/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-without-subjects-cannot-pass
+    // spec: conventions/a-convention-is-checked-on-every-rule-that-follows-it/a-convention-without-subjects-cannot-pass
     #[test]
     fn a_convention_no_rule_rests_on_is_a_warning_that_names_the_decision() {
         let (_, diags) = analyze(&[("money/money.feature", MONEY), ("money/adr/amounts-in-cents.md", ADR)]);
