@@ -31,8 +31,8 @@ language features. The current prototype has yet to pass that test.
    [boundaries](boundaries.md).
 7. **Verifiable promises.** Authors choose what proves a rule: tests, judgments or both. Implementers
    choose cases and assertions. All of it must pass.
-   People or agents assess whether their combined evidence supports the rule
-   and whether child rules cover their parent. Manual reminders stay visible.
+   People or agents assess whether their combined evidence supports the rule.
+   Manual reminders stay visible.
 8. **Traceable change.** Follow a rule to the decisions, contracts, tests and
    results that bear on it. Supersede an ADR by adding its successor. Preserve
    the reason for the old choice. Reopen affected checks when inputs change.

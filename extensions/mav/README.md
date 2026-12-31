@@ -55,8 +55,8 @@ Resolve runs `mav flow lint` on each flow and refuses the batch if one fails.
 It declares as task inputs the HAR files and included flows each flow names,
 resolved from the file that names them as mav does, and `.mav/config.yaml`.
 The host requires each one in the runner's `inputs` (the descriptor already
-selects `.mav/config.yaml`), so a change to a mock reopens the flows that
-replay it. Nothing runs on a simulator during resolve.
+selects `.mav/config.yaml`), so a change to a mock leaves the run of the flows
+pending. Nothing runs on a simulator during resolve.
 
 ## Run
 

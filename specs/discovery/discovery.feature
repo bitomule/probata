@@ -3,11 +3,11 @@ Feature: Discovery
 
   Scenario: Index implementation links
     When A file that counts declares the components or rules it implements
-    Then Keep implementation links distinct from tests. Resolve all references, reject unknown ones and reopen affected checks on edits, renames or removals. A rebuilt local index must give the same answer.
+    Then Keep implementation links distinct from tests. Resolve all references, reject unknown ones and reopen the judgments that rest on a file when it is edited or removed. A rebuilt local index must give the same answer.
 
   Scenario: Inherit implementation inputs
     When A parent or component is linked from production code
-    Then Include its inputs for every descendant and expose them in the graph.
+    Then Include it in the judgments of every descendant and expose them in the graph.
 
   Scenario: A file belongs to one component
     When A file says `implements:` two components, or a file says nothing

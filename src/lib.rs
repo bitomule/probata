@@ -7,6 +7,7 @@
 
 pub mod canonical;
 pub mod changes;
+mod content;
 pub mod context;
 pub mod conventions;
 pub mod coverage;

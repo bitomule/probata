@@ -36,12 +36,16 @@ Feature: Reviewers can explore behavior and see what changed
       Then Mark the changed rule and ADR in both graph and view with their previous fields. Count each change once and leave unrelated machine events unchanged.
 
     Scenario: Explain what invalidates a result
-      When The tests of two runners have passed
-      Then Show in context which runs a shared test, a runner executable or its input would reopen: every run of the components whose state holds that file, and nothing else.
+      When The complete run and a run apart have passed
+      Then Show in context the run apart and the judgments a change to a file would reopen, and nothing else: no rule is listed for the complete run.
 
     Scenario: Compare runner configuration
-      When A runner setting changes without editing any rule
-      Then List affected tests under reopens, for a test selection change and for a timeout change alone.
+      When A setting of a runner that declares `inputs` changes without editing any rule
+      Then List its run under reopens, for a test selection change and for a timeout change alone. A setting of any other runner lists nothing.
+
+    Scenario: Name the rules whose text changed without their tests
+      When Graph or view compares with a revision, and the meaning of a rule or of a machine event changed since then while no file that cites it with `spec:` did
+      Then List it under `untouched_tests` with the files that cite it, and warn of it on stderr. It compares files and reads no language. It is a warning: no exit code changes and nothing is reopened. A rule with no test, a new one, and one that only moved or was renamed are not listed.
 
     Scenario: Explain specs and scenarios in prose
       When A feature, a rule or a scenario has description lines that are not `Key: value`

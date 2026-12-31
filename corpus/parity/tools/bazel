@@ -11,6 +11,9 @@ import sys
 args = sys.argv[1:]
 if args and args[0] == "query":
     labels = json.loads(Path("tests/targets.json").read_text())
+    if "--output=label" in args:
+        print("\n".join(sorted(labels)))
+        sys.exit(0)
     rules = "".join(f'<rule class="py_test" name="{label}"><rule-input name="//{path.rsplit("/", 1)[0]}:{path.rsplit("/", 1)[1]}"/></rule>'
                     for label, path in sorted(labels.items()))
     print(f'<?xml version="1.0"?><query version="2">{rules}</query>')

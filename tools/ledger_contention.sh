@@ -6,14 +6,12 @@
 #   tools/ledger_contention.sh [N] [probata]     N clones, 40 by default, at most 50
 #
 # Two rounds, each with a real `probata validate` in every clone, all started together:
-#   (a) each clone passes checks of its own: different ledger files;
-#   (b) every clone passes the same checks at a fingerprint of its own, as many branches at once,
-#       after the main branch passed them: the same line, where the ledger keeps the last KEEP_STATES.
+#   (a) each clone passes the tests of a project of its own: different ledger files;
+#   (b) every clone passes the tests of one project at a content of its own, as many branches at once,
+#       after the main branch passed them: one line more for each.
 # Then the clones whose results were not shared write again. Prints, for each round, the clones
-# that gave up, the results lost, those newer states pushed out, the retries and the time each write
-# took to share (from PROBATA_TIMING). Exits 1 when a result is lost, other than what newer states
-# push out on purpose, when the line does not hold as many states as it can, or when the main branch's
-# state is not in it.
+# that gave up, the runs lost, the retries and the time each write took to share (from
+# PROBATA_TIMING). Exits 1 when a run is lost or the ledger does not hold one line for each.
 set -euo pipefail
 n=40
 bin=probata
@@ -43,7 +41,6 @@ ENV = dict(os.environ, HOME=str(work), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME=
 for k in ("PROBATA_OFFLINE", "PROBATA_NO_SHARE"):
     ENV.pop(k, None)
 REF = "refs/probata/ledger"
-KEEP_STATES = 16
 
 # The project of tools/ledger_sync_test.sh: two checks and a runner that passes them.
 SHOP = '''Feature: Shop
@@ -109,20 +106,20 @@ def validate(clone, root, *extra, env=ENV):
     return subprocess.run([PROBATA, "validate", "--root", root, *extra], cwd=clone, env=env, capture_output=True, text=True)
 
 
-def checks_pending(clone, root):
-    """The checks of `root` not passed at their fingerprint, as this clone reads the ledger."""
+def runs_pending(clone, root):
+    """The runs of `root` that did not pass at its content, as this clone reads the ledger."""
     p = validate(clone, root, "--list", "--json", env=dict(ENV, PROBATA_OFFLINE="1"))
-    return sorted(i["subject"] for i in json.loads(p.stdout)["items"] if i["kind"] == "test")
+    return sorted(i["subject"] for i in json.loads(p.stdout)["items"] if i["kind"] == "run")
 
 
 def on_remote_pending(clone, root):
-    """The checks of `root` not passed on the remote: read with the local ref set to the remote's."""
+    """The runs of `root` not passed on the remote: read with the local ref set to the remote's."""
     git(clone, "fetch", "-q", "origin", f"+{REF}:refs/probata/remotes/origin/ledger")
     mine = git(clone, "rev-parse", REF)
     theirs = git(remote, "rev-parse", REF)
     git(clone, "update-ref", REF, theirs)
     try:
-        return checks_pending(clone, root)
+        return runs_pending(clone, root)
     finally:
         git(clone, "update-ref", REF, mine)
 
@@ -185,7 +182,7 @@ for i in range(N):
 rows = []
 
 
-def report(name, said, roots, pending_before, keep_allowed):
+def report(name, said, roots, pending_before):
     retries, times, gave_up = measure(said)
     # Results not shared: the clones that gave up write again, all at once.
     again = {i: clones[i] for i in gave_up}
@@ -195,33 +192,23 @@ def report(name, said, roots, pending_before, keep_allowed):
         said2 = round_of(again, {i: roots[i] for i in again}, ("--all",))
         _, _, still = measure(said2)
         again = {i: clones[i] for i in still}
-    lost, expelled = [], []
-    for i in clones:
-        missing = [c for c in pending_before[i] if c in on_remote_pending(clones[i], roots[i])]
-        if not missing:
-            continue
-        here = checks_pending(clones[i], roots[i])
-        for c in missing:
-            if c in here and keep_allowed and i not in again:
-                expelled.append((i, c))
-            else:
-                # Neither on the remote nor in the clone, or kept in the clone but never shared.
-                lost.append((i, c))
+    # Not on the remote: neither in the clone, or kept there and never shared.
+    lost = [(i, run) for i in clones for run in on_remote_pending(clones[i], roots[i]) if run in pending_before[i]]
     rows.append({
-        "round": name, "clones": len(said), "gave up": len(gave_up), "lost": len(lost), "pushed out": len(expelled),
+        "round": name, "clones": len(said), "gave up": len(gave_up), "lost": len(lost),
         "refused pushes": sum(retries), "most refused, one write": max(retries), "p50 ms": percentile(times, 0.5),
         "p95 ms": percentile(times, 0.95), "max ms": max(times) if times else 0.0, "extra rounds": rounds,
     })
-    return lost, expelled
+    return lost
 
 
 # (a) Each clone its own files.
 own = {i: f"own/p{i:02}" for i in clones}
-pending_a = {i: checks_pending(clones[i], own[i]) for i in clones}
+pending_a = {i: runs_pending(clones[i], own[i]) for i in clones}
 said = round_of(clones, own)
-lost_a, _ = report("(a) own files", said, own, pending_a, keep_allowed=False)
+lost_a = report("(a) own files", said, own, pending_a)
 
-# (b) The main branch passes the shared checks, then every clone passes them on a branch of its own.
+# (b) The main branch passes the shared tests, then every clone passes them on a branch of its own.
 seed_said = validate(seed, "shared")
 if "could not share" in seed_said.stderr:
     fail(f"the main branch's pass was not shared: {seed_said.stderr}")
@@ -230,30 +217,29 @@ for i in clones:
     (clones[i] / "shared/src/total.rs").write_text("// " + f"implements: shop\npub fn total() -> u32 {{ {100 + i} }}\n")
     git(clones[i], "commit", "-q", "-am", f"branch {i}")
 shared = {i: "shared" for i in clones}
-pending_b = {i: checks_pending(clones[i], "shared") for i in clones}
+pending_b = {i: runs_pending(clones[i], "shared") for i in clones}
 said = round_of(clones, shared)
-lost_b, expelled_b = report("(b) same files", said, shared, pending_b, keep_allowed=True)
+lost_b = report("(b) one project", said, shared, pending_b)
 git(seed, "fetch", "-q", "origin", f"+{REF}:refs/probata/remotes/origin/ledger")
 git(seed, "update-ref", REF, git(remote, "rev-parse", REF))
-main_kept = not checks_pending(seed, "shared")
-folder = "shared/_components-2/"
-files = git(seed, "ls-tree", "-r", "--name-only", REF, folder).split()
-held = [len(line.split()) - 1 for f in files for line in git(seed, "show", f"{REF}:{f}").splitlines()]
+main_kept = not runs_pending(seed, "shared")
+files = git(seed, "ls-tree", "-r", "--name-only", REF, "shared/_runs/").split()
+held = sum(len(git(seed, "show", f"{REF}:{f}").splitlines()) for f in files)
 
 cols = list(rows[0].keys())
 print(" | ".join(cols))
 print(" | ".join("---" for _ in cols))
 for r in rows:
     print(" | ".join(f"{r[c]:.0f}" if isinstance(r[c], float) else str(r[c]) for c in cols))
-print(f"main branch's pass kept after (b): {'yes' if main_kept else 'no'}")
+print(f"main branch's run kept after (b): {'yes' if main_kept else 'no'}")
 shutil.rmtree(work, ignore_errors=True)
 problems = []
 if lost_a or lost_b:
-    problems.append(f"results lost: {lost_a + lost_b}")
-if held != [min(KEEP_STATES, N + 1)]:
-    problems.append(f"the line of the shared component holds {held} states")
+    problems.append(f"runs lost: {lost_a + lost_b}")
+if held != N + 1:
+    problems.append(f"the ledger of the shared project holds {held} lines, not {N + 1}")
 if not main_kept:
-    problems.append("the main branch's pass was pushed out")
+    problems.append("the main branch's run was lost")
 if problems:
     fail("; ".join(problems))
 print(f"ok: {N} clones wrote the ledger at once and nothing was lost")

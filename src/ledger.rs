@@ -1,13 +1,12 @@
 // implements: ledger
-//! The ledger: what verified each component and judged each unit, as fingerprints only (no dates, no
-//! names, no free text), in small files:
+//! The ledger: the runs of the tests that passed and what judged each unit, as fingerprints only (no dates,
+//! no names, no free text), in small files:
 //!
-//!   _components-2/<xx>.txt                    a line per component: the states its tests passed at (`lines`)
-//!   _targets/<runner>/<xx>.txt                a line per target of a runner: the fingerprints it passed at (`targets`)
+//!   _runs/<xx>.txt                            a line per run that passed: its content (`runs`)
 //!   <component>/methods/<unit>/<method>.json  {"format":1,"entries":[{fingerprint, verdict, evidence}]}
 //!                                             a judgment of a unit
 //!   <component>/conventions/<rule>/<method>/<component>/<rule>.json
-//!                                             a convention's check on a rule that follows it
+//!                                             a convention's judgment on a rule that follows it
 //!
 //! In a git project they live in the ref `refs/probata/ledger`, outside every branch, shared with
 //! the remote by each command that writes; elsewhere in the folder `.probata/ledger/` (`store`).
@@ -20,21 +19,19 @@
 //!
 //! A unit is a rule's id, or `Machine/event`.
 //!
-//! Earlier versions recorded each test as a judgment is recorded. Those files are read until the
-//! component has passed at `lines::KEEP_STATES` states (`methods::settle`).
+//! Versions before 0.14 recorded what each test, component and target passed at. Those files count for
+//! nothing and the next command that records removes them (`methods::retire`).
 //!
-//! What a clone knows and never shares (the results of a component that has not passed whole, and
-//! what each result rested on) is in `local`.
+//! What a clone knows and never shares (what each run gave, and what each result rested on) is in `local`.
 //!
 //! Each JSON file keeps the last `KEEP` fingerprints, newest first, so branches that verify in parallel
 //! add to each other instead of overwriting. Two versions of a file join (`join_texts`) newest of
 //! each side in turn, duplicates once, and on the same fingerprint `unmet` wins over `incomplete`,
 //! which wins over `met`.
 
-pub mod lines;
 pub(crate) mod local;
+pub mod runs;
 pub mod store;
-pub mod targets;
 
 use std::path::{Path, PathBuf};
 
@@ -49,10 +46,9 @@ pub const FORMAT: u32 = 1;
 #[serde(deny_unknown_fields)]
 pub struct Judgement {
     pub fingerprint: String,
-    /// met, unmet or, for a method check that was cut short, incomplete.
+    /// met or unmet.
     pub verdict: String,
-    /// A method check: `blake3:<hash>` of each artifact its runner reported. A capture or video
-    /// judgment: `<path> <digest>` of each evidence file. Empty for other judgements.
+    /// A capture or video judgment: `<path> <digest>` of each evidence file. Empty for other judgements.
     #[serde(default)]
     pub evidence: Vec<String>,
     /// What went into the fingerprint, as earlier versions recorded it. Now each clone keeps it
@@ -81,19 +77,22 @@ pub struct Inputs(std::collections::BTreeMap<(String, String), String>);
 
 /// Every role an input of a recorded fingerprint can have: the conformance corpus holds a case of each.
 pub const ROLES: &[&str] = &[
-    "meaning", "method", "test", "implementation", "runner-input", "runner", "package", "selector", "boundary", "contract",
-    "criteria", "instructions", "evidence", "code", "decision", "subject", "check", "global", "document",
+    "meaning", "method", "test", "runner-input", "runner", "package", "selector",
+    "criteria", "instructions", "evidence", "code", "decision", "subject", "global", "document",
 ];
 
 /// What starts the text a component's state is the digest of.
 const COMPONENT: &str = "probata.component/1";
+/// The hexadecimal digits of a component's state.
+const STATE: usize = 24;
 
-/// The roles only an on-demand adequate review has: it is printed, never recorded.
-pub const REVIEW_ROLES: &[&str] = &["selection", "selection-file"];
+/// The roles no recorded fingerprint has: those of an adequate review, printed and never recorded, and
+/// those that say whether two sides of a merge cross.
+const UNRECORDED_ROLES: &[&str] = &["selection", "selection-file", "implementation", "check", "boundary", "contract"];
 
 impl Inputs {
     pub fn add(&mut self, role: &str, id: impl Into<String>, digest: impl Into<String>) {
-        debug_assert!(ROLES.contains(&role) || REVIEW_ROLES.contains(&role), "`{role}` is not in ledger::ROLES: add it, and a case of it to the corpus");
+        debug_assert!(ROLES.contains(&role) || UNRECORDED_ROLES.contains(&role), "`{role}` is not in ledger::ROLES: add it, and a case of it to the corpus");
         self.0.insert((role.into(), id.into()), digest.into());
     }
 
@@ -112,34 +111,15 @@ impl Inputs {
         crate::methods::digest_of(&serde_json::to_string(&canonical).unwrap())
     }
 
-    /// The state of a component whose inputs these are. Its rules, tests and code count by their
-    /// content, not by their names or paths.
+    /// The digest of what a component is made of: its rules, tests and code count by their content, not by
+    /// their names or paths.
     pub fn state(&self) -> String {
         let mut canonical: Vec<(&str, &str, &str)> = self.0.iter()
-            .map(|((role, id), digest)| (role.as_str(), if counts_by_content(role) { "" } else { id.as_str() }, digest.as_str()))
+            .map(|((role, id), digest)| (role.as_str(), if matches!(role.as_str(), "meaning" | "check" | "test" | "implementation") { "" } else { id.as_str() }, digest.as_str()))
             .collect();
         canonical.sort();
-        crate::methods::digest_of(&serde_json::to_string(&(COMPONENT, canonical)).unwrap())[..lines::STATE].to_string()
+        crate::methods::digest_of(&serde_json::to_string(&(COMPONENT, canonical)).unwrap())[..STATE].to_string()
     }
-}
-
-/// Whether an input of a component's state counts by its digest alone.
-fn counts_by_content(role: &str) -> bool {
-    matches!(role, "meaning" | "check" | "test" | "implementation")
-}
-
-/// `changes` of a component's state: what only moved or was renamed is left out, and so is which
-/// test cites which rule unless nothing else says why.
-pub(crate) fn component_changes(stored: &[Input], now: &[Input]) -> Vec<String> {
-    let without = |list: &[Input], other: &[Input]| -> Vec<Input> {
-        let same_place = |i: &Input, o: &Input| i.role == o.role && i.id == o.id;
-        list.iter().filter(|i| {
-            !counts_by_content(&i.role) || other.iter().any(|o| same_place(i, o)) || !other.iter().any(|o| o.role == i.role && o.digest == i.digest)
-        }).cloned().collect()
-    };
-    let changed = changes(&without(stored, now), &without(now, stored));
-    let (links, rest): (Vec<String>, Vec<String>) = changed.into_iter().partition(|c| c.split(' ').nth(1) == Some("check"));
-    if rest.is_empty() { links } else { rest }
 }
 
 /// What changed between the inputs a result rested on and the current ones, as
@@ -389,11 +369,8 @@ pub fn join_texts(ours: &str, theirs: &str) -> Result<String, String> {
 /// `join_texts` of two versions of the file `key` whose common base is known, for any file of the
 /// ledger: what either side took out of the base stays out.
 pub(crate) fn join_from(key: &str, base: &str, ours: &str, theirs: &str) -> Result<String, String> {
-    if lines::is_key(key) {
-        return lines::join(base, ours, theirs);
-    }
-    if targets::is_key(key) {
-        return targets::join(base, ours, theirs);
+    if runs::is_key(key) {
+        return runs::join(base, ours, theirs);
     }
     let mut joined = parse_text(&join_texts(ours, theirs)?).ok_or("invalid_ledger: the join is not a ledger entry")?;
     if let (Some(was), Some(a), Some(b)) = (parse_text(base), parse_text(ours), parse_text(theirs)) {
@@ -424,7 +401,7 @@ mod tests {
         let rule = |reference: &str| crate::verify::find_rule(&ws.model, reference).unwrap();
         let (buy, refund) = (rule("shop/buy"), rule("shop/buy/refund"));
         let evaluate = |r| crate::methods::evaluate(&cx, shop, r).unwrap();
-        evaluate(buy).pass(&cx);
+        crate::methods::runs::pass_all(&cx);
         let (bought, refunded) = (evaluate(buy), evaluate(refund));
         let mut computed = vec![
             ("rule shop/buy".to_string(), crate::verify::rule_hash(buy)),
@@ -435,11 +412,10 @@ mod tests {
             ("meaning of shop/buy/refund".into(), refunded.judgments[0].inputs.iter().find(|i| i.role == "meaning").unwrap().digest.clone()),
         ];
         let entries = [
-            ("component shop", bought.fingerprints().next().unwrap().1.to_string(), bought.inputs()[0].to_vec()),
             ("judgment shop/buy/refund[agent]", refunded.judgments[0].fingerprint.clone(), refunded.judgments[0].inputs.to_vec()),
         ];
         for (name, fingerprint, inputs) in entries {
-            let values = inputs.into_iter().filter(|i| matches!(i.role.as_str(), "method" | "selection" | "criteria" | "check"));
+            let values = inputs.into_iter().filter(|i| matches!(i.role.as_str(), "method" | "criteria"));
             computed.extend(values.map(|i| (format!("{name}: {} {}", i.role, i.id), i.digest)));
             computed.push((name.into(), fingerprint));
         }
@@ -497,7 +473,7 @@ mod tests {
         assert_eq!(fps(&parse_text(&without_base).unwrap()), ["new", "other", "old"]);
     }
 
-    // spec: verification/results-say-what-they-rest-on/a-change-reopens-every-test-of-its-component
+    // spec: runtime/a-merge-is-validated-before-it-happens/two-branches-that-do-not-cross-need-no-run-of-their-merge
     #[test]
     fn a_component_counts_its_rules_tests_and_code_by_content() {
         let state = |rows: &[(&str, &str, &str)]| {
@@ -509,12 +485,10 @@ mod tests {
         let mut moved = rows;
         (moved[0].1, moved[1].1, moved[2].1) = ("shop/charge", "tests/b.rs", "src/b.rs");
         assert_eq!(state(&rows).state(), state(&moved).state());
-        assert!(component_changes(&state(&rows).list(), &state(&moved).list()).is_empty(), "a move is no change");
         for at in 0..rows.len() {
             let mut changed = rows;
             changed[at].2 = "other";
             assert_ne!(state(&rows).state(), state(&changed).state(), "{:?}", rows[at]);
-            assert_eq!(component_changes(&state(&rows).list(), &state(&changed).list()), [format!("changed {} {}", rows[at].0, rows[at].1)]);
         }
     }
 

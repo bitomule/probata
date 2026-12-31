@@ -49,9 +49,9 @@ fn project(case: &Value, name: &str) -> (PathBuf, crate::Workspace) {
     (root, ws)
 }
 
-/// Everything the units of a project record in the ledger, in the order of the ledger path: the
-/// state of each component, as `{ledger, component, fingerprint, inputs}`, and each other entry, as
-/// `{ledger, fingerprint, inputs}`.
+/// Everything a project records in the ledger, in the order of the ledger path: each run, as `{ledger, run,
+/// fingerprint, inputs}`, the complete one without `inputs`, and each other entry, as `{ledger, fingerprint,
+/// inputs}`.
 fn entries(case: &Value) -> Vec<Value> {
     let (root, ws) = project(case, case["name"].as_str().unwrap());
     let cx = verify::context(&ws.model, &root).unwrap();
@@ -60,25 +60,24 @@ fn entries(case: &Value) -> Vec<Value> {
         let shown = file.strip_prefix(root.join(".probata/ledger")).unwrap().display().to_string();
         out.insert((shown.clone(), String::new()), json!({ "ledger": shown, "fingerprint": fingerprint, "inputs": inputs }));
     };
-    let mut components: BTreeMap<(String, String), Value> = BTreeMap::new();
     for (c, reference) in &verify::units(&ws.model) {
         if let Some(evaluation) = verify::evaluation(&cx, c, reference).unwrap() {
-            for (((file, fingerprint), inputs), (_, check, _, _)) in evaluation.fingerprints().zip(evaluation.inputs()).zip(evaluation.runs()) {
-                if check.contains("]@") {
-                    put(file, fingerprint, inputs);
-                } else {
-                    let line = ledger::lines::key(&c.id);
-                    components.insert((line.clone(), c.id.clone()), json!({ "ledger": line, "component": c.id, "fingerprint": fingerprint, "inputs": inputs }));
-                }
-            }
             for j in &evaluation.judgments {
                 put(&j.path, &j.fingerprint, &j.inputs);
             }
         }
     }
-    out.extend(components);
+    for run in &cx.runs().unwrap().0 {
+        let line = ledger::runs::key(&run.content);
+        let mut entry = json!({ "ledger": line, "run": run.name(), "fingerprint": run.content });
+        if run.runner.is_some() {
+            entry["inputs"] = json!(run.inputs.as_slice());
+        }
+        out.insert((line, run.name().into()), entry);
+    }
+    let all = out.into_values().collect();
     let _ = std::fs::remove_dir_all(&root);
-    out.into_values().collect()
+    all
 }
 
 /// What a client reads from a file of marks: the marks of `spec:`, those of `implements:` and the file
@@ -111,7 +110,8 @@ fn a_reference_in_a_text_is_not_part_of_the_meaning_of_the_rule_that_holds_it() 
         *file = json!(file.as_str().unwrap().replace("[[refs/parent/child]]", "[[refs/parent]]").replace("See [[refs/parent]]", "See [[refs/parent/child]]"));
     }
     assert_ne!(case["project"], other["project"]);
-    assert_eq!(entries(&case), entries(&other));
+    let judged = |case: &Value| entries(case).into_iter().filter(|e| e["run"].is_null()).collect::<Vec<_>>();
+    assert_eq!(judged(&case), judged(&other));
 }
 
 // spec: ledger/every-program-that-links-probata-reads-the-same-ledger
@@ -171,7 +171,7 @@ fn the_corpus_holds_a_case_of_everything_the_code_tells_apart() {
     let (projects, marks, folders) = (load("projects.json"), load("marks.json"), load("folders.json"));
     let mut missing: Vec<String> = vec![];
 
-    let roles = strings(projects.iter().flat_map(|c| c["entries"].as_array().unwrap()).flat_map(|e| e["inputs"].as_array().unwrap()).map(|i| &i["role"]));
+    let roles = strings(projects.iter().flat_map(|c| c["entries"].as_array().unwrap()).flat_map(|e| e["inputs"].as_array().into_iter().flatten()).map(|i| &i["role"]));
     missing.extend(lacking("input role", ledger::ROLES.iter().map(|r| r.to_string()), &roles));
 
     let spec_lines: Vec<(String, Value)> = marks.iter().flat_map(|c| {

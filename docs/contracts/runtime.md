@@ -128,21 +128,15 @@ J is the canonical JSON text of a value, byte for byte:
 The digest of a file is H of its bytes as "Files and bytes" gives them, after removing from its text the
 reference of each `spec:` and `implements:` mark (see "The digest of a file").
 
-The tests of a component share one fingerprint, the state of the component, below. Every other ledger
-entry has its own: H(J(list)), where list holds one
+Every entry has a fingerprint of its own: the content of a run ("Runs", below), and for any other H(J(list)), where list holds one
 `[role, id, digest]` for each thing the result rests on, each role and id once. First write the id of a
-`child` and of a `subject` as `""`; then sort the list by role, then id, then digest, each compared by its UTF-8 bytes.
-Renaming a child so keeps its parent's review, and renaming a rule a convention is checked on keeps that check. The ledger holds only fingerprints: each clone keeps the list, with the real ids, for `--why`.
-
-The **state** of a component is the first 24 digits of H(J(["probata.component/1", list])), with the list of what
-the component rests on: its rules, how its tests run, its code and its tests. In it the ids of `meaning`,
-`check`, `test` and `implementation` are written as `""` before sorting, so moving a file or renaming a
-rule keeps the state.
+`subject` as `""`; then sort the list by role, then id, then digest, each compared by its UTF-8 bytes.
+Renaming a rule a convention is judged on so keeps that judgment. The ledger holds only fingerprints: each clone keeps the list, with the real ids, for `--why`.
 
 The conformance corpus (`docs/contracts/conformance/`) is part of this contract. It holds inputs
 and the results every client must compute: canonical JSON, the files of a folder, the marks of a text
 and the file as its digest takes it, and, for whole projects, the fingerprint
-and the inputs of each component and each ledger entry, for each role below. Where this chapter does not fix a detail, the
+and the inputs of each ledger entry, for each role below. Where this chapter does not fix a detail, the
 corpus does; a client that disagrees with a case is wrong. Probata passes it in its own tests, and a
 test fails when the code tells apart a role, a form of mark or a source of ignores that no
 case of the corpus holds.
@@ -208,49 +202,21 @@ because it has a NUL byte or is over 4 MiB. A file that is not UTF-8 is hashed a
 
 ### What each entry rests on
 
-* A **component** (its line in `_components-2/<xx>.txt`), for every test of it that a runner runs:
-  * `meaning` `<unit>`, above, for every rule and every event of the component, tested or not.
-  * `check` `<unit>[<runner>]`, for each unit some file marks: H(J([m, runner, digests])), m being the
-    digest of the unit's `meaning`, runner the name of the extension or executable that runs its tests, and digests those of the files that mark the unit, sorted. It
-    says which tests prove which rule.
-  * `method` `<runner>`, for each runner that runs a test of the component: H(J(["probata.methods/1", path, config])), the runner's path and all its
-    settings as written, `inputs`, `selectors`, `timeout` and `hang` included. For an
-    installed package the config is `{"uses": "<package>/<capability>", "config": <the settings sent to the runner>}`,
-    where those settings are the runner's without `inputs`, `selectors`, `timeout` and `hang`.
-  * The digest of each file, by role: `test` (marks a unit of the component; a mark in a Markdown file is a citation, and one in a file the
-    component exempts is a sample: neither is a test), `implementation` (a file that says `implements:` the component or any rule of it)
-    and, for each of those runners, `runner-input` (matches `inputs` or `selectors`) and `runner` (the executable). For a package also
-    `package` (its files) and `selector` (files other than specs that match the package's selectors). When
-    a runner runs any of its tests, also `global` (matches the `global` of `probata.toml`). A
-    file that no role names is not an input: a file that nobody claims changes no component. An input or an asset
-    that matches no file, a contract that is not a file that counts, and a file that cannot be read are errors
+* A **run apart** (a line `<runner> <fingerprint>`), one for each runner that declares `inputs` and has a test:
+  * `method` `<runner>`: H(J(["probata.methods/1", path, uses, config])): the runner's path, `<package>/<capability>` for an installed
+    package or `null`, and all its settings as written, `inputs`, `selectors`, `timeout` and `hang` included.
+  * The digest of each file, by role: `test` (marks a unit of that runner, or a rule one of its conventions is checked on; a mark in a Markdown file is a citation, and one in a file the
+    component exempts is a sample: neither is a test), `runner-input` (matches `inputs` or `selectors`), `runner` (the executable) and `global` (matches the `global` of `probata.toml`). For a package other than a `bazel/test` one also
+    `package` (its files) and `selector` (files other than specs that match the package's selectors). A
+    file that no role names is not an input. A pattern that matches no file and a file that cannot be read are errors
     that stop the command (exit 2).
-  * For each component this one `depends on`: `boundary` `<component>/<boundary>`, H(J) of the boundary's
-    properties as an object, and `contract`, the digest of the contract file it names. Only a component with
-    a test that a runner runs has them.
-
-  Versions before 0.10 recorded each test apart, in `methods/<unit>/<method>.json`, at H(J(list)) of the
-  unit's own `meaning` (with the id `rule`), its `method`, the files that mark it (`test`), the files that say
-  `implements:` it, one of its parents or its component (`implementation`) and the roles of its runner, boundaries and
-  contracts above. A reader takes such a `met` entry as a pass of the test while the component has no line, and
-  once it has one only when every test of the component has such a pass. A writer adds the line of a
-  component whose tests all pass, by either record, and removes these files when the line holds sixteen states.
-* A **convention check** (`conventions/<rule>/<runner>/<subject>.json`, one per
-  convention and rule it is checked on, the rules that rest on the ADR the convention `applies to`):
-  * `meaning` `rule`, the convention's meaning, and `method` `<runner>`, as for a check.
-  * `decision` `<component>/<adr>`: H(J(d)) of the ADR it applies to, d being the digest of the ADR as
-    a rule's meaning takes it (`null` if it names none).
-  * `subject` `<component>/<rule>`: the meaning of the rule it is checked on, computed as a rule's
-    `meaning` above. Its id is left out of the fingerprint, as a `child`'s is, so renaming the rule keeps it.
-  * `test`, each file whose `spec:` marks cite the subject or a rule under it;
-    `implementation`, each file that says `implements:` the subject, one of its parents or its
-    component; and `runner-input`, `runner`, `package`, `selector` and `global` as for a check. No `boundary`
-    or `contract`.
+* The **complete run** rests on the content of the project and has no list.
+* A contract of a component another one depends on that is not a file that counts, or that cannot be read, stops the command (exit 2).
 * A **judgment** (`methods/<unit>/<judgment>.json`, `<judgment>` being `agent`, `person`, `capture` or `video`): `meaning` `rule`; `method` `<judgment>`,
   H(J(["judgment/1", kind, by])); `criteria` `rule`, H(J) of the list of criteria; `instructions` `<path>`, the digest of the file that `instructions` names in `[judge.<judgment>]` (only when it names one); `evidence`, each file
   its patterns match; and, for an `agent` or a `person` kind, `code`, each file that says
   `implements:` the unit, one of its parents or its component; and `document`, each Markdown file, or section of one,
-  with a `spec:` mark that names the unit itself. A document makes nothing else depend on it: no component's state holds one.
+  with a `spec:` mark that names the unit itself. A document makes nothing else depend on it: no test rests on one.
   A convention's judgment on a rule takes the documents that cite the convention. A mark in a Markdown file under a heading binds that section: the input
   is `<file>#<titles of its headings joined by " > ">` and its digest is that of the section text, from its
   heading to the next heading of the same level or a higher one, with the references of marks left out.
@@ -289,10 +255,6 @@ adr shop/trust = 55c608ba0b370424fd09e9acc3326cf0 {"body":"\nBuyers come back.\n
 event shop/Order/pay = fc4d4877cb358db01656128f03302dce [[[["placed"],"paid",null]],[]]
 meaning of shop/buy = 05750dcd074bd88a4452c416c4bd69b8 ["66c45897491561e2c659eaa615afea75",["55c608ba0b370424fd09e9acc3326cf0"]]
 meaning of shop/buy/refund = aafdb109881a39aca4a7a68af49bd9ce ["b3a81ed178f301c9f9a8c345a49fc41f",[{"table":[["sku","quantity"],["pen","2"]],"text":"A basket"}]]
-component shop: check shop/Order/pay[unit] = 30a32f2ce6aa650c10425ab7bda9c406 ["fc4d4877cb358db01656128f03302dce","unit",["032fbaa07db8a760dfb96ba597818fed"]]
-component shop: check shop/buy[unit] = 134951c2a4e1a805444771e7179e5b29 ["05750dcd074bd88a4452c416c4bd69b8","unit",["032fbaa07db8a760dfb96ba597818fed"]]
-component shop: method unit = f6aa521a7ee0910acf5eef1f06f6f187 ["probata.methods/1","run.sh",{"filter":"fast","timeout":"10min"}]
-component shop = f3a22cb45dfcc44e74a696c3 ["probata.component/1",[["check","","134951c2a4e1a805444771e7179e5b29"],["check","","30a32f2ce6aa650c10425ab7bda9c406"],["implementation","","67fb4415ae0f187e3b522162a8d12f5c"],["meaning","","05750dcd074bd88a4452c416c4bd69b8"],["meaning","","aafdb109881a39aca4a7a68af49bd9ce"],["meaning","","fc4d4877cb358db01656128f03302dce"],["method","unit","f6aa521a7ee0910acf5eef1f06f6f187"],["runner","run.sh","bc1f407a11c9377c8b9b13f956b279c8"],["test","","032fbaa07db8a760dfb96ba597818fed"]]]
 judgment shop/buy/refund[agent]: method agent = acac82d068cfb51b3e6329a315acdc1d ["judgment/1","agent","agent"]
 judgment shop/buy/refund[agent]: criteria rule = 02c3e5ea08a6c4a3df23cc63943e81a1 ["Once"]
 judgment shop/buy/refund[agent] = 89caa45096c20ffcd4b9fd8d2debfff6 [["code","src/buy.rs","67fb4415ae0f187e3b522162a8d12f5c"],["criteria","rule","02c3e5ea08a6c4a3df23cc63943e81a1"],["meaning","rule","aafdb109881a39aca4a7a68af49bd9ce"],["method","agent","acac82d068cfb51b3e6329a315acdc1d"]]
@@ -305,35 +267,30 @@ judgment shop/buy/refund[agent] = 89caa45096c20ffcd4b9fd8d2debfff6 [["code","src
   with the remote's copy `refs/probata/remotes/<remote>/ledger` without the network; a write commits
   with plumbing and a compare-and-swap of the ref, then fetches, joins file by file against the
   common base and pushes fast-forward, up to 3 more times, never forced (reference §14).
-* `_components-2/<xx>.txt` holds the components whose id has a BLAKE3 that starts with the two digits `xx`, one line each,
-  in byte order of the id: the id, then the states at which every test of the component passed, newest first, sixteen at most,
-  with one space before each. Any other text is not a ledger file. A writer adds the state once every test passes at it, and
-  removes it when a test fails there or starts again; a component with no state has no line, and a file with no
-  line is removed. A failing or partial component is never written: its results stay in the clone
+* `_runs/<xx>.txt` holds the runs that passed at a fingerprint that starts with the two digits `xx`, one line each, in byte order:
+  the fingerprint alone for the complete run, or the name of the runner, one space and the fingerprint for a run apart. The fingerprint is
+  lowercase hexadecimal, 32 digits or more. Any other text is not a ledger file.
+  The fingerprint of the complete run is its content. In a git work tree that is the id of the tree a commit of everything there
+  would give the project's folder: the files git tracks and the untracked ones it does not ignore, as they are on disk. When a repository inside
+  has changes of its own, or no commit yet, it is the first 40 digits of BLAKE3 over that id, a line break and the digest of the files that count inside it. Anywhere else it is the digest of the files that count: the
+  first 40 digits of BLAKE3 over `<path>`, a NUL and the 64 digits of BLAKE3 of the bytes of each, in byte order of the path, one line each
+  without one at the end.
+  A writer adds a line once every test of the run passes at it, and removes it when one fails there or the run starts again; a file with no
+  line is removed. A failing or partial run is never written: its results stay in the clone
   (`probata/` in the git folder every worktree shares, `.probata/runs/local/` outside git), with no format other
-  clients may rely on.
-  Join two versions of a file line by line against their common base: a line only one side changed is that side's; one both
-  changed alternates their states newest first, ours first, leaves out a state of the base that either side removed,
-  and keeps sixteen.
-  When a state has to go, for a new one or in a join, it is the oldest other than the component's state on the default
-  branch: the fingerprint its files, specs and extensions give at that branch's last commit. The default branch is the remote's
-  `HEAD`, or its `main` or `master`, asked of the remote unless offline, else as the clone last fetched it; without a remote, the local
-  `main` or `master`, or the only branch. A writer that cannot tell that state takes none out: it does not add the
-  new one, and does not push a join that would have more than sixteen.
-* `_targets/<runner>/<xx>.txt` holds the targets of a runner whose name has a BLAKE3 that starts with the two digits
-  `xx`, in the same form: the target, then the fingerprints it passed at, 24 lowercase hexadecimal digits each, newest first,
-  sixteen at most. `<runner>` is `<name>` when what runs is below `extensions/<name>/`, else the name of the runner. Two versions join as those of the components, and the oldest goes when there is no room, whichever it is.
+  clients may rely on. Join two versions of a file against their common base: every line of both, without those of the base that either side removed.
+* Versions before 0.14 kept what each component and target passed at in `_components/`, `_components-2/` and `_targets/`, and a file for each test under
+  `methods/` and `conventions/`, named by its runner. Nothing reads them; a command that records removes them.
 * Below `<component>/` use `methods/<rule>/<judgment>.json` for a judgment,
-  and `conventions/<rule>/<runner or judgment>/<component>/<rule>.json`
-  for the check of a convention on a rule of a component; for an event, `<Machine>/<event>`
+  and `conventions/<rule>/<judgment>/<component>/<rule>.json`
+  for the judgment of a convention on a rule of a component; for an event, `<Machine>/<event>`
   takes the place of `<rule>`. Do not read `composition/<rule>.json`, the review of a parent rule that versions
   before 0.13 recorded, and leave it as it is. Each document is `{"format": 1, "entries": [...]}`: any other field,
   another format or a document that is not JSON is not a ledger file, and the command that reads it fails.
   Each entry holds exactly these fields, and none other:
   * `fingerprint`: the string of the entry's fingerprint.
-  * `verdict`: `met`, `unmet` or, for a test only, `incomplete`; any other is refused.
-  * `evidence`: an array of strings, empty when absent. For a test, `blake3:<hash>` of each artifact
-    the runner reported; for a capture or video judgment, `<path> <digest>` of each evidence file judged;
+  * `verdict`: `met` or `unmet`; versions before 0.14 also wrote `incomplete` for a test. Any other is refused.
+  * `evidence`: an array of strings, empty when absent. For a capture or video judgment, `<path> <digest>` of each evidence file judged;
     empty for any other.
   * `inputs` (optional): `[{"role", "id", "digest"}, ...]`, each key a string and no other key, the list
     the fingerprint was computed from, as versions before 0.10 wrote it on the newest entry. A writer leaves it out: each
@@ -352,11 +309,10 @@ judgment shop/buy/refund[agent] = 89caa45096c20ffcd4b9fd8d2debfff6 [["code","src
   Two units whose ledger paths differ only by letter case would share a file on some systems:
   `check` refuses them (`P127`).
   See [ledger rules](../../specs/ledger/ledger.feature) and `tools/ledger_sync_test.sh`.
-* Before the checks of each runner the ledger is read again: without `--all`, a check another run passed
-  since keeps its result and does not run.
-* A previous completed result is marked incomplete before it is resolved again.
-  Verify the enumerated spec paths and their content before and after the task.
-  Rebuild links and input digests before recording results. This guards against
+* Before each run the ledger is read again: without `--all`, a run another command passed at the same content is not repeated.
+* The line of a run is removed before it starts over.
+  Verify the enumerated spec paths and their content before and after each task.
+  Work out the content again before recording: a run during which the project changed records nothing. This guards against
   stale credit during a run. It does not provide a multi-writer transaction.
 
 ## Trust

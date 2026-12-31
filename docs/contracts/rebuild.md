@@ -48,7 +48,7 @@ interaction details only when explicitly declared in the input manifest.
 | Deliverable | Behaviour and compatibility | Acceptance |
 |---|---|---|
 | Input and model | [Language](language.md), [reference](../reference.md), language and discovery specs | language_contract_test, dogfood_test, methods_test |
-| Command engine and storage | [Runtime](runtime.md), runtime, ledger and verification specs | runtime_contract_test, ledger_merge_test, method_safety_test |
+| Command engine and storage | [Runtime](runtime.md), runtime, ledger and verification specs | runtime_contract_test, ledger_sync_test, method_safety_test |
 | External tools | [Runner wire format](../method-protocol.md), [catalogue](../../extensions/README.md), adapters and protocol specs | protocol_test, extensions_test and the test_*.py modules |
 | Client data | [Projections](projections.md), [context](../context.md), projections specs | projections_contract_test, changed and unchanged Git fixtures |
 | Editor, visualizations and agent | [Clients](clients.md), clients specs | clients_contract_test and the manual walkthroughs |
@@ -100,7 +100,7 @@ The LSP, editor, two offline HTML clients and validation skill are deliverables.
    validate --list --json and validate. No implicit ledger import. Review each combined
    set of tests against the wording and record a justified verdict. Validate again
    to observe reuse. Change a rule, linked test and production dependency in turn.
-   Confirm that the expected obligations reopen and unrelated ones stay valid.
+   Confirm that each asks for one complete run and reopens the expected judgments, and no rule with a test.
 5. Exercise the manual steps with a person. Keep issues for missing or ambiguous
    contracts, untested behaviour, compatibility differences and unnecessary inputs.
    A green ledger is evidence about the linked tests. Only an independent rebuild

@@ -24,14 +24,15 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::coverage::path_matches;
-use crate::ledger::{self, lines, local::Position};
+use crate::ledger::{self, local::Position};
+use crate::methods::runs::{self, Runs, Tests};
 use crate::model::{Component, Model};
 use crate::survey::{self, Noted, Repo};
 use crate::verify::{self, Context, Item};
 use crate::{Workspace, folder, parallel, timing};
 
 /// Raised when what a snapshot holds, or how its items are computed, changes.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 /// How many worktrees of a clone keep a snapshot of the same project.
 const KEEP: usize = 4;
 /// The files that can be read again before validating the whole project is as good.
@@ -72,6 +73,9 @@ struct Part {
     names: Vec<String>,
     /// The files that mark it, with those marks.
     marks: Vec<(String, Vec<Noted>)>,
+    /// The files of its tests, by runner.
+    tests: Tests,
+    /// Its items whatever the runs gave (`verify::waiting_where`).
     items: Vec<Left>,
 }
 
@@ -95,7 +99,7 @@ struct Left {
 }
 
 const KINDS: [&str; 5] = ["untested", "unrun", "test", "manual", "judgment"];
-const STATES: [&str; 5] = ["missing", "stale", "unmet", "incomplete", "advice"];
+const STATES: [&str; 5] = ["missing", "stale", "unmet", "advice", runs::WAITING];
 
 impl Left {
     fn of(i: &Item) -> Left {
@@ -229,6 +233,7 @@ impl Snapshot {
                 needs: needs(model, c),
                 names: crate::methods::named_files(model, c).into_iter().collect(),
                 marks: vec![],
+                tests: runs::tests_of(cx, |c| c == id),
                 items: vec![],
             });
         }
@@ -435,14 +440,9 @@ fn mark(parts: &mut [Part], exempt: &[String], delta: &Delta) -> Option<BTreeSet
 }
 
 /// The components a file of the ledger that changed says something of.
-fn recorded(parts: &[Part], before: &BTreeMap<String, String>, now: &BTreeMap<String, String>) -> BTreeSet<String> {
+fn recorded(before: &BTreeMap<String, String>, now: &BTreeMap<String, String>) -> BTreeSet<String> {
     let changed: BTreeSet<&String> = before.keys().chain(now.keys()).filter(|k| before.get(*k) != now.get(*k)).collect();
-    let (of_lines, others): (Vec<&String>, Vec<&String>) = changed.into_iter().partition(|k| lines::is_key(k));
-    let mut out: BTreeSet<String> = others.into_iter().map(|k| component_of(k).to_string()).collect();
-    if !of_lines.is_empty() {
-        out.extend(parts.iter().filter(|p| of_lines.contains(&&lines::key(&p.id))).map(|p| p.id.clone()));
-    }
-    out
+    changed.into_iter().map(|k| component_of(k).to_string()).collect()
 }
 
 /// The items of `probata validate --list`, from the last validation of this clone and what changed
@@ -454,7 +454,8 @@ pub fn pending(root: &Path, specs: &[PathBuf]) -> Option<Vec<Item>> {
     let place = folder_of(&repo, root, specs);
     let (file, own) = newest(&repo, &place)?;
     let index = repo.index_id()?;
-    let (snapshot, now, names, store) = std::thread::scope(|s| {
+    let (snapshot, now, names, store, content) = std::thread::scope(|s| {
+        let content = s.spawn(|| timing::of("the content of the project", || crate::content::of(root).ok()));
         let store = s.spawn(|| timing::of("read the ledger", || ledger::store::open(root).ok()));
         let names = s.spawn(|| timing::of("list the specs", || crate::spec_files(specs)));
         let changed = s.spawn(|| timing::of("git diff-files", || repo.changed()));
@@ -463,7 +464,7 @@ pub fn pending(root: &Path, specs: &[PathBuf]) -> Option<Vec<Item>> {
         timing::mark("snapshot read");
         let tracked = if own && snapshot.head.index == index { None } else { Some(timing::of("git ls-files", || repo.tracked())?) };
         let now = Now { changed: changed.join().ok()??, files: files.join().ok()??, tracked };
-        Some((snapshot, now, names.join().ok()?, store.join().ok()??))
+        Some((snapshot, now, names.join().ok()?, store.join().ok()??, content.join().ok()??))
     })?;
     timing::mark("what git and the ledger say");
     if !names.iter().map(|n| n.display().to_string()).eq(snapshot.head.specs.iter().map(|(name, _)| name.clone())) {
@@ -484,13 +485,13 @@ pub fn pending(root: &Path, specs: &[PathBuf]) -> Option<Vec<Item>> {
     let position = local.position().ok()?;
     let mut touched = local.since(&head.position)?;
     let recorded_now = store.digests().ok()?;
-    touched.extend(recorded(&parts, &head.ledger, &recorded_now));
+    touched.extend(recorded(&head.ledger, &recorded_now));
     touched.extend(mark(&mut parts, &head.exempt, &delta)?);
     let reached: BTreeSet<String> = parts.iter().filter(|p| touched.contains(&p.id) || p.depends.iter().any(|d| touched.contains(d))).map(|p| p.id.clone()).collect();
 
     let changes = delta.len();
     let rows = if delta.is_empty() { rows } else { Arc::new(replaced(Arc::into_inner(rows)?, delta)) };
-    let left = evaluate(root, &head, &parts, &rows, &reached, store)?;
+    let (left, runs) = evaluate(root, &head, &mut parts, &rows, &reached, store, content)?;
     timing::mark("components that changed");
     // What git said is of one index only if nobody wrote it meanwhile.
     if repo.index_id()? != index {
@@ -512,7 +513,7 @@ pub fn pending(root: &Path, specs: &[PathBuf]) -> Option<Vec<Item>> {
         timing::mark("snapshot kept");
         parts = kept.parts;
     }
-    parts.into_iter().flat_map(|p| p.items).map(Left::item).collect()
+    Some(runs.listed(parts.into_iter().flat_map(|p| p.items).map(Left::item).collect::<Option<_>>()?))
 }
 
 /// `rows` with the changed files as they are now.
@@ -524,8 +525,8 @@ fn replaced(rows: Vec<Row>, delta: Delta) -> Vec<Row> {
 }
 
 /// The items of the components `reached`, evaluated as a whole validation does on a model of only
-/// what they rest on. None when how the project's methods run is not what it was.
-fn evaluate(root: &Path, head: &Head, parts: &[Part], rows: &Arc<Vec<Row>>, reached: &BTreeSet<String>, store: Arc<ledger::store::Store>) -> Option<Vec<Item>> {
+/// what they rest on, and the runs of the project, whose tests in them are written in `parts`. None when how the project's methods run is not what it was.
+fn evaluate(root: &Path, head: &Head, parts: &mut [Part], rows: &Arc<Vec<Row>>, reached: &BTreeSet<String>, store: Arc<ledger::store::Store>, content: String) -> Option<(Vec<Item>, Runs)> {
     let needed: BTreeSet<&str> = parts.iter().filter(|p| reached.contains(&p.id)).flat_map(|p| &p.needs).map(String::as_str).collect();
     let part = |id: &&str| parts.binary_search_by(|p| p.id.as_str().cmp(id)).ok().map(|at| &parts[at]);
     let of_needed: Vec<&Part> = needed.iter().map(part).collect::<Option<_>>()?;
@@ -542,10 +543,20 @@ fn evaluate(root: &Path, head: &Head, parts: &[Part], rows: &Arc<Vec<Row>>, reac
     let marks = of_needed.iter().flat_map(|p| &p.marks).flat_map(|(file, marks)| marks.iter().map(move |m| (file.as_str(), m)));
     let known = rows.clone();
     let known = move |f: &str| row(&known, f).map(|r| r.hash.clone()).filter(|hash| !hash.is_empty());
-    let cx = Context::of_marks(&model, root, files, marks, Arc::new(known)).ok()?.with_ledger(store);
+    let cx = Context::of_marks(&model, root, files, marks, Arc::new(known)).ok()?.with_ledger(store).with_content(content);
     cx.memoize_hashes();
     if crate::methods::shared_state(&cx).ok()? != head.shared {
         return None;
     }
-    verify::validate_where(&cx, |id| reached.contains(id)).ok()
+    let items = verify::waiting_where(&cx, |id| reached.contains(id)).ok()?;
+    let mut tests = Tests::new();
+    for part in parts.iter_mut() {
+        if reached.contains(&part.id) {
+            part.tests = runs::tests_of(&cx, |c| c == part.id);
+        }
+        for (runner, files) in &part.tests {
+            tests.entry(runner.clone()).or_default().extend(files.iter().cloned());
+        }
+    }
+    Some((items, Runs::of(&cx, &tests).ok()?))
 }

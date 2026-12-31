@@ -30,15 +30,15 @@ usage:
   probata coverage [specs…] [--root dir] [--json]
                                 which artifacts cite which rules, and the deletion test over the files
                                 that count under --root (default: .)
-  probata validate [specs…] [--root dir] [--json] [--why] [--list [--targets expression [--runner name]] | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
-                                run the pending checks a runner can do and write a pass to the ledger for each
-                                that passes, then list every item still not valid: checks that failed or have
-                                no test, rules to judge (0 clean, 1 pending or failed, 2 unreadable); --list
-                                runs nothing, --all runs every check; --targets lists instead, one per line, the
-                                targets a runner finds for the expression (a Bazel query, such as //...) that have
-                                no pass at their present fingerprint, cited by a rule or not; --merge-with validates what merging git-rev
-                                into HEAD would give, in a temporary checkout, and changes no branch and no
-                                file of the work tree (2 when they conflict); --report and --import exchange method
+  probata validate [specs…] [--root dir] [--json] [--why] [--list | --all] [--merge-with git-rev] [--report new.json | --import trusted.json] [--offline | --no-share]
+                                run every test of the project once for its present content, and the tests of each
+                                runner that declares `inputs` when one of those changed; a green run is a line of
+                                the ledger and proves the rules its tests cite. Then list what is still not valid:
+                                a run that is pending or failed, rules with no test, rules to judge (0 clean,
+                                1 pending or failed, 2 unreadable); --list runs nothing, --all runs what already
+                                passed too; --merge-with validates what merging git-rev into HEAD would give, in a
+                                temporary checkout, and changes no branch and no file of the work tree (2 when they
+                                conflict): it asks for the complete run only when both sides changed one component; --report and --import exchange method
                                 results with CI, never judgements or media. In git the ledger is the ref
                                 refs/probata/ledger: a write fetches the remote's, joins it and pushes;
                                 --offline (or PROBATA_OFFLINE=1) keeps it in this clone, and --no-share
@@ -47,11 +47,11 @@ usage:
   probata rename <c/rule> (--title TEXT | --to <c/rule>) [specs…] [--root dir] [--offline | --no-share]
                                 give a rule a new title, or, after moving it in its spec, its new reference;
                                 rewrites the marks and [[references]] to it and its children and moves their
-                                ledger files, so what passed stays passed
+                                ledger files, so what was judged stays judged
   probata migrate [specs…] [--root dir] [--dry-run] [--offline | --no-share]
                                 write a project of the form before 0.11 in the form of this version: its specs,
                                 probata.toml and the marks of its files, all of them or none, and record again
-                                what had passed; --dry-run prints each change and writes nothing
+                                what had been judged; --dry-run prints each change and writes nothing
   probata judge <c/rule> <met|unmet> --method agent|person|capture|video --by agent|person [--on c/rule] --reasoning TEXT [--json] [--offline | --no-share]
                                 record a validator's judgement: fingerprint to the ledger, reasoning to .probata/runs
   probata judge <c/rule> <met|unmet> --kind adequate --reasoning TEXT --nearest-wrong TEXT [--json]
@@ -195,8 +195,17 @@ fn cmd_view(args: &[String]) -> ExitCode {
         eprintln!("no views match {}", only.unwrap_or_default());
         return ExitCode::FAILURE;
     }
+    warn_untouched(&v);
     println!("{}", serde_json::to_string_pretty(&v).unwrap());
     ExitCode::SUCCESS
+}
+
+/// Says on stderr which rules changed their text since the revision compared with while no test of theirs did.
+fn warn_untouched(compared: &serde_json::Value) {
+    for rule in compared["against"]["untouched_tests"].as_array().into_iter().flatten() {
+        let files: Vec<&str> = rule["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str()).collect();
+        eprintln!("warning: {} changed since {} and no test that cites it did: {}", rule["ref"].as_str().unwrap_or_default(), compared["against"]["rev"].as_str().unwrap_or_default(), files.join(", "));
+    }
 }
 
 /// The specs at a git revision, for `--against`; exit 2 when git cannot read them.
@@ -368,7 +377,7 @@ fn cmd_judge(args: &[String]) -> ExitCode {
 }
 
 fn cmd_validate(args: &[String]) -> ExitCode {
-    let (opts, on, pos) = options(args, &["--root", "--report", "--import", "--merge-with", "--targets", "--runner"], &["--json", "--why", "--list", "--all", "--offline", "--no-share"]);
+    let (opts, on, pos) = options(args, &["--root", "--report", "--import", "--merge-with"], &["--json", "--why", "--list", "--all", "--offline", "--no-share"]);
     offline(&on);
     let why = on.iter().any(|o| o == "--why");
     let json = on.iter().any(|o| o == "--json");
@@ -389,20 +398,11 @@ fn cmd_validate(args: &[String]) -> ExitCode {
         eprintln!("--list runs nothing: drop --all, --report and --import");
         return ExitCode::from(2);
     }
-    let of = |flag: &str| opts.iter().find(|(k, _)| k == flag).map(|(_, v)| v.as_str());
-    let (targets, runner) = (of("--targets"), of("--runner"));
-    if args.last().is_some_and(|s| matches!(s.as_str(), "--targets" | "--runner")) || (targets.is_some() && (!list || !merges.is_empty())) || (runner.is_some() && targets.is_none()) {
-        eprintln!("--targets EXPRESSION goes with --list and without --merge-with, and --runner NAME with --targets");
-        return ExitCode::from(2);
-    }
     let import = io.first().filter(|(k, _)| k == "--import").map(|(_, p)| Path::new(p));
     let report = io.first().filter(|(k, _)| k == "--report").map(|(_, p)| Path::new(p));
     let (root, specs) = root_and_specs(&opts, &pos);
     if let Some(with) = merges.first() {
         return validate_merge(with, &root, &specs, list, all, json, why);
-    }
-    if let Some(select) = targets {
-        return unpassed_targets(&root, &specs, runner, select, json);
     }
     if list && let Some(items) = probata::pending(&root, &specs) {
         return left(&[], &items, json, why, false);
@@ -428,7 +428,7 @@ fn cmd_validate(args: &[String]) -> ExitCode {
         (None, true) => Validation::Run { all, component: None, report },
         (None, false) if list || ws.model.runners.is_empty() => Validation::List,
         (None, false) => match ws.validate(&root, Validation::List) {
-            Ok(v) if v.items.iter().any(|i| i.kind == "test") => Validation::Run { all: false, component: None, report: None },
+            Ok(v) if v.items.iter().any(|i| i.kind == "run") => Validation::Run { all: false, component: None, report: None },
             _ => Validation::List,
         },
     };
@@ -459,25 +459,6 @@ fn cmd_validate(args: &[String]) -> ExitCode {
     left(&ran, &items, json, why, failed)
 }
 
-/// `validate --list --targets`: the targets of a runner with no pass at their present fingerprint.
-fn unpassed_targets(root: &Path, specs: &[PathBuf], runner: Option<&str>, select: &str, json: bool) -> ExitCode {
-    let Some(ws) = load_checked(specs, root) else { return ExitCode::from(2) };
-    let targets = match ws.unpassed_targets(root, runner, select) {
-        Ok(targets) => targets,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
-    };
-    if json {
-        let rows: Vec<_> = targets.iter().map(|t| serde_json::json!({ "target": t.id, "fingerprint": t.fingerprint })).collect();
-        println!("{}", serde_json::to_string_pretty(&rows).unwrap());
-    } else {
-        targets.iter().for_each(|t| println!("{}", t.id));
-    }
-    if targets.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
-}
-
 /// `validate --merge-with`: lists what the merge leaves pending and, unless `list`, runs what a runner can.
 fn validate_merge(with: &str, root: &Path, specs: &[PathBuf], list: bool, all: bool, json: bool, why: bool) -> ExitCode {
     let refused = |e: String| {
@@ -506,7 +487,7 @@ fn validate_merge(with: &str, root: &Path, specs: &[PathBuf], list: bool, all: b
         Err(e) => return refused(e),
     };
     let (mut ran, mut failed) = (vec![], false);
-    if !list && (all || items.iter().any(|i| i.kind == "test")) {
+    if !list && (all || items.iter().any(|i| i.kind == "run")) {
         match merge.run(specs, all) {
             Ok(runs) => ran = runs,
             Err(e) => {
@@ -544,8 +525,8 @@ fn left(ran: &[verify::FileRun], items: &[verify::Item], json: bool, why: bool, 
                 0 => String::new(),
                 k => format!("{k} linked without a runner, "),
             };
-            println!("\npending: {} untested (its author writes the test), {linked}{} checks to run (probata validate), {} judgments to make (probata judge --method)",
-                n("untested"), n("test"), n("judgment"));
+            println!("\npending: {} untested (its author writes the test), {linked}{} runs of the tests to pass (probata validate), {} judgments to make (probata judge --method)",
+                n("untested"), n("run"), n("judgment"));
         }
     }
     if pending || failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }
@@ -553,7 +534,7 @@ fn left(ran: &[verify::FileRun], items: &[verify::Item], json: bool, why: bool, 
 
 fn print_item(i: &verify::Item, why: bool) {
     print!("{:8} {:7} {}", i.kind, i.state, i.subject);
-    if let Some(method) = &i.method { print!(" [{method}]"); }
+    if let Some(method) = i.method.as_ref().filter(|_| i.kind != "run") { print!(" [{method}]"); }
     if let Some(on) = &i.on { print!(" on {on}"); }
     println!();
     for r in &i.read { println!("                 {r}"); }
@@ -599,6 +580,7 @@ fn cmd_graph(args: &[String]) -> ExitCode {
     };
     match ws.graph(&root, base.as_ref()) {
         Ok(g) => {
+            warn_untouched(&g);
             println!("{}", serde_json::to_string_pretty(&g).unwrap());
             ExitCode::SUCCESS
         }

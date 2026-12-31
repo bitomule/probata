@@ -44,8 +44,8 @@ impl Project {
         migrate(&self.0, &self.specs(), false).unwrap_or_else(|why| panic!("{why:?}"))
     }
 
-    /// Records a pass of every check but those of `pending`, and a `met` verdict of every judgment,
-    /// in the form before 0.11.
+    /// Records a `met` verdict of every judgment but those of `pending`, in the form before
+    /// 0.11, and results of tests as versions before 0.14 did.
     fn passed_before(&self, pending: &[&str]) {
         let ws = crate::load_before(&self.specs(), &self.0);
         assert!(ws.errors().next().is_none(), "{:?}", ws.diags);
@@ -57,11 +57,11 @@ impl Project {
         };
         for (c, reference) in verify::units(&ws.model) {
             if let Some(e) = verify::evaluation(&cx, c, &reference).unwrap().filter(|_| !pending.contains(&reference.as_str())) {
-                e.pass(&cx);
                 e.judgments.iter().filter(|j| j.missing.is_none()).for_each(|j| met(&j.path, &j.fingerprint));
             }
         }
-        crate::methods::settle(&cx, None).unwrap();
+        met(&ledger::address(&self.0, "shop/methods/pay/unit.json"), "f");
+        store.write("_components-2/84.txt", &format!("shop {}\n", "a".repeat(24))).unwrap();
         store.save().unwrap();
     }
 
@@ -112,14 +112,16 @@ fn shop(name: &str) -> Project {
     project
 }
 
-// spec: migration/what-passed-stays-passed
+// spec: migration/what-was-judged-stays-judged
 #[test]
-fn a_project_is_written_in_the_new_form_and_what_passed_stays_passed() {
+fn a_project_is_written_in_the_new_form_and_what_was_judged_stays_judged() {
     let shop = shop("whole");
     shop.passed_before(&[]);
     let done = shop.migrate();
     assert_eq!(done.kept, Some(done.passed));
-    assert_eq!(shop.left(), Vec::<String>::new());
+    assert_eq!(shop.left(), ["run complete missing"]);
+    let keys = ledger::store::open(&shop.0).unwrap().keys().unwrap();
+    assert!(keys.iter().all(|k| !ledger::runs::is_retired(k) && !k.ends_with("/unit.json")), "{keys:?}");
 
     assert_eq!(shop.read("specs/probata.toml"), "# What every test rests on.\nglobal = [\"rules.bzl\"]\n\n# The whole program.\n\n[judge.agent]\ninstructions = \"docs/judge.md\"\n\n[judge.capture]\nby = \"person\"\n\n[runner.tool]\ncommand = [\"make\"]\ntimeout = \"30min\"\n");
     let feature = shop.read("specs/shop.feature");
@@ -134,23 +136,13 @@ fn a_project_is_written_in_the_new_form_and_what_passed_stays_passed() {
     assert!(shop.read("docs/sample.md").contains("[unit]"), "a file left out holds samples");
 }
 
-// spec: migration/what-passed-stays-passed
+// spec: migration/what-was-judged-stays-judged
 #[test]
 fn what_was_pending_stays_pending_and_reopens_nothing_else() {
     let shop = shop("pending");
-    shop.passed_before(&["shop-rules/charge"]);
+    shop.passed_before(&["shop/refund"]);
     shop.migrate();
-    assert_eq!(shop.left(), ["test shop-rules/charge missing"]);
-}
-
-// spec: migration/what-passed-stays-passed
-#[test]
-fn a_mark_nobody_read_before_makes_its_test_run() {
-    let shop = shop("unread");
-    shop.write("tests/charge.rs", concat!("// ", "spec: shop-rules/charge [unit]\n// ", "spec: shop-rules/charge\n"));
-    shop.passed_before(&[]);
-    shop.migrate();
-    assert_eq!(shop.left(), ["test shop-rules/charge stale", "test style/tests-give-the-time missing"], "the convention reads that test too");
+    assert_eq!(shop.left(), ["run complete missing", "judgment shop/refund missing"]);
 }
 
 // spec: migration/all-or-nothing
@@ -205,10 +197,10 @@ fn run_again_it_takes_out_the_methods_an_old_branch_brings() {
     let done = shop.migrate();
     assert_eq!(done.files.iter().map(|c| c.file.as_str()).collect::<Vec<_>>(), ["tests/more.rs"]);
     assert_eq!(shop.read("tests/more.rs"), concat!("// ", "spec: shop/pay\n"));
-    assert!(shop.left().iter().all(|l| l.starts_with("test shop/")), "only its component runs again: {:?}", shop.left());
+    assert_eq!(shop.left(), ["run complete missing"], "nothing judged is asked again");
 }
 
-// spec: migration/what-passed-stays-passed
+// spec: migration/what-was-judged-stays-judged
 #[test]
 fn with_several_extensions_a_feature_says_once_what_runs_its_tests() {
     let ways: Ways = [("unit".to_string(), Way::Runs("bazel".into())), ("cli".into(), Way::Runs("bazel".into())), ("review".into(), Way::Judged("agent".into()))].into();
@@ -219,9 +211,9 @@ fn with_several_extensions_a_feature_says_once_what_runs_its_tests() {
     assert_eq!(feature_text(each, &ways, Tags::AsWritten), "Feature: A\n\n  @bazel @agent\n  # why\n  Scenario: B\n\n  @bazel\n  Scenario: C\n");
 }
 
-// spec: ledger/a-ledger-of-an-earlier-version-carries-over
+// spec: ledger/judgments-of-an-earlier-version-stay-valid
 #[test]
-fn what_a_version_before_components_recorded_is_kept_too() {
+fn the_results_of_tests_of_a_version_before_components_are_taken_out() {
     let cases: Vec<Value> = serde_json::from_str(include_str!("before.json")).unwrap();
     let mut carried = 0;
     for case in &cases {
@@ -237,10 +229,8 @@ fn what_a_version_before_components_recorded_is_kept_too() {
         ledger::store::open(&project.0).unwrap().save().unwrap();
         let done = project.migrate();
         assert_eq!(done.kept, Some(done.passed), "{name}");
-        if !case["format1"].as_array().unwrap().is_empty() {
-            let left: Vec<String> = project.left().into_iter().filter(|l| l.starts_with("test ") && !l.contains("tests-give-the-time")).collect();
-            assert!(left.is_empty(), "{name}: {left:?}");
-        }
+        let keys = ledger::store::open(&project.0).unwrap().keys().unwrap();
+        assert!(!keys.iter().any(|k| k.contains("/methods/")), "{name}: {keys:?}");
     }
     assert!(carried > 0, "no case has a ledger of an earlier version");
 }

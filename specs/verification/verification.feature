@@ -25,7 +25,7 @@ Feature: Verification
 
     Scenario: Run the selected tests again
       When A developer changes which tests a runner selects
-      Then Rerun the affected checks, even if the marked files stayed the same; once they pass the rule is valid again.
+      Then The content is another one, so the complete run is pending; for a runner that declares `inputs`, its run apart is. Once it passes, the rules are valid again.
 
     Scenario: Machine events are checks
       When A project declares a machine
@@ -36,8 +36,8 @@ Feature: Verification
       Then Show the reminder without blocking automated validation or strict status. Never record a pass in the ledger.
 
     Scenario: Overlapping runs keep each other's passes
-      When Two runs of one project share a ledger, and one passes a check that the other found pending and has not started
-      Then The other reads the ledger again before the checks of each runner, leaves that pass as it is and does not run the check again. A run with `--all` runs it all the same. A check with a result that a run starts over is incomplete until it finishes, so one cut short is never left passed.
+      When Two runs of one project share a ledger, and one records its complete run while the other has not started
+      Then The other reads the ledger again before it starts and, at the same content, runs nothing. A run with `--all` runs all the same. A run that starts over takes out the line it replaces, so one cut short is never left passed.
 
   Rule: People and agents judge what tests cannot
 
@@ -64,62 +64,58 @@ Feature: Verification
   Rule: Results say what they rest on
 
     Scenario: Entries keep their inputs
-      When Probata records a pass or a judgment
-      Then Its fingerprint is the digest of a list of inputs, each a role (meaning, method, test, implementation, contract, evidence, document…), an id (a path, a name or `rule`) and a digest, never content. This clone keeps that list outside the ledger, so the ledger that every clone shares holds only fingerprints.
+      When Probata records the pass of a run apart or a judgment
+      Then Its fingerprint is the digest of a list of inputs, each a role (meaning, method, test, code, evidence, document…), an id (a path, a name or `rule`) and a digest, never content. This clone keeps that list outside the ledger. The ledger that every clone shares holds the fingerprint and, for a judgment, its verdict, the evidence files of a capture or a video and the model that judged, when given. The line of a complete run has no list: it rests on the content of the whole project.
 
-    Scenario: A change reopens every test of its component
-      When A rule, a file that implements the component or one of its rules, or a file of its tests changes
-      Then Every check that tests prove in that component reopens, and none of another component does. The only link between code and a component is an `implements:` mark: moving or renaming a marked file reopens nothing, and a file without one is in no component.
+    @decision:a-green-run-proves-the-tests-of-a-commit
+    Scenario: A green run proves every rule with a test
+      When A test file cites each rule with `spec:`, and the complete run of the tests passes at the present content
+      Then Every one of those rules and machine events whose tests are part of the complete run is proved by them at once: only a judgment it also needs can still be missing. The mark only links the rule to the file of its test. The complete run is every test of the runners without `inputs`: with the Bazel extension every test target, cited by a rule or not; with any other runner every check it runs. A rule that needs a test and that no test cites stays untested whatever the run gives.
 
-    Scenario: A global file reopens every test
-      When A file that `global` in `probata.toml` names or matches (the toolchain, `MODULE.bazel`, a `.bzl`) changes, is added or is removed, or the list does
-      Then Every check a runner runs reopens, of every component, and says `global` and the file as the reason. No judgment does: those reopen by what they cite. A pattern that matches no file stops validate and names it. A project that declares none keeps every result it had.
+    @decision:a-green-run-proves-the-tests-of-a-commit
+    Scenario: No change expires a rule with a test
+      When The code, the test or the text of a rule changes
+      Then For the tests of the complete run, validate lists one item, that run when none passed at the new content, and no rule while a test still cites it, whatever the number of rules or components the change touches. The runs apart and judgments that rest on what changed are listed on their own. No change leaves a rule `stale` for its tests: until the run passes, status says that the rule waits for it, or that it failed when its test did.
+
+    @decision:a-green-run-proves-the-tests-of-a-commit
+    Scenario: A red test validates no rule
+      When One test of the complete run fails, or a runner answers without the result of a cited test
+      Then The run is red and proves no rule. Status says `failed` for the rules that test proves, and validate lists them as `unmet` and names every test that failed, also those no rule cites; the other rules wait for a green run. Validating again at the same content runs the complete run again.
+
+    @decision:a-green-run-proves-the-tests-of-a-commit
+    Scenario: Two branches on one component reopen nothing
+      When Two branches that each passed change different files of one component, and one merges the other
+      Then No rule is reopened for its tests on either branch nor in the merge: the merge asks for one complete run of the merged content, because both changed that component. A judgment that rests on files both branches changed is asked for again.
+
+    @decision:a-green-run-proves-the-tests-of-a-commit
+    Scenario: Tests outside the complete run say what they rest on
+      When A runner declares `inputs` in `probata.toml`
+      Then Its tests are left out of the complete run and make a run apart, for tests that are slow or need a machine of their own. It rests on the tests that cite its rules, the files its settings match, the global files, its program and its settings: that run is pending again when any of them changes and never for another change, `validate --why` names what changed, and a green complete run does not prove its rules. A runner without `inputs` is part of the complete run.
+
+    @decision:a-green-run-proves-the-tests-of-a-commit
+    Scenario: A project without Bazel runs all its tests
+      When A project whose runner is not the Bazel extension validates at a content no run passed at
+      Then Every check of the complete run runs, those that passed at another content too: the ledger keeps no result for each test. A run apart runs only when it is pending. An extension that knows which tests to repeat may answer for the others from its own cache, as Bazel does.
+
+    Scenario: A global file reopens every run apart
+      When A file that `global` in `probata.toml` names or matches (the toolchain, `MODULE.bazel`, a `.bzl`) changes, is added or is removed, or the list comes to match other files
+      Then Every run apart is pending and says `global` and the file as the reason; the complete run is pending as after any change. Being global reopens no judgment: those rest on what they cite. A pattern that matches no file stops validate and names it.
 
     Scenario: Validate says why
-      When A check or a judgment is stale and validate runs with `--why`
-      Then Each stale item lists what was added, removed or changed since its newest entry, as `added|removed|changed <role> <id>`; with `--json` every item carries the same list as `changed`. For a check that a test proves the list is that of its component. The list comes from what this clone recorded: a result another clone or an earlier version recorded says so.
+      When A run apart or a judgment is stale and validate runs with `--why`
+      Then Each stale item lists what was added, removed or changed since its newest entry, as `added|removed|changed <role> <id>`; with `--json` every item carries the same list as `changed`. The complete run gives no list: any change of content asks for it. The list comes from what this clone recorded: a result another clone or an earlier version recorded says so.
 
-    Scenario: Other components count through their contracts
-      When A rule's component depends on another component
-      Then A change to the other component's boundaries or the contract files they name reopens the checks of the rule's component; a change to its code, its tests or its other rules reopens nothing there. A contract that is not a file that counts, or that cannot be read, stops validate and names it, so no result rests on it. For a rule an extension runs, the package's own files and the files its selectors match count as well, except with Bazel.
+    Scenario: A contract that cannot be read stops validation
+      When A component depends on another one whose boundary names a contract that is not a file that counts, or that cannot be read
+      Then Validate stops and names the contract, so no result rests on it. A change to the contract reopens no rule with a test.
 
-    Scenario: A file nobody claims changes no check
-      When A file marks no rule, no `implements:` mark names it, and no global pattern, runner pattern, package or package selector matches it
-      Then It is in no component's state, for a direct runner and for an extension method alike: adding, editing or removing it reopens no check and no judgment. A check rests only on what is declared to matter to it.
-
-    Scenario: A rule checked with Bazel rests on its own
-      When The Bazel extension runs the tests of a rule, and a build file its selectors match, or a file of the extension, changes
-      Then It reopens no check: the state of the component holds the files that mark it or its rules, the files of its tests and the runner, and Bazel decides what a change reaches. A rule any other package runs still rests on its selected files and its own files.
+    Scenario: A file nobody claims reopens no judgment
+      When A file is not a spec, an ignore file, the program of a runner or a file of an extension, it holds no `spec:` or `implements:` mark, no global pattern or runner pattern matches it, and no rule, judge or boundary names it as an asset, evidence, instructions or contract
+      Then Adding, editing or removing it reopens no judgment and no run apart.
 
     Scenario: A controlled change reopens only what it touches
-      When One thing changes after every check and judgment was recorded
-      Then Changed production code, a changed test file, a changed rule or a changed asset reopens the checks of the components it belongs to; a comment in a spec or a file nothing rests on reopens nothing; a lost mark leaves its check untested; and validating again right after recording reopens nothing.
-
-  Rule: A convention is checked on every rule that follows it
-
-    Scenario: One check on each rule that follows it
-      When A convention is proved by tests and rules rest on its ADR
-      Then It is one check on each of those rules, named `<convention>[<runner>]@<rule>` and recorded in the ledger of the convention's component at `conventions/<convention>/<runner>/<rule>.json`. Its fingerprint rests on the convention, its ADR, the rule it is on, the tests that cite that rule, its `implements:` code and the runner, so a change to one rule's tests reopens only the checks on that rule, and renaming that rule keeps its results.
-
-    Scenario: A convention passes with the tests that follow it and fails with one that breaks it
-      When The runner of a convention checks each rule's tests and code
-      Then The convention passes once every check on every rule passes. A test that breaks it fails the check on its rule only, and the convention with it, while the rule keeps its own state.
-
-    Scenario: A convention without subjects cannot pass
-      When No rule rests on the ADR a convention applies to
-      Then `check` warns W117, naming the convention and the ADR. The check of the convention is an `untested` item that says no rule rests on that ADR, nothing runs, and the convention is not verified.
-
-    Scenario: Validate, status and coverage show each convention check
-      When A project has a convention
-      Then `validate` lists each pending check with the rule it is on (`on`), what it reads (the convention, the rule, each test mark and the code) and its state; `status` gives the convention a row with each check, its rule and its state (`checks`); and `coverage` lists every convention with each check, the tests and code it reads and its state.
-
-    Scenario: An agent judges a convention on each rule that follows it
-      When A convention is tagged `@agent` or `@person` and rules rest on its ADR
-      Then It is one judgment on each of those rules, recorded in the ledger of the convention's component at `conventions/<convention>/<judgment>/<rule>.json`. `validate` lists each pending one with the rule it is on and what the judge reads: the convention, its criteria, the rule, each mark of a test that cites it and its `implements:` code. Its fingerprint and its ledger entry rest on the convention, its criteria, its ADR, the rule, those tests and that code, so a change to one rule's tests or code reopens only the judgment on that rule.
-
-    Scenario: Judge a convention on one rule
-      When A validator runs `probata judge <convention> met|unmet --method agent|person --by <judge> --on <rule>`
-      Then The verdict is recorded for that convention on that rule alone, and the convention passes once its judgment on every rule is met; an unmet one fails the convention on that rule while the rule keeps its own state. Without `--on`, or with a rule the convention does not apply to, the judgment is refused and names the rules it applies to. A rule with no test that cites it and no code is refused until one exists, and a convention no rule rests on has nothing to judge and cannot pass.
+      When One thing changes after the complete run and every judgment was recorded
+      Then Changed code, a changed rule or a changed asset reopens the judgments that rest on it; no rule is listed for its tests while a test still cites it. Validating again right after recording reopens nothing.
 
   Rule: A judgment rests on the instructions its judge follows
 

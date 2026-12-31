@@ -36,7 +36,6 @@ never reach a runner.
 [runner.make]
 path = "tools/probata-make"
 command = ["make", "test-unit"]
-inputs = ["Makefile", "src/**"]
 timeout = "10min"
 ```
 
@@ -58,8 +57,8 @@ host can show the last five stderr lines. Resolve and run each have one hour by 
 
 ## Resolve
 
-`validate --list` discovers links locally and calls no runner; `validate` calls the runners. Group
-pending linked checks by runner, or include valid ones with `--all`. Pass a
+`validate --list` discovers links locally and calls no runner; `validate` calls the runners of each pending run. Group
+the linked checks of the run by runner: always all of them, also those that passed at another content. Pass a
 nonempty array to each resolver. The field `method` holds the name of the runner, `bazel` or
 `make`, and a check id is the rule and that name in brackets. Within a runner a check id uniquely identifies
 one rule. The file set is distinct and sorted. Lines are one-based. The runner
@@ -73,12 +72,24 @@ as opaque and echo them exactly.
  "files":["tests/auth.py"],"links":[{"file":"tests/auth.py","line":7}]}]}
 ```
 
+### Every test of the project
+
+In the complete run (reference §10, `validate`) both `resolve` and `run` carry `"complete": true`. A runner whose tool has tests no check
+cites then runs those too, and names the ones that failed in `failed`, beside `results`:
+
+```json
+{"protocol":"probata.methods/1","results":[],"failed":[{"id":"//shop:money_test","detail":"FAILED"}]}
+```
+
+One failure there makes the run red, and `validate` prints it with its `detail`. The field is absent for a runner that declares `inputs`, whose tests are a run apart.
+A runner that does not know the field answers for its checks as before.
+
 Resolve must not run tests. Return a partition of the requested checks.
 A task id must be unique within that response and nonblank. Every task must
 satisfy at least one check. No omissions, additions or overlap are allowed.
 The host validates the whole plan before running a task in the group. Optional
-`inputs` defaults to []. Each path must already be a fingerprinted input of
-**every** check assigned to that task. It cannot silently extend the input set.
+`inputs` defaults to []. Each path must already count for the run: any file that counts for the complete run, and for a run apart
+one of the files it rests on. It cannot silently extend the input set.
 `payload` is required and may be any JSON value. It is private to the runner.
 
 ```json
@@ -145,29 +156,6 @@ verification, where an extension can keep what it already ran so a target that
 two tasks share runs once. The host empties it before the pass and removes it
 after.
 
-### Targets
-
-A runner whose tests are made of targets with a fingerprint of their own, such as the ones of a build tool, can
-share what passed. Its answer to `run` then carries `targets`, beside `results` or `evidence`:
-
-```json
-{"protocol":"probata.methods/1","results":[],
- "targets":[{"id":"//shop:pay_test","fingerprint":"0c1f6d1e8a3b4f6a9e2d7c5b","passed":true}]}
-```
-
-`id` has no spaces, and `fingerprint` is 24 lowercase hexadecimal digits that change with anything the target
-depends on and do not depend on where the clone is. Name only targets that ran, or whose pass was already
-recorded: one that was skipped or could not be built has no outcome. The host keeps each pass in the
-ledger, takes out the fingerprint of a failure, and refuses the whole answer when a target is malformed or comes twice.
-
-The next `run` request carries `passed`, a table of each target of that runner, or of any that runs the same extension, to the fingerprints it passed at. A
-target whose present fingerprint is there need not run. Without passes the field is absent. Both fields are
-optional: a runner that ignores them works as before.
-
-`validate --list --targets <expression>` sends the run command a request with `"request":"targets"`, the
-`config`, and the expression as `select`. The runner answers with `targets`, the ones the expression chooses with their
-present fingerprint and no `passed`, and runs no test. A runner that cannot answers with an `error`.
-
 By default the host stops a run that takes longer than `timeout`. A capability
 that declares `"limits": ["execution"]` in its descriptor applies the timeout
 itself, to the execution alone: a tool waiting in a queue does not use it up.
@@ -178,7 +166,7 @@ that starts tools in their own sessions stops them on `SIGTERM`.
 
 `passed` is a boolean and `detail` a required string. Failure of an assertion
 is a normal result with `passed: false`. Infrastructure failure is an error.
-An omitted result leaves its check pending. A duplicate or foreign id invalidates
+An omitted result makes the run red: its check did not run. A duplicate or foreign id invalidates
 the task's response. Optional `artifacts` defaults to []. If supplied, paths
 must be relative readable files under the root, with no empty, dot or parent
 segments and no symlink escape. Validate all reports before writing verdicts.
@@ -191,13 +179,11 @@ the verdict. No video requirement follows from a runner's name.
 
 ## Applying evidence
 
-Before the checks of each runner, read the ledger again and, without `--all`,
-leave out those another run has passed since this one chose what to run. A
-retry marks any previous completed result incomplete before resolving. Recheck
-the spec snapshot and recompute linked files and fingerprints after execution.
-If a checked input changed, withhold credit. Keep one verdict per reported
-check in this clone, and write the state of a component to the ledger once every check of it passes. See [runtime](contracts/runtime.md) for fingerprints. A rule passes once
-all its tests pass and its judgments hold. Whether the tests together prove it is an
+Before a run starts, read the ledger again and, without `--all`, leave it out when another clone or process has passed it at
+the same content. A run that starts takes out the line it replaces. Recheck
+the spec snapshot and what the run rests on after execution. If it changed, record nothing. Keep the results in this clone, and
+add the line of the run to the ledger only when every check passed and nothing is in `failed`. See [runtime](contracts/runtime.md) for fingerprints. A rule passes once
+the run of its tests is green and its judgments hold. Whether the tests together prove it is an
 adequate review made on demand, refused before every test passes, printed and
 never recorded. One test might prove denial and another the return
 path. Neither a tool exit code nor a claimed link can supply that verdict. The
@@ -209,13 +195,12 @@ example with several runners, including invalid plans and two digest vectors. Us
 
 ## Selection and inputs
 
-Both `inputs` and `selectors` accept arrays of project-relative patterns.
-A matched selector affects both the test result and the review, since a
-file such as BUILD.bazel can change which tests run. A plain input only
-affects execution. A file that neither list matches, no mark claims and no
-package owns is not an input. The host checks both lists against the files that count.
-The runner receives neither list. Executable name, bytes, remaining settings,
-linked files and any linked decisions also participate in the review.
+`inputs` accepts an array of project-relative patterns, the files the tests of the runner depend on. A runner that declares it is
+left out of the complete run: its tests are a run apart, pending when one of those files, one of its test files, a `global` file, its program or its
+settings changes, and for nothing else. A file that neither list matches, no mark claims and no
+package owns is not an input. `selectors` accepts the same patterns, for files that choose which tests run: they count for a run
+apart as `inputs` do, and for an adequate review. On its own `selectors` does not take a runner out of the complete run, where any change
+counts. The host checks both lists against the files that count, and the runner receives neither.
 
 ## Trusted CI exchange · probata.results/1
 
@@ -228,13 +213,13 @@ probata validate --all --report /tmp/probata-ci.json
 The report is written for a completed set of checks that have a runner, even
 if some tests fail or reviews are pending. A pending review still gives exit 1.
 Collect the report even on failure. Without --all the export may include
-current cached results. Missing links and tests without a runner still
+results of a run that already passed. Missing links and tests without a runner still
 block validation and have no report entry. The report never carries approvals.
 A retry interrupted before a complete result prevents a new complete export.
 
 ```json
 {"protocol":"probata.results/1","results":[
-  {"id":"cart/buy[make]","fingerprint":"f1fa187d567b25d01113239c",
+  {"id":"cart/buy[make]","fingerprint":"8f14e45fceea167a5a36dedd4bea2543f0c1a9d2",
    "passed":true,"artifacts":[{"path":"reports/receipt.txt",
    "digest":"blake3:6437b3ac38465133ffb63b75273a8db5"}]}
 ]}
@@ -245,8 +230,9 @@ The fingerprint here is illustrative. Import using
 Do not combine import with --all or --report. The host rejects unknown fields,
 reports over 16 MiB, incompatible versions, unknown, repeated or omitted checks,
 invalid artifact paths or digests and stale inputs before updating any result.
-The checks of one component share its state as their fingerprint.
-Each outcome replaces the local execution verdict at that fingerprint. No test
+The fingerprint of a check is what its run rests on: the content of the project for the complete run, so all its checks share it. `failed` lists
+the tests no check cites that failed, each with its `runner`, `id` and `detail`, and is absent when there are none. A green report adds the line of the run to the ledger and a red
+one takes it out. No test
 runner starts on import. Existing typed schemas can still require describe.
 The transport is an explicit trust boundary. Matching fingerprints establish
 input equivalence, not authenticity or recency. Accept reports only from a
@@ -285,10 +271,10 @@ described above. Run returns an opaque evidence value alongside protocol.
 The host sends the same task and checks to the evidence operation with this
 value. Only its validated results may be credited. Validation of identifiers,
 files and current fingerprints remains with the host. A package's version,
-descriptor and commands are part of the fingerprint. Discovery uses a conservative
+descriptor and commands are part of what a run apart rests on. Discovery uses a conservative
 scope of tracked project files outside .probata/ and excludes the spec files
 (`.feature` and their TOML and Markdown companions), whose rule meanings are tracked separately. The optional selectors in the
-descriptor name build inputs that also reopen its checks. A descriptor and
+descriptor name build inputs that also count for a run apart. A descriptor and
 its capability may carry a `description`, which `probata extensions` shows.
 
 A `[runner.<extension>]` table gives an installed extension its

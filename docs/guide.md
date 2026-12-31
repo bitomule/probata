@@ -206,8 +206,8 @@ Gherkin puts a feature's own scenarios before its `Rule`s, so Probata reads them
 
 A child is a rule of its own: its ID is its parent's followed by the slug of its own title,
 `checkout/shipping-price/heavy-parcels`, and a test cites it by that ID. Two children with the
-same title under different parents are different rules. Whoever validates a parent also reviews
-that it and its direct children say what it promises (see [Judging](#judging-what-tests-cannot)).
+same title under different parents are different rules. A parent passes when its
+children do; what it promises itself, with a `When` and a `Then` of its own, needs a test of its own.
 
 ### Stable IDs and renaming
 
@@ -433,7 +433,7 @@ every tag.
   `probata check --against HEAD` reports an ADR that was removed or edited since a revision
   (`P125`).
 - The meaning of the decisions a rule rests on is part of what the rule means, so changing one
-  reopens the rule's checks and judgments.
+  reopens the rule's judgments.
 
 ### Conventions
 
@@ -588,10 +588,9 @@ Code is tied to a spec by a comment in the file itself, on its own line:
 - A file belongs to the component named by its marks. Two components in one file is error `C002`, of
   `check` too. A file with no marks is no error: no owner is asked of it.
 
-A check rests on the tests that cite the rule, the files that `implements:` the rule, its parent or
-its component, the project's `global` files, the runner's `inputs` and `selectors`, and the boundary and contract of the
-components it `depends` on. A component is verified as a whole: a change to one of those files
-re-opens every test check of the component, not only those of the rule it names. A judgment of the
+An `implements:` mark tells Probata which code a rule is about: the judgments of the rule read it and reopen when it changes, two
+branches that both change files of one component need a complete run of their merge, and `probata context` says which rules apply to
+a file. The tests of the project run whatever the marks say. A judgment of the
 code with no implementing file is refused: "no code to read".
 
 A file that cannot carry a comment (JSON, a lock file, a licence) cannot be tied to a rule. List it
@@ -672,7 +671,7 @@ What a test proves on its own is a **unit**: a rule, or an event of a machine
 `checkout/shipping-price/heavy-parcels[bazel]`, and each judgment is another. A unit proven by tests needs two things:
 
 - a test that cites it, run by an extension;
-- that check passed.
+- the complete run of the project's tests is green at the present content.
 
 Whether those tests really check the unit is an **adequate** review a validator makes on demand,
 for a unit someone wants to check; it is printed and never recorded, and validation never waits
@@ -683,8 +682,8 @@ a `Then` of its own, it needs a test of its own too.
 
 ### One round of validation
 
-`probata validate` runs the pending checks a runner can do, then lists every item that is still
-not valid at the current fingerprints; `probata validate --list` only lists, and never runs
+`probata validate` runs every test of the project once, unless a run already passed at this same content, then
+lists every item that is still not valid; `probata validate --list` only lists, and never runs
 anything:
 
 ```sh
@@ -692,6 +691,7 @@ probata validate --list --root examples/shop
 ```
 
 ```text
+run      missing complete
 manual   advice  checkout/buyer-completes-purchase [manual]
                  examples/shop/specs/checkout.feature:4
                  the transaction closes and the held payment reaches the seller within one day
@@ -703,18 +703,6 @@ unrun    missing checkout/shipping-price/heavy-parcels [bazel]
                  tests/shipping_test.rs:3
 untested missing checkout/shipping-price/free-over-50 [bazel]
                  examples/shop/specs/checkout.feature:24
-test     missing checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/buyer-completes-purchase
-                 examples/shop/specs/checkout.feature:29
-                 [lint] on checkout/buyer-completes-purchase examples/shop/specs/checkout.feature:4
-                 [lint] code src/checkout/order.rs
-                 [lint] code src/checkout/shipping.rs
-test     missing checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/refund-window
-                 examples/shop/specs/checkout.feature:29
-                 [lint] on checkout/refund-window examples/shop/specs/checkout.feature:10
-                 [lint] test tests/refund_test.rs:3
-                 [lint] code src/checkout/order.rs
-                 [lint] code src/checkout/refund.rs
-                 [lint] code src/checkout/shipping.rs
 unrun    missing checkout/Order/pay [bazel]
                  tests/order_test.rs:3
 untested missing checkout/Order/ship [bazel]
@@ -725,7 +713,7 @@ untested missing checkout/Order/cancel [bazel]
                  examples/shop/specs/checkout.toml:10
 1 parent rules to review against their children
 
-pending: 5 untested (its author writes the test), 3 linked without a runner, 2 checks to run (probata validate), 0 judgments to make (probata judge --method)
+pending: 5 untested (its author writes the test), 3 linked without a runner, 1 runs of the tests to pass (probata validate), 0 judgments to make (probata judge --method)
 ```
 
 Each item has a kind, a state and what to read. Locations are lines of the `.feature` or `.toml`
@@ -736,8 +724,9 @@ file, or of the test:
   code to read, or no rule at all to check.
 - `unrun`: a test cites the check, but nothing runs it: the shop's rules are tagged `@bazel`, which
   needs the Bazel extension installed in the project.
-- `test`: a check with a test and a runner but no pass at its current fingerprint. `probata
-  validate` runs it. A convention's check says `on <rule>`: the rule it checks, whose tests and
+- `run`: the tests of the project have not passed at this content. It is one item, `complete`, whatever
+  the number of tests: the rules they prove are not listed, and wait for it. Here it is the shop's convention, which has a runner.
+- `test`: a test that failed in its run, with how. A convention's check says `on <rule>`: the rule it checks, whose tests and
   code it reads.
 - `manual`: a reminder for a person. It blocks nothing and is never recorded as passed.
 - `judgment`: a judgment waiting for its judge (see "Judging what tests
@@ -765,28 +754,41 @@ probata validate --root examples/shop
 ```
 
 ```text
-▶ lint / fake-clock (2 checks)
 ▶ bazel / bazel-bazel (4 checks)
+▶ lint / fake-clock (2 checks)
+✓ checkout/Order/pay[bazel]  Bazel passed: //:order_test
+✓ checkout/refund-window[bazel]  Bazel passed: //:refund_test
+✓ checkout/shipping-price/free-over-50[bazel]  Bazel passed: //:shipping_test
+✓ checkout/shipping-price/heavy-parcels[bazel]  Bazel passed: //:shipping_test
 ✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/buyer-completes-purchase  no test of checkout/buyer-completes-purchase reads the system clock (0 read)
 ✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/refund-window  no test of checkout/refund-window reads the system clock (1 read)
-✓ checkout/refund-window[bazel]  Bazel passed: //:refund_test
-✓ checkout/shipping-price/heavy-parcels[bazel]  Bazel passed: //:shipping_test
-✓ checkout/shipping-price/free-over-50[bazel]  Bazel passed: //:shipping_test
-✓ checkout/Order/pay[bazel]  Bazel passed (cached): //:order_test
 ```
 
 After those lines, `validate` prints the list again, without the items that just passed. The two
 `lint` checks are the shop's convention, run by its own small runner, `tools/fake-clock`, on each
 rule that rests on `hold-payments`.
-`validate` asks the runner to group the pending checks into
-tasks, runs each task and, once every test of a component passes, writes the state of that component
-to the ledger. That state covers the component's rules, the files that `implements:` it or
-one of its rules, its test files and the runners. Run it again with nothing changed and
-nothing runs. `--all` runs every check, even those that already passed. The complete results of
-each run go to `.probata/runs/results.json`, which `validate` keeps out of git. A check that fails
-or runs out of time is recorded `unmet` at its fingerprint, so `validate` lists it as unmet, does
-not run it again until something it rests on changes, and exits `1`. If its files change while it
-runs, a check that passed writes nothing either: the pass would claim code it never saw.
+`validate` asks each runner to group its checks into tasks and runs them. The Bazel extension runs every test target of the
+workspace, also those no rule cites, in one `bazel test`, and Bazel answers from its own cache for what did not change; any other
+runner runs all its checks.
+
+- **Green**: every rule and event a test cites is valid at once, and the ledger gains one line with the content of the project.
+  Run it again with nothing changed and nothing runs.
+- **Red**: one test failed, or a cited one did not run. Nothing is written to the ledger, the failed tests are named, and the other rules
+  wait for a green run. `validate` exits `1`, and the next one runs everything again.
+
+`--all` runs everything even after a green run. The complete results of
+each run go to `.probata/runs/results.json`, which `validate` keeps out of git. If a file of the project changes while the tests
+run, the run is not recorded: it would claim code it never saw. So a file your tests write inside the project belongs in `.gitignore`.
+
+**Tests that do not belong in every run**, because they are slow or need a machine of their own: give their runner `inputs` in
+`probata.toml`, the files they depend on. They leave the complete run and make a run apart, an item with the runner's name that is pending only when one
+of those files, their tests, the `global` files or the runner changes.
+
+```toml
+[runner.load]
+path = "tools/load-test"
+inputs = ["src/checkout/**", "load.cfg"]
+```
 
 ### Reviewing adequacy on demand
 
@@ -870,7 +872,7 @@ code it reads: the files marked `implements:` the rule (or its component or a pa
 rule can be written before its code: until a file `implements:` the rule and there is code to read,
 validate lists the judgment as missing and `probata judge` refuses it. When the rule must match an
 approved design, name it with an `Assets: design/receipt.png` line: its content becomes part of
-what the rule means, so a new version of the design reopens the rule's tests and judgments, and the
+what the rule means, so a new version of the design reopens the rule's judgments, and the
 judge reads it beside the captures. A pending judgment does not hold back an adequate review of the
 rule's tests.
 
@@ -915,11 +917,11 @@ A convention shows each of its checks below it, with the rule it is on.
 Each rule and each event gets one state, with what verifies it in brackets and the reason after
 the dash:
 
-- **passed** `✓`: every check passed at its current fingerprint and every judgment is `met`; a
+- **passed** `✓`: the run of its tests is green and every judgment is `met`; a
   parent also needs its children passed.
 - **failed** `✗`: a check failed, or a judgment was judged `unmet`.
-- **stale** `⟳`: it passed once, but something it rested on has changed since.
-- **not verified** `·`: a check has never passed, a test is missing, or it waits for a judgement.
+- **stale** `⟳`: it was judged once, but something the judgment rested on has changed since. A rule with a test is never stale.
+- **not verified** `·`: it waits for a green run or for a judgement, or its test is missing.
 - **manual** `!`: a person's reminder.
 
 A unit takes the worst state of its parts. `status` exits `1` when a unit failed, and with
@@ -966,13 +968,7 @@ checkout
     applies to: "hold-payments"
   convention "Tests of a held payment give the time" applies to checkout/hold-payments: checkout/buyer-completes-purchase (passed), checkout/refund-window (passed)
   rests on checkout/hold-payments (accepted): Hold the buyer's payment until the item arrives
-  if you change src/checkout/shipping.rs:
-    checkout/Order/pay [bazel] would run again (passes today)
-    "Refund window" [bazel] would run again (passes today)
-    "Free over 50" [bazel] would run again (passes today)
-    "Heavy parcels" [bazel] would run again (passes today)
-    "Tests of a held payment give the time" [lint] on checkout/buyer-completes-purchase would run again (passes today)
-    "Tests of a held payment give the time" [lint] on checkout/refund-window would run again (passes today)
+  if you change these files: only the complete run, as after any change
 ```
 
 Each rule lists the conventions it follows (`follows …`), with their text and the state of their
@@ -980,7 +976,7 @@ checks on it, and the component lists the conventions it owns with the rules the
 `probata context --rule checkout/refund-window` gives that rule alone. `--json` prints the same as
 data (`probata.context/0`, see [context](context.md)).
 
-### Staleness
+### What a change asks for
 
 Change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs`, which `implements: checkout`:
 
@@ -988,75 +984,50 @@ Change `12.0` to `14.0` in `examples/shop/src/checkout/shipping.rs`, which `impl
 probata validate --list --root examples/shop
 ```
 
-Every test check of the component is `test stale` again and needs a run, because the pass
-belongs to the old state and no longer counts: the tests of `refund-window`,
-`heavy-parcels`, `free-over-50` and `Order/pay`, and the convention's checks on both rules it
-covers, whose code includes the component's files:
+The content of the project is another one, so its tests have to run. That is one item, and no rule is listed for it:
 
 ```text
-test     stale   checkout/refund-window [bazel]
-                 tests/refund_test.rs:3
-test     stale   checkout/shipping-price/heavy-parcels [bazel]
-                 tests/shipping_test.rs:3
-test     stale   checkout/shipping-price/free-over-50 [bazel]
-                 tests/shipping_test.rs:9
-test     stale   checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/buyer-completes-purchase
-                 examples/shop/specs/checkout.feature:29
-                 [lint] on checkout/buyer-completes-purchase examples/shop/specs/checkout.feature:4
-                 [lint] code src/checkout/order.rs
-                 [lint] code src/checkout/shipping.rs
-test     stale   checkout/tests-of-a-held-payment-give-the-time [lint] on checkout/refund-window
-                 examples/shop/specs/checkout.feature:29
-                 [lint] on checkout/refund-window examples/shop/specs/checkout.feature:10
-                 [lint] test tests/refund_test.rs:3
-                 [lint] code src/checkout/order.rs
-                 [lint] code src/checkout/refund.rs
-                 [lint] code src/checkout/shipping.rs
-test     stale   checkout/Order/pay [bazel]
-                 tests/order_test.rs:3
+run      missing complete
 ```
 
-`probata validate` runs the checks again; the order and refund tests pass and do not run again in this
-clone, the shipping tests fail, so the component gets no pass in the ledger, and the convention holds:
+`probata validate` runs them. The shipping tests fail, so the run is red and proves no rule:
 
 ```text
-▶ lint / fake-clock (2 checks)
 ▶ bazel / bazel-bazel (4 checks)
+▶ lint / fake-clock (2 checks)
+✓ checkout/Order/pay[bazel]  Bazel passed (cached): //:order_test
+✓ checkout/refund-window[bazel]  Bazel passed (cached): //:refund_test
+✗ checkout/shipping-price/free-over-50[bazel]  //:shipping_test (FAILED)
+✗ checkout/shipping-price/heavy-parcels[bazel]  //:shipping_test (FAILED)
 ✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/buyer-completes-purchase  no test of checkout/buyer-completes-purchase reads the system clock (0 read)
 ✓ checkout/tests-of-a-held-payment-give-the-time[lint]@checkout/refund-window  no test of checkout/refund-window reads the system clock (1 read)
-✓ checkout/refund-window[bazel]  Bazel passed (cached): //:refund_test
-✗ checkout/shipping-price/heavy-parcels[bazel]  //:shipping_test (FAILED)
-✗ checkout/shipping-price/free-over-50[bazel]  //:shipping_test (FAILED)
-✓ checkout/Order/pay[bazel]  Bazel passed (cached): //:order_test
+run      unmet   complete
+                 failed checkout/shipping-price/free-over-50[bazel]: //:shipping_test (FAILED)
+                 failed checkout/shipping-price/heavy-parcels[bazel]: //:shipping_test (FAILED)
 ```
 
-Put `12.0` back and the checks are valid again without running anything, because the ledger still
-holds the state the component had then: it keeps the last sixteen, and always the default branch's.
+Put `12.0` back and everything is valid again without running anything, because the ledger holds the line of that content.
 
-Validation is **incremental**. Each fingerprint covers only what its item rests on:
+What a judge said lasts until what it rests on changes:
 
-- the tests of a component, all together: its rules and events, the files that `implements:` it or one of
-  its rules, its test files and its runners;
-- a judgment: what it cites, such as a file of evidence or a section of a document;
-- a convention's check on a rule: the convention, its ADR, the rule it is on, that rule's tests and
-  code, and the runner.
+- a judgment: the rule and its decisions, and what it cites, such as the code it read, a file of evidence or a section of a document;
+- a convention's judgment on a rule: the convention, its ADR, the rule it is on, and that rule's tests and
+  code.
 
-So a change re-opens only the items that rest on it. Above, the code changed but neither the rule
-nor the tests did: only the checks must run again. Changing one component re-opens its tests, and
-everything else stays valid. An ADR is part of the meaning of the rules that rest
-on it, so a change to it re-opens their checks and judgements. Moving a rule or reordering a file
-changes nothing, because a rule's meaning is its model without positions. Nothing stays green by
-inertia.
+Moving a rule or reordering a file changes nothing for them, because a rule's meaning is its model without positions.
+
+**When the text of a rule changes and its test does not**, nothing expires, but someone should look: the test may
+prove the old text. `probata graph --against main` and `probata view --against main` warn of each such rule, with the files that cite it. They compare
+files and read no language.
 
 ### The ledger and merges
 
-The ledger is a few small files: a line per component with the last sixteen states its tests passed at,
+The ledger is a few small files: a line per run that passed, with the content it passed at,
 and a file per judgement:
 
 ```text
-_components-2/fc.txt                       checkout <state> <state> …
-checkout/conventions/tests-of-a-held-payment-give-the-time/lint/checkout/refund-window.json
-                                           {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
+_runs/65.txt                               65c884286b3becc3678f8022e5f37faf7c390ac6
+checkout/methods/shipping-price/agent.json  {"format":1,"entries":[{"fingerprint", "verdict", "evidence"}]}
 ```
 
 The files hold fingerprints only: no dates, no names, no free text. A judgement keeps its last 64
@@ -1065,14 +1036,14 @@ overwriting.
 
 In a git project they live in the ref `refs/probata/ledger`, not in your branch. A pass rests on
 the content of the files, not on a commit, so it holds in any commit with the same content: after
-a squash, a rebase or `git clean -fdx`, nothing runs again. Nothing of the ledger is committed,
+a squash or `git clean -fdx`, nothing runs again. Nothing of the ledger is committed,
 ignored or shown in a pull request, and there is nothing to set up:
 
 - `status`, `context`, `graph` and `validate --list` read the ledger without the network: your ref
   joined with the copy of the remote's that `git fetch` brings.
 - `validate`, `judge` and `rename` share what they write: they fetch the remote's ledger, join it
-  with yours file by file, and component by component (the newest of each side in turn, each fingerprint once and, when the
-  same fingerprint was recorded both ways, `unmet` wins) and push it. If someone pushed in
+  with yours file by file (every run of both, and the judgements of both, where `unmet` wins when the
+  same fingerprint was recorded both ways) and push it. If someone pushed in
   between, they join and push again. There is never a conflict.
 - Offline, in a fork or with a read-only token, a write says so, keeps the result in your clone and
   shares it with the next write. `--offline` or `PROBATA_OFFLINE=1` keeps it local on purpose.
@@ -1089,8 +1060,8 @@ PROBATA_NO_SHARE=1 probata validate
 ```
 
 It needs `contents: read` and nothing more: `permissions: contents: read` in GitHub Actions, and
-what the token of a CI app such as Bitrise already gives each build. It reads what developers
-passed, runs only what is not covered, and pushes nothing.
+what the token of a CI app such as Bitrise already gives each build. When a
+developer already passed the tests at the content it checks out, it runs nothing; otherwise it runs them all once. It pushes nothing.
 
 Why not let the CI write the ledger:
 
@@ -1098,18 +1069,6 @@ Why not let the CI write the ledger:
   every branch.
 - Branch rulesets cover branches and tags, not `refs/probata/*`.
 - Whoever writes the ledger can record a pass that never happened.
-
-With the Bazel extension the CI can also skip each test someone already passed with the same code, cited by a
-rule or not, and run the rest itself:
-
-```sh
-git fetch origin '+refs/probata/ledger:refs/probata/remotes/origin/ledger'
-probata validate --list --targets '//...' > pending.txt || [ $? -eq 1 ]
-[ ! -s pending.txt ] || bazel test --target_pattern_file=pending.txt
-```
-
-It exits 1 when it lists something and 2 when it could not tell, which must fail the job. A pass on one operating system counts on
-another ([Bazel extension](../extensions/bazel/README.md)).
 
 What it costs: the CI's passes are not shared, so developers run `probata validate` before they
 open a pull request, and their passes are what the CI finds. To reuse a CI run anyway, the CI
@@ -1119,21 +1078,22 @@ still writes nothing.
 
 ### Before merging
 
-Two pull requests can pass on their own and leave the default branch with checks nobody ran: each
+Two pull requests can pass on their own and break the default branch: each
 changed the same component, and no run saw both changes. `validate --merge-with` looks at the merge
-before it happens, and runs only what the two cross:
+before it happens. It runs the tests of the merged content only when the two sides cross, that is, when both changed one component, either changed a
+`global` file or how tests run, or the branch checked out has no green run. When they do not cross, nothing runs:
 
 ```sh
 git fetch origin main
 probata validate --merge-with origin/main
 ```
 
-`--list` only says what they cross and runs nothing.
+`--list` only says what is left and runs nothing.
 
 | Exit | What the queue does |
 |---|---|
 | 0 | Merges. Nothing is pending in the result. |
-| 1 | Does not merge: a check failed, or something is left that no runner can do, such as a judgment. The author merges the default branch into theirs, runs `probata validate`, makes the judgments and pushes. |
+| 1 | Does not merge: a test failed, or something is left that no runner can do, such as a judgment. The author merges the default branch into theirs, runs `probata validate`, makes the judgments and pushes. |
 | 2 | Does not merge: there is a conflict, or the specs of the merge cannot be read. |
 
 The answer holds only while the default branch does not move, so **one job at a time** validates
@@ -1175,11 +1135,11 @@ jobs:
 `merge_group`, for example) already checks out the merged result: there plain `probata validate` does the same.
 
 What the queue runs is shared with everyone if it can write the ledger. With a token that can only
-read (`--no-share`), the merge is just as safe, but its passes stay in the queue's clone and the others
-see those checks as pending on the default branch.
+read (`--no-share`), the merge is just as safe, but its runs stay in the queue's clone and the others
+see the complete run as pending on the default branch.
 
 Only what the specs link is looked at: code no component implements, or a dependency no component
-declares, is not. Run the whole test suite in the queue as well.
+declares, does not make two sides cross. When that is not enough, `--all` runs every test on the merge.
 
 A project outside git keeps the ledger in the folder `.probata/ledger/`, with the same files.
 
@@ -1225,7 +1185,7 @@ One rule of it:
 ```
 
 With `--against <git-rev>`, every item is marked new, changed, removed or unchanged since that
-revision, compared by meaning, and the graph says which tests and judgements the change re-opens.
+revision, compared by meaning, and the graph says which runs apart and judgements the change re-opens.
 `renderers/web/review.html` draws it.
 
 ## In the editor
@@ -1250,7 +1210,7 @@ relative to the workspace, so each is checked on its own:
 probata check specs                 # read and lint; exits 1 on any error
 probata view specs --ref checkout   # the views as JSON, for a client to draw
 probata coverage --root .           # who cites which rule, and the deletion test
-probata validate --root .           # runs pending checks, then lists tests to write and what to judge
+probata validate --root .           # runs the tests, then lists tests to write and what to judge
 probata validate --list --root .    # only lists, runs nothing
 probata judge c/rule met --kind adequate --reasoning "…" --nearest-wrong "…"   # on demand, records nothing
 probata status --root .             # what passed, failed, went stale or is not verified

@@ -216,8 +216,9 @@ pub struct Context<'a> {
     pub(crate) survey: Option<Arc<crate::survey::Survey>>,
     /// Method → how it runs, the same for every unit it proves.
     pub(crate) plans: Mutex<HashMap<String, Arc<crate::methods::Plan>>>,
-    /// Component → its state, worked out once: a context is of the files as they were.
-    states: BTreeMap<String, OnceLock<crate::methods::component::ComponentState>>,
+    /// What a complete run passes at (`content`).
+    content: OnceLock<Result<String, String>>,
+    runs: OnceLock<Result<crate::methods::runs::Runs, String>>,
     ledger: OnceLock<Result<Arc<ledger::store::Store>, String>>,
     /// The folder where the extensions of this verification pass share their results.
     pub pass: Mutex<Option<PathBuf>>,
@@ -276,7 +277,8 @@ impl<'a> Context<'a> {
             known: Arc::new(|_: &str| None),
             survey: None,
             plans: Default::default(),
-            states: model.components.keys().map(|id| (id.clone(), OnceLock::new())).collect(),
+            content: OnceLock::new(),
+            runs: OnceLock::new(),
             ledger: OnceLock::new(),
             pass: Mutex::new(None),
             files,
@@ -319,6 +321,12 @@ impl<'a> Context<'a> {
         self
     }
 
+    /// Takes `content` as what a complete run passes at: the files are not those on disk.
+    pub(crate) fn with_content(self, content: String) -> Self {
+        let _ = self.content.set(Ok(content));
+        self
+    }
+
     fn add_mark(&mut self, m: &coverage::Mark) {
         let method = match (self.model.before, unit_methods(self.model, &m.reference)) {
             (true, Some(methods)) => match m.method.as_ref().filter(|name| methods.contains(&name.as_str())) {
@@ -348,9 +356,15 @@ impl Context<'_> {
         self.ledger.get_or_init(|| ledger::store::open(&self.root)).as_ref().map(|s| &**s).map_err(String::clone)
     }
 
-    /// The state of a component of the model.
-    pub(crate) fn component_state(&self, c: &Component) -> &crate::methods::component::ComponentState {
-        self.states[&c.id].get_or_init(|| crate::methods::component::ComponentState::of(self, c))
+    /// What a complete run of the tests passes at.
+    pub(crate) fn content(&self) -> Result<String, String> {
+        self.content.get_or_init(|| crate::content::of(&self.root)).clone()
+    }
+
+    /// The runs that prove the rules with a test, as the ledger and this clone hold them.
+    pub(crate) fn runs(&self) -> Result<&crate::methods::runs::Runs, String> {
+        use crate::methods::runs::{Runs, tests_of};
+        self.runs.get_or_init(|| Runs::of(self, &tests_of(self, |_| true))).as_ref().map_err(String::clone)
     }
 
     /// Whether `file` is one of the files that count.
@@ -572,15 +586,17 @@ pub fn status(cx: &Context) -> Result<Vec<RuleStatus>, String> {
 /// The evaluation of a unit's methods; none for a parent rule that only groups its children.
 pub fn evaluation(cx: &Context, c: &Component, reference: &str) -> Result<Option<crate::methods::Evaluation>, String> {
     if let Some(r) = find_rule(cx.model, reference) {
-        return match r.methods() {
-            Some(_) => crate::methods::evaluate(cx, c, r).map(Some),
-            None => Ok(None),
-        };
+        return r.methods().map(|_| crate::methods::evaluate(cx, c, r)).transpose();
     }
-    match find_event(cx.model, reference) {
-        Some((c, m, e)) => crate::methods::evaluate_event(cx, c, m, e).map(Some),
-        None => Ok(None),
+    find_event(cx.model, reference).map(|(c, m, e)| crate::methods::evaluate_event(cx, c, m, e)).transpose()
+}
+
+/// `evaluation`, whatever its runs gave: every test they can run waits.
+pub(crate) fn evaluation_waiting(cx: &Context, c: &Component, reference: &str) -> Result<Option<crate::methods::Evaluation>, String> {
+    if let Some(r) = find_rule(cx.model, reference) {
+        return r.methods().map(|_| crate::methods::evaluate_waiting(cx, c, r)).transpose();
     }
+    find_event(cx.model, reference).map(|(c, m, e)| crate::methods::evaluate_event_waiting(cx, c, m, e)).transpose()
 }
 
 /// The status of the units `keep` accepts (by reference). A parent's state comes from its
@@ -683,13 +699,13 @@ pub fn print_status(rows: &[RuleStatus]) {
 pub struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
-    /// untested, unrun, test, manual or judgment.
+    /// run, untested, unrun, test, manual or judgment.
     pub kind: &'static str,
-    /// A unit: `component/rule` or `component/Machine/event`.
+    /// A unit: `component/rule` or `component/Machine/event`. For a run, `complete` or its runner.
     pub subject: String,
-    /// missing, stale, unmet, incomplete or advice.
+    /// missing, stale, unmet or advice.
     pub state: &'static str,
-    /// The spec and the files to read.
+    /// The spec and the files to read. For a run, the tests that failed.
     pub read: Vec<String>,
     /// For a stale item, what changed since it was recorded: `added|removed|changed <role> <id>`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -700,22 +716,24 @@ pub struct Item {
     pub on: Option<String>,
 }
 
-/// Every item that is not valid at the current fingerprints. Never runs anything.
+/// Every item that is not valid. Never runs anything.
 ///
+/// - `run`: the complete run of the tests, or the run of a runner that declares `inputs`, not green at the
+///   present content: `probata validate`. The rules that only wait for it are not listed.
+/// - `test`: a test that failed in it, or that cannot run.
 /// - `untested`: a method of a unit that no test cites. Its author writes the test.
 /// - `unrun`: a cited method with no runner installed.
-/// - `test`: a check with no pass at its current fingerprint: `probata validate`.
 /// - `manual`: a reminder for a person; it never blocks.
 /// - `judgment`: a judgement to make: `probata judge`.
 pub fn validate(cx: &Context) -> Result<Vec<Item>, String> {
-    validate_where(cx, |_| true)
+    Ok(cx.runs()?.listed(waiting_where(cx, |_| true)?))
 }
 
-/// `validate` of the components `keep` accepts, by id.
-pub(crate) fn validate_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<Item>, String> {
+/// The items of the components `keep` accepts, by id, whatever the runs gave: every test they can run waits.
+pub(crate) fn waiting_where(cx: &Context, keep: impl Fn(&str) -> bool) -> Result<Vec<Item>, String> {
     let units: Vec<_> = units(cx.model).into_iter().filter(|(c, _)| keep(&c.id)).collect();
     let listed = crate::parallel::map(&units, |(c, reference)| -> Result<Vec<Item>, String> {
-        Ok(evaluation(cx, c, reference)?.map(|e| e.items).unwrap_or_default())
+        Ok(evaluation_waiting(cx, c, reference)?.map(|e| e.items).unwrap_or_default())
     });
     Ok(listed.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
 }
@@ -731,20 +749,22 @@ fn listed_inputs<S: serde::Serializer>(inputs: &Arc<Vec<ledger::Input>>, seriali
 /// One check of the project, valid or not.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Check {
-    /// A unit: `component/rule` or `component/Machine/event`.
+    /// A unit: `component/rule` or `component/Machine/event`. For a run, `complete` or its runner.
     pub subject: String,
-    /// The method that proves the unit.
+    /// The method that proves the unit; none for the complete run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
     /// A kind of [`Item`].
     pub kind: &'static str,
-    /// valid, or a state of [`Item`].
+    /// valid, a state of [`Item`], or waiting: a test that is not proved until its run, which is listed,
+    /// is green.
     pub state: &'static str,
-    /// What its result is recorded at; none while nothing can be recorded: no test, no runner, a
-    /// missing evidence file or asset, a manual reminder.
+    /// What its result is recorded at, for a test the content of the run that proves it; none while nothing
+    /// can be recorded: no test, no runner, a missing evidence file or asset, a manual reminder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
-    /// What the fingerprint rests on: the files read, the rule and how it is run or judged.
+    /// What the fingerprint rests on: the files read, the rule and how it is judged. Empty for a test and for
+    /// the complete run, which rest on the whole content.
     #[serde(skip_serializing_if = "no_inputs", serialize_with = "listed_inputs")]
     pub inputs: Arc<Vec<ledger::Input>>,
     /// Whether the remote's ledger, as this clone last read it, holds a result at the fingerprint;
@@ -767,15 +787,33 @@ pub struct Check {
     pub on: Option<String>,
 }
 
-/// Every check of the project, in the order `validate` lists those that are not valid. Never runs
-/// anything.
+/// Every run, test and judgment of the project, in the order `validate` lists those that are not valid. Never
+/// runs anything.
 pub fn checks(cx: &Context) -> Result<Vec<Check>, String> {
     let remote = cx.ledger()?.remote()?;
+    let runs = cx.runs()?;
+    let of_runs = runs.0.iter().map(|run| {
+        let item = run.item();
+        Check {
+            subject: item.subject,
+            method: item.method,
+            kind: item.kind,
+            state: item.state,
+            fingerprint: Some(run.content.clone()),
+            inputs: run.inputs.clone(),
+            shared: remote.as_ref().map(|files| ledger::runs::holds(files, run.runner.as_deref(), &run.content)),
+            by: None,
+            evidence: vec![],
+            read: item.read,
+            changed: item.changed,
+            on: None,
+        }
+    });
     let units = units(cx.model);
     let listed = crate::parallel::map(&units, |(c, subject)| -> Result<Vec<Check>, String> {
-        Ok(evaluation(cx, c, subject)?.map(|e| e.listed(remote.as_ref())).unwrap_or_default())
+        Ok(evaluation(cx, c, subject)?.map(|e| e.listed(runs, remote.as_ref())).unwrap_or_default())
     });
-    Ok(listed.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
+    Ok(of_runs.chain(listed.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().flatten()).collect())
 }
 
 #[cfg(test)]
@@ -949,9 +987,7 @@ pub mod tests {
         let cx = context(&ws.model, &root).unwrap();
         assert!(judge(&cx, &args).unwrap_err().contains("every test must pass"), "refused before the check passes");
         let pay = find_rule(&ws.model, "x/pay").unwrap();
-        let evaluation = crate::methods::evaluate(&cx, &ws.model.components["x"], pay).unwrap();
-        evaluation.pass(&cx);
-        crate::methods::settle(&cx, None).unwrap();
+        crate::methods::runs::pass_all(&cx);
 
         let cx = context(&ws.model, &root).unwrap();
         assert!(validate(&cx).unwrap().is_empty(), "a passed check leaves nothing to judge");
@@ -969,9 +1005,13 @@ pub mod tests {
 
         assert_eq!(ledger::retire_adequate(&root).unwrap(), ["refs/probata/ledger:x/adequate"]);
         assert!(ledger::read_text(&ledger::address(&root, "x/adequate/pay.json")).unwrap().is_none());
-        assert!(ledger::read_text(&ledger::address(&root, &ledger::lines::key("x"))).unwrap().is_some());
+        assert!(store_keys(&root).iter().any(|k| ledger::runs::is_key(k)), "the run is still recorded");
         assert!(ledger::retire_adequate(&root).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn store_keys(root: &Path) -> std::collections::BTreeSet<String> {
+        ledger::store::open(root).unwrap().keys().unwrap().into_iter().collect()
     }
 
     fn args_clone(a: &JudgeArgs) -> JudgeArgs {

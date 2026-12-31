@@ -21,7 +21,7 @@ repeated (5).
 
 - 20 checks per component, all of one runner; one component in four depends on another.
 - Five annotated files per component, two of code and three of tests, of 2 KB.
-- A ledger where every component passed, with sixteen states each.
+- A ledger with the line of the complete run, passed at the content of the project.
 
 ## What it measures
 
@@ -38,9 +38,9 @@ The disk's own cache is warm in all of them, since the project was just written.
 
 | Checks | First time | New worktree | One change | Ledger |
 | --- | --- | --- | --- | --- |
-| 1,000 | 1 s | 0.3 s | 0.1 s | 21 KB |
-| 100,000 | 30 s | 2 s | 0.3 s | 2.1 MB |
-| 1,000,000 | 5 min | 10 s | 1 s | 21 MB |
+| 1,000 | 1 s | 0.3 s | 0.1 s | 1 KB |
+| 100,000 | 30 s | 2 s | 0.3 s | 1 KB |
+| 1,000,000 | 5 min | 10 s | 1 s | 1 KB |
 
 It marks each one missed and then exits 1. It also prints, without a target, the time with nothing
 changed and after a change to a spec, which validates the whole project.

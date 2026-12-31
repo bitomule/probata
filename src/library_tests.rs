@@ -168,7 +168,8 @@ fn with_runner(root: &Path) -> Workspace {
 #[test]
 fn running_one_component_runs_only_its_checks() {
     let root = repo("one-component", &[
-        ("specs/probata.toml", "[runner.unit]\npath = \"tools/runner.py\"\ninputs = [\"state.txt\"]\n"),
+        (".gitignore", "asked.txt\n"),
+        ("specs/probata.toml", "[runner.unit]\npath = \"tools/runner.py\"\n"),
         ("specs/billing.feature", "Feature: Billing\n\n  @unit\n  Scenario: Refund\n    When a buyer asks\n    Then it is paid\n"),
         ("specs/shipping.feature", "Feature: Shipping\n\n  @unit\n  Scenario: Label\n    When a parcel leaves\n    Then its label carries the address\n"),
         ("src/refund_test.rs", concat!("// ", "spec: billing/refund\n")),
@@ -187,14 +188,16 @@ fn running_one_component_runs_only_its_checks() {
     let asked = std::fs::read_to_string(root.join("asked.txt")).unwrap();
     assert!(asked.lines().all(|id| id.starts_with("billing/")), "{asked}");
     let ledger = crate::ledger::store::open(&root).unwrap();
-    let states = |component: &str| crate::ledger::lines::states(&ledger, component).unwrap().len();
-    assert_eq!((states("billing"), states("shipping")), (1, 0), "shipping's check reached the ledger");
-    let left: Vec<_> = validated.items.iter().filter(|i| i.method.as_deref() == Some("unit")).map(|i| i.subject.as_str()).collect();
-    assert_eq!(left, ["shipping/label"]);
+    let recorded = || ledger.keys().unwrap().iter().any(|k| crate::ledger::runs::is_key(k));
+    assert!(!recorded(), "the checks of a component are not a complete run");
+    let left: Vec<_> = validated.items.iter().map(|i| (i.kind, i.subject.as_str(), i.state)).collect();
+    assert_eq!(left, [("run", "complete", "missing")]);
+    let state = |of: &str| ws.status(&root).unwrap().into_iter().find(|r| r.reference.starts_with(of)).unwrap().state;
+    assert_eq!(state("billing/"), crate::verify::State::NotVerified);
 
     let whole = ws.validate(&root, crate::Validation::Run { all: false, component: None, report: None }).unwrap();
     assert!(whole.runs.iter().any(|r| !r.passed), "the whole project runs shipping's failing check");
-    assert_eq!((states("billing"), states("shipping")), (1, 0), "a component with a failing check has no state in the ledger");
+    assert!(!recorded(), "a red run records nothing");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -303,36 +306,39 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
 
     let seen: Vec<_> = checks.iter().map(|c| (c.subject.as_str(), c.method.as_deref(), c.kind, c.state, c.fingerprint.is_some())).collect();
     assert_eq!(seen, [
-        ("shop/charge", Some("unit"), "test", "stale", true),
-        ("shop/receipt", Some("unit"), "test", "stale", true),
+        ("unit", Some("unit"), "run", "stale", true),
+        ("shop/charge", Some("unit"), "test", "waiting", true),
+        ("shop/receipt", Some("unit"), "test", "waiting", true),
         ("shop/refund", Some("unit"), "untested", "missing", false),
         ("shop/wording", Some("lint"), "unrun", "missing", false),
         ("shop/packing", Some("manual"), "manual", "advice", false),
         ("shop/badge", Some("capture"), "judgment", "valid", true),
         ("shop/banner", Some("capture"), "judgment", "missing", false),
-        ("shop/parcels-arrive/label", Some("unit"), "test", "stale", true),
-        ("shop/Order/pay", Some("unit"), "test", "stale", true),
+        ("shop/parcels-arrive/label", Some("unit"), "test", "waiting", true),
+        ("shop/Order/pay", Some("unit"), "test", "waiting", true),
     ]);
     for c in &checks {
         assert_eq!(c.by.as_deref(), (c.method.as_deref() == Some("capture")).then_some("person"), "{c:?}");
         assert_eq!(c.evidence, if c.subject == "shop/badge" { vec!["shots/badge.png"] } else { vec![] }, "{c:?}");
     }
-    assert_eq!(checks[0].read, ["src/charge_test.rs:1"]);
+    assert_eq!(checks[1].read, ["src/charge_test.rs:1"]);
     let rests_on = |at: usize| checks[at].inputs.iter().map(|i| (i.role.as_str(), i.id.as_str())).collect::<Vec<_>>();
     assert_eq!(rests_on(0), [
-        ("check", "shop/Order/pay[unit]"), ("check", "shop/charge[unit]"), ("check", "shop/parcels-arrive/label[unit]"), ("check", "shop/receipt[unit]"), ("check", "shop/wording[lint]"),
-        ("meaning", "shop/Order/pay"), ("meaning", "shop/badge"), ("meaning", "shop/banner"), ("meaning", "shop/charge"), ("meaning", "shop/packing"),
-        ("meaning", "shop/parcels-arrive"), ("meaning", "shop/parcels-arrive/label"), ("meaning", "shop/receipt"), ("meaning", "shop/refund"), ("meaning", "shop/wording"),
         ("method", "unit"), ("runner", "tools/runner.py"), ("runner-input", "state.txt"),
-        ("test", "src/charge_test.rs"), ("test", "src/label_test.rs"), ("test", "src/pay_test.rs"), ("test", "src/receipt_test.rs"), ("test", "src/wording_test.rs"),
+        ("test", "src/charge_test.rs"), ("test", "src/label_test.rs"), ("test", "src/pay_test.rs"), ("test", "src/receipt_test.rs"),
     ]);
-    assert_eq!(rests_on(5), [("criteria", "rule"), ("evidence", "shots/badge.png"), ("meaning", "rule"), ("method", "capture")]);
-    assert_eq!(checks[1].changed, ["changed test src/receipt_test.rs"]);
+    assert_eq!(rests_on(6), [("criteria", "rule"), ("evidence", "shots/badge.png"), ("meaning", "rule"), ("method", "capture")]);
+    assert_eq!(checks[0].changed, ["changed test src/receipt_test.rs"]);
 
     let ledger = crate::ledger::store::open(&root).unwrap();
     for c in checks.iter().filter(|c| c.fingerprint.is_some()) {
         let recorded = match c.kind {
-            "test" => crate::ledger::lines::states(&ledger, "shop").unwrap().remove(0),
+            "run" | "test" => {
+                let run = c.method.as_deref();
+                let passed = crate::ledger::runs::passed(&ledger, run, c.fingerprint.as_ref().unwrap()).unwrap();
+                assert_eq!(passed, c.state == "valid", "{c:?}");
+                continue;
+            }
             _ => match ledger.read(&ledger_key(c)).unwrap() {
                 Some(text) => serde_json::from_str::<crate::ledger::JudgedEntry>(&text).unwrap().entries.remove(0).fingerprint,
                 None => continue,
@@ -343,7 +349,7 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
 
     let left = ws.validate(&root, crate::Validation::List).unwrap().items;
     let left: Vec<_> = left.iter().map(|i| (i.subject.as_str(), i.method.as_deref(), i.kind, i.state, &i.read, &i.changed)).collect();
-    let pending: Vec<_> = checks.iter().filter(|c| c.state != "valid").map(|c| (c.subject.as_str(), c.method.as_deref(), c.kind, c.state, &c.read, &c.changed)).collect();
+    let pending: Vec<_> = checks.iter().filter(|c| !matches!(c.state, "valid" | "waiting")).map(|c| (c.subject.as_str(), c.method.as_deref(), c.kind, c.state, &c.read, &c.changed)).collect();
     assert_eq!(pending, left);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -570,11 +576,12 @@ impl Drop for Worktrees {
     }
 }
 
-/// A component with a rule that `lint` checks and another that `unit` checks, in two worktrees.
+/// A component with a rule that `lint` checks, in the complete run, and another that `unit` checks, in a run
+/// apart, in two worktrees.
 fn two_worktrees(name: &str) -> Worktrees {
     let root = repo(name, &[
         (".gitignore", ".probata/\n"),
-        ("specs/probata.toml", "[runner.lint]\npath = \"tools/runner.py\"\n\n[runner.unit]\npath = \"tools/runner.py\"\n"),
+        ("specs/probata.toml", "[runner.lint]\npath = \"tools/runner.py\"\n\n[runner.unit]\npath = \"tools/runner.py\"\ninputs = [\"tools/runner.py\"]\n"),
         ("specs/billing.feature", "Feature: Billing\n\n  @lint\n  Scenario: Receipt\n    When a buyer pays\n    Then a receipt is sent\n\n  @unit\n  Scenario: Refund\n    When a buyer asks\n    Then it is paid\n"),
         ("src/refund_test.rs", concat!("// ", "spec: billing/receipt\n// ", "spec: billing/refund\n")),
         ("tools/runner.py", HELD_RUNNER),
@@ -590,15 +597,18 @@ fn two_worktrees(name: &str) -> Worktrees {
     trees
 }
 
-/// Fails both checks of `billing`, whatever was recorded of them.
+/// Records a red run of both checks of `billing`, whatever was recorded of them.
 fn fail_both(root: &Path) {
+    use crate::ledger::local::{Outcome, Tested};
     let ws = with_runner(root);
     let cx = crate::verify::context(&ws.model, root).unwrap();
-    let billing = &ws.model.components["billing"];
-    for rule in ["billing/receipt", "billing/refund"] {
-        crate::verify::evaluation(&cx, billing, rule).unwrap().unwrap().fail(&cx);
+    let ledger = cx.ledger().unwrap();
+    for (run, id) in cx.runs().unwrap().0.iter().zip(["billing/receipt[lint]", "billing/refund[unit]"]) {
+        run.forget(&cx).unwrap();
+        let checks = [(id.to_string(), Tested::default())].into();
+        ledger.local().unwrap().keep(run.runner.as_deref(), &run.content, &Outcome { whole: true, checks, failed: vec![] }).unwrap();
     }
-    cx.ledger().unwrap().save().unwrap();
+    ledger.save().unwrap();
     assert_eq!(unit_state(root), "unmet");
 }
 
@@ -606,7 +616,7 @@ fn fail_both(root: &Path) {
 fn unit_state(root: &Path) -> &'static str {
     crate::ledger::store::close(root);
     let checks = with_runner(root).checks(root).unwrap();
-    checks.iter().find(|c| c.method.as_deref() == Some("unit")).unwrap().state
+    checks.iter().find(|c| c.subject == "billing/refund").unwrap().state
 }
 
 /// Starts a pass in `slow`, held in the `request` of `lint`, runs a whole pass in `fast` meanwhile,
@@ -648,7 +658,7 @@ fn a_pass_reads_the_ledger_again_before_it_retries_a_failure() {
 
 // spec: verification/reviewers-can-distinguish-current-results-from-work-still-to-do/overlapping-runs-keep-each-other-s-passes
 #[test]
-fn a_check_started_over_and_cut_short_is_incomplete() {
+fn a_run_started_over_and_cut_short_is_not_left_passed() {
     let trees = two_worktrees("recheck-cut-short");
     let root = &trees.slow;
     let ws = with_runner(root);
@@ -660,8 +670,8 @@ fn a_check_started_over_and_cut_short_is_incomplete() {
     };
     ws.validate(root, PENDING).unwrap();
     assert_eq!(unit_state(root), "valid");
-    assert_eq!(cut_short(true), "incomplete", "a pass checked again");
+    assert_eq!(cut_short(true), "waiting", "a pass checked again");
     ws.validate(root, PENDING).unwrap();
     fail_both(root);
-    assert_eq!(cut_short(false), "incomplete", "a failure retried");
+    assert_eq!(cut_short(false), "waiting", "a failure retried");
 }

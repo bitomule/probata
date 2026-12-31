@@ -66,7 +66,7 @@ fn prose_alone_changes_no_mark_and_keeps_every_fingerprint() {
         let shop = named(&output["components"], "id", "shop");
         assert_eq!((&shop["change"], &shop["was"]), (&json!("unchanged"), &json!({ "description": "Why the shop holds money." })));
         assert_eq!(output["against"]["counts"]["rules"]["unchanged"], json!(2));
-        assert_eq!(output["against"]["reopens"], json!({ "tests": [], "judgements": [] }));
+        assert_eq!(output["against"]["reopens"], json!({ "runs": [], "tests": [], "judgements": [] }));
     }
     let hashes = |feature| model(&files(feature)).components["shop"].rules.iter().map(crate::verify::rule_hash).collect::<Vec<_>>();
     assert_eq!(hashes(PROSE), hashes(&edited));

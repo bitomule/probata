@@ -5,9 +5,10 @@ Every `validate`, `judge` and `rename` that records a result shares the ledger: 
 between ([reference §14](reference.md), *The ledger in git*).
 
 > The tables below were measured before 0.9, when each test had a ledger file that kept 64
-> fingerprints. Since 0.10 a component has one line with its last sixteen states: see
-> [the last section](#since-09-one-line-per-component).
- This page measures what happens when
+> fingerprints. Since 0.14 each complete run is one line, and every line is kept: see
+> [the last section](#since-013-one-line-per-run).
+
+This page measures what happens when
 many clones do it at the same moment, and how the number of retries, the wait between them and the
 fingerprints kept per file (`KEEP`) were chosen.
 
@@ -19,9 +20,9 @@ behind a barrier. Two rounds:
 
 - **(a) own files.** Each clone passes the checks of a project of its own, so each writes different
   ledger files.
-- **(b) same files.** The main branch passes the checks of one project first; then every clone
-  passes the same checks on a branch of its own, with different code, so every clone writes a new
-  state into the same line, as many branches verifying at once.
+- **(b) same project.** The main branch passes the tests of one project first; then every clone
+  passes them on a branch of its own, with different code, so every clone adds a line of its own, as many
+  branches verifying at once.
 
 After each round, the clones whose results were not shared write again (`validate --all`), all
 together, up to five extra rounds. Then, for every clone, it reads the remote's ledger and the
@@ -31,14 +32,11 @@ clone's own, without the network:
 | --- | --- |
 | gave up | clones whose write said the remote kept changing (or could not be reached) in the first round |
 | lost | results neither on the remote nor in the clone, or still only in the clone after the extra rounds |
-| pushed out (by `KEEP`) | results of clones that shared, pushed out because the ledger already held as many newer ones as it keeps |
 | refused pushes | pushes the remote refused because another clone pushed first (`PROBATA_TIMING` marks `ledger push behind`) |
 | p50 / p95 / max ms | time from the start of sharing to its end, per write (`PROBATA_TIMING`) |
 | extra rounds | rounds of writing again until every result was shared |
 
-It exits 1 when a result is lost, other than what newer ones push out on purpose, or when the line of
-the shared component does not hold sixteen states after (b), or one for each clone and the main branch's when they are fewer, or
-when the main branch's is not among them. `bazelisk test //:ledger_contention_test` runs it with 8 clones;
+It exits 1 when a run is lost, or when the ledger does not hold one line for each clone and the main branch's after (b). `bazelisk test //:ledger_contention_test` runs it with 8 clones;
 the 40-clone run is by hand:
 
 ```sh
@@ -95,22 +93,20 @@ from, so `KEEP` went from 32 to 64:
 
 The main branch's pass is kept after (b).
 
-## Since 0.10: one line per component
+## Since 0.14: one line per run
 
-The tests of a component have one line with the last sixteen states they all passed at, so the ledger
-stays small whatever the number of tests. Clones that verify different components change different
-lines, and never push each other out. Clones that verify different code of the same component share its
-line: after sixteen newer states an older one is gone, and whoever needs it runs the tests of that component
-again; no result is wrong for it. The state of the default branch never goes for a newer one
-([reference §14](reference.md), *The state of the default branch*).
+A complete run is one line, the content it passed at, whatever the number of tests. Lines are spread over 256 files by the first two
+digits of that content, joined line by line and never pushed out, so the main branch's stays with no exception of its own. A run of
+8 clones (`//:ledger_contention_test`) loses none. The 40-clone tables above were not measured again: how a write
+fetches, joins and pushes, with its retries and waits, did not change.
 
-Judgments and the checks of conventions keep 64 fingerprints each, as before.
+Judgments and the judgments of conventions keep 64 fingerprints each, as before.
 
 ## What it means
 
 - No result is lost: a write that did not get through keeps its commit in the clone and the next
   write shares it.
-- The main branch's pass of a component stays however many branches verify their own changes to it. The
-  line keeps the last fifteen of theirs; a judgement has no such exception, and keeps the last 64 of all.
+- Any branch that reaches a content some clone passed finds its line, however many others wrote since. A judgment
+  keeps the last 64 of all.
 - A CI that only reads the ledger (`PROBATA_NO_SHARE=1`) adds no writes at all
   ([guide](guide.md), *The ledger in CI*).

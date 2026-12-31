@@ -52,11 +52,16 @@ Feature: Runtime
     Scenario: What two branches cross is pending in their merge
       Given Two branches that each passed on their own
       When validate --merge-with names one of them from the other
-      Then It lists what is not valid in the merge of the two: the tests of a component both changed, and the reviews that rest on what each one changed. It exits 1 while anything automated is pending or failed, and 0 when nothing is. Listing checks nothing out.
+      Then It lists what is not valid in the merge of the two: the judgments and runs apart that rest on what each one changed, and the complete run of the merged content, as one item, only when the two sides cross: both changed one component, or either one changed a global file or how the tests of the complete run are run. It exits 1 while anything automated is pending or failed, and 0 when nothing is. Listing checks nothing out.
+
+    Scenario: Two branches that do not cross need no run of their merge
+      Given A branch checked out that holds a green complete run, and another one, where no component was changed by both and neither changed a global file or how the tests of the complete run are run
+      When validate --merge-with names the other
+      Then The complete run is not listed, though no run passed at the merged content, and whether or not the other side holds a green run. A side changes a component with its rules, the files that implement it, the files of its tests, or a contract of a component it depends on. Without a green run on the branch checked out, the complete run is listed even if the two sides do not cross. A run apart is listed when the merge holds no pass for it at the files and settings it rests on there. Once merged, that content is not verified until a complete run passes at it.
 
     Scenario: What is pending runs on the merge
       When validate --merge-with runs what is pending
-      Then The checks run in a temporary checkout of the merge, which is removed at the end whatever they gave, and their passes count once the merge happens. No branch, index or file of the work tree changes, and a change not committed is not part of the merge.
+      Then The checks run in a temporary checkout of the merge, which is removed at the end whatever they gave, and their passes count once the merge happens. No branch, index or tracked file of the work tree changes, and a change not committed is not part of the merge.
 
     Scenario: A conflict is an error
       When The two sides conflict, or the revision does not exist

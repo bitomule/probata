@@ -16,9 +16,9 @@ pub enum Validation<'a> {
     /// Runs nothing.
     #[default]
     List,
-    /// Runs the pending checks of each method through its runner and records each pass; `all`
-    /// runs every check. `component` runs only the checks of that component, and the others stay
-    /// as they were. `report` also writes the results for CI to that file.
+    /// Runs the complete run and those apart that are not green, and records each that passes; `all` runs every
+    /// one. `component` runs only the checks of that component: what they give stays in this clone, and no run
+    /// is recorded. `report` also writes the results for CI to that file.
     Run { all: bool, component: Option<&'a str>, report: Option<&'a Path> },
     /// Records the results of a trusted CI report.
     Import(&'a Path),
@@ -69,20 +69,35 @@ impl Workspace {
             _ => {
                 // What a teammate already passed does not run again.
                 let store = ledger::store::open(root)?;
-                store.read_specs(&self.spec_roots);
-                tell(store.fetch()?);
+                    tell(store.fetch()?);
                 ledger::retire_adequate(root)?
             }
         };
         let runs = match how {
             Validation::List => Ok(vec![]),
-            Validation::Run { all, component, report } => self.run_checks(root, all, component, report),
+            Validation::Run { all, component, report } => self.run_checks(root, methods::Scope { all, component, apart: false }, report),
             Validation::Import(report) => verify::context(&self.model, root).and_then(|cx| methods::report::import(&cx, report, self)),
         };
+        self.after(root, how, runs, retired)
+    }
+
+    /// `validate` that runs what is pending, without the complete run when `apart`: for a merge whose sides
+    /// do not cross.
+    pub(crate) fn validate_merge(&self, root: &Path, all: bool, apart: bool) -> Result<Validated, String> {
+        tell(ledger::store::open(root)?.fetch()?);
+        let retired = ledger::retire_adequate(root)?;
+        let runs = self.run_checks(root, methods::Scope { all, component: None, apart }, None);
+        self.after(root, Validation::Run { all, component: None, report: None }, runs, retired)
+    }
+
+    /// Shares what was recorded, and lists what is left.
+    fn after(&self, root: &Path, how: Validation, runs: Result<Vec<verify::FileRun>, String>, retired: Vec<String>) -> Result<Validated, String> {
         let settled = match how {
             Validation::List => Ok(()),
-            Validation::Run { component, .. } => self.settle(root, component),
-            Validation::Import(_) => self.settle(root, None),
+            _ => verify::context(&self.model, root).and_then(|cx| {
+                cx.memoize_hashes();
+                methods::retire(&cx)
+            }),
         };
         if !matches!(how, Validation::List) {
             // What passed before a failure is kept and shared all the same.
@@ -97,37 +112,17 @@ impl Workspace {
         cx.memoize_hashes();
         let in_git = cx.survey.as_ref().is_some_and(|s| s.tree.is_some());
         let position = if in_git { cx.ledger()?.local()?.position().ok() } else { None };
-        let items = verify::validate(&cx)?;
+        let waiting = verify::waiting_where(&cx, |_| true)?;
         timing::mark("evaluate every check");
         if let Some(position) = position {
-            snapshot::save(self, &cx, position, &items);
+            snapshot::save(self, &cx, position, &waiting);
         }
+        let items = cx.runs()?.listed(waiting);
         Ok(Validated { runs, items, retired })
     }
 
-    /// The targets that `select` chooses, in the terms of the runner `runner`, with no pass in the ledger
-    /// at their present fingerprint, whether or not a rule cites them. `runner` may be left out when the
-    /// project has one. Runs no test and writes nothing.
-    pub fn unpassed_targets(&self, root: &Path, runner: Option<&str>, select: &str) -> Result<Vec<ledger::targets::Target>, String> {
-        let names = || self.model.runners.keys().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
-        let runner = match runner {
-            Some(name) => self.model.runners.get(name).ok_or_else(|| format!("no runner `{name}`: there is {}", names()))?,
-            None if self.model.runners.len() == 1 => self.model.runners.values().next().unwrap(),
-            None if self.model.runners.is_empty() => return Err("no extension or runner is installed".into()),
-            None => return Err(format!("choose a runner with --runner: {}", names())),
-        };
-        let cx = verify::context_with_ledger(&self.model, root)?;
-        methods::unpassed(&cx, runner, select)
-    }
-
-    fn settle(&self, root: &Path, component: Option<&str>) -> Result<(), String> {
-        let cx = verify::context(&self.model, root)?;
-        cx.memoize_hashes();
-        methods::settle(&cx, component)
-    }
-
-    fn run_checks(&self, root: &Path, all: bool, component: Option<&str>, report: Option<&Path>) -> Result<Vec<verify::FileRun>, String> {
-        if let Some(id) = component.filter(|id| !self.model.components.contains_key(*id)) {
+    fn run_checks(&self, root: &Path, scope: methods::Scope, report: Option<&Path>) -> Result<Vec<verify::FileRun>, String> {
+        if let Some(id) = scope.component.filter(|id| !self.model.components.contains_key(*id)) {
             return Err(format!("no component `{id}` in these specs"));
         }
         let cx = verify::context(&self.model, root)?;
@@ -135,7 +130,7 @@ impl Workspace {
         let mut runs = vec![];
         if !self.model.runners.is_empty() {
             self.ensure_current()?;
-            runs.extend(methods::execute(&cx, all, component, self)?);
+            runs.extend(methods::execute(&cx, scope, self)?);
         }
         if !self.model.runners.is_empty() || report.is_some() {
             self.ensure_current()?;
@@ -150,14 +145,13 @@ impl Workspace {
         self.ensure_current()?;
         let judged = verify::judge(&verify::context(&self.model, root)?, args)?;
         if judged.recorded.is_some() {
-            let store = ledger::store::open(root)?;
-            store.read_specs(&self.spec_roots);
-            tell(store.finish()?);
+            methods::retire(&verify::context(&self.model, root)?)?;
+            tell(ledger::finish(root)?);
         }
         Ok(judged)
     }
 
-    /// Every check with its state and the fingerprint its result is recorded at, valid ones
+    /// Every run, test and judgment with its state and the fingerprint its result is recorded at, valid ones
     /// included. Runs and records nothing.
     pub fn checks(&self, root: &Path) -> Result<Vec<verify::Check>, String> {
         let cx = verify::context_with_ledger(&self.model, root)?;

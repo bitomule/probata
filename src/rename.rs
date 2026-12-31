@@ -310,14 +310,14 @@ pub mod tests {
 
     const LEDGER: &str = "{\"format\":1,\"entries\":[]}";
 
+    /// What the component of `reference` counts as: its rules, tests and code.
     pub fn fingerprints(root: &Path, specs: &[PathBuf], reference: &str) -> Vec<String> {
         let ws = crate::load(specs, root);
         let cx = crate::verify::context(&ws.model, root).unwrap();
         let (comp, _) = reference.split_once('/').unwrap();
         let c = &ws.model.components[comp];
-        let rule = crate::verify::find_rule(&ws.model, reference).unwrap();
-        let e = crate::methods::evaluate(&cx, c, rule).unwrap();
-        e.fingerprints().map(|(_, fp)| fp.to_string()).collect()
+        assert!(crate::verify::find_rule(&ws.model, reference).is_some(), "{reference}");
+        vec![crate::methods::component::state(&cx, c)]
     }
 
     // spec: language/authors-can-name-rules-and-find-naming-mistakes/renaming-keeps-marks-and-results

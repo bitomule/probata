@@ -149,7 +149,7 @@ pub(crate) struct Repo {
     pub dir: PathBuf,
     /// Where every worktree of the clone keeps what Probata caches.
     pub cache: PathBuf,
-    index: PathBuf,
+    pub(crate) index: PathBuf,
 }
 
 /// A file git tracks.

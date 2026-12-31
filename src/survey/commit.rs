@@ -232,7 +232,7 @@ mod tests {
         files.iter().zip(reads).map(|(f, r)| (f.clone(), hash(f).unwrap(), r.facts.notes.marks.clone())).collect()
     }
 
-    // spec: ledger/the-state-of-the-default-branch-is-never-pushed-out
+    // spec: runtime/a-merge-is-validated-before-it-happens/what-two-branches-cross-is-pending-in-their-merge
     #[test]
     fn a_commit_is_read_as_it_was_on_disk_without_touching_the_work_tree() {
         for below in ["", "apps/shop"] {

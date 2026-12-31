@@ -25,7 +25,6 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['git','init','-q'],check=True)
     P('probata.toml').write_text('''[runner.unit]
 path = "bridge"
-inputs = ["cfg"]
 timeout = "10min"
 selector = "fast"
 
@@ -53,6 +52,7 @@ selector = "slow"
     for f,marks in [('a',['buy']),('b',['pickup','return'])]:
         P(f).write_text(''.join('# '+'spec: cart/'+x+'\n' for x in marks))
     P('cfg').write_text('v1')
+    P('.gitignore').write_text('/log\n/mode\n/proof\n/empty\n/escape\n/protected\n/baseline/\n/.probata/.gitignore\n/*.json\n')
     P('bridge').write_text('''#!/usr/bin/env python3
 import sys,json,pathlib
 P=pathlib.Path
@@ -88,7 +88,7 @@ print(json.dumps(reply))
     P('empty').write_bytes(b'')
     P('proof').write_bytes(b'abc')
     P('escape').symlink_to(binary)
-    subprocess.run(['git','add','a','b','cfg','bridge','spec.feature','probata.toml'],check=True)
+    subprocess.run(['git','add','a','b','cfg','bridge','spec.feature','probata.toml','.gitignore'],check=True)
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/partition-checks-before-running
     for mode in ('duplicate','omit','wrong','input'):
         P('mode').write_text(mode)
@@ -96,12 +96,12 @@ print(json.dumps(reply))
         cli(1,'validate')
         log=P('log').read_text()
         assert 'resolve flow' in log and 'run ' not in log, log
-        assert len(pending())==3
+        assert [(i['kind'],i['subject']) for i in pending()]==[('run','complete')],pending()
     # spec: protocol/reviewers-can-open-evidence-without-committing-recordings/keep-artifact-digests
     for mode in ('missing','../outside','escape'):
         P('mode').write_text(mode)
         cli(1,'validate')
-        assert len(pending())==3 and all(i['kind']=='test' for i in pending())
+        assert [(i['kind'],i['subject']) for i in pending()]==[('run','complete')],pending()
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/exchange-checks-with-independent-tools
     # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/combine-the-evidence
     # spec: verification/adequacy-is-judged-on-demand
@@ -110,7 +110,7 @@ print(json.dumps(reply))
     cli(1,'validate')
     log=P('log').read_text().splitlines()
     assert len(log)==5 and len([l for l in log if l.startswith('run flow ')])==2,log
-    assert not ledger_files(),'a component with a failing test has nothing in the ledger'
+    assert not ledger_files(),'a red run writes no line'
     evidence=['blake3:6437b3ac38465133ffb63b75273a8db5','blake3:af1349b9f5f9a1a6a0404dea36dcc949']
     status=subprocess.run(['git','status','--porcelain','--untracked-files=all'],text=True,capture_output=True).stdout
     assert not P('.probata/ledger').exists(),list(P('.probata').rglob('*'))
@@ -121,9 +121,10 @@ print(json.dumps(reply))
     P('mode').write_text('pass')
     P('log').write_text('')
     cli(0,'validate')
-    assert P('log').read_text().splitlines()==['resolve unit cart/buy[unit]','run unit cart/buy[unit]']
+    log=P('log').read_text().splitlines()
+    assert len(log)==5 and 'run unit cart/buy[unit]' in log,'the complete run is every check, also those that passed in the red one'
     assert pending(0)==[], 'every test passed: nothing is left to judge'
-    assert len(ledger_files())==1 and ledger(ledger_files()[0]).startswith('cart '),ledger_files()
+    assert len(ledger_files())==1 and ledger_files()[0].startswith('_runs/') and ledger(ledger_files()[0]).count('\n')==1,ledger_files()
     before=tree()
     assert 'adequate met' in cli(0,*judge)
     assert 'adequate unmet' in cli(1,*[('unmet' if a=='met' else a) for a in judge])
@@ -201,7 +202,7 @@ print(json.dumps(reply))
     cli(1,'validate','--import','ci.json')
     assert P('log').read_text()==''
     assert sorted((i['subject'],i['kind'],i['state']) for i in pending())==[
-        ('cart/buy','test','unmet')],pending()
+        ('cart/buy','test','unmet'),('complete','run','unmet')],pending()
     assert [i['method'] for i in pending() if i['kind']=='test']==['unit']
     assert artifacts()==[{'available':False, **bundle['results'][0]['artifacts'][0]},second]
     assert not artifact()['available'] and artifact()['path']=='proof'
@@ -209,7 +210,7 @@ print(json.dumps(reply))
     assert artifact()['available']
     assert not [f for f in ledger_files() if '/adequate/' in f]
     assert P('.probata/.gitignore').read_text()=='custom/\n'
-    assert subprocess.run(['git','check-ignore','-q','.probata/runs/artifacts/example.json']).returncode==0
+    assert not P('.probata/runs').exists(),'importing leaves nothing in the work tree'
     # spec: adapters/projects-can-choose-how-to-run-each-kind-of-check/run-tests-with-the-installed-extension
     P('probata.toml').write_text('')
     P('spec.feature').write_text('''Feature: Cart
@@ -249,4 +250,52 @@ print(json.dumps(reply))
     cli(0,'validate')
     assert pending(0)==[]
     assert json.loads(latest.read_text())['results'][0]['passed'] is True
+    assert subprocess.run(['git','check-ignore','-q','.probata/runs/artifacts/example.json']).returncode==0
+    assert P('.probata/.gitignore').read_text()=='custom/\n'
+    # spec: protocol/projects-can-connect-independent-tools-and-check-their-results/ask-a-runner-for-every-test-it-has
+    shutil.rmtree('extensions')
+    P('probata.toml').write_text('[runner.unit]\npath = "bridge"\n\n[runner.slow]\npath = "bridge"\ninputs = ["cfg"]\n')
+    P('spec.feature').write_text('''Feature: Cart
+
+  @unit
+  Scenario: Buy
+    When Pay
+    Then Deliver
+
+  @unit
+  Scenario: Pickup
+    When Collect
+    Then Hand over
+
+  @slow
+  Scenario: Return
+    When Return
+    Then Refund
+''')
+    P('bridge').write_text('''#!/usr/bin/env python3
+import json,pathlib,sys
+q=json.load(sys.stdin)
+ids=[c['id'] for c in q['checks']]
+with open('log','a') as log: print(q['request'],q['method'],q.get('complete'),*ids,file=log)
+reply={'protocol':q['protocol']}
+if q['request']=='resolve':
+    reply['tasks']=[{'id':'all','satisfies':ids,'payload':{}}]
+else:
+    reply['results']=[{'id':i,'passed':True,'detail':'checked'} for i in ids]
+    if pathlib.Path('mode').read_text()=='uncited' and q['method']=='unit':
+        reply['failed']=[{'id':'tests/money','detail':'3 is not 4'}]
+print(json.dumps(reply))
+''')
+    P('log').write_text('')
+    P('mode').write_text('uncited')
+    red=cli(1,'validate')
+    assert 'tests/money' in red and '3 is not 4' in red,red
+    unit='cart/buy[unit] cart/pickup[unit]'
+    assert sorted(P('log').read_text().splitlines())==['resolve slow None cart/return[slow]','resolve unit True '+unit,
+                                                       'run slow None cart/return[slow]','run unit True '+unit],P('log').read_text()
+    states={r['ref']:r['state'] for r in json.loads(cli(0,'status','--json'))}
+    assert states=={'cart/buy':'not-verified','cart/pickup':'not-verified','cart/return':'passed'},states
+    P('mode').write_text('pass')
+    cli(0,'validate')
+    assert pending(0)==[]
 PY

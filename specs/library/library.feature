@@ -17,11 +17,11 @@ Feature: Library
 
     Scenario: Run the checks of one component
       When A program runs the pending checks naming one component of a project that has others with pending or failing checks
-      Then Only that component's checks run and reach the ledger, with the fingerprints the whole project gives them; the other components' checks do not run, keep what their ledger held, and are still listed as left. A component the specs do not declare is refused before anything runs.
+      Then Only that component's checks run, and their results stay in this clone: they are not a complete run, so nothing reaches the ledger and the complete run is still listed as left. A component the specs do not declare is refused before anything runs.
 
     Scenario: List every check with its fingerprint
       When A program asks for the checks of a project whose rules and machine events are proven, pending, stale, judged and reminders
-      Then It gets one entry for the tests and one for each judgment of each rule and event, with its subject, method, kind, state, evidence files and who judges it. Each one a result can be recorded for carries the fingerprint the ledger records it at and the files and settings it rests on; one with no test, no runner, no evidence or only a reminder carries none. Those not valid are exactly the items validate lists, in the same order. Nothing runs and no file changes.
+      Then It gets one entry for the complete run and one for each run apart, one for the tests and one for each judgment of each rule and event, with its subject, method, kind, state, evidence files and who judges it. Each judgment carries the fingerprint the ledger records it at and the files and settings it rests on, and each test the content of the run that proves it; one with no test, no runner, no evidence or only a reminder carries none. Those neither valid nor waiting for a run are exactly the items validate lists, in the same order. Nothing runs and no file changes.
 
     Scenario: Say which results the remote holds
       When A program asks for the checks of a project before and after its ledger reaches the remote
@@ -73,11 +73,11 @@ Feature: Library
 
     Scenario: Each hard case gives what the README says
       When A project moves its specs to Probata and its hard cases are read, run and judged: titles that collide across files, a superseded ADR still cited, a valid and a stale judgment, an open proposal, and a test target that two components share
-      Then Each gives what the corpus's README says: two rules for two equal titles, a warning naming the successor ADR, only the judgment whose inputs changed reopened, the proposal's changes marked against the approved specs with the tests they reopen, and the shared target run once per pass
+      Then Each gives what the corpus's README says: two rules for two equal titles, a warning naming the successor ADR, only the judgment whose inputs changed reopened, the proposal's changes marked against the approved specs with the judgments they reopen, and the shared target run once in the complete run
 
     Scenario: Walk a change end to end
       When A proposal changes a validated corpus: it is read against the approved specs, approved, implemented, run and reviewed, and the changed rule now says where a refund goes
-      Then Its difference names each changed and new rule; once approved, validation lists the new rule's missing test and the changed rule's stale one and refuses delivery; an adequate review asked for on demand finds the changed rule's test blind to where the refund goes, says unmet and records nothing; a test that expects the shop balance fails an implementation that pays the card and passes one that pays the balance; the review on demand is then met naming the card case, validation finds nothing left and allows delivery, and a plain `probata validate` and `probata validate --all` agree
+      Then Its difference names each changed and new rule; once approved, validation lists the new rule's missing test and the complete run at the new content, and refuses delivery; an adequate review asked for on demand finds the changed rule's test blind to where the refund goes, says unmet and records nothing; a test that expects the shop balance fails an implementation that pays the card and passes one that pays the balance; the review on demand is then met naming the card case, validation finds nothing left and allows delivery, and a plain `probata validate` and `probata validate --all` agree
 
   Rule: Check asks for marks by section in a large Markdown document
 

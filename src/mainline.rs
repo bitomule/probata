@@ -1,9 +1,7 @@
 // implements: ledger
-//! A project as a commit holds it, and the state each component has on the default branch: what its files, specs and extensions there give.
-//! A line of the ledger that has no room never loses it (`ledger::lines`). It is worked out only then,
-//! from git and what this clone read before (`survey::commit`), without checking anything out.
+//! A project as a commit holds it, worked out from git and what this clone read before (`survey::commit`),
+//! without checking anything out.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -39,15 +37,4 @@ pub(crate) fn at<T>(root: &Path, specs: Option<&[PathBuf]>, commit: &str, scratc
     let cx = Context::of_marks(&model, scratch, files.clone(), marks, Arc::new(move |f: &str| hashes.hash(f)))?;
     cx.memoize_hashes();
     read(cx)
-}
-
-/// The state at `commit` of each of `components` of the project at `root`, none for one that is not
-/// there. Without `specs`, a component that is not in the usual place may be in another, and that is an error.
-pub(crate) fn states(root: &Path, specs: Option<&[PathBuf]>, commit: &str, scratch: &Path, components: &BTreeSet<String>) -> Result<BTreeMap<String, Option<String>>, String> {
-    at(root, specs, commit, scratch, |cx| {
-        if let Some(id) = components.iter().find(|id| specs.is_none() && !cx.model.components.contains_key(*id)) {
-            return Err(format!("its specs do not declare `{id}` in the usual place"));
-        }
-        Ok(components.iter().map(|id| (id.clone(), cx.model.components.get(id).map(|c| cx.component_state(c).fp.clone()))).collect())
-    })
 }

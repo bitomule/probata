@@ -6,14 +6,17 @@
 //! folder outside the project, removed at the end. It is the same folder each time for a work tree:
 //! a tool that keeps its cache by path, as Bazel does, finds it again.
 
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::changes::{self, git};
 use crate::survey::Repo;
-use crate::verify::{self, FileRun, Item};
-use crate::{Validation, ledger, mainline};
+use crate::verify::{self, Context, FileRun, Item};
+use crate::methods::runs::{COMPLETE, RUN, how};
+use crate::{content, ledger, mainline};
 
 /// What git tells a hook of the repository it works on. Inherited by the checkout and by what runs in it,
 /// it would make them write the index of the project: `Merge::run` refuses to start with one set.
@@ -26,6 +29,9 @@ pub struct Merge {
     repo: Repo,
     /// A commit of the merge no branch has.
     commit: String,
+    ours: String,
+    theirs: String,
+    crosses: OnceCell<bool>,
 }
 
 impl Merge {
@@ -40,7 +46,7 @@ impl Merge {
         let tree = tree(root, with, &ours, &theirs)?;
         let message = format!("Merge {with}, to validate it");
         let commit = git(root, &["-c", "user.name=Probata", "-c", "user.email=probata@localhost", "commit-tree", "-p", &ours, "-p", &theirs, "-m", &message, &tree], None)?;
-        Ok(Merge { root: root.to_path_buf(), with: with.into(), repo, commit: text(&commit) })
+        Ok(Merge { root: root.to_path_buf(), with: with.into(), repo, commit: text(&commit), ours, theirs, crosses: OnceCell::new() })
     }
 
     /// Whether the work tree has changes to tracked files, which are in no commit and so not in the merge.
@@ -48,20 +54,56 @@ impl Merge {
         Ok(!git(&self.root, &["status", "--porcelain", "--untracked-files=no"], None)?.is_empty())
     }
 
-    /// Every item not valid in the merge. Runs nothing and checks nothing out.
+    /// Every item not valid in the merge, without the complete run when its sides do not cross. Runs nothing and
+    /// checks nothing out.
     pub fn pending(&self, specs: &[PathBuf]) -> Result<Vec<Item>, String> {
-        let scratch = self.repo.cache.with_file_name(format!("merge-{}", std::process::id()));
         let store = ledger::store::open(&self.root)?;
-        mainline::at(&self.root, Some(specs), &self.commit, &scratch, |cx| {
+        let content = self.content(&self.commit)?;
+        let mut items = self.at(&self.commit, specs, |cx| {
             if cx.model.components.is_empty() {
                 return Err("it has no specs".into());
             }
-            verify::validate(&cx.with_ledger(store))
+            verify::validate(&cx.with_ledger(store).with_content(content))
         })
-        .map_err(|e| format!("the merge with {}: {e}", self.with))
+        .map_err(|e| format!("the merge with {}: {e}", self.with))?;
+        let asks = |i: &Item| i.kind == RUN && i.subject == COMPLETE && i.state == "missing";
+        if items.iter().any(asks) && !self.crosses(specs) {
+            items.retain(|i| !asks(i));
+        }
+        Ok(items)
     }
 
-    /// Runs the pending checks of the merge, or every one with `all`, and records each pass as a
+    fn content(&self, commit: &str) -> Result<String, String> {
+        content::at(&self.root, commit, &self.repo.prefix)
+    }
+
+    /// What `read` finds in the project as `commit` holds it.
+    fn at<T>(&self, commit: &str, specs: &[PathBuf], read: impl for<'a> FnOnce(Context<'a>) -> Result<T, String>) -> Result<T, String> {
+        let scratch = self.repo.cache.with_file_name(format!("merge-{}", std::process::id()));
+        mainline::at(&self.root, Some(specs), commit, &scratch, read)
+    }
+
+    /// Whether what one side changed can break the tests of the other, so that the green run of the branch checked
+    /// out says nothing of the merge. When it cannot be told, they cross.
+    fn crosses(&self, specs: &[PathBuf]) -> bool {
+        *self.crosses.get_or_init(|| self.cross(specs).unwrap_or(true))
+    }
+
+    fn cross(&self, specs: &[PathBuf]) -> Result<bool, String> {
+        if !ledger::runs::passed(&*ledger::store::open(&self.root)?, None, &self.content(&self.ours)?)? {
+            return Ok(true);
+        }
+        let base = text(&git(&self.root, &["merge-base", &self.ours, &self.theirs], None)?);
+        let side = |commit: &str| self.at(commit, specs, |cx| {
+            let components: BTreeMap<String, String> = cx.model.components.values().map(|c| (c.id.clone(), crate::methods::component::state(&cx, c))).collect();
+            Ok((how(&cx)?, components))
+        });
+        let (before, ours, theirs) = (side(&base)?, side(&self.ours)?, side(&self.theirs)?);
+        let changed = |after: &BTreeMap<String, String>, id: &String| before.1.get(id) != after.get(id);
+        Ok(ours.0 != before.0 || theirs.0 != before.0 || ours.1.keys().chain(before.1.keys()).any(|id| changed(&ours.1, id) && changed(&theirs.1, id)))
+    }
+
+    /// Runs what `pending` lists that a runner can do, or every run with `all`, and records each pass as a
     /// validation of the merged branch would. What the run left in `.probata/runs` is moved to
     /// `.probata/runs/merge` of the project.
     pub fn run(&self, specs: &[PathBuf], all: bool) -> Result<Vec<FileRun>, String> {
@@ -72,16 +114,17 @@ impl Merge {
         let top = top.canonicalize().unwrap_or(top);
         let checkout = Checkout::new(self)?;
         let root = checkout.tree().join(&self.repo.prefix);
-        let specs = specs.iter().map(|p| {
+        let read = specs.iter().map(|p| {
             let inside = changes::resolved(p)?;
             let inside = inside.strip_prefix(&top).map_err(|_| format!("`{}` is outside the repository at {}", p.display(), top.display()))?;
             Ok(checkout.tree().join(inside))
         }).collect::<Result<Vec<_>, String>>()?;
-        let ws = crate::load(&specs, &root);
+        let ws = crate::load(&read, &root);
         if let Some(e) = ws.errors().next() {
             return Err(e.to_string());
         }
-        let ran = ws.validate(&root, Validation::Run { all, component: None, report: None });
+        let red = ledger::store::open(&self.root)?.local()?.outcome(None, &self.content(&self.commit)?).is_some();
+        let ran = ws.validate_merge(&root, all, !all && !red && !self.crosses(specs));
         ledger::store::close(&root);
         self.keep_runs(&root.join(".probata/runs"))?;
         Ok(ran?.runs)
