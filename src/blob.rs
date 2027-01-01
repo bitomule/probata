@@ -48,7 +48,7 @@ mod tests {
         assert_eq!(super::id(b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a");
         for length in [1, 44, 45, 46, 47, 48, 52, 53, 54, 55, 56, 109, 110, 5000] {
             let bytes = vec![b'a'; length];
-            let mut git = Command::new("git").args(["hash-object", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            let mut git = crate::process::spawn(Command::new("git").args(["hash-object", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
             git.stdin.take().unwrap().write_all(&bytes).unwrap();
             let out = git.wait_with_output().unwrap();
             assert_eq!(super::id(&bytes), String::from_utf8_lossy(&out.stdout).trim(), "{length}");

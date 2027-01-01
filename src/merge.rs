@@ -10,13 +10,13 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use crate::changes::{self, git};
 use crate::survey::Repo;
 use crate::verify::{self, Context, FileRun, Item};
 use crate::methods::runs::{COMPLETE, RUN, how};
-use crate::{content, ledger, mainline};
+use crate::{content, ledger, mainline, process};
 
 /// What git tells a hook of the repository it works on. Inherited by the checkout and by what runs in it,
 /// it would make them write the index of the project: `Merge::run` refuses to start with one set.
@@ -150,9 +150,9 @@ fn text(said: &[u8]) -> String {
 
 /// The tree of the merge of two commits.
 fn tree(root: &Path, with: &str, ours: &str, theirs: &str) -> Result<String, String> {
-    let out = Command::new("git").arg("-C").arg(root)
+    let out = process::output(Command::new("git").arg("-C").arg(root)
         .args(["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs])
-        .env("LC_ALL", "C").stdin(Stdio::null()).output().map_err(|e| format!("cannot run git: {e}"))?;
+        .env("LC_ALL", "C")).map_err(|e| format!("cannot run git: {e}"))?;
     let said = String::from_utf8_lossy(&out.stdout);
     let mut parts = said.split_terminator('\0');
     match (out.status.code(), parts.next()) {

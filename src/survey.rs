@@ -14,13 +14,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::coverage::{self, Mark};
-use crate::{blob, folder, impact, sections, verify};
+use crate::{blob, folder, impact, process, sections, verify};
 
 pub(crate) mod commit;
 
@@ -164,8 +164,8 @@ pub(crate) struct Tracked {
 
 impl Repo {
     pub fn open(root: &Path) -> Option<Repo> {
-        let out = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-inside-work-tree", "--absolute-git-dir", "--git-common-dir", "--show-prefix", "--git-path", "index"])
-            .stdin(Stdio::null()).output().ok().filter(|out| out.status.success())?;
+        let out = process::output(Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-inside-work-tree", "--absolute-git-dir", "--git-common-dir", "--show-prefix", "--git-path", "index"]))
+            .ok().filter(|out| out.status.success())?;
         let said = String::from_utf8(out.stdout).ok()?;
         let ["true", dir, common, prefix, index] = said.lines().collect::<Vec<_>>()[..] else { return None };
         Some(Repo { root: root.to_path_buf(), prefix: prefix.into(), dir: dir.into(), cache: root.join(common).join("probata/cache"), index: root.join(index) })
@@ -190,7 +190,7 @@ impl Repo {
 
     /// The names git prints, each ended by a NUL byte; none when it fails or one is not UTF-8.
     fn names(&self, args: &[&str]) -> Option<Vec<String>> {
-        let out = Command::new("git").arg("-C").arg(&self.root).args(args).env("GIT_OPTIONAL_LOCKS", "0").stdin(Stdio::null()).output().ok()?;
+        let out = process::output(Command::new("git").arg("-C").arg(&self.root).args(args).env("GIT_OPTIONAL_LOCKS", "0")).ok()?;
         let said = String::from_utf8(out.stdout).ok().filter(|_| out.status.success())?;
         Some(said.split_terminator('\0').map(str::to_string).collect())
     }

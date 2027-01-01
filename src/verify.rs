@@ -845,7 +845,7 @@ pub mod tests {
     }
 
     pub fn stage(root: &Path, args: &[&str]) {
-        let ok = Command::new("git").arg("-C").arg(root).args(args).output().unwrap().status.success();
+        let ok = crate::process::output(Command::new("git").arg("-C").arg(root).args(args)).unwrap().status.success();
         assert!(ok, "git {args:?}");
     }
 

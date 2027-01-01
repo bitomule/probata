@@ -137,7 +137,7 @@ fn reading_runs_nothing_and_writes_nothing() {
     }
     assert!(!root.join("ran").exists(), "a runner ran while reading");
     assert_eq!(tree(&root), before, "reading wrote a file");
-    let status = std::process::Command::new("git").arg("-C").arg(&root).args(["status", "--porcelain"]).output().unwrap();
+    let status = crate::process::output(std::process::Command::new("git").arg("-C").arg(&root).args(["status", "--porcelain"])).unwrap();
     assert!(status.stdout.is_empty(), "{}", String::from_utf8_lossy(&status.stdout));
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -359,7 +359,7 @@ fn every_check_is_listed_with_the_fingerprint_the_ledger_records() {
 fn each_check_says_whether_the_remote_holds_its_result() {
     use crate::ledger::{self, store};
     let (root, ws) = shop("shared-checks");
-    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap().status.success(), "{args:?}");
+    let git = |args: &[&str]| assert!(crate::process::output(std::process::Command::new("git").arg("-C").arg(&root).args(args)).unwrap().status.success(), "{args:?}");
     let shared = || ws.checks(&root).unwrap().into_iter().filter(|c| c.fingerprint.is_some()).map(|c| (c.subject, c.state, c.shared)).collect::<Vec<_>>();
     assert!(shared().iter().all(|(_, _, shared)| shared.is_none()), "there is no remote");
 

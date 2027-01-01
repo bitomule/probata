@@ -4,9 +4,9 @@
 //! it is a digest of the files that count.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
-use crate::folder;
+use crate::{folder, process};
 use crate::survey::Repo;
 
 /// The content of the folder `root` as it is on disk. Writes nothing in the project nor in its git folder.
@@ -24,11 +24,11 @@ pub(crate) fn at(root: &Path, commit: &str, prefix: &str) -> Result<String, Stri
 
 fn said(root: &Path, args: &[&str], env: &[(&str, &Path)]) -> Result<String, String> {
     let mut git = Command::new("git");
-    git.arg("-C").arg(root).args(args).env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C").stdin(Stdio::null());
+    git.arg("-C").arg(root).args(args).env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C");
     env.iter().for_each(|(name, value)| {
         git.env(name, value);
     });
-    let out = git.output().map_err(|e| format!("cannot run git: {e}"))?;
+    let out = process::output(&mut git).map_err(|e| format!("cannot run git: {e}"))?;
     if !out.status.success() {
         return Err(format!("git {}: {}", args[0], String::from_utf8_lossy(&out.stderr).trim()));
     }
