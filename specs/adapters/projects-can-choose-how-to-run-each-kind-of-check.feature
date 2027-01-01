@@ -36,8 +36,8 @@ Feature: Installed extensions run a project's tests
       Then Start the clock at the first event of its report, since a queued invocation writes none: a wait longer than the limit still records the pass of tests that ran within it. Tests still running when the limit is over are cut and record nothing.
 
     Scenario: Cut a hung build
-      When Bazel reports its end and does not exit, exits with a truncated report or with no events, or the run is cancelled
-      Then Stop Bazel and record nothing: a cancel interrupts it, then kills it if it does not stop. The host bounds the whole call, queue included, with the runner's `hang` setting, four hours by default, asking the extension to stop before killing it.
+      When Bazel exits with a truncated report or with no events, reports its end and does not exit, or the run is cancelled
+      Then A report without its end or without events records nothing. A Bazel that reported its end and does not exit in five minutes is stopped, and its report counts as if it had exited, since the tests had ended. A cancel records nothing: it interrupts Bazel, then kills it if it does not stop. The host bounds the whole call, queue included, with the runner's `hang` setting, four hours by default, asking the extension to stop before killing it.
 
     Scenario: Run shared targets once per pass
       When Two tasks of one verification run the same targets with the same command and flags

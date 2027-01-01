@@ -107,11 +107,30 @@ class SuperviseTests(unittest.TestCase):
         self.assertEqual([r["passed"] for r in results], [True])
         self.assertEqual(self.bazel.signals, [])
 
-    def test_an_end_without_exit_is_cut(self):
+    def test_a_bazel_slow_to_exit_after_its_end_is_waited_for(self):
         events = [(1, summary("//:a")), (2, finished())]
-        with self.assertRaisesRegex(ValueError, "reported its end but did not exit"):
-            self.run_with(task({"c/r[unit]": ["//:a"]}), events, exit_at=None)
+        results = self.run_with(task({"c/r[unit]": ["//:a"]}), events, exit_at=200)
+        self.assertEqual([r["passed"] for r in results], [True])
+        self.assertEqual(self.bazel.signals, [])
+
+    def test_an_end_without_exit_is_stopped_and_its_report_counts(self):
+        events = [(1, summary("//:a")), (1, summary("//:b", "FAILED")), (2, finished(3))]
+        results = self.run_with(task({"c/a[unit]": ["//:a"], "c/b[unit]": ["//:b"]}), events, exit_at=None)
+        self.assertEqual({r["id"]: r["passed"] for r in results}, {"c/a[unit]": True, "c/b[unit]": False})
         self.assertEqual(self.bazel.signals, [signal.SIGINT])
+        self.assertLess(self.clock.now, 310)
+
+    def test_an_end_without_exit_proves_nothing_its_report_does_not_say(self):
+        results = self.run_with(task({"c/a[unit]": ["//:a"], "c/b[unit]": ["//:b"]}), [(1, summary("//:a")), (2, finished())], exit_at=None)
+        self.assertEqual({r["id"]: r["passed"] for r in results}, {"c/a[unit]": True, "c/b[unit]": False})
+        with self.assertRaisesRegex(ValueError, "exited 8 .*nothing recorded"):
+            self.run_with(task({"c/a[unit]": ["//:a"]}), [(1000, summary("//:a")), (1000, finished(8))], exit_at=None)
+
+    def test_a_last_line_cut_in_half_leaves_the_rest_of_the_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "events.jsonl"
+            report.write_text(json.dumps(summary("//:a")) + "\n" + json.dumps(finished()) + "\n" + '{"id": {"buildMet')
+            self.assertEqual(bazel.summaries(report, 0), ({"//:a": ["PASSED"]}, []))
 
     def test_a_truncated_report_or_no_events_records_nothing(self):
         with self.assertRaisesRegex(ValueError, "incomplete"):
