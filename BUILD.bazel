@@ -18,7 +18,7 @@ rust_library(
     crate_name = "probata",
     crate_root = "src/lib.rs",
     edition = "2024",
-    version = "0.14.0",
+    version = "0.14.1",
     deps = [
         "@crates//:blake3",
         "@crates//:gherkin",
@@ -39,7 +39,7 @@ rust_binary(
     crate_features = ["cli"],
     crate_root = "src/main.rs",
     edition = "2024",
-    version = "0.14.0",
+    version = "0.14.1",
     deps = [
         ":lib",
         "@crates//:lsp-server",
@@ -51,7 +51,7 @@ rust_binary(
 # Unit tests of the library, with the project's own specs and the examples as data.
 rust_test(
     name = "probata_test",
-    size = "small",
+    size = "medium",
     compile_data = ["docs/reference.md", "src/migrate/before.json", "//examples/shop:specs"] + glob(["docs/contracts/conformance/*.json"]),
     crate = ":lib",
     data = glob(["examples/**/specs/**", "specs/**", "src/**/*.rs", "docs/contracts/conformance/*.json"], allow_empty = True) + [

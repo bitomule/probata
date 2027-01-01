@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use probata::Source;
 use probata::ledger::{runs, store};
+use probata::process;
 
 const CHECKS_PER_COMPONENT: usize = 20;
 /// The checks each of a component's test files cites.
@@ -149,7 +150,7 @@ fn spread<R: Send>(n: usize, f: impl Fn(usize) -> Result<R, String> + Sync) -> R
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = isolated(Command::new("git").arg("-C").arg(root).args(args)).stdin(Stdio::null()).output().map_err(|e| format!("git: {e}"))?;
+    let out = process::output(isolated(Command::new("git").arg("-C").arg(root).args(args))).map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
         return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr)));
     }
@@ -203,12 +204,12 @@ fn seed(root: &Path, components: usize) -> Result<(), String> {
 /// How long the command takes, which must end with `code` and name `expected`.
 fn list(o: &Options, root: &Path, what: &str, code: i32, expected: &str) -> Result<Duration, String> {
     let mut command = Command::new(&o.probata);
-    isolated(&mut command).args(["validate", "--list"]).current_dir(root).stdin(Stdio::null());
+    isolated(&mut command).args(["validate", "--list"]).current_dir(root);
     if o.phases {
         command.env("PROBATA_TIMING", "1");
     }
     let start = Instant::now();
-    let out = command.output().map_err(|e| format!("{}: {e}", o.probata.display()))?;
+    let out = process::output(&mut command).map_err(|e| format!("{}: {e}", o.probata.display()))?;
     let took = start.elapsed();
     let (said, noted) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     if o.phases {
@@ -232,7 +233,7 @@ fn median(mut times: Vec<Duration>) -> f64 {
 }
 
 fn free_bytes(dir: &Path) -> Option<u64> {
-    let out = Command::new("df").arg("-Pk").arg(dir).output().ok()?;
+    let out = process::output(Command::new("df").arg("-Pk").arg(dir)).ok()?;
     let said = String::from_utf8(out.stdout).ok()?;
     said.lines().nth(1)?.split_whitespace().nth(3)?.parse::<u64>().ok().map(|kb| kb * 1024)
 }

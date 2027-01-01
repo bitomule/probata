@@ -184,7 +184,7 @@ mod tests {
             std::fs::write(p, text).unwrap();
         }
         for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"]] {
-            assert!(Command::new("git").arg("-C").arg(&root).args(args).status().unwrap().success());
+            assert!(crate::process::output(Command::new("git").arg("-C").arg(&root).args(args)).unwrap().status.success());
         }
         repo
     }
@@ -245,7 +245,7 @@ mod tests {
             std::fs::write(path, format!("{text}\n")).unwrap();
         }
         for args in [&["add", "-A"][..], &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "work"]] {
-            assert!(Command::new("git").arg("-C").arg(root).args(args).status().unwrap().success());
+            assert!(crate::process::output(Command::new("git").arg("-C").arg(root).args(args)).unwrap().status.success());
         }
     }
 

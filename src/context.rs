@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::graph;
 use crate::model::{Component, Model, Rule};
+use crate::process;
 use crate::verify::{self, Context, State};
 
 pub const SCHEMA: &str = "probata.context/0";
@@ -33,7 +34,7 @@ pub enum Scope {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
+    let out = process::output(Command::new("git").arg("-C").arg(root).args(args)).map_err(|e| format!("cannot run git: {e}"))?;
     if !out.status.success() {
         return Err(format!("`git {}` failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
     }
@@ -576,7 +577,7 @@ mod tests {
     const HOLD_PAYMENTS: &str = "---\ntitle: Hold the payment until the buyer confirms\n---\n\nBuyers trust a shop that can give the money back.\n";
 
     fn vcs(root: &Path, args: &[&str]) {
-        let ok = Command::new("git").arg("-C").arg(root).args(["-c", "user.email=t@t", "-c", "user.name=t"]).args(args).output().unwrap().status.success();
+        let ok = process::output(Command::new("git").arg("-C").arg(root).args(["-c", "user.email=t@t", "-c", "user.name=t"]).args(args)).unwrap().status.success();
         assert!(ok, "git {args:?}");
     }
 

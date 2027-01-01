@@ -6,7 +6,7 @@ The `probata` crate is a library first. The command line and the language server
 feature, on by default; a program that only needs the library leaves them out:
 
 ```toml
-probata = { git = "https://github.com/bitomule/probata", tag = "v0.14.0", default-features = false }
+probata = { git = "https://github.com/bitomule/probata", tag = "v0.14.1", default-features = false }
 ```
 
 ## Reading

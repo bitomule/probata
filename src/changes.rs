@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::model::{Component, Decision, Link, Machine, Model, Rule};
+use crate::process;
 use crate::rules::PValue;
 use crate::verify::Context;
 
@@ -22,14 +23,13 @@ pub type Fields = Map<String, Value>;
 
 pub(crate) fn git(dir: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
     use std::io::Write as _;
-    let mut child = Command::new("git")
+    let mut child = process::spawn(Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped()))
         .map_err(|e| format!("cannot run git: {e}"))?;
     if let Some(bytes) = input {
         // Written from another thread, so a large answer never blocks on a full pipe.

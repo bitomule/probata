@@ -21,6 +21,8 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::process;
+
 /// The ref that holds the ledger of a git project.
 pub const REF: &str = "refs/probata/ledger";
 /// The folder that holds the ledger of a project outside git, below its root.
@@ -380,7 +382,7 @@ impl Git {
         if input.is_some() {
             c.stdin(Stdio::piped());
         }
-        let mut child = c.spawn().map_err(|e| format!("cannot run git: {e}"))?;
+        let mut child = process::spawn(&mut c).map_err(|e| format!("cannot run git: {e}"))?;
         let writer = input.map(|bytes| {
             let mut stdin = child.stdin.take().unwrap();
             let bytes = bytes.to_vec();
@@ -449,7 +451,7 @@ impl Git {
     }
 
     fn is_ancestor(&self, a: &str, b: &str) -> Result<bool, String> {
-        let out = self.command().args(["merge-base", "--is-ancestor", a, b]).output().map_err(|e| format!("cannot run git: {e}"))?;
+        let out = process::output(self.command().args(["merge-base", "--is-ancestor", a, b])).map_err(|e| format!("cannot run git: {e}"))?;
         match out.status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
@@ -577,7 +579,7 @@ impl Blobs {
     fn ask(&self, held: &mut Option<(Child, BufReader<ChildStdout>)>, oid: &str) -> Result<String, String> {
         let said = |e: std::io::Error| format!("git cat-file: {e}");
         if held.is_none() {
-            let mut child = self.git.command().args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("cannot run git: {e}"))?;
+            let mut child = process::spawn(self.git.command().args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())).map_err(|e| format!("cannot run git: {e}"))?;
             let out = BufReader::new(child.stdout.take().ok_or("git cat-file: no output")?);
             *held = Some((child, out));
         }
@@ -616,7 +618,7 @@ enum Pushed {
 impl GitRef {
     /// The ledger of `root` when it is in a git work tree.
     fn open(root: &Path) -> Result<Option<GitRef>, String> {
-        let probe = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-inside-work-tree", "--git-dir", "--git-common-dir", "--show-prefix"]).output();
+        let probe = process::output(Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-inside-work-tree", "--git-dir", "--git-common-dir", "--show-prefix"]));
         let Ok(out) = probe else { return Ok(None) };
         let said = String::from_utf8_lossy(&out.stdout).to_string();
         let lines: Vec<&str> = said.lines().collect();
@@ -786,7 +788,7 @@ impl GitRef {
     fn push(&self, commit: &str) -> Result<Pushed, String> {
         let remote = self.remote.as_deref().unwrap();
         let spec = format!("{commit}:{REF}");
-        let out = self.git.command().args(["push", "--porcelain", "--no-verify", remote, &spec]).output().map_err(|e| format!("cannot run git: {e}"))?;
+        let out = process::output(self.git.command().args(["push", "--porcelain", "--no-verify", remote, &spec])).map_err(|e| format!("cannot run git: {e}"))?;
         let said = String::from_utf8_lossy(&out.stdout);
         if out.status.success() {
             return Ok(Pushed::Done);
@@ -1014,7 +1016,7 @@ mod tests {
     }
 
     fn git(root: &Path, args: &[&str]) -> String {
-        let out = Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
+        let out = process::output(Command::new("git").arg("-C").arg(root).args(args)).unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
