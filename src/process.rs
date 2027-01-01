@@ -179,7 +179,7 @@ mod tests {
         let starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
         let (started, starts) = std::sync::mpsc::channel();
         let run = std::thread::spawn(move || started.send(output(&mut Command::new("true")).unwrap().status.success()).unwrap());
-        assert!(starts.recv_timeout(Duration::from_millis(200)).is_err(), "it started while another one was starting");
+        assert!(starts.recv_timeout(Duration::from_secs(2)).is_err(), "it started while another one was starting");
         drop(starting);
         assert!(starts.recv().unwrap());
         run.join().unwrap();
