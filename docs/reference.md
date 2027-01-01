@@ -1577,7 +1577,9 @@ squash or `git clean -fdx` loses nothing.
   committed (`git commit-tree`, as `Probata <probata@localhost>`), and the ref moves with
   `git update-ref` only while it still holds the commit the write started from; when another
   process of the clone moved it, the two are joined and swapped again. HEAD, the index and the
-  branches are never touched, and no hook runs.
+  branches are never touched, and no hook runs. Nor does git's automatic maintenance: a
+  burst of writes would start as many repacks of the whole repository. Your own git commands
+  still start it.
 - **Sharing**, at the end of a command that wrote: fetch the remote's ref into its copy, join the
   two (below), push fast-forward (`git push --no-verify <remote> <commit>:refs/probata/ledger`);
   when the remote moved in between, wait a random time (half to all of a ceiling that starts at
