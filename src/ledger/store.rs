@@ -368,6 +368,9 @@ impl Git {
     fn command(&self) -> Command {
         let mut c = Command::new("git");
         // Messages in English: what a failure says decides what to do next.
+        // A fetch starts git's maintenance in the background, which repacks the whole repository:
+        // many writes in a row pile up as many repacks. The user's own git commands still start it.
+        c.args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"]);
         c.arg("-C").arg(&self.dir).env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").stdin(Stdio::null());
         c
     }
@@ -1110,6 +1113,39 @@ mod tests {
         assert!(g.read("c/composition/1.json").is_err());
         assert_eq!(g.read("c/composition/0.json").unwrap(), Some(entry(0)), "a failed read spoils no later one");
         assert_eq!(g.keys().unwrap().len(), 3);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sharing_never_starts_git_maintenance() {
+        let base = dir("maintenance");
+        let root = base.join("clone");
+        git(&base, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
+        git(&base, &["init", "-q", "-b", "main", "clone"]);
+        git(&root, &["remote", "add", "origin", base.join("remote.git").to_str().unwrap()]);
+        // Maintenance runs at once, in the foreground, as soon as anything is loose.
+        for (key, value) in [("maintenance.auto", "true"), ("maintenance.strategy", "gc"), ("maintenance.autoDetach", "false"), ("gc.auto", "1"), ("gc.autoDetach", "false")] {
+            git(&root, &["config", key, value]);
+        }
+        let packs = || std::fs::read_dir(root.join(".git/objects/pack")).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "pack")).count();
+        // git estimates the loose objects from the folder `17` alone: write until it holds some.
+        let blobs: Vec<String> = (0..1500).map(|n| {
+            std::fs::write(base.join(format!("blob-{n}")), n.to_string()).unwrap();
+            base.join(format!("blob-{n}")).to_str().unwrap().to_string()
+        }).collect();
+        git(&root, &[&["hash-object", "-w"][..], &blobs.iter().map(String::as_str).collect::<Vec<_>>()].concat());
+        assert!(std::fs::read_dir(root.join(".git/objects/17")).unwrap().count() > 1);
+        let mut g = GitRef::open(&root).unwrap().unwrap();
+        // The first write finds no ledger in the remote; the second one fetches it.
+        for file in ["c/methods/r/unit.json", "c/methods/s/unit.json"] {
+            g.write(file, Some(ENTRY)).unwrap();
+            g.save().unwrap();
+            assert_eq!(g.share().unwrap(), Vec::<String>::new());
+        }
+        assert_eq!(packs(), 0);
+        // The same repository, left to git's own settings, does repack on a fetch.
+        git(&root, &["fetch", "-q", "origin", REF]);
+        assert!(packs() > 0, "this clone is due for maintenance");
         let _ = std::fs::remove_dir_all(&base);
     }
 
