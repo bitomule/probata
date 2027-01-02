@@ -33,7 +33,7 @@ Feature: Installed extensions run a project's tests
 
     Scenario: Count execution, not the queue
       When A Bazel invocation waits in a queue before it starts, and its runner has a time limit
-      Then Start the clock at the first event of its report, since a queued invocation writes none: a wait longer than the limit still records the pass of tests that ran within it. Tests still running when the limit is over are cut and record nothing.
+      Then Start the clock at the first event of its report, since a queued invocation writes none: a wait longer than the limit still records the pass of tests that ran within it. Tests still running when the limit is over are cut and record nothing. A queue that stops a run to start it again later empties its report: the wait and the clock start again, and only the last run's report counts.
 
     Scenario: Cut a hung build
       When Bazel exits with a truncated report or with no events, reports its end and does not exit, or the run is cancelled

@@ -39,8 +39,8 @@ def finished(code=0):
 
 
 class FakeBazel:
-    """Writes `events` (time, event) to the report as the clock passes them and exits with `code`
-    at `exit_at`; `None` never exits by itself. An interrupt stops it unless `stubborn`."""
+    """Writes `events` (time, event) to the report as the clock passes them, or empties it where
+    the event is `None`, and exits with `code` at `exit_at`; `None` never exits by itself. An interrupt stops it unless `stubborn`."""
 
     def __init__(self, clock, argv, events, exit_at, code=0, stubborn=False):
         self.clock, self.argv, self.events, self.exit_at, self.code = clock, argv, list(events), exit_at, code
@@ -51,8 +51,8 @@ class FakeBazel:
     def poll(self):
         while self.events and self.events[0][0] <= self.clock.now:
             _, event = self.events.pop(0)
-            with self.report.open("a") as f:
-                f.write(json.dumps(event) + "\n")
+            with self.report.open("w" if event is None else "a") as f:
+                f.write("" if event is None else json.dumps(event) + "\n")
         if self.returncode is None and self.exit_at is not None and self.clock.now >= self.exit_at:
             self.returncode = self.code
         return self.returncode
@@ -112,6 +112,21 @@ class SuperviseTests(unittest.TestCase):
         results = self.run_with(task({"c/r[unit]": ["//:a"]}), events, exit_at=200)
         self.assertEqual([r["passed"] for r in results], [True])
         self.assertEqual(self.bazel.signals, [])
+
+    def test_a_run_sent_back_to_the_queue_is_waited_for_and_only_its_second_report_counts(self):
+        # Stopped at 12 s of a 20 s limit, queued longer than the wait for an exit, then run again.
+        first = [(0, {"id": {"started": {}}}), (5, summary("//:a", "FAILED")), (12, finished(8)), (13, None)]
+        again = [(500, {"id": {"started": {}}}), (510, summary("//:a")), (515, finished())]
+        results = self.run_with(task({"c/r[unit]": ["//:a"]}), first + again, exit_at=515, limit=20)
+        self.assertEqual([r["passed"] for r in results], [True])
+        self.assertEqual(self.bazel.signals, [])
+
+    def test_a_run_sent_back_has_its_whole_limit_again_and_no_more(self):
+        events = [(0, {"id": {"started": {}}}), (12, finished(8)), (13, None), (500, {"id": {"started": {}}})]
+        with self.assertRaisesRegex(ValueError, "ran more than 20s.*nothing recorded"):
+            self.run_with(task({"c/r[unit]": ["//:a"]}), events, exit_at=None, limit=20)
+        self.assertGreater(self.clock.now, 520)
+        self.assertLess(self.clock.now, 521)
 
     def test_an_end_without_exit_is_stopped_and_its_report_counts(self):
         events = [(1, summary("//:a")), (1, summary("//:b", "FAILED")), (2, finished(3))]
